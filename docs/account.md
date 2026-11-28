@@ -272,6 +272,12 @@ gregale org key delete --org acme KEY_ID
 Creating one emails the owner. Scopes, lifetime and rotation work as for
 personal keys; see [API keys](auth.md#api-keys).
 
+A key acts with the role its creator had when they made it, an owner's
+key as an admin, so no key can transfer or delete the organization. It
+keeps working when its creator leaves, is removed or changes role; revoke
+it with `gregale org key delete` when it is no longer needed. A key cannot
+make its creator leave the organization.
+
 ### Require two-factor authentication
 
 The owner can require every member to use two-factor authentication with

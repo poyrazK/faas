@@ -48,6 +48,9 @@ to the organization.
   the key deliberately instead.
 - A key's role is fixed when it is minted: demoting the minter afterwards
   does not narrow the key. Admins see and revoke every organization key.
+- An organization key does not answer to the organization's two-factor
+  requirement, which is about people signing in; it never had a second
+  factor of its own.
 - Deleting the minter's account still deletes their keys (`ON DELETE
   CASCADE`); leaving or removal does not.
 - Not done yet: choosing a narrower role when minting, and showing the
