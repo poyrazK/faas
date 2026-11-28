@@ -88,6 +88,10 @@ import (
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
 
+var ValidateWebhookURL = validateWebhookURL
+
+var WebhookTargetProblem = webhookTargetProblem
+
 var CronResidentSecondsPerMonth = cronResidentSecondsPerMonth
 
 // SealNotificationChannel validates a channel create request (ADR-749).
@@ -2833,3 +2837,8 @@ func ValidateAlertFailureFilter(ctx context.Context, store interface {
 }, rule state.AlertRule, lookup bool) *api.Problem {
 	return validateAlertFailureFilter(ctx, store, rule, lookup)
 }
+
+var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProblem
+var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
+
+var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
