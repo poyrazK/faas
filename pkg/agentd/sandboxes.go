@@ -321,9 +321,9 @@ type session struct {
 	// vmmd captures, the capture's ID and when it was asked, paused once
 	// vmmd captured it and the stream ends without the session ending, and
 	// the earliest next try after a refusal.
-	pausing      bool
-	captureID    string
-	pauseAsked   time.Time
+	pausing    bool
+	captureID  string
+	pauseAsked time.Time
 	// pauseReason is why the session pauses, as the row records it
 	// (ADR-20261129090000): requested, idle, run_limit or evacuated.
 	pauseReason  string
