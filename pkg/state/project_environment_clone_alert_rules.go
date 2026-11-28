@@ -16,9 +16,9 @@ import (
 // A full environment clone copies the source's alert rules into the stage
 // paused, with their notification channels (ADR-20261104120000 amendment
 // 2026-11-28). A rule that names one of production's own objects (an SLO, a
-// synthetic check, an edge rule or an event subscription) or reads an
-// environment's anomaly baseline stays with the source: the stage has none
-// of those to point at.
+// synthetic check, an edge rule or an event subscription), reads an
+// environment's anomaly baseline, or could never run in a stage
+// (StageAlertRuleRunnable) stays with the source.
 
 type projectCloneAlertRule struct {
 	// Rule is the rule's configuration: identity, state and history are
@@ -38,10 +38,12 @@ type projectCloneAlertRules struct {
 }
 
 // cloneableAlertRule reports whether a rule's copy can stand in a stage on
-// its own.
+// its own and could ever be enabled there (StageAlertRuleRunnable). A rule a
+// stage could never run is left with the source rather than copied as dead
+// weight against the plan's alert rule quota.
 func cloneableAlertRule(r AlertRule) bool {
 	return r.AppID != "" && r.SLOID == "" && r.SyntheticCheckID == "" && r.EdgeRuleID == "" &&
-		r.EventSubscriptionID == "" && r.EnvironmentScope == ""
+		r.EventSubscriptionID == "" && r.EnvironmentScope == "" && StageAlertRuleRunnable(r)
 }
 
 // cloneAlertRuleConfig clears what a copy does not carry over.
@@ -243,7 +245,10 @@ func (m *MemStore) copyCapturedAlertRulesLocked(clone ProjectEnvironmentClone, t
 }
 
 func (m *MemStore) verifyCloneAlertRulePublicationLocked(op ProjectEnvironmentCloneOperation, records []projectCloneWorkloadRecord) error {
-	environmentID := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	environmentID, err := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	if err != nil {
+		return err
+	}
 	for _, record := range records {
 		var actual []projectCloneAlertRule
 		for _, r := range m.alertRules {

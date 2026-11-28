@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -26,7 +27,7 @@ func cloneIdentityEnvironmentDB(ctx context.Context, db sqlc.DBTX, projectID, sl
 	id, err := sqlc.New().ReadProjectEnvironmentCloneSourceEnvironmentID(ctx, db, sqlc.ReadProjectEnvironmentCloneSourceEnvironmentIDParams{
 		ProjectID: mustPgUUID(projectID), Slug: slug})
 	if err != nil {
-		return pgtype.UUID{}, mapErr(err)
+		return pgtype.UUID{}, fmt.Errorf("state: clone environment %q: %w", slug, mapErr(err))
 	}
 	return id, nil
 }
@@ -35,7 +36,7 @@ func captureCloneConsumersDB(ctx context.Context, db sqlc.DBTX, appID string, en
 	q := sqlc.New()
 	rows, err := q.ReadProjectEnvironmentCloneConsumers(ctx, db, sqlc.ReadProjectEnvironmentCloneConsumersParams{AppID: mustPgUUID(appID), EnvironmentID: environment})
 	if err != nil {
-		return projectCloneConsumers{}, mapErr(err)
+		return projectCloneConsumers{}, fmt.Errorf("state: capture consumers of app %s: %w", appID, mapErr(err))
 	}
 	captured := projectCloneConsumers{AppID: appID, Consumers: make([]projectCloneConsumer, 0, len(rows))}
 	if len(rows) == 0 {
@@ -50,7 +51,7 @@ func captureCloneConsumersDB(ctx context.Context, db sqlc.DBTX, appID string, en
 	}
 	keys, err := q.ReadProjectEnvironmentCloneConsumerKeys(ctx, db, ids)
 	if err != nil {
-		return projectCloneConsumers{}, mapErr(err)
+		return projectCloneConsumers{}, fmt.Errorf("state: capture consumer keys of app %s: %w", appID, mapErr(err))
 	}
 	for _, k := range keys {
 		c := &captured.Consumers[byID[uuidString(k.ConsumerID)]]
@@ -59,7 +60,7 @@ func captureCloneConsumersDB(ctx context.Context, db sqlc.DBTX, appID string, en
 	}
 	plans, err := q.ReadProjectEnvironmentCloneConsumerPlans(ctx, db, ids)
 	if err != nil {
-		return projectCloneConsumers{}, mapErr(err)
+		return projectCloneConsumers{}, fmt.Errorf("state: capture consumer plans of app %s: %w", appID, mapErr(err))
 	}
 	for _, p := range plans {
 		c := &captured.Consumers[byID[uuidString(p.ConsumerID)]]
@@ -103,7 +104,7 @@ func readCloneAlertRulesDB(ctx context.Context, db sqlc.DBTX, appID string, envi
 	q := sqlc.New()
 	rows, err := q.ReadProjectEnvironmentCloneAlertRules(ctx, db, sqlc.ReadProjectEnvironmentCloneAlertRulesParams{AppID: mustPgUUID(appID), EnvironmentID: environment})
 	if err != nil {
-		return nil, nil, mapErr(err)
+		return nil, nil, fmt.Errorf("state: capture alert rules of app %s: %w", appID, mapErr(err))
 	}
 	rules := make([]AlertRule, 0, len(rows))
 	ids := make([]pgtype.UUID, 0, len(rows))
@@ -117,7 +118,7 @@ func readCloneAlertRulesDB(ctx context.Context, db sqlc.DBTX, appID string, envi
 	}
 	bound, err := q.ReadProjectEnvironmentCloneAlertRuleChannels(ctx, db, ids)
 	if err != nil {
-		return nil, nil, mapErr(err)
+		return nil, nil, fmt.Errorf("state: capture alert rule channels of app %s: %w", appID, mapErr(err))
 	}
 	for _, b := range bound {
 		channels[uuidString(b.RuleID)] = append(channels[uuidString(b.RuleID)], uuidString(b.ChannelID))
@@ -137,7 +138,7 @@ func requireCloneIdentitiesCapturedDB(ctx context.Context, db sqlc.DBTX, project
 	n, err := q.CountProjectEnvironmentCloneUncapturedConsumers(ctx, db, sqlc.CountProjectEnvironmentCloneUncapturedConsumersParams{
 		ProjectID: mustPgUUID(projectID), EnvironmentID: environment, AppIds: ids})
 	if err != nil {
-		return mapErr(err)
+		return fmt.Errorf("state: count uncaptured consumers of project %s: %w", projectID, mapErr(err))
 	}
 	if n > 0 {
 		return ErrProjectEnvironmentCloneConsumerCaptureUnavailable
@@ -145,7 +146,7 @@ func requireCloneIdentitiesCapturedDB(ctx context.Context, db sqlc.DBTX, project
 	n, err = q.CountProjectEnvironmentCloneUncapturedAlertRules(ctx, db, sqlc.CountProjectEnvironmentCloneUncapturedAlertRulesParams{
 		ProjectID: mustPgUUID(projectID), EnvironmentID: environment, AppIds: ids})
 	if err != nil {
-		return mapErr(err)
+		return fmt.Errorf("state: count uncaptured alert rules of project %s: %w", projectID, mapErr(err))
 	}
 	if n > 0 {
 		return ErrProjectEnvironmentCloneAlertRuleCaptureUnavailable
@@ -178,33 +179,32 @@ func checkCloneIdentityQuotaTx(ctx context.Context, tx pgx.Tx, clone ProjectEnvi
 	if err != nil {
 		return err
 	}
-	var subjectKeys, subjectRules int
-	if err := tx.QueryRow(ctx, `select count(*) from consumer_keys k
-		join apps a on a.id = k.app_id
-		left join orgs o on o.id = a.org_id
-		where k.revoked_at is null and (a.account_id = $1::uuid or a.org_id = $1::uuid)
-		  and `+quotaSubjectSQL+` = $1::uuid and a.status <> 'deleted'`, subject).Scan(&subjectKeys); err != nil {
-		return fmt.Errorf("state: count consumer keys of billing subject %s: %w", subject, err)
+	q := sqlc.New()
+	subjectID := mustPgUUID(subject)
+	subjectKeys, err := q.CountProjectEnvironmentCloneSubjectConsumerKeys(ctx, tx, subjectID)
+	if err != nil {
+		return fmt.Errorf("state: count consumer keys of billing subject %s: %w", subject, mapErr(err))
 	}
 	if err := checkCloneConsumerKeyQuota(keys, func(appID string) (int, error) {
-		var n int
-		err := tx.QueryRow(ctx, `select count(*) from consumer_keys where app_id = $1::uuid and revoked_at is null`, appID).Scan(&n)
-		return n, mapErr(err)
-	}, subjectKeys, limits); err != nil {
+		n, err := q.CountProjectEnvironmentCloneAppConsumerKeys(ctx, tx, mustPgUUID(appID))
+		if err != nil {
+			return 0, fmt.Errorf("state: count consumer keys of app %s: %w", appID, mapErr(err))
+		}
+		return int(n), nil
+	}, int(subjectKeys), limits); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(ctx, `select count(*) from alert_rules r
-		  left join apps a on a.id = r.app_id
-		  left join orgs o on o.id = a.org_id
-		 where (r.app_id is null and r.account_id = $1::uuid)
-		    or (a.status <> 'deleted' and `+quotaSubjectSQL+` = $1::uuid)`, subject).Scan(&subjectRules); err != nil {
-		return fmt.Errorf("state: count alert_rules for %s: %w", subject, err)
+	subjectRules, err := q.CountProjectEnvironmentCloneSubjectAlertRules(ctx, tx, subjectID)
+	if err != nil {
+		return fmt.Errorf("state: count alert rules of billing subject %s: %w", subject, mapErr(err))
 	}
 	return checkCloneAlertRuleQuota(rules, func(appID string) (int, error) {
-		var n int
-		err := tx.QueryRow(ctx, `select count(*) from alert_rules where app_id = $1::uuid`, appID).Scan(&n)
-		return n, mapErr(err)
-	}, subjectRules, limits)
+		n, err := q.CountProjectEnvironmentCloneAppAlertRules(ctx, tx, mustPgUUID(appID))
+		if err != nil {
+			return 0, fmt.Errorf("state: count alert rules of app %s: %w", appID, mapErr(err))
+		}
+		return int(n), nil
+	}, int(subjectRules), limits)
 }
 
 func copyCapturedConsumersTx(ctx context.Context, tx pgx.Tx, clone ProjectEnvironmentClone, target ProjectEnvironment, result *ProjectEnvironmentCloneResult) error {
@@ -213,9 +213,13 @@ func copyCapturedConsumersTx(ctx context.Context, tx pgx.Tx, clone ProjectEnviro
 	for _, appID := range slices.Sorted(maps.Keys(clone.capturedConsumers)) {
 		for _, c := range clone.capturedConsumers[appID].Consumers {
 			id, err := q.InsertProjectEnvironmentCloneConsumer(ctx, tx, sqlc.InsertProjectEnvironmentCloneConsumerParams{
-				ExternalRef: c.ExternalRef, Name: c.Name, EnvironmentID: environment, AppID: mustPgUUID(appID)})
+				ExternalRef: c.ExternalRef, Name: c.Name, EnvironmentID: environment, SourceConsumerID: mustPgUUID(c.SourceConsumerID),
+				AppID: mustPgUUID(appID)})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue // revoked since capture: not copied
+			}
 			if err != nil {
-				return mapErr(err)
+				return fmt.Errorf("state: clone consumer %q of app %s: %w", c.ExternalRef, appID, mapErr(err))
 			}
 			result.ConsumersCopied++
 			for _, k := range c.Keys {
@@ -227,14 +231,14 @@ func copyCapturedConsumersTx(ctx context.Context, tx pgx.Tx, clone ProjectEnviro
 					ConsumerID: id, Name: k.Name, Prefix: k.Prefix, Scopes: scopes, ExpiresAt: pgTimestamptzPtr(k.ExpiresAt),
 					SourceKeyID: mustPgUUID(k.SourceKeyID)})
 				if err != nil {
-					return mapErr(err)
+					return fmt.Errorf("state: clone key %q of consumer %q: %w", k.Prefix, c.ExternalRef, mapErr(err))
 				}
 				result.ConsumerKeysCopied += int(n)
 			}
 			for _, p := range c.Plans {
 				if err := q.InsertProjectEnvironmentCloneConsumerPlan(ctx, tx, sqlc.InsertProjectEnvironmentCloneConsumerPlanParams{
 					PlanID: mustPgUUID(p.PlanID), EffectiveFrom: pgtype.Timestamptz{Time: p.EffectiveFrom, Valid: true}, ConsumerID: id}); err != nil {
-					return mapErr(err)
+					return fmt.Errorf("state: clone plan %s of consumer %q: %w", p.PlanID, c.ExternalRef, mapErr(err))
 				}
 			}
 		}
@@ -316,7 +320,7 @@ func readCloneConsumerPublicationDB(ctx context.Context, db sqlc.DBTX, appID str
 	q := sqlc.New()
 	rows, err := q.ReadProjectEnvironmentCloneTargetConsumers(ctx, db, sqlc.ReadProjectEnvironmentCloneTargetConsumersParams{AppID: mustPgUUID(appID), EnvironmentID: environment})
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("state: read cloned consumers of app %s: %w", appID, mapErr(err))
 	}
 	out := make([]cloneConsumerPublication, 0, len(rows))
 	if len(rows) == 0 {
@@ -332,7 +336,7 @@ func readCloneConsumerPublicationDB(ctx context.Context, db sqlc.DBTX, appID str
 	}
 	keys, err := q.ReadProjectEnvironmentCloneTargetConsumerKeys(ctx, db, ids)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("state: read cloned consumer keys of app %s: %w", appID, mapErr(err))
 	}
 	for _, k := range keys {
 		p := &out[byID[uuidString(k.ConsumerID)]]
@@ -341,7 +345,7 @@ func readCloneConsumerPublicationDB(ctx context.Context, db sqlc.DBTX, appID str
 	}
 	plans, err := q.ReadProjectEnvironmentCloneConsumerPlans(ctx, db, ids)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("state: read cloned consumer plans of app %s: %w", appID, mapErr(err))
 	}
 	for _, pl := range plans {
 		p := &out[byID[uuidString(pl.ConsumerID)]]

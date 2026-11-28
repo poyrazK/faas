@@ -1013,11 +1013,18 @@ type Querier interface {
 	// counted the whole dead letter.
 	CountProductionQueueDeadLetter(ctx context.Context, db DBTX, arg CountProductionQueueDeadLetterParams) (int64, error)
 	CountProfileInvestigations(ctx context.Context, db DBTX, appID string) (int64, error)
+	CountProjectEnvironmentCloneAppAlertRules(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountProjectEnvironmentCloneDatabaseAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	CountProjectEnvironmentClonePostgresArchives(ctx context.Context, db DBTX, accountID pgtype.UUID) (CountProjectEnvironmentClonePostgresArchivesRow, error)
 	CountProjectEnvironmentClonePostgresContents(ctx context.Context, db DBTX, accountID pgtype.UUID) (CountProjectEnvironmentClonePostgresContentsRow, error)
 	CountProjectEnvironmentClonePostgresCopyReaders(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	CountProjectEnvironmentClonePostgresVerificationReadBudgets(ctx context.Context, db DBTX, accountID pgtype.UUID) (CountProjectEnvironmentClonePostgresVerificationReadBudgetsRow, error)
+	// Alert rules of a billing subject: account-wide rules and rules of its
+	// live apps (quotaSubjectSQL).
+	CountProjectEnvironmentCloneSubjectAlertRules(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error)
+	// Unrevoked consumer keys of a billing subject's live apps (quotaSubjectSQL).
+	CountProjectEnvironmentCloneSubjectConsumerKeys(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error)
 	// Alert rules of the source environment on project apps the clone does not
 	// copy.
 	CountProjectEnvironmentCloneUncapturedAlertRules(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedAlertRulesParams) (int64, error)
@@ -3406,9 +3413,14 @@ type Querier interface {
 	InsertProjectEnvironmentCloneCapturedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedSecretParams) error
 	InsertProjectEnvironmentCloneCapturedVariable(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedVariableParams) error
 	InsertProjectEnvironmentCloneConfigurationCapture(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConfigurationCaptureParams) error
+	// A copy is written only while its source is still active, and records its
+	// source so the revocation cascade reaches it. FOR SHARE holds off a
+	// concurrent revoke until the copy commits; that revoke's cascade then sees
+	// the copy. No row: the source was revoked since capture and is not copied.
 	InsertProjectEnvironmentCloneConsumer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerParams) (pgtype.UUID, error)
-	// A copied key keeps its source's secret, and is written only while the
-	// source key is still active; the trigger gives it the consumer's
+	// A copied key keeps its source's secret, records its source, and is
+	// written only while the source key, still the copied consumer's source's
+	// key, is active (FOR SHARE as above); the trigger gives it the consumer's
 	// environment.
 	InsertProjectEnvironmentCloneConsumerKey(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerKeyParams) (int64, error)
 	InsertProjectEnvironmentCloneConsumerPlan(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerPlanParams) error

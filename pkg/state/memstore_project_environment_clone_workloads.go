@@ -111,7 +111,10 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 			return nil, err
 		}
 		snapshot.EventSubscriptions = &subscriptions
-		identityEnvironment := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+		identityEnvironment, err := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+		if err != nil {
+			return nil, err
+		}
 		consumers, err := m.captureCloneConsumersLocked(appID, identityEnvironment)
 		if err != nil {
 			return nil, err
@@ -152,7 +155,10 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 	if err := m.requireCloneEventSubscriptionsCapturedLocked(projectID, op.SourceEnvironment, captured); err != nil {
 		return nil, err
 	}
-	identityEnvironment := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+	identityEnvironment, err := m.cloneEnvironmentIDLocked(projectID, op.SourceEnvironment)
+	if err != nil {
+		return nil, err
+	}
 	if err := m.requireCloneConsumersCapturedLocked(projectID, identityEnvironment, captured); err != nil {
 		return nil, err
 	}

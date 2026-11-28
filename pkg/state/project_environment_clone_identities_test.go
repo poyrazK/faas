@@ -32,6 +32,9 @@ func identityCloneFixture(t *testing.T) (*MemStore, ProjectEnvironment) {
 		Threshold: 5, WindowSpec: AlertWindow5m, Action: AlertActionWebhook, WebhookURL: "https://example.test/hook", WebhookSecretSealed: []byte("sealed"),
 		CooldownMinutes: 30, State: AlertStateFiring, LastFiredAt: time.Now()}
 	m.alertRules["slo"] = AlertRule{ID: "slo", AccountID: "acct", AppID: "app", Name: "slo burn", SLOID: "slo-1", Metric: "error_rate_pct", Comparison: "gt"}
+	// A rollback rule could never run in a stage, so it stays with the source.
+	m.alertRules["rb"] = AlertRule{ID: "rb", AccountID: "acct", AppID: "app", Name: "roll back", Metric: "error_rate_pct", Comparison: "gt",
+		Action: AlertActionRollback, WebhookURL: "https://example.test/hook"}
 	m.storeAlertRuleChannelsLocked("r1", []string{"ch-b", "ch-a"})
 	return m, stage
 }
@@ -59,15 +62,15 @@ func TestMemCloneCopiesConsumersAndPausedAlertRules(t *testing.T) {
 	if got := record.snapshot.Consumers.Consumers; len(got) != 1 || got[0].ExternalRef != "cust-1" || len(got[0].Keys) != 1 || len(got[0].Plans) != 1 {
 		t.Fatalf("captured consumers = %+v; want only the active, non-tenant consumer with its active key", got)
 	}
-	if got := record.snapshot.AlertRules; len(got.Rules) != 1 || got.LeftWithSource != 1 || !got.Rules[0].Rule.Enabled {
-		t.Fatalf("captured rules = %+v; want the standalone rule, the SLO rule left with the source", got)
+	if got := record.snapshot.AlertRules; len(got.Rules) != 1 || got.LeftWithSource != 2 || !got.Rules[0].Rule.Enabled {
+		t.Fatalf("captured rules = %+v; want the standalone rule, the SLO and rollback rules left with the source", got)
 	}
 
 	var result ProjectEnvironmentCloneResult
 	now := time.Now().UTC()
 	m.copyCapturedConsumersLocked(clone, stage, now, &result)
 	m.copyCapturedAlertRulesLocked(clone, stage, now, &result)
-	if result.ConsumersCopied != 1 || result.ConsumerKeysCopied != 1 || result.AlertRulesCopied != 1 || result.AlertRulesLeftWithSource != 1 {
+	if result.ConsumersCopied != 1 || result.ConsumerKeysCopied != 1 || result.AlertRulesCopied != 1 || result.AlertRulesLeftWithSource != 2 {
 		t.Fatalf("result = %+v", result)
 	}
 	var copiedKey ConsumerKey
@@ -151,6 +154,89 @@ func TestMemCloneSkipsAKeyRevokedSinceCapture(t *testing.T) {
 	m.consumerKeys["k1"] = k
 	if err := m.verifyCloneConsumerPublicationLocked(op, []projectCloneWorkloadRecord{record}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a missing active key published: %v", err)
+	}
+}
+
+// adr: 20261104120000 — the revocation cascade follows a copy's recorded
+// source: a rename in the revoking link, a copy of a copy, and a lookalike
+// stage consumer that reuses the reference (amendment 2026-11-28).
+func TestMemCloneRevocationCascadeFollowsSources(t *testing.T) {
+	m, stage := identityCloneFixture(t)
+	preview := ProjectEnvironment{ID: "env-b", AccountID: "acct", ProjectID: "proj", Slug: "preview"}
+	m.projectEnvironments[preview.ID] = preview
+	_, clone := captureIdentityClone(t, m)
+	var result ProjectEnvironmentCloneResult
+	m.copyCapturedConsumersLocked(clone, stage, time.Now().UTC(), &result)
+	staged, err := m.captureCloneConsumersLocked("app", stage.ID)
+	if err != nil || len(staged.Consumers) != 1 {
+		t.Fatalf("staging capture = %+v, %v", staged, err)
+	}
+	clone.capturedConsumers = map[string]projectCloneConsumers{"app": staged}
+	m.copyCapturedConsumersLocked(clone, preview, time.Now().UTC(), &result)
+	if result.ConsumersCopied != 2 || result.ConsumerKeysCopied != 2 {
+		t.Fatalf("production -> staging -> preview = %+v", result)
+	}
+	// Preview's own consumer under another production reference.
+	m.apiConsumers["prod-2"] = APIConsumer{ID: "prod-2", AccountID: "acct", AppID: "app", ExternalRef: "cust-2", Status: APIConsumerStatusActive}
+	m.apiConsumers["own-2"] = APIConsumer{ID: "own-2", AccountID: "acct", AppID: "app", ExternalRef: "cust-2", Status: APIConsumerStatusActive, EnvironmentID: preview.ID}
+	active := func(envID, ref string) (consumer, key bool) {
+		for _, c := range m.apiConsumers {
+			if c.EnvironmentID != envID || c.ExternalRef != ref {
+				continue
+			}
+			consumer = consumer || c.Active()
+			for _, k := range m.consumerKeys {
+				key = key || k.ConsumerID == c.ID && k.RevokedAt == nil
+			}
+		}
+		return consumer, key
+	}
+
+	if _, err := m.RevokeConsumerKey(t.Context(), "acct", "k1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, envID := range []string{stage.ID, preview.ID} {
+		if consumer, key := active(envID, "cust-1"); !consumer || key {
+			t.Fatalf("%s after the key's revocation: consumer %v key %v", envID, consumer, key)
+		}
+	}
+	// The identity link path revokes and renames in one step.
+	now := time.Now().UTC()
+	c1 := m.apiConsumers["c1"]
+	c1.Status, c1.RevokedAt, c1.ExternalRef = APIConsumerStatusRevoked, &now, linkedConsumerRef("c1")
+	m.apiConsumers["c1"] = c1
+	m.cascadeConsumerRevocationLocked(c1)
+	for _, envID := range []string{stage.ID, preview.ID} {
+		if consumer, _ := active(envID, "cust-1"); consumer {
+			t.Fatalf("%s's copy outlived the renamed source", envID)
+		}
+	}
+	if _, err := m.RevokeAPIConsumer(t.Context(), "acct", "prod-2"); err != nil {
+		t.Fatal(err)
+	}
+	if !m.apiConsumers["own-2"].Active() {
+		t.Fatal("revoking production's cust-2 revoked preview's own cust-2")
+	}
+}
+
+func TestMemCloneSkipsAConsumerRevokedSinceCapture(t *testing.T) {
+	m, stage := identityCloneFixture(t)
+	record, clone := captureIdentityClone(t, m)
+	if _, err := m.RevokeAPIConsumer(t.Context(), "acct", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	var result ProjectEnvironmentCloneResult
+	m.copyCapturedConsumersLocked(clone, stage, time.Now(), &result)
+	if result.ConsumersCopied != 0 || result.ConsumerKeysCopied != 0 {
+		t.Fatalf("result = %+v; want nothing copied", result)
+	}
+	op := ProjectEnvironmentCloneOperation{ProjectID: "proj", TargetEnvironment: "stage"}
+	if err := m.verifyCloneConsumerPublicationLocked(op, []projectCloneWorkloadRecord{record}); err != nil {
+		t.Fatalf("publication without the revoked consumer: %v", err)
+	}
+	// An unknown stage is not production.
+	if _, err := m.cloneEnvironmentIDLocked("proj", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown stage = %v", err)
 	}
 }
 

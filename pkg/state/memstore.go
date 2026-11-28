@@ -1372,8 +1372,13 @@ type MemStore struct {
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
 	// Consumer plans (ADR-953): plans by ID, assignments by ID, and admission
 	// counters by consumer ID.
-	apiConsumerPlans               map[string]APIConsumerPlan
-	apiConsumerPlanAssignments     map[string]APIConsumerPlanAssignment
+	apiConsumerPlans           map[string]APIConsumerPlan
+	apiConsumerPlanAssignments map[string]APIConsumerPlanAssignment
+	// cloneConsumerSources and cloneConsumerKeySources map a clone's copy
+	// to the consumer or key it was copied from (source_consumer_id,
+	// source_key_id); revoking a source revokes its copies.
+	cloneConsumerSources           map[string]string
+	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
@@ -2154,6 +2159,8 @@ func NewMemStore(options ...StoreOption) *MemStore {
 		platformTenantUsage:               map[string]APIConsumerUsageBucket{},
 		apiConsumerPlans:                  map[string]APIConsumerPlan{},
 		apiConsumerPlanAssignments:        map[string]APIConsumerPlanAssignment{},
+		cloneConsumerSources:              map[string]string{},
+		cloneConsumerKeySources:           map[string]string{},
 		apiConsumerPlanAdmissions:         map[string]planAdmissionCounter{},
 		apiConsumerPlanRouteAdmissions:    map[string]planAdmissionCounter{},
 		apiConsumerUsageEvents:            map[string]usageEventIdentity{},
@@ -29528,7 +29535,7 @@ func (m *MemStore) RevokeConsumerKey(ctx context.Context, accountID, keyID strin
 		now := time.Now().UTC()
 		k.RevokedAt = &now
 		m.consumerKeys[k.ID] = k
-		m.cascadeProductionConsumerKeyRevocationLocked(k)
+		m.cascadeConsumerKeyRevocationLocked(k)
 	}
 	return k, nil
 }

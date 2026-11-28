@@ -562,22 +562,30 @@ and what a clone does with rules that point at production's own objects.
   keys (same name, prefix, scopes, expiry and secret) and their plan
   assignments (plans stay app-wide and shared). The capture holds no
   secret: the copy reads the hash from the source key in the clone's
-  transaction and skips a key revoked since capture. Usage, statements,
+  transaction, holding the source consumer and key `FOR SHARE`, and skips
+  a consumer or key revoked since capture. Usage, statements,
   credits, trials and identity links stay with the source. Tenant-managed
   consumers stay in production, where the tenant's lifecycle governs
   them.
-- **Revocation follows the copy.** Revoking a production consumer or key
-  revokes the stage consumers with its external reference, or the stage
-  keys with its prefix (`api_consumer_revocation_cascade`,
-  `consumer_key_revocation_cascade`). These are triggers, so every revoke
-  path (API, self-service close, N-1 apid) cascades. A stage's own
-  revocation never reaches production.
+- **Revocation follows the copy.** Each copy records its source
+  (`api_consumers.source_consumer_id`, `consumer_keys.source_key_id`).
+  Revoking a consumer or key revokes its copies, and theirs in turn
+  (`api_consumer_revocation_cascade`, `consumer_key_revocation_cascade`),
+  whatever environment the source is in, so a stage-to-stage clone is
+  covered. These are triggers, so every revoke path (API, self-service
+  close, identity link, N-1 apid) cascades, and the link survives a rename
+  of the source (an identity link or a Stripe attach rewrites
+  `external_ref`). A stage consumer that only reuses a production
+  reference or prefix is not a copy and is left alone; a copy's own
+  revocation never reaches its source.
 - **Alert rules.** A full clone copies the source's app rules paused
   (disabled, observation off, state `ok`, no history), with their
   notification channels. A rule that names an SLO, a synthetic check, an
   edge rule or an event subscription, or reads an environment's anomaly
   baseline, stays with the source, because the stage has none of those to
-  point at. The clone result counts the rules it left behind.
+  point at; so does a rule a stage could never enable (a rollback action,
+  a non-threshold comparison or a metric stages do not count), which would
+  only take quota. The clone result counts the rules it left behind.
 - **Quotas.** Copied keys and rules count against the plan's caps
   (`ConsumerKeysPerApp`/`PerAccount`, `AlertRuleLimitPerApp`/`PerAccount`)
   under the billing subject's quota lock, as a cron copy does. A copy that

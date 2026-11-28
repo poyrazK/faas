@@ -8176,19 +8176,54 @@ WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND NOT (c.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
 
 -- name: InsertProjectEnvironmentCloneConsumer :one
-INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id)
-SELECT a.account_id, a.id, sqlc.arg(external_ref)::text, sqlc.arg(name)::text, sqlc.arg(environment_id)::uuid
-FROM apps a WHERE a.id = sqlc.arg(app_id)::uuid
+-- A copy is written only while its source is still active, and records its
+-- source so the revocation cascade reaches it. FOR SHARE holds off a
+-- concurrent revoke until the copy commits; that revoke's cascade then sees
+-- the copy. No row: the source was revoked since capture and is not copied.
+INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id, source_consumer_id)
+SELECT s.account_id, s.app_id, sqlc.arg(external_ref)::text, sqlc.arg(name)::text, sqlc.arg(environment_id)::uuid, s.id
+FROM api_consumers s
+WHERE s.id = sqlc.arg(source_consumer_id)::uuid AND s.app_id = sqlc.arg(app_id)::uuid
+  AND s.status = 'active' AND s.revoked_at IS NULL AND s.platform_tenant_id IS NULL
+FOR SHARE OF s
 RETURNING id;
 
 -- name: InsertProjectEnvironmentCloneConsumerKey :execrows
--- A copied key keeps its source's secret, and is written only while the
--- source key is still active; the trigger gives it the consumer's
+-- A copied key keeps its source's secret, records its source, and is
+-- written only while the source key, still the copied consumer's source's
+-- key, is active (FOR SHARE as above); the trigger gives it the consumer's
 -- environment.
-INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at)
-SELECT sqlc.arg(consumer_id)::uuid, k.account_id, k.app_id, sqlc.arg(name)::text, sqlc.arg(prefix)::text, k.hashed_secret,
-    sqlc.arg(scopes)::text[], sqlc.narg(expires_at)::timestamptz
-FROM consumer_keys k WHERE k.id = sqlc.arg(source_key_id)::uuid AND k.revoked_at IS NULL;
+INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at, source_key_id)
+SELECT c.id, k.account_id, k.app_id, sqlc.arg(name)::text, sqlc.arg(prefix)::text, k.hashed_secret,
+    sqlc.arg(scopes)::text[], sqlc.narg(expires_at)::timestamptz, k.id
+FROM consumer_keys k JOIN api_consumers c ON c.id = sqlc.arg(consumer_id)::uuid AND c.source_consumer_id = k.consumer_id
+WHERE k.id = sqlc.arg(source_key_id)::uuid AND k.revoked_at IS NULL
+FOR SHARE OF k;
+
+-- name: CountProjectEnvironmentCloneSubjectConsumerKeys :one
+-- Unrevoked consumer keys of a billing subject's live apps (quotaSubjectSQL).
+SELECT count(*)::bigint FROM consumer_keys k
+JOIN apps a ON a.id = k.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE k.revoked_at IS NULL AND (a.account_id = sqlc.arg(subject)::uuid OR a.org_id = sqlc.arg(subject)::uuid)
+  AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid
+  AND a.status <> 'deleted';
+
+-- name: CountProjectEnvironmentCloneAppConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys WHERE app_id = sqlc.arg(app_id)::uuid AND revoked_at IS NULL;
+
+-- name: CountProjectEnvironmentCloneSubjectAlertRules :one
+-- Alert rules of a billing subject: account-wide rules and rules of its
+-- live apps (quotaSubjectSQL).
+SELECT count(*)::bigint FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = sqlc.arg(subject)::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid);
+
+-- name: CountProjectEnvironmentCloneAppAlertRules :one
+SELECT count(*)::bigint FROM alert_rules WHERE app_id = sqlc.arg(app_id)::uuid;
 
 -- name: InsertProjectEnvironmentCloneConsumerPlan :exec
 INSERT INTO api_consumer_plan_assignments(account_id, app_id, consumer_id, plan_id, effective_from)

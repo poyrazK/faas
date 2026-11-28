@@ -1459,6 +1459,7 @@
       "platform_tenant_id",
       "platform_tenant_managed",
       "revoked_at",
+      "source_consumer_id",
       "status",
       "updated_at"
     ],
@@ -4706,6 +4707,7 @@
       "prefix",
       "revoked_at",
       "scopes",
+      "source_key_id",
       "updated_at"
     ],
     "kind": "configuration",

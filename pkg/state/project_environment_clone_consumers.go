@@ -16,9 +16,9 @@ import (
 // amendment 2026-11-28). Keys stay active under the same prefix and secret,
 // so a client's key works on the stage host; usage, billing and credits stay
 // with the source. Consumers of a platform tenant stay in production: the
-// tenant's lifecycle manages them. Revoking a production consumer or key
-// revokes its stage copies (the revocation cascade triggers, and
-// cascadeProductionConsumerRevocationLocked here).
+// tenant's lifecycle manages them. Revoking a source consumer or key
+// revokes its copies (the revocation cascade triggers, and
+// cascadeConsumerRevocationLocked here).
 
 // projectCloneConsumerKey is one active key of a captured consumer. The
 // secret is not captured: the copy reads it from the source key, which must
@@ -158,8 +158,8 @@ type cloneConsumerPublication struct {
 
 // validateCloneConsumerPublication proves the target holds exactly the
 // captured consumers and their plan assignments, and no key the capture did
-// not hold. A captured key may be missing, or a copy revoked, only when the
-// source key or its consumer has been revoked since; sourceActive answers
+// not hold. A captured consumer or key may be missing, or a copy revoked,
+// only when the source key or its consumer has been revoked since; sourceActive answers
 // whether a source consumer, or one of its keys, is still active.
 func validateCloneConsumerPublication(record projectCloneWorkloadRecord, actual []cloneConsumerPublication, sourceActive func(consumerID, keyID string) (bool, error)) error {
 	want := projectCloneConsumers{AppID: record.AppID}
@@ -175,12 +175,24 @@ func validateCloneConsumerPublication(record projectCloneWorkloadRecord, actual 
 	for _, c := range actual {
 		got[c.Consumer.ExternalRef] = c
 	}
-	if len(got) != len(want.Consumers) || len(got) != len(actual) {
+	if len(got) != len(actual) {
 		return differ
 	}
 	for _, w := range want.Consumers {
 		g, ok := got[w.ExternalRef]
-		if !ok || g.Consumer.Name != w.Name || !slices.EqualFunc(w.Plans, normalizeClonePlans(g.Consumer.Plans), sameClonePlan) {
+		delete(got, w.ExternalRef)
+		if !ok {
+			// A consumer revoked since capture is not copied.
+			active, err := sourceActive(w.SourceConsumerID, "")
+			if err != nil {
+				return err
+			}
+			if active {
+				return differ
+			}
+			continue
+		}
+		if g.Consumer.Name != w.Name || !slices.EqualFunc(w.Plans, normalizeClonePlans(g.Consumer.Plans), sameClonePlan) {
 			return differ
 		}
 		if !g.Active {
@@ -215,6 +227,9 @@ func validateCloneConsumerPublication(record projectCloneWorkloadRecord, actual 
 		if len(keys) > 0 {
 			return differ
 		}
+	}
+	if len(got) > 0 {
+		return differ
 	}
 	return nil
 }
@@ -268,17 +283,18 @@ func (m *MemStore) captureCloneConsumersLocked(appID, environmentID string) (pro
 }
 
 // cloneEnvironmentIDLocked is the consumer and alert rule environment of a
-// project environment slug: "" for production, else the stage's ID.
-func (m *MemStore) cloneEnvironmentIDLocked(projectID, slug string) string {
+// project environment slug: "" for production, else the stage's ID. An
+// unknown stage is ErrNotFound, as in cloneIdentityEnvironmentDB.
+func (m *MemStore) cloneEnvironmentIDLocked(projectID, slug string) (string, error) {
 	if IsProductionScope(slug) {
-		return ""
+		return "", nil
 	}
 	for _, env := range m.projectEnvironments {
 		if env.ProjectID == projectID && env.Slug == slug {
-			return env.ID
+			return env.ID, nil
 		}
 	}
-	return ""
+	return "", fmt.Errorf("clone environment %q: %w", slug, ErrNotFound)
 }
 
 // requireCloneConsumersCapturedLocked refuses a source whose environment
@@ -332,19 +348,26 @@ func (m *MemStore) copyCapturedConsumersLocked(clone ProjectEnvironmentClone, ta
 			continue
 		}
 		for _, c := range clone.capturedConsumers[appID].Consumers {
+			// A consumer revoked since capture is not copied: its copy would
+			// miss the revocation cascade, which already ran.
+			if source, ok := m.apiConsumers[c.SourceConsumerID]; !ok || !source.Active() {
+				continue
+			}
 			consumer := APIConsumer{ID: uuid.NewString(), AccountID: app.AccountID, AppID: appID, ExternalRef: c.ExternalRef, Name: c.Name,
 				Status: APIConsumerStatusActive, CreatedAt: now, UpdatedAt: now, EnvironmentID: target.ID}
 			m.apiConsumers[consumer.ID] = consumer
+			m.cloneConsumerSources[consumer.ID] = c.SourceConsumerID
 			result.ConsumersCopied++
 			for _, k := range c.Keys {
 				source, ok := m.consumerKeys[k.SourceKeyID]
-				if !ok || source.RevokedAt != nil {
+				if !ok || source.RevokedAt != nil || source.ConsumerID != c.SourceConsumerID {
 					continue
 				}
 				key := ConsumerKey{ID: uuid.NewString(), AccountID: app.AccountID, AppID: appID, ConsumerID: consumer.ID, Name: k.Name,
 					Prefix: k.Prefix, Hash: slices.Clone(source.Hash), Scopes: slices.Clone(k.Scopes), CreatedAt: now, ExpiresAt: k.ExpiresAt,
 					EnvironmentID: target.ID}
 				m.consumerKeys[key.ID] = key
+				m.cloneConsumerKeySources[key.ID] = source.ID
 				result.ConsumerKeysCopied++
 			}
 			for _, p := range c.Plans {
@@ -357,7 +380,10 @@ func (m *MemStore) copyCapturedConsumersLocked(clone ProjectEnvironmentClone, ta
 }
 
 func (m *MemStore) verifyCloneConsumerPublicationLocked(op ProjectEnvironmentCloneOperation, records []projectCloneWorkloadRecord) error {
-	environmentID := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	environmentID, err := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	if err != nil {
+		return err
+	}
 	for _, record := range records {
 		var actual []cloneConsumerPublication
 		for _, c := range m.apiConsumers {
@@ -396,32 +422,41 @@ func (m *MemStore) verifyCloneConsumerPublicationLocked(op ProjectEnvironmentClo
 	return nil
 }
 
-// cascadeProductionConsumerRevocationLocked revokes the stage copies of a
-// production consumer, as the api_consumer_revocation_cascade trigger does.
-func (m *MemStore) cascadeProductionConsumerRevocationLocked(c APIConsumer) {
-	if c.EnvironmentID != "" || c.RevokedAt == nil {
+// cascadeConsumerRevocationLocked revokes every clone copy of a revoked
+// consumer, and their copies in turn, as the api_consumer_revocation_cascade
+// trigger does. The source link survives renames and works for a stage
+// source; a consumer that merely reuses the external reference is not a copy.
+func (m *MemStore) cascadeConsumerRevocationLocked(c APIConsumer) {
+	if c.RevokedAt == nil {
 		return
 	}
-	for id, copied := range m.apiConsumers {
-		if copied.AppID == c.AppID && copied.ExternalRef == c.ExternalRef && copied.EnvironmentID != "" && copied.RevokedAt == nil {
-			at := *c.RevokedAt
-			copied.Status, copied.RevokedAt, copied.UpdatedAt = APIConsumerStatusRevoked, &at, at
-			m.apiConsumers[id] = copied
+	for id, sourceID := range m.cloneConsumerSources {
+		copied, ok := m.apiConsumers[id]
+		if sourceID != c.ID || !ok || copied.RevokedAt != nil {
+			continue
 		}
+		at := *c.RevokedAt
+		copied.Status, copied.RevokedAt, copied.UpdatedAt = APIConsumerStatusRevoked, &at, at
+		m.apiConsumers[id] = copied
+		m.cascadeConsumerRevocationLocked(copied)
 	}
 }
 
-// cascadeProductionConsumerKeyRevocationLocked revokes the stage copies of a
-// production key, as the consumer_key_revocation_cascade trigger does.
-func (m *MemStore) cascadeProductionConsumerKeyRevocationLocked(k ConsumerKey) {
-	if k.EnvironmentID != "" || k.RevokedAt == nil {
+// cascadeConsumerKeyRevocationLocked revokes every clone copy of a revoked
+// key, and their copies in turn, as the consumer_key_revocation_cascade
+// trigger does.
+func (m *MemStore) cascadeConsumerKeyRevocationLocked(k ConsumerKey) {
+	if k.RevokedAt == nil {
 		return
 	}
-	for id, copied := range m.consumerKeys {
-		if copied.AppID == k.AppID && copied.Prefix == k.Prefix && copied.EnvironmentID != "" && copied.RevokedAt == nil {
-			at := *k.RevokedAt
-			copied.RevokedAt = &at
-			m.consumerKeys[id] = copied
+	for id, sourceID := range m.cloneConsumerKeySources {
+		copied, ok := m.consumerKeys[id]
+		if sourceID != k.ID || !ok || copied.RevokedAt != nil {
+			continue
 		}
+		at := *k.RevokedAt
+		copied.RevokedAt = &at
+		m.consumerKeys[id] = copied
+		m.cascadeConsumerKeyRevocationLocked(copied)
 	}
 }

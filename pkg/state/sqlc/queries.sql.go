@@ -12156,6 +12156,28 @@ func (q *Queries) CountProductionQueueDeadLetter(ctx context.Context, db DBTX, a
 	return count, err
 }
 
+const countProjectEnvironmentCloneAppAlertRules = `-- name: CountProjectEnvironmentCloneAppAlertRules :one
+SELECT count(*)::bigint FROM alert_rules WHERE app_id = $1::uuid
+`
+
+func (q *Queries) CountProjectEnvironmentCloneAppAlertRules(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppAlertRules, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneAppConsumerKeys = `-- name: CountProjectEnvironmentCloneAppConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys WHERE app_id = $1::uuid AND revoked_at IS NULL
+`
+
+func (q *Queries) CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppConsumerKeys, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectEnvironmentCloneDatabaseAccount = `-- name: CountProjectEnvironmentCloneDatabaseAccount :one
 SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(d.org_id,d.account_id)=$1::uuid AND d.state<>'deleted')
@@ -12229,6 +12251,41 @@ func (q *Queries) CountProjectEnvironmentClonePostgresVerificationReadBudgets(ct
 	var i CountProjectEnvironmentClonePostgresVerificationReadBudgetsRow
 	err := row.Scan(&i.Count, &i.Bytes)
 	return i, err
+}
+
+const countProjectEnvironmentCloneSubjectAlertRules = `-- name: CountProjectEnvironmentCloneSubjectAlertRules :one
+SELECT count(*)::bigint FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = $1::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = $1::uuid)
+`
+
+// Alert rules of a billing subject: account-wide rules and rules of its
+// live apps (quotaSubjectSQL).
+func (q *Queries) CountProjectEnvironmentCloneSubjectAlertRules(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneSubjectAlertRules, subject)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneSubjectConsumerKeys = `-- name: CountProjectEnvironmentCloneSubjectConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys k
+JOIN apps a ON a.id = k.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE k.revoked_at IS NULL AND (a.account_id = $1::uuid OR a.org_id = $1::uuid)
+  AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = $1::uuid
+  AND a.status <> 'deleted'
+`
+
+// Unrevoked consumer keys of a billing subject's live apps (quotaSubjectSQL).
+func (q *Queries) CountProjectEnvironmentCloneSubjectConsumerKeys(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneSubjectConsumerKeys, subject)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countProjectEnvironmentCloneUncapturedAlertRules = `-- name: CountProjectEnvironmentCloneUncapturedAlertRules :one
@@ -37892,24 +37949,33 @@ func (q *Queries) InsertProjectEnvironmentCloneConfigurationCapture(ctx context.
 }
 
 const insertProjectEnvironmentCloneConsumer = `-- name: InsertProjectEnvironmentCloneConsumer :one
-INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id)
-SELECT a.account_id, a.id, $1::text, $2::text, $3::uuid
-FROM apps a WHERE a.id = $4::uuid
+INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id, source_consumer_id)
+SELECT s.account_id, s.app_id, $1::text, $2::text, $3::uuid, s.id
+FROM api_consumers s
+WHERE s.id = $4::uuid AND s.app_id = $5::uuid
+  AND s.status = 'active' AND s.revoked_at IS NULL AND s.platform_tenant_id IS NULL
+FOR SHARE OF s
 RETURNING id
 `
 
 type InsertProjectEnvironmentCloneConsumerParams struct {
-	ExternalRef   string
-	Name          string
-	EnvironmentID pgtype.UUID
-	AppID         pgtype.UUID
+	ExternalRef      string
+	Name             string
+	EnvironmentID    pgtype.UUID
+	SourceConsumerID pgtype.UUID
+	AppID            pgtype.UUID
 }
 
+// A copy is written only while its source is still active, and records its
+// source so the revocation cascade reaches it. FOR SHARE holds off a
+// concurrent revoke until the copy commits; that revoke's cascade then sees
+// the copy. No row: the source was revoked since capture and is not copied.
 func (q *Queries) InsertProjectEnvironmentCloneConsumer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, insertProjectEnvironmentCloneConsumer,
 		arg.ExternalRef,
 		arg.Name,
 		arg.EnvironmentID,
+		arg.SourceConsumerID,
 		arg.AppID,
 	)
 	var id pgtype.UUID
@@ -37918,31 +37984,34 @@ func (q *Queries) InsertProjectEnvironmentCloneConsumer(ctx context.Context, db 
 }
 
 const insertProjectEnvironmentCloneConsumerKey = `-- name: InsertProjectEnvironmentCloneConsumerKey :execrows
-INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at)
-SELECT $1::uuid, k.account_id, k.app_id, $2::text, $3::text, k.hashed_secret,
-    $4::text[], $5::timestamptz
-FROM consumer_keys k WHERE k.id = $6::uuid AND k.revoked_at IS NULL
+INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at, source_key_id)
+SELECT c.id, k.account_id, k.app_id, $1::text, $2::text, k.hashed_secret,
+    $3::text[], $4::timestamptz, k.id
+FROM consumer_keys k JOIN api_consumers c ON c.id = $5::uuid AND c.source_consumer_id = k.consumer_id
+WHERE k.id = $6::uuid AND k.revoked_at IS NULL
+FOR SHARE OF k
 `
 
 type InsertProjectEnvironmentCloneConsumerKeyParams struct {
-	ConsumerID  pgtype.UUID
 	Name        string
 	Prefix      string
 	Scopes      []string
 	ExpiresAt   pgtype.Timestamptz
+	ConsumerID  pgtype.UUID
 	SourceKeyID pgtype.UUID
 }
 
-// A copied key keeps its source's secret, and is written only while the
-// source key is still active; the trigger gives it the consumer's
+// A copied key keeps its source's secret, records its source, and is
+// written only while the source key, still the copied consumer's source's
+// key, is active (FOR SHARE as above); the trigger gives it the consumer's
 // environment.
 func (q *Queries) InsertProjectEnvironmentCloneConsumerKey(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerKeyParams) (int64, error) {
 	result, err := db.Exec(ctx, insertProjectEnvironmentCloneConsumerKey,
-		arg.ConsumerID,
 		arg.Name,
 		arg.Prefix,
 		arg.Scopes,
 		arg.ExpiresAt,
+		arg.ConsumerID,
 		arg.SourceKeyID,
 	)
 	if err != nil {

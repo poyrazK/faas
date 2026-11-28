@@ -7244,32 +7244,30 @@ END $$;
 
 
 --
--- Name: cascade_production_api_consumer_revocation(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: cascade_api_consumer_revocation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.cascade_production_api_consumer_revocation() RETURNS trigger
+CREATE FUNCTION public.cascade_api_consumer_revocation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  UPDATE api_consumers c SET status = 'revoked', revoked_at = NEW.revoked_at, updated_at = now()
-   WHERE c.app_id = NEW.app_id AND c.external_ref = NEW.external_ref
-     AND c.environment_id IS NOT NULL AND c.revoked_at IS NULL;
+  UPDATE api_consumers c SET status = 'revoked', revoked_at = GREATEST(NEW.revoked_at, c.created_at), updated_at = now()
+   WHERE c.source_consumer_id = NEW.id AND c.revoked_at IS NULL;
   RETURN NULL;
 END;
 $$;
 
 
 --
--- Name: cascade_production_consumer_key_revocation(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: cascade_consumer_key_revocation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.cascade_production_consumer_key_revocation() RETURNS trigger
+CREATE FUNCTION public.cascade_consumer_key_revocation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  UPDATE consumer_keys k SET revoked_at = NEW.revoked_at
-   WHERE k.app_id = NEW.app_id AND k.prefix = NEW.prefix
-     AND k.environment_id IS NOT NULL AND k.revoked_at IS NULL;
+  UPDATE consumer_keys k SET revoked_at = GREATEST(NEW.revoked_at, k.created_at)
+   WHERE k.source_key_id = NEW.id AND k.revoked_at IS NULL;
   RETURN NULL;
 END;
 $$;
@@ -34255,6 +34253,7 @@ CREATE TABLE public.api_consumers (
     platform_tenant_id uuid,
     platform_tenant_managed boolean DEFAULT false NOT NULL,
     environment_id uuid,
+    source_consumer_id uuid,
     CONSTRAINT api_consumers_external_ref_len_chk CHECK (((char_length(external_ref) >= 1) AND (char_length(external_ref) <= 256))),
     CONSTRAINT api_consumers_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 128))),
     CONSTRAINT api_consumers_revoked_state_chk CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at))),
@@ -38627,6 +38626,7 @@ CREATE TABLE public.consumer_keys (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     consumer_id uuid,
     environment_id uuid,
+    source_key_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
@@ -83295,6 +83295,13 @@ CREATE INDEX api_consumers_platform_tenant_idx ON public.api_consumers USING btr
 
 
 --
+-- Name: api_consumers_source_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumers_source_consumer_idx ON public.api_consumers USING btree (source_consumer_id) WHERE (source_consumer_id IS NOT NULL);
+
+
+--
 -- Name: api_key_agent_clients_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -84997,6 +85004,13 @@ CREATE INDEX consumer_keys_app_idx ON public.consumer_keys USING btree (app_id);
 --
 
 CREATE INDEX consumer_keys_consumer_id_idx ON public.consumer_keys USING btree (consumer_id);
+
+
+--
+-- Name: consumer_keys_source_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consumer_keys_source_key_idx ON public.consumer_keys USING btree (source_key_id) WHERE (source_key_id IS NOT NULL);
 
 
 --
@@ -95507,7 +95521,7 @@ CREATE TRIGGER api_consumer_environment_guard BEFORE INSERT OR UPDATE ON public.
 -- Name: api_consumers api_consumer_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER api_consumer_revocation_cascade AFTER UPDATE OF revoked_at ON public.api_consumers FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL) AND (new.environment_id IS NULL))) EXECUTE FUNCTION public.cascade_production_api_consumer_revocation();
+CREATE TRIGGER api_consumer_revocation_cascade AFTER UPDATE OF revoked_at ON public.api_consumers FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_api_consumer_revocation();
 
 
 --
@@ -97673,7 +97687,7 @@ CREATE TRIGGER consumer_key_environment BEFORE INSERT OR UPDATE OF consumer_id, 
 -- Name: consumer_keys consumer_key_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER consumer_key_revocation_cascade AFTER UPDATE OF revoked_at ON public.consumer_keys FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL) AND (new.environment_id IS NULL))) EXECUTE FUNCTION public.cascade_production_consumer_key_revocation();
+CREATE TRIGGER consumer_key_revocation_cascade AFTER UPDATE OF revoked_at ON public.consumer_keys FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_consumer_key_revocation();
 
 
 --
@@ -104272,6 +104286,14 @@ ALTER TABLE ONLY public.api_consumers
 
 
 --
+-- Name: api_consumers api_consumers_source_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumers
+    ADD CONSTRAINT api_consumers_source_consumer_id_fkey FOREIGN KEY (source_consumer_id) REFERENCES public.api_consumers(id) ON DELETE SET NULL;
+
+
+--
 -- Name: api_key_agent_clients api_key_agent_clients_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106893,6 +106915,14 @@ ALTER TABLE ONLY public.consumer_keys
 
 ALTER TABLE ONLY public.consumer_keys
     ADD CONSTRAINT consumer_keys_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
+-- Name: consumer_keys consumer_keys_source_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_keys
+    ADD CONSTRAINT consumer_keys_source_key_id_fkey FOREIGN KEY (source_key_id) REFERENCES public.consumer_keys(id) ON DELETE SET NULL;
 
 
 --
