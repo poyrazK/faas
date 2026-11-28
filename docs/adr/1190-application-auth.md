@@ -1023,6 +1023,57 @@ The auth app is an ordinary deployed app for quota and RAM billing, as the
 Data API is. This ADR adds no plan quota or meter. Auth-specific bounds live
 in `pkg/api/limits.go`.
 
+### Quickstart (amendment, 2026-11-28)
+
+`gregale auth init [NAME]` sets Auth up for the project in the current
+directory, so a developer goes from no Auth to a working sign-in in one
+command.
+
+- **Detection.** package.json with `next` is Next.js (App Router). `vite` with
+  `react` is React. Other package.json projects are a Node backend.
+  pyproject.toml, requirements.txt or setup.py is a Python backend.
+  `index.html` is plain HTML. `--framework` overrides. tsconfig.json selects
+  TypeScript; `--typescript` and `--src` override the checks, for a directory
+  that does not hold the project (the MCP tool's).
+- **Resources.** NAME defaults to the folder's slug plus `-auth`. A running
+  Auth app of that name is reused; the check is that its `/settings/v1`
+  answers with a signing key, and any other app of the name is refused.
+  Otherwise `--database` or `NAME-db` is reused, or `NAME-db` is created: a
+  development database that scales to zero, with an idempotency key. The
+  creation is refused up front when the plan includes no managed PostgreSQL
+  or its databases are all used. Creating asks first and shows the plan's
+  allowance and the compute overage price from `pkg/api/limits.go`. `--yes`
+  skips the question, and non-interactive or JSON use requires it. The app is
+  then made exactly as `auth create` makes it (shared `deployAuthApp`). Its
+  site URL is `--site-url`, or else the framework's loopback dev URL, which
+  `authRedirectURL` accepts.
+- **Wiring.** Files are added and never overwritten: an existing path is
+  reported as `exists`. The Auth URL goes in `.env.local` (Next.js, Vite) or
+  `.env` (backends). A different existing value is reported, not replaced.
+  Plain HTML gets the URL in its script, which is public anyway.
+  `@gregale/auth` is inserted into package.json `dependencies` in place,
+  keeping the file's formatting; if the result does not parse, the user gets
+  an install command instead. `gregale-sdk[auth]` is appended to
+  requirements.txt.
+- **Next.js sessions.** The SDK keeps the session in localStorage. The
+  generated client copies the access token to a `gregale-auth-token` cookie
+  (Path=/, SameSite=Lax, Secure on HTTPS, Max-Age = the token's lifetime) on
+  every auth event. Server components then verify it with
+  `createVerifier`, and middleware (`proxy.ts` from Next.js 16) does too. An
+  expired cookie sends the visitor to `/sign-in`. That page refreshes the
+  stored session, or signs in on the hosted pages, and then returns to the
+  page that was asked for (kept in sessionStorage, same-origin paths only).
+  The cookie carries only the access token, which the browser already holds;
+  the refresh token never leaves localStorage.
+- **MCP.** `gregale_auth_setup` runs `auth init --no-write` through the
+  connection's CLI runner (`--dry-run` when `confirm` is false). It returns
+  the files for the agent to write, because a hosted runner cannot reach the
+  user's project. It is registered only with write consent that is not
+  limited to some apps, and on a hosted grant only with `postgres:manage`
+  consent. `gregale_auth_status` and `gregale_get_auth_config` read the Auth
+  app's public `/healthz` and `/settings/v1` natively. All three are gated
+  on the `application-auth` capability.
+
 ## Phases
 
 1. The `auth` credential mode: provisioning, verification, qualification

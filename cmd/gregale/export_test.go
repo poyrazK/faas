@@ -3329,3 +3329,20 @@ func RunDeployBootCheck(ctx context.Context, image string) int {
 var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
+
+// gregale auth init (ADR-1190 amendment "Quickstart").
+type AuthProject = authProject
+type AuthFile = authFile
+type AuthInitResult = authInitResult
+
+var (
+	DetectAuthProject     = detectAuthProject
+	AuthProjectFiles      = authProjectFiles
+	AddPackageDependency  = addPackageDependency
+	AuthDatabaseCost      = authDatabaseCost
+	WireAuthProject       = wireAuthProject
+	DefaultAuthAppName    = defaultAuthAppName
+	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
+	}
+)
