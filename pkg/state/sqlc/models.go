@@ -1486,6 +1486,7 @@ type App struct {
 	ScalingRevision                   int64
 	SandboxTemplate                   bool
 	OwnerHomeNodeID                   pgtype.UUID
+	RouteOfAppID                      pgtype.UUID
 }
 
 type AppApiRoute struct {
@@ -17269,6 +17270,15 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+type SandboxStorageHour struct {
+	AccountID      pgtype.UUID
+	Hour           pgtype.Timestamptz
+	PausedSessions int32
+	CaptureBytes   int64
+	VolumeBytes    int64
+	CreatedAt      pgtype.Timestamptz
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
