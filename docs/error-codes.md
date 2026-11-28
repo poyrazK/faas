@@ -3236,9 +3236,17 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
 
 ### `registry_credential_not_found`
 

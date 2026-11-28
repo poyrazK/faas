@@ -346,6 +346,9 @@ type UpdateRedisCacheRequest struct {
 	// Evict allows shrinking below the data the cache holds; keys are then
 	// evicted by its policy during the copy.
 	Evict bool `json:"evict,omitempty"`
+	// IdleTimeoutS changes how long the cache stays up without traffic. It
+	// needs no new VM.
+	IdleTimeoutS int `json:"idle_timeout_s,omitempty"`
 }
 
 // RedisCacheChange answers a resize, policy change or upgrade.
@@ -358,6 +361,32 @@ type RedisCacheChange struct {
 type BindRedisCacheRequest struct {
 	App    string `json:"app"`
 	EnvKey string `json:"env_key,omitempty"`
+	// Replace lets the binding overwrite a variable the app already has
+	// that an earlier binding to this cache did not set.
+	Replace bool `json:"replace,omitempty"`
+}
+
+// managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
+// the language runtime reads. A binding writes a redis:// URL into the
+// variable, so binding one of these broke the app (prod hunt 2026-11-28:
+// --env PATH was accepted and the app could no longer start).
+var managedValkeyBindingDeniedEnvKeys = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "SHELL": true, "PWD": true, "HOSTNAME": true,
+	"TERM": true, "TZ": true, "LANG": true, "TMPDIR": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "NODE_OPTIONS": true, "NODE_PATH": true,
+	"PYTHONPATH": true, "PYTHONHOME": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+}
+
+// ValidateManagedValkeyBindingEnvKey checks the variable a binding writes.
+func ValidateManagedValkeyBindingEnvKey(key string) *Problem {
+	if p := ValidateEnvKey(key); p != nil {
+		return p
+	}
+	upper := strings.ToUpper(key)
+	if managedValkeyBindingDeniedEnvKeys[upper] || strings.HasPrefix(upper, "LC_") || PlatformProvidedEnvKey(upper) {
+		return ErrEnvVarInvalidKey(fmt.Sprintf("%s is a system or platform variable; a binding sets a redis:// URL, so choose a name like REDIS_URL or CACHE_URL", key))
+	}
+	return nil
 }
 
 // RedisCacheBinding is the result of a binding. Binding also grants the app
@@ -373,4 +402,16 @@ type RedisCacheBinding struct {
 type RedisCacheUnbinding struct {
 	Cache string `json:"cache"`
 	App   string `json:"app"`
+}
+
+// ManagedValkeyEffectiveIdleTimeoutS is a cache's idle timeout: the default
+// unless the cache configured one, clamped to the cache bounds. Plan idle
+// timeouts for apps do not apply (ADR-20261116192126); applying them parked
+// a cache asked for 7200 s after 1200 s on Scale and every Hobby cache after
+// 120 s (prod hunt 2026-11-28).
+func ManagedValkeyEffectiveIdleTimeoutS(configured int) int {
+	if configured <= 0 {
+		return ManagedValkeyDefaultIdleTimeoutS
+	}
+	return min(max(configured, ManagedValkeyMinIdleTimeoutS), ManagedValkeyMaxIdleTimeoutS)
 }
