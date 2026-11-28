@@ -1,4 +1,4 @@
--- filename: 20261128210614100_static_egress_addresses.sql
+-- filename: 20261128232622100_static_egress_addresses.sql
 -- migration-compat: expand
 
 -- +goose Up
