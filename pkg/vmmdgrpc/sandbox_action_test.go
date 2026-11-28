@@ -93,7 +93,9 @@ func TestRunSandboxRunsBrowserActions(t *testing.T) {
 			a.Kind, a.Ref, a.Paths = "upload", 5, []string{"/workspace/cv.pdf", "/workspace/a b/photo.jpg"}
 		}, argv: []string{"gregale-browser", "act", "upload", "--max-chars", "4000", "--timeout", "30", "--ref", "5", "--",
 			"/workspace/cv.pdf", "/workspace/a b/photo.jpg"}},
-		{id: "upload-escape", mutate: func(a *vmmdpb.RunSandboxAction) { a.Kind, a.Ref, a.Paths = "upload", 5, []string{"/workspace/../etc/shadow"} },
+		{id: "upload-escape", mutate: func(a *vmmdpb.RunSandboxAction) {
+			a.Kind, a.Ref, a.Paths = "upload", 5, []string{"/workspace/../etc/shadow"}
+		},
 			err: "path"},
 		{id: "upload-outside", mutate: func(a *vmmdpb.RunSandboxAction) { a.Kind, a.Ref, a.Paths = "upload", 5, []string{"/etc/passwd"} },
 			err: "path"},

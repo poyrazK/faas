@@ -6,8 +6,63 @@ import net from 'node:net';
 import { test } from 'node:test';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, TABS_MAX, actArgs, fetchArgs, isLocal, pageResult, reconcileTabs, refScript, relay, rewriteBody, snapshotScript, tabsView,
-  upgradeHead, uploadPath } = await import('./gregale-browser.mjs');
+const { ACT_KEYS, TABS_MAX, actArgs, fetchArgs, heldControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+  rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
+
+const masked = (opcode, text, fin = true) => {
+  const body = Buffer.from(text);
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const head = body.length < 126 ? Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | body.length])
+    : Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | 126, body.length >> 8, body.length & 0xff]);
+  return Buffer.concat([head, mask, Buffer.from(body.map((b, i) => b ^ mask[i & 3]))]);
+};
+
+test('the live view speaks RFC 6455 framing', () => {
+  assert.equal(wsAccept('dGhlIHNhbXBsZSBub25jZQ=='), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=');
+  assert.deepEqual([...wsFrame(1, 'hi')], [0x81, 2, 0x68, 0x69]);
+  assert.equal(wsFrame(1, 'x'.repeat(300)).readUInt16BE(2), 300);
+  assert.equal(Number(wsFrame(2, Buffer.alloc(70_000)).readBigUInt64BE(2)), 70_000);
+  const got = [];
+  const read = wsReader((op, p) => got.push([op, p.toString()]), 1024);
+  const two = Buffer.concat([masked(1, '{"type":"take"}'), masked(1, 'y'.repeat(200))]);
+  read(two.subarray(0, 5));
+  read(two.subarray(5));
+  assert.deepEqual(got, [[1, '{"type":"take"}'], [1, 'y'.repeat(200)]]);
+  assert.throws(() => wsReader(() => {}, 1024)(Buffer.from([0x81, 2, 0x68, 0x69])), /masked/, 'an unmasked client frame');
+  assert.throws(() => wsReader(() => {}, 1024)(masked(1, 'a', false)), /whole/, 'a fragment');
+  assert.throws(() => wsReader(() => {}, 100)(masked(1, 'z'.repeat(200))), /too large/);
+});
+
+test('live input becomes only the CDP input it names, inside the viewport', () => {
+  assert.deepEqual(liveInput({ type: 'mouse', event: 'down', x: 5000, y: -3, button: 'right', clicks: 2 }),
+    [['Input.dispatchMouseEvent', { type: 'mousePressed', x: 1280, y: 0, modifiers: 0, button: 'right', clickCount: 2 }]]);
+  assert.equal(liveInput({ type: 'mouse', event: 'move', x: 1, y: 1 })[0][1].button, 'none');
+  assert.deepEqual(liveInput({ type: 'key', event: 'down', key: 'a', code: 'KeyA', text: 'a' })[0][1].text, 'a');
+  assert.equal(liveInput({ type: 'key', event: 'down', key: 'Enter', code: 'Enter' })[0][1].text, '\r');
+  assert.equal(liveInput({ type: 'key', event: 'down', key: 'Backspace', code: 'Backspace' })[0][1].type, 'rawKeyDown');
+  assert.deepEqual(liveInput({ type: 'paste', text: 'secret' }), [['Input.insertText', { text: 'secret' }]]);
+  for (const bad of [{ type: 'eval', expression: '1' }, { type: 'mouse', event: 'drag' }, { type: 'key', event: 'down', key: 'F12' },
+    { type: 'key', event: 'press', key: 'a', text: 'a' }, { type: 'paste', text: '' }, { type: 'Runtime.evaluate' }]) {
+    assert.equal(liveInput(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('control is held only by a live server, and only inside its grace', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/gb-control-`);
+  assert.equal(heldControl(dir), false, 'no file');
+  writeFileSync(`${dir}/control.json`, JSON.stringify({ holder: 1, since: 1, pid: process.pid }));
+  assert.equal(heldControl(dir), true);
+  assert.equal(heldControl(dir, Date.now(), () => false), false, 'a dead live server holds nothing');
+  writeFileSync(`${dir}/control.json`, JSON.stringify({ holder: 1, since: 1, until: 1000, pid: process.pid }));
+  assert.equal(heldControl(dir, 999), true, 'inside the grace');
+  assert.equal(heldControl(dir, 1000), false, 'past the grace');
+  assert.deepEqual(liveArgs(['--live-viewers', '2', '--live-fps', '5']), { viewers: 2, fps: 5 });
+  assert.deepEqual(liveArgs([]), { viewers: 5, fps: 10 });
+  assert.throws(() => liveArgs(['--live-viewers', 'x']), /integer/);
+  assert.throws(() => liveArgs(['--remote-debugging-port', '1']), /unknown flag|integer/);
+});
 
 test('act reads the kinds ADR-20261128180713 adds', () => {
   assert.deepEqual(actArgs(['select', '--ref', '2', '--', 'Red', '--blue']).values, ['Red', '--blue']);

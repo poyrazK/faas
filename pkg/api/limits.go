@@ -12279,6 +12279,13 @@ var (
 	SandboxBrowserUploadPathsMax  = 10
 	SandboxBrowserValueMaxChars   = 256
 	SandboxBrowserTabsMax         = 10
+	// ADR-20261128180713 §1: a browser session's live view admits at most
+	// SandboxLiveViewersMax viewers at once and streams at most
+	// SandboxLiveViewFPS frames a second; a holder who disconnects keeps
+	// control for SandboxLiveControlGraceSec. Free has no live view.
+	SandboxLiveViewersMax      = [4]int{0, 2, 5, 10}
+	SandboxLiveViewFPS         = [4]int{0, 5, 10, 10}
+	SandboxLiveControlGraceSec = 60
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

@@ -29,7 +29,12 @@ func (f *fakeStore) CreateBrowserSession(ctx context.Context, a agentstore.Sandb
 	return f.CreateSandboxTask(ctx, a, call)
 }
 
-func (f *fakeStore) BrowserSessionThread(context.Context, string, string) (agentstore.SandboxThread, error) {
+func (f *fakeStore) BrowserSessionThread(_ context.Context, _, id string) (agentstore.SandboxThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if th, ok := f.threads[id]; ok {
+		return th, nil
+	}
 	return agentstore.SandboxThread{}, agentstore.ErrNotFound
 }
 

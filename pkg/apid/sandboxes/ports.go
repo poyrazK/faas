@@ -8,6 +8,7 @@ package sandboxes
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -52,6 +53,11 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 func portRequestProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
 	if err := sandboxproto.ValidPreviewPort(body.Port); err != nil {
 		return api.ErrValidation("port must be 1-65535 and not one the platform reserves in the guest")
+	}
+	if body.Port == api.SandboxBrowserLivePort {
+		// The live view's mode comes from its token (ADR-20261128180713
+		// §1): only POST …/live exposes it, and never in public.
+		return api.ErrValidation(fmt.Sprintf("port %d is the browser's live view; open it with POST /v1/sandboxes/{id}/live", body.Port))
 	}
 	switch body.Visibility {
 	case api.SandboxPortPrivate:

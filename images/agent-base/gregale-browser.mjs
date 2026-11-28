@@ -11,7 +11,11 @@
 // `chromium.connectOverCDP(previewURL, {headers})` works from outside.
 //
 // Usage:
-//   gregale-browser [-- chromium flags...]   start; runs until Chromium exits
+//   gregale-browser [--live-viewers N] [--live-fps N] [-- chromium flags...]
+//                                            start; runs until Chromium exits;
+//                                            serves the live view on the next
+//                                            port (ADR-20261128180713 §1)
+//                                            unless --live-viewers is 0
 //   gregale-browser --wait [seconds]         exit 0 once CDP answers
 //   gregale-browser --prewarm                start Chromium, wait for it,
 //                                            stop it and delete its profile
@@ -40,6 +44,7 @@
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -196,7 +201,7 @@ async function prewarm() {
   console.log('gregale-browser: prewarmed');
 }
 
-async function start(extra) {
+async function start(extra, live = { viewers: 5, fps: 10 }) {
   const chromium = launch(profileDir(), extra);
   chromium.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
   for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -208,6 +213,9 @@ async function start(extra) {
     process.exit(1);
   }
   relay();
+  if (live.viewers > 0) {
+    liveServer(LIVE_PORT, live);
+  }
   console.log(`gregale-browser: CDP at http://127.0.0.1:${RELAY_PORT}`);
 }
 
@@ -1004,6 +1012,491 @@ export async function actOn(port, args) {
   }
 }
 
+// ---- Live view and takeover (ADR-20261128180713 §1) ----------------------
+//
+// The live view is a page and a WebSocket on LIVE_PORT. Every viewer sees
+// the active tab through CDP Page.startScreencast; a viewer in control mode
+// may take control, and its mouse, wheel, keys and paste then reach the
+// page through CDP Input. While a viewer holds control, act refuses (exit
+// ACT_HUMAN_CONTROL). The gateway names a viewer's mode in
+// Gregale-Preview-Mode after stripping every inbound gregale-* header; a
+// request without it (inside the sandbox, or a token minted before modes)
+// is control.
+
+export const LIVE_PORT = Number(process.env.GREGALE_BROWSER_LIVE_PORT || RELAY_PORT + 1);
+// ACT_HUMAN_CONTROL is act's exit code while a person holds control.
+export const ACT_HUMAN_CONTROL = 75;
+const LIVE_CONTROL_GRACE_MS = Number(process.env.GREGALE_BROWSER_CONTROL_GRACE_MS || 60_000);
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const LIVE_MESSAGE_MAX = 64 << 10;
+
+// liveArgs reads start's live view flags: --live-viewers N, --live-fps N.
+export function liveArgs(argv) {
+  const out = { viewers: 5, fps: 10 };
+  for (let i = 0; i < argv.length; i += 2) {
+    const n = Number(argv[i + 1]);
+    if (!Number.isInteger(n) || n < 0 || n > 60) {
+      throw new Error(`gregale-browser: ${argv[i]} needs an integer 0-60`);
+    }
+    if (argv[i] === '--live-viewers') {
+      out.viewers = n;
+    } else if (argv[i] === '--live-fps') {
+      out.fps = Math.max(1, n);
+    } else {
+      throw new Error(`gregale-browser: unknown flag ${argv[i]}`);
+    }
+  }
+  return out;
+}
+
+// controlFile is where the live view records who holds control, for act.
+function controlFile(dir = stateDir()) {
+  return join(dir, 'control.json');
+}
+
+// heldControl reports whether a person holds control: a holder recorded by
+// a live view server that is still running, inside its grace after the
+// holder left.
+export function heldControl(dir = stateDir(), now = Date.now(), alive = pidAlive) {
+  let c;
+  try {
+    c = JSON.parse(readFileSync(controlFile(dir), 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!c || !c.holder || !alive(c.pid)) {
+    return false;
+  }
+  return !c.until || now < c.until;
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid < 1) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function writeControl(c, dir = stateDir()) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!c) {
+    rmSync(controlFile(dir), { force: true });
+    return;
+  }
+  const tmp = `${controlFile(dir)}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify({ ...c, pid: process.pid }), { mode: 0o600 });
+  renameSync(tmp, controlFile(dir));
+}
+
+// wsAccept is the Sec-WebSocket-Accept for a key (RFC 6455 §4.2.2).
+export function wsAccept(key) {
+  return createHash('sha1').update(key + WS_GUID).digest('base64');
+}
+
+// wsFrame encodes one unmasked server frame.
+export function wsFrame(opcode, payload) {
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, 'utf8');
+  let head;
+  if (body.length < 126) {
+    head = Buffer.from([0x80 | opcode, body.length]);
+  } else if (body.length < 65536) {
+    head = Buffer.alloc(4);
+    head[0] = 0x80 | opcode;
+    head[1] = 126;
+    head.writeUInt16BE(body.length, 2);
+  } else {
+    head = Buffer.alloc(10);
+    head[0] = 0x80 | opcode;
+    head[1] = 127;
+    head.writeBigUInt64BE(BigInt(body.length), 2);
+  }
+  return Buffer.concat([head, body]);
+}
+
+// wsReader parses masked client frames from a byte stream and calls
+// onMessage(opcode, payload) for each whole message. A frame over max, an
+// unmasked one or a fragmented one is an error.
+export function wsReader(onMessage, max = LIVE_MESSAGE_MAX) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) {
+        return;
+      }
+      const fin = (buf[0] & 0x80) !== 0;
+      const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let at = 2;
+      if (len === 126) {
+        if (buf.length < 4) {
+          return;
+        }
+        len = buf.readUInt16BE(2);
+        at = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) {
+          return;
+        }
+        const big = buf.readBigUInt64BE(2);
+        if (big > BigInt(max)) {
+          throw new Error('live view: message too large');
+        }
+        len = Number(big);
+        at = 10;
+      }
+      if (!fin || !masked) {
+        throw new Error('live view: clients send whole, masked frames');
+      }
+      if (len > max) {
+        throw new Error('live view: message too large');
+      }
+      if (buf.length < at + 4 + len) {
+        return;
+      }
+      const mask = buf.subarray(at, at + 4);
+      const payload = Buffer.from(buf.subarray(at + 4, at + 4 + len));
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] ^= mask[i & 3];
+      }
+      buf = buf.subarray(at + 4 + len);
+      onMessage(opcode, payload);
+    }
+  };
+}
+
+// LIVE_KEYS are the non-text keys a viewer may press, with their CDP codes.
+const LIVE_KEYS = {
+  ...Object.fromEntries(Object.entries(ACT_KEYS).map(([k, v]) => [k, v.windowsVirtualKeyCode])),
+  Delete: 46, Shift: 16, Control: 17, Alt: 18, Meta: 91, Space: 32,
+};
+
+// liveInput turns one viewer message into the CDP commands that act it out
+// on the page, or null for a message that is not input. Only these shapes
+// pass; numbers are clamped to the viewport.
+export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
+  const num = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
+  const x = num(msg.x, 0, viewport.width);
+  const y = num(msg.y, 0, viewport.height);
+  const modifiers = num(msg.modifiers, 0, 15) | 0;
+  switch (msg.type) {
+    case 'mouse': {
+      const type = { down: 'mousePressed', up: 'mouseReleased', move: 'mouseMoved' }[msg.event];
+      if (!type) {
+        return null;
+      }
+      const button = ['left', 'middle', 'right'].includes(msg.button) ? msg.button : 'left';
+      return [['Input.dispatchMouseEvent', { type, x, y, modifiers, button: type === 'mouseMoved' ? 'none' : button,
+        clickCount: type === 'mouseMoved' ? 0 : num(msg.clicks, 1, 3) | 0 }]];
+    }
+    case 'wheel':
+      return [['Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, modifiers, deltaX: num(msg.dx, -5000, 5000), deltaY: num(msg.dy, -5000, 5000) }]];
+    case 'key': {
+      if (msg.event !== 'down' && msg.event !== 'up') {
+        return null;
+      }
+      const text = typeof msg.text === 'string' && Array.from(msg.text).length === 1 ? msg.text : '';
+      const key = typeof msg.key === 'string' ? msg.key.slice(0, 32) : '';
+      const code = typeof msg.code === 'string' ? msg.code.slice(0, 32) : '';
+      const vk = LIVE_KEYS[key] || (text ? text.toUpperCase().charCodeAt(0) : 0);
+      if (!text && !LIVE_KEYS[key]) {
+        return null;
+      }
+      if (msg.event === 'up') {
+        return [['Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode: vk }]];
+      }
+      const enter = key === 'Enter' ? '\r' : '';
+      return [['Input.dispatchKeyEvent', { type: text || enter ? 'keyDown' : 'rawKeyDown', key, code, modifiers, windowsVirtualKeyCode: vk,
+        text: text || enter || undefined }]];
+    }
+    case 'paste': {
+      const text = typeof msg.text === 'string' ? Array.from(msg.text).slice(0, 8192).join('') : '';
+      return text ? [['Input.insertText', { text }]] : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// liveServer serves the live view on LIVE_PORT until the process ends.
+export function liveServer(port, { viewers: maxViewers, fps }) {
+  const viewers = new Map();
+  let nextID = 0;
+  let control = null; // { holder, since, until? }
+  let releaseTimer;
+  let cast = null; // { target, ws, cdp, viewport }
+  let lastFrame = 0;
+  let tabsSeen = '';
+
+  const send = (v, obj) => {
+    if (!v.socket.destroyed) {
+      v.socket.write(wsFrame(0x1, JSON.stringify(obj)));
+    }
+  };
+  const announce = () => {
+    for (const v of viewers.values()) {
+      send(v, { type: 'control', mode: v.mode, holder: control ? (control.holder === v.id ? 'you' : 'someone') : null });
+    }
+  };
+  const setControl = (c) => {
+    clearTimeout(releaseTimer);
+    const had = !!control;
+    control = c;
+    writeControl(c);
+    if (had && !c) {
+      // A person handing back is when a login has just happened: the
+      // session's profile is saved on it (ADR-20261128180713 §2).
+      try {
+        mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+        writeFileSync(join(stateDir(), 'handback'), String(Date.now()), { mode: 0o600 });
+      } catch {
+        // The marker is a hint.
+      }
+    }
+    announce();
+  };
+
+  const stopCast = () => {
+    if (cast) {
+      cast.ws.close();
+      cast = null;
+    }
+  };
+  // follow keeps the screencast on the active tab while anyone watches.
+  const follow = async () => {
+    if (viewers.size === 0) {
+      stopCast();
+      return;
+    }
+    let synced;
+    try {
+      synced = await syncTabs(CDP_PORT);
+    } catch {
+      return;
+    }
+    const tabs = tabsView(synced.state, synced.pages);
+    const key = JSON.stringify(tabs);
+    if (key !== tabsSeen) {
+      tabsSeen = key;
+      for (const v of viewers.values()) {
+        send(v, { type: 'tabs', tabs });
+      }
+    }
+    const active = synced.pages.find((p) => p.id === synced.state.active);
+    if (!active || (cast && cast.target === active.id)) {
+      return;
+    }
+    stopCast();
+    const ws = await connect(active).catch(() => null);
+    if (!ws) {
+      return;
+    }
+    const cdp = cdpSession(ws);
+    cast = { target: active.id, ws, cdp, viewport: { width: 1280, height: 800 } };
+    const mine = cast;
+    cdp.on('Page.screencastFrame', (p) => {
+      if (cast !== mine) {
+        return;
+      }
+      const m = p.metadata || {};
+      mine.viewport = { width: m.deviceWidth || 1280, height: m.deviceHeight || 800 };
+      const now = Date.now();
+      const wait = Math.max(0, lastFrame + 1000 / fps - now);
+      // Acknowledging late is how the screencast is throttled to fps.
+      setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {}), wait);
+      lastFrame = now + wait;
+      for (const v of viewers.values()) {
+        send(v, { type: 'frame', data: p.data, width: mine.viewport.width, height: mine.viewport.height });
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (cast === mine) {
+        cast = null;
+      }
+    });
+    await cdp.send('Page.enable').catch(() => {});
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }).catch(() => {});
+  };
+  const followTimer = setInterval(() => follow().catch(() => {}), 1000);
+  followTimer.unref();
+
+  const onMessage = (v, msg) => {
+    switch (msg.type) {
+      case 'take':
+        if (v.mode !== 'control') {
+          return;
+        }
+        if (!control || control.holder === v.id || (control.until && Date.now() >= control.until)) {
+          setControl({ holder: v.id, since: Date.now() });
+        }
+        return;
+      case 'release':
+        if (control && control.holder === v.id) {
+          setControl(null);
+        }
+        return;
+      case 'tab': {
+        if (!control || control.holder !== v.id) {
+          return;
+        }
+        const s = readTabs();
+        const id = s.order[Number(msg.tab) - 1];
+        if (id) {
+          writeTabs({ order: s.order, active: id });
+          cdpJSON(CDP_PORT, 'GET', `/json/activate/${id}`).catch(() => {});
+          follow().catch(() => {});
+        }
+        return;
+      }
+      default: {
+        if (!control || control.holder !== v.id || !cast) {
+          return;
+        }
+        const cmds = liveInput(msg, cast.viewport);
+        for (const [method, params] of cmds || []) {
+          cast.cdp.send(method, params).catch(() => {});
+        }
+      }
+    }
+  };
+
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'GET' || (req.url !== '/' && !req.url.startsWith('/?'))) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('not found\n');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" });
+    res.end(LIVE_PAGE);
+  });
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    if (req.url !== '/ws' || typeof key !== 'string' || (req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
+    if (viewers.size >= maxViewers) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\ncontent-type: text/plain\r\n\r\nthe session has its most live viewers\n');
+      return;
+    }
+    const mode = (req.headers['gregale-preview-mode'] || 'control') === 'view' ? 'view' : 'control';
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${wsAccept(key)}\r\n\r\n`);
+    const v = { id: ++nextID, socket, mode };
+    viewers.set(v.id, v);
+    const read = wsReader((opcode, payload) => {
+      if (opcode === 0x8) {
+        socket.end(wsFrame(0x8, Buffer.alloc(0)));
+        return;
+      }
+      if (opcode === 0x9) {
+        socket.write(wsFrame(0xa, payload));
+        return;
+      }
+      if (opcode !== 0x1) {
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(payload.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (msg && typeof msg === 'object') {
+        onMessage(v, msg);
+      }
+    });
+    socket.on('data', (chunk) => {
+      try {
+        read(chunk);
+      } catch {
+        socket.destroy();
+      }
+    });
+    const gone = () => {
+      if (!viewers.delete(v.id)) {
+        return;
+      }
+      if (control && control.holder === v.id) {
+        // The holder keeps control for the grace, so a reload does not
+        // hand the page back to the agent mid-login.
+        control = { ...control, until: Date.now() + LIVE_CONTROL_GRACE_MS };
+        writeControl(control);
+        releaseTimer = setTimeout(() => setControl(null), LIVE_CONTROL_GRACE_MS);
+        releaseTimer.unref();
+      }
+      if (viewers.size === 0) {
+        stopCast();
+      }
+    };
+    socket.on('close', gone);
+    socket.on('error', gone);
+    send(v, { type: 'hello', mode });
+    tabsSeen = '';
+    announce();
+    follow().catch(() => {});
+  });
+  writeControl(null);
+  server.listen(port, '127.0.0.1');
+  return server;
+}
+
+const LIVE_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live browser</title>
+<style>
+:root{--bg:#f6f6f4;--fg:#1d1d1b;--muted:#6b6b66;--line:#dcdcd6;--accent:#1f5fbf;--warn:#a15c00}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ececea;--muted:#9a9a94;--line:#33332f;--accent:#7aa7ff;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+#status{font-weight:600}#status.you{color:var(--accent)}#status.someone{color:var(--warn)}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
+button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
+#tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
+main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;border:1px solid var(--line);background:#fff;outline:none}
+#screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
+</style></head><body>
+<header><span id="status">Connecting…</span><span id="url"></span>
+<button id="take" hidden>Take control</button><button id="release" hidden>Hand back</button></header>
+<nav id="tabs"></nav><p id="note"></p>
+<main><img id="screen" alt="The session's browser" tabindex="0" width="1280" height="800"></main>
+<script>
+const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800};
+const status=()=>{const you=holder==='you';$('status').textContent=you?'You have control':holder==='someone'?'Someone else has control':'Watching';
+$('status').className=holder||'';$('take').hidden=mode!=='control'||you;$('release').hidden=!you;screen.className=you?'control':'';
+$('note').textContent=you?'Your clicks and keys go to the page. The agent waits until you hand back.':mode==='control'?'Take control to log in or fix something; the agent waits while you hold it.':'This link only watches.';};
+const sendj=(m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
+const at=(e)=>{const r=screen.getBoundingClientRect();return{x:(e.clientX-r.left)*size.width/r.width,y:(e.clientY-r.top)*size.height/r.height};};
+const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
+const btn=(e)=>['left','middle','right'][e.button]||'left';
+function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
+else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;size={width:m.width,height:m.height};}
+else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
+b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
+ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}
+$('take').onclick=()=>sendj({type:'take'});$('release').onclick=()=>sendj({type:'release'});
+screen.addEventListener('mousedown',(e)=>{e.preventDefault();screen.focus();sendj({type:'mouse',event:'down',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)});});
+screen.addEventListener('mouseup',(e)=>sendj({type:'mouse',event:'up',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)}));
+let lastMove=0;screen.addEventListener('mousemove',(e)=>{const n=Date.now();if(n-lastMove>50){lastMove=n;sendj({type:'mouse',event:'move',...at(e),modifiers:mods(e)});}});
+screen.addEventListener('wheel',(e)=>{e.preventDefault();sendj({type:'wheel',...at(e),dx:e.deltaX,dy:e.deltaY,modifiers:mods(e)});},{passive:false});
+screen.addEventListener('contextmenu',(e)=>e.preventDefault());
+const key=(ev)=>(e)=>{if(holder!=='you')return;if((e.metaKey||e.ctrlKey)&&e.key==='v')return;e.preventDefault();
+sendj({type:'key',event:ev,key:e.key===' '?'Space':e.key,code:e.code,text:e.key.length===1?e.key:'',modifiers:mods(e)});};
+screen.addEventListener('keydown',key('down'));screen.addEventListener('keyup',key('up'));
+document.addEventListener('paste',(e)=>{if(holder!=='you')return;e.preventDefault();sendj({type:'paste',text:e.clipboardData.getData('text')});});
+open();status();
+</script></body></html>
+`;
+
 // actMain runs a browser action on the session's running Chromium. A
 // failure prints its reason on stdout, which is what the action returns,
 // and exits 1.
@@ -1014,6 +1507,10 @@ async function actMain(argv) {
     const args = actArgs(argv);
     if (!(await waitFor(CDP_PORT, 2))) {
       throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; take a snapshot after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
     }
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
@@ -1047,7 +1544,7 @@ async function main(argv) {
     return;
   }
   const dash = argv.indexOf('--');
-  await start(dash >= 0 ? argv.slice(dash + 1) : []);
+  await start(dash >= 0 ? argv.slice(dash + 1) : [], liveArgs(dash >= 0 ? argv.slice(0, dash) : argv));
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/gregale-browser')) {

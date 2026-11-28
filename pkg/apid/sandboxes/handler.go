@@ -71,6 +71,11 @@ type Handler struct {
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
 	BrowserActions bool
+	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
+	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
+	// server and gateways name the preview mode. Off, it is
+	// sandbox_unsupported.
+	BrowserLive bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool

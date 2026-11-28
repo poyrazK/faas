@@ -70,7 +70,7 @@ func TestBrowserSessionStartsTheBrowserAfterAColdBoot(t *testing.T) {
 			starts = append(starts, r)
 		}
 	}
-	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCmd || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
+	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
 		starts[0].TimeoutMillis != sandboxBrowserReadyTimeout.Milliseconds() {
 		t.Fatalf("template starts %+v; want the browser's commands once", starts)
 	}
@@ -131,5 +131,17 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	}
 	if _, err := m.RunSandboxTask(t.Context(), "sbx-task", "sbx-sbx-task", nil, time.Minute, 5); err == nil {
 		t.Fatal("a task without a command ran")
+	}
+}
+
+func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
+	for plan, want := range map[api.Plan]string{
+		api.PlanFree:  "gregale-browser",
+		api.PlanHobby: "gregale-browser --live-viewers 2 --live-fps 5",
+		api.PlanScale: "gregale-browser --live-viewers 10 --live-fps 10",
+	} {
+		if got := sandboxBrowserStartCommand(plan); got != want {
+			t.Errorf("%s: start command %q; want %q", plan, got, want)
+		}
 	}
 }
