@@ -1828,6 +1828,7 @@ from .edge_waf_review_response import EdgeWAFReviewResponse
 from .egress_circuit_breaker_policy import EgressCircuitBreakerPolicy
 from .egress_circuit_breaker_policy_state import EgressCircuitBreakerPolicyState
 from .egress_flow_log_entry import EgressFlowLogEntry
+from .egress_flow_log_entry_protocol import EgressFlowLogEntryProtocol
 from .egress_flow_log_response import EgressFlowLogResponse
 from .egress_overage_request import EgressOverageRequest
 from .egress_overage_response import EgressOverageResponse
@@ -2989,6 +2990,7 @@ from .list_dev_bridges_response import ListDevBridgesResponse
 from .list_durable_entity_registry_response_200 import ListDurableEntityRegistryResponse200
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
+from .list_egress_flows_verdict import ListEgressFlowsVerdict
 from .list_env_values import ListEnvValues
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
 from .list_environment_git_releases_response import ListEnvironmentGitReleasesResponse
@@ -9397,6 +9399,7 @@ __all__ = (
     "EgressCircuitBreakerPolicy",
     "EgressCircuitBreakerPolicyState",
     "EgressFlowLogEntry",
+    "EgressFlowLogEntryProtocol",
     "EgressFlowLogResponse",
     "EgressOverageRequest",
     "EgressOverageResponse",
@@ -10508,6 +10511,7 @@ __all__ = (
     "ListDurableEntityRegistryResponse200",
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
+    "ListEgressFlowsVerdict",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvironmentGitReleasesResponse",
     "ListEnvValues",

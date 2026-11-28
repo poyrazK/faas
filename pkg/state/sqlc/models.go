@@ -768,6 +768,8 @@ type AlertRule struct {
 	EnvironmentScope                string
 	RecoveryConfirmationChecks      int32
 	EnvironmentID                   pgtype.UUID
+	JobName                         pgtype.Text
+	CronID                          pgtype.UUID
 }
 
 type AlertRuleChannel struct {
@@ -5571,6 +5573,8 @@ type EgressFlowLog struct {
 	InstanceID string
 	RemoteIp   netip.Addr
 	RemotePort int32
+	Blocked    bool
+	Protocol   string
 }
 
 type EgressPolicy struct {

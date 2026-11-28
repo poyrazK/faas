@@ -535,6 +535,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
 	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
+	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
+		decision, err = h.admitWithOutputCap(w, r, spec, decision, integration, aiPlan, aiReq)
+	}
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Warn("outbound: admission failed", "integration_id", metricIntegrationID, "principal", principalID, "err", err)
@@ -1220,6 +1223,9 @@ func retryAfterSeconds(d time.Duration) string {
 }
 
 func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter string) {
+	// The gateway's own refusal: no provider answered under a ceiling it
+	// wrote (ADR-20261128190000).
+	w.Header().Del(AIOutputCappedHeader)
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
 	if retryAfter != "" {
@@ -1252,6 +1258,34 @@ func (h *Handler) aiGatewayAdmitsAccount(integration Integration) bool {
 	}
 	return h.AIGatewayRollout.Allows(integration.AccountID)
 }
+
+// admitWithOutputCap retries a call its own reservation refused with an
+// output ceiling that fits the budget left, once (ADR-20261128190000). It
+// returns the original refusal when the call cannot take one.
+func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spec AdmissionSpec, refused Decision,
+	integration Integration, plan *aiCallPlan, ai *aiRequest) (Decision, error) {
+	if refused.AIBudgetLeft == nil {
+		return refused, nil
+	}
+	ceiling, capped := capOutputToBudget(r, integration, plan, ai, *refused.AIBudgetLeft)
+	if !capped {
+		return refused, nil
+	}
+	spec.AIReservedTokens, spec.AIReservedCostMillicents = plan.reserve.tokens, plan.reserve.cost
+	decision, err := h.Backend.Admit(r.Context(), spec)
+	if err == nil && decision.Granted {
+		// writeProblem drops it again if the call ends before the provider
+		// answers.
+		w.Header().Set(AIOutputCappedHeader, strconv.FormatInt(ceiling, 10))
+	}
+	return decision, err
+}
+
+// AIOutputCappedHeader carries the output ceiling the gateway wrote into a
+// call that named none so its reservation fits the budget left
+// (ADR-20261128190000). Each answer stops at it; finish_reason "length"
+// (stop_reason "max_tokens") marks one that reached it.
+const AIOutputCappedHeader = "X-Gregale-AI-Output-Capped"
 
 // admissionRefusalProblem names a refused admission by what refused it
 // (prod hunt 2026-11-28): every refusal used to read "budget is exhausted",

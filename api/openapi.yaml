@@ -64480,13 +64480,16 @@ paths:
       operationId: listEgressFlows
       summary: Search the egress flow log (operator-only).
       description: |
-        Destination addresses and TCP ports tenant guests opened new flows to,
-        newest first. Filter by remote address or CIDR, account, and a
+        Destination addresses and ports tenant guests opened new flows to,
+        and the ones they tried to reach that the egress policy blocked
+        (internal addresses, mail ports, ports outside the plan), newest
+        first. Filter by remote address or CIDR, account, verdict, and a
         [from, to) window of at most the 30-day retention. Defaults to the
         last 24 hours and 200 rows.
       parameters:
         - { name: remote, in: query, required: false, schema: { type: string }, description: "Remote IP address or CIDR." }
         - { name: account_id, in: query, required: false, schema: { type: string }, description: "Only flows from this account's instances." }
+        - { name: verdict, in: query, required: false, schema: { type: string, enum: [allowed, blocked] }, description: "Only allowed flows or only blocked attempts; both when omitted." }
         - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: "Window start (inclusive); defaults to 24 hours before to." }
         - { name: to, in: query, required: false, schema: { type: string, format: date-time }, description: "Window end (exclusive); defaults to now." }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000 }, description: "Maximum rows; defaults to 200." }
@@ -104076,9 +104079,9 @@ components:
         changed: { type: boolean }
 
     EgressFlowLogEntry:
-      description: "A destination address and TCP port a tenant guest opened a new flow to."
+      description: "A destination address and port a tenant guest opened a new flow to, or tried to and was blocked."
       type: object
-      required: [observed_at, node, account_id, app_id, instance_id, remote_ip, remote_port]
+      required: [observed_at, node, account_id, app_id, instance_id, remote_ip, remote_port, protocol, blocked]
       properties:
         observed_at: { type: string, format: date-time }
         node: { type: string }
@@ -104087,6 +104090,8 @@ components:
         instance_id: { type: string }
         remote_ip: { type: string }
         remote_port: { type: integer, minimum: 0, maximum: 65535 }
+        protocol: { type: string, enum: [tcp, udp] }
+        blocked: { type: boolean, description: "The egress policy dropped this attempt." }
 
     EgressFlowLogResponse:
       description: "Egress flow log rows, newest first. truncated means the page limit was reached."
@@ -130384,6 +130389,13 @@ components:
           type: string
           description: 'The canonical log search filters a log_search_matches rule counts. Present only when metric is log_search_matches.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          description: 'The job a job_failures rule counts; absent when it counts every job of the account.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the app.'
         slo_id:
           type: string
           format: uuid
@@ -130496,6 +130508,15 @@ components:
           maxLength: 2048
           description: 'Required when metric is log_search_matches; omit otherwise. URL query string of log search filters (source, level, status, route, deployment_id, request_id, trace_id, q); the rule counts matching log events in its window. Webhook action only, windows up to 24h.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'job_failures rules only. Count only the failed runs of the account''s job with this name; omitted counts every job. The job must exist.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'failed_invocations rules with failure_source cron only. Count only this cron''s failed invocations; omitted counts every cron of the app. The cron must belong to the app.'
         slo_id:
           type: string
           format: uuid
@@ -130561,6 +130582,13 @@ components:
         notify_resolved:
           type: boolean
           description: "Turn the webhook's alert.resolved events on or off. Turning them on requires the rule to have a webhook_url."
+        job_name:
+          type: string
+          maxLength: 128
+          description: 'Change a job_failures rule''s job filter. Omission preserves it and an empty string clears it.'
+        cron_id:
+          type: string
+          description: 'Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.'
         name: { type: string }
         enabled: { type: boolean }
         metric:
