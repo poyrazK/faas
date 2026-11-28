@@ -539,11 +539,9 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		userTokens: state.user.userTokens, userCost: state.user.userCost,
 		inflightUserTokens: state.user.inflightUserTokens, inflightUserCost: state.user.inflightUserCost,
 		userUntracked: state.user.userUntracked,
+		tags:          state.tags,
 	}, ai, reserve); limited {
 		return reason, retry, left
-	}
-	if reason, retry, limited := aiTagBudgetExhausted(utcNow, state.tags, reserve); limited {
-		return reason, retry, nil
 	}
 	if bound {
 		if reason, retry, limited := aiMinuteExhausted(utcNow, state.minute, limits.bindingRequestsPerMinute,

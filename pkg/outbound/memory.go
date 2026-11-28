@@ -271,11 +271,10 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		userTokens: user.InputTokens + user.OutputTokens, userCost: user.CostMillicents,
 		inflightUserTokens: inflight.userTokens, inflightUserCost: inflight.userCost,
 		userUntracked: spec.AIEndUser != "" && !tracked && len(state.userUsage) >= api.OutboundAIUsersPerDay,
+		// The call's limited tags are cost budgets like the rest.
+		tags: state.tagStates(spec),
 	}, aiBudgetLimitsFromSpec(spec), reserve); limited {
 		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
-	}
-	if reason, retry, limited := aiTagBudgetExhausted(utcNow, state.tagStates(spec), reserve); limited {
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl}, nil
 	}
 	if spec.AITraceID != "" {
 		trace := state.traceState(spec.AITraceID, today, now)

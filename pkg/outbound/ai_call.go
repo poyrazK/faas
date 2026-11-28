@@ -129,6 +129,13 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 		return 0, false
 	}
 	minimum := api.OutboundAIBudgetOutputCapMinTokens
+	// A capped call reserves its ceiling against the app's tokens-per-minute
+	// guard too, where an uncapped one counts the 4,096-token default; one
+	// over the guard could never be admitted (review of #8235). Its minute's
+	// usage is left to admission, which refuses until the minute turns.
+	if perMinute := plan.guard.TokensPerMinute; perMinute != nil && (left.Tokens < 0 || *perMinute < left.Tokens) {
+		left.Tokens = *perMinute
+	}
 	// Two passes: writing the ceiling lengthens the body by a few bytes,
 	// which the input estimate counts.
 	for range 2 {

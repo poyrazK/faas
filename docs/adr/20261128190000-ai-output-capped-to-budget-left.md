@@ -21,8 +21,13 @@ before the AI gateway's release.
 
 1. When admission refuses a call because its own reservation does not fit a
    token or cost budget (a reason ending in `_reservation`), it also returns
-   the room every AI budget leaves after settled usage and calls in flight
-   (`Decision.AIBudgetLeft`, both backends).
+   the room every AI budget leaves after settled usage
+   (`Decision.AIBudgetLeft`, both backends), tag cost budgets included. Calls
+   in flight are not subtracted: a call sized to what they leave would take
+   it all and every concurrent call would be refused as never fitting. A
+   capped call that calls in flight still crowd out is refused as held, with
+   a short `Retry-After`. A budget that is already spent is reported before
+   any reservation refusal, with its own reset.
 2. If the call is a generation call whose body names no output ceiling, in a
    format whose ceiling field the gateway can write, the gateway picks the
    largest per-answer ceiling whose whole reservation (every answer, the
@@ -41,10 +46,12 @@ before the AI gateway's release.
   long answer can stop at the cap (`finish_reason: "length"`), which the
   header explains.
 - A capped call's reservation, and so its token-per-minute charge, is its
-  ceiling rather than the 4,096-token default; a per-minute guard can still
-  refuse it.
-- Tag and trace budgets are checked on the second admission as on the first,
-  so a capped call can still be refused by them.
+  ceiling rather than the 4,096-token default, so the ceiling also fits under
+  the app's tokens-per-minute guard; the guard can still refuse it until the
+  minute turns.
+- Tag cost budgets now refuse a call whose own reservation does not fit them
+  as a reservation refusal, and cap it like the other budgets. Trace limits
+  never reset and are checked on the second admission as on the first.
 
 ## Alternatives
 
