@@ -10197,6 +10197,61 @@ $$;
 
 
 --
+-- Name: enqueue_sandbox_lifecycle_webhooks(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_sandbox_lifecycle_webhooks() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    old_state text;
+    event_name text;
+    event_payload jsonb;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        old_state := OLD.state;
+    END IF;
+    event_name := sandbox_lifecycle_event(old_state, NEW.state, NEW.pause_reason);
+    IF event_name IS NULL THEN
+        RETURN NEW;
+    END IF;
+    event_payload := jsonb_strip_nulls(jsonb_build_object(
+        'sandbox_id', NEW.id,
+        'kind', NEW.kind,
+        'preset', NEW.preset,
+        'state', NEW.state,
+        'previous_state', old_state,
+        'tenant', NEW.tenant_id,
+        'forked_from', NEW.forked_from,
+        'occurred_at', now()
+    )) || jsonb_build_object('labels', NEW.labels);
+    IF event_name IN ('sandbox.paused', 'sandbox.idle_paused') AND NEW.pause_reason IS NOT NULL THEN
+        event_payload := event_payload || jsonb_build_object('reason', NEW.pause_reason);
+    END IF;
+    IF NEW.state IN ('closed', 'expired', 'failed') THEN
+        event_payload := event_payload || jsonb_build_object('outcome', jsonb_strip_nulls(jsonb_build_object(
+            'code', NEW.outcome_code, 'message', NEW.outcome_message)));
+        event_payload := event_payload || coalesce((
+            SELECT jsonb_build_object('usage', jsonb_build_object(
+                'measured_ms', u.measured_ms, 'frozen_ms', u.frozen_ms, 'billable_mb_ms', u.billable_mb_ms,
+                'peak_private_mb', u.peak_private_mb, 'final', u.final))
+              FROM sandbox_session_usage u WHERE u.sandbox_id = NEW.id), '{}'::jsonb);
+    END IF;
+
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT h.id, NULL, h.account_id, event_name, event_payload, NEW.id
+      FROM app_webhooks h
+     WHERE h.account_id = NEW.account_id
+       AND h.enabled
+       AND event_name = ANY(h.event_filter)
+       AND ((h.scope = 'account' AND h.app_id IS NULL)
+            OR (h.scope = 'sandbox_session' AND h.sandbox_session_id = NEW.id));
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: environment_binding_artifact_inputs(public.deployments); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29005,6 +29060,25 @@ $$;
 
 
 --
+-- Name: sandbox_lifecycle_event(text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sandbox_lifecycle_event(old_state text, new_state text, pause_reason text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+    SELECT CASE
+        WHEN old_state IS NULL THEN 'sandbox.created'
+        WHEN old_state = new_state THEN NULL
+        WHEN new_state = 'ready' AND old_state = 'resuming' THEN 'sandbox.resumed'
+        WHEN new_state = 'ready' AND old_state IN ('queued', 'starting') THEN 'sandbox.ready'
+        WHEN new_state = 'paused' AND old_state <> 'resuming' AND pause_reason = 'idle' THEN 'sandbox.idle_paused'
+        WHEN new_state = 'paused' AND old_state <> 'resuming' THEN 'sandbox.paused'
+        WHEN new_state IN ('closed', 'expired', 'failed') THEN 'sandbox.' || new_state
+    END
+$$;
+
+
+--
 -- Name: scenario_action_sealed_effect_fence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -36329,9 +36403,10 @@ CREATE TABLE public.app_webhooks (
     created_by_account_id uuid,
     previous_secret_sealed bytea DEFAULT '\x'::bytea NOT NULL,
     previous_secret_expires_at timestamp with time zone,
+    sandbox_session_id uuid,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 20)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'sandbox.created'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.idle_paused'::text, 'sandbox.resumed'::text, 'sandbox.closed'::text, 'sandbox.expired'::text, 'sandbox.failed'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))) OR ((scope = 'sandbox_session'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND (sandbox_session_id IS NOT NULL) AND (cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['sandbox.created'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.idle_paused'::text, 'sandbox.resumed'::text, 'sandbox.closed'::text, 'sandbox.expired'::text, 'sandbox.failed'::text])))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -63560,6 +63635,7 @@ CREATE TABLE public.sandbox_sessions (
     fork_capture_id uuid,
     fork_requested_at timestamp with time zone,
     fork_local_refused_at timestamp with time zone,
+    pause_reason text,
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
@@ -63574,6 +63650,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
+    CONSTRAINT sandbox_sessions_pause_reason_chk CHECK (((pause_reason IS NULL) OR (pause_reason = ANY (ARRAY['requested'::text, 'idle'::text, 'run_limit'::text, 'evacuated'::text, 'vm_lost'::text])))),
     CONSTRAINT sandbox_sessions_paused_check CHECK (((state = 'paused'::text) <= ((paused_at IS NOT NULL) AND (kind = 'persistent'::text)))),
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),
@@ -102103,6 +102180,20 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 
 
 --
+-- Name: sandbox_sessions sandbox_sessions_created_webhooks; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER sandbox_sessions_created_webhooks AFTER INSERT ON public.sandbox_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.enqueue_sandbox_lifecycle_webhooks();
+
+
+--
+-- Name: sandbox_sessions sandbox_sessions_lifecycle_webhooks; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_sessions_lifecycle_webhooks AFTER UPDATE OF state ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.enqueue_sandbox_lifecycle_webhooks();
+
+
+--
 -- Name: exclusive_work_effects scenario_action_sealed_effect_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -105721,6 +105812,14 @@ ALTER TABLE ONLY public.app_webhooks
 
 ALTER TABLE ONLY public.app_webhooks
     ADD CONSTRAINT app_webhooks_platform_tenant_fkey FOREIGN KEY (account_id, platform_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_webhooks app_webhooks_sandbox_session_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_webhooks
+    ADD CONSTRAINT app_webhooks_sandbox_session_fk FOREIGN KEY (sandbox_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

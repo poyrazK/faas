@@ -685,7 +685,7 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
 -- name: BeginSandboxSessionPause :execrows
 -- agentd pauses a running persistent session (ADR-20261122132055 §1). A
 -- resume asked for before this pause began belongs to an earlier one.
-UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
+UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, pause_reason=sqlc.narg(pause_reason)::text, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND kind='persistent' AND state IN ('ready','frozen');
 
@@ -836,7 +836,7 @@ UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=N
 -- until grace_seconds past its lease (§7), as in FailExpiredLiveSandboxSessions.
 -- Run before FailExpiredLiveSandboxSessions.
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
-  durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+  pause_reason='vm_lost', durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(days=>(sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)]),
   updated_at=now()
   FROM accounts a
@@ -852,7 +852,7 @@ UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_
 -- back to paused without a capture; it resumes cold from its volume
 -- (ADR-20261122132055 §4).
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
-  durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+  pause_reason='vm_lost', durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(secs=>sqlc.arg(retention_seconds)::double precision), updated_at=now()
  WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing')
@@ -1487,3 +1487,28 @@ SELECT a.id, a.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.
  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid
    AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.expires_at > now()
 ON CONFLICT (approval_id) DO NOTHING;
+
+-- Sandbox session webhooks (ADR-20261129090000): a session's own webhook is
+-- an app_webhooks row of scope sandbox_session, written in its admission
+-- transaction; the sandbox_sessions trigger fans transitions out to it.
+
+-- name: InsertSandboxSessionWebhook :exec
+INSERT INTO app_webhooks (app_id, account_id, scope, target_url, secret_sealed, event_filter, sandbox_session_id,
+    created_by_account_id)
+VALUES (NULL, sqlc.arg(account_id)::text::uuid, 'sandbox_session', sqlc.arg(target_url)::text, sqlc.arg(secret_sealed)::bytea,
+    sqlc.arg(events)::text[], sqlc.arg(session_id)::text::uuid, sqlc.arg(account_id)::text::uuid);
+
+-- name: GetSandboxSessionWebhook :one
+SELECT target_url, event_filter FROM app_webhooks
+ WHERE sandbox_session_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND scope='sandbox_session';
+
+-- name: DeleteEndedSandboxSessionWebhooks :execrows
+-- The webhooks of sessions that ended retention_days ago and have no
+-- delivery left to send; their deliveries go with them (ON DELETE CASCADE).
+DELETE FROM app_webhooks WHERE id IN (
+  SELECT h.id FROM app_webhooks h JOIN sandbox_sessions s ON s.id=h.sandbox_session_id
+   WHERE h.scope='sandbox_session' AND s.state IN ('closed','expired','failed')
+     AND coalesce(s.closed_at, s.updated_at) < now()-make_interval(days=>sqlc.arg(retention_days)::integer)
+     AND NOT EXISTS (SELECT 1 FROM app_webhook_deliveries d WHERE d.webhook_id=h.id AND d.status IN ('pending','in_flight'))
+   LIMIT sqlc.arg(batch)::integer);

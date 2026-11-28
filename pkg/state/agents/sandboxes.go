@@ -141,6 +141,9 @@ type SandboxAdmission struct {
 	VCPU          int
 	VolumeGB      int
 	PersistentMax int
+	// Webhook is the session's own webhook (ADR-20261129090000), written
+	// with the session.
+	Webhook *SandboxWebhook
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -209,6 +212,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert sandbox session: %w", err)
+	}
+	if err := s.insertSandboxWebhook(ctx, tx, a, id); err != nil {
+		return "", err
 	}
 	for _, p := range a.Ports {
 		if p.Port < 1 || p.Port > 65535 || (p.Visibility != SandboxPortPrivate && p.Visibility != SandboxPortPublic) {

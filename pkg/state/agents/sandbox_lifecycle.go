@@ -261,9 +261,12 @@ func (s *Store) MarkSandboxResumed(ctx context.Context, id, token, nodeID, insta
 	return fenced(n, err, "mark session resumed")
 }
 
-// BeginSandboxPause moves a running persistent session to pausing.
-func (s *Store) BeginSandboxPause(ctx context.Context, id, token string) error {
-	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token})
+// BeginSandboxPause moves a running persistent session to pausing and
+// records why (ADR-20261129090000): requested, idle, run_limit or
+// evacuated; "" records none.
+func (s *Store) BeginSandboxPause(ctx context.Context, id, token, reason string) error {
+	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token,
+		PauseReason: pgtype.Text{String: reason, Valid: reason != ""}})
 	return fenced(n, err, "begin session pause")
 }
 

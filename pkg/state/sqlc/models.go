@@ -2497,6 +2497,7 @@ type AppWebhook struct {
 	CreatedByAccountID              pgtype.UUID
 	PreviousSecretSealed            []byte
 	PreviousSecretExpiresAt         pgtype.Timestamptz
+	SandboxSessionID                pgtype.UUID
 }
 
 type AppWebhookDelivery struct {
@@ -17215,6 +17216,7 @@ type SandboxSession struct {
 	ForkCaptureID      pgtype.UUID
 	ForkRequestedAt    pgtype.Timestamptz
 	ForkLocalRefusedAt pgtype.Timestamptz
+	PauseReason        pgtype.Text
 }
 
 type SandboxSessionCapture struct {

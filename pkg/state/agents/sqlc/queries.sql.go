@@ -157,20 +157,21 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 }
 
 const beginSandboxSessionPause = `-- name: BeginSandboxSessionPause :execrows
-UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
- WHERE id=$1::text::uuid AND lease_token=$2::text
+UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, pause_reason=$1::text, updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text
  AND kind='persistent' AND state IN ('ready','frozen')
 `
 
 type BeginSandboxSessionPauseParams struct {
-	SessionID  string
-	LeaseToken string
+	PauseReason pgtype.Text
+	SessionID   string
+	LeaseToken  string
 }
 
 // agentd pauses a running persistent session (ADR-20261122132055 §1). A
 // resume asked for before this pause began belongs to an earlier one.
 func (q *Queries) BeginSandboxSessionPause(ctx context.Context, db DBTX, arg BeginSandboxSessionPauseParams) (int64, error) {
-	result, err := db.Exec(ctx, beginSandboxSessionPause, arg.SessionID, arg.LeaseToken)
+	result, err := db.Exec(ctx, beginSandboxSessionPause, arg.PauseReason, arg.SessionID, arg.LeaseToken)
 	if err != nil {
 		return 0, err
 	}
@@ -584,6 +585,30 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 	var i CountSandboxSessionDomainsRow
 	err := row.Scan(&i.Granted, &i.Refused)
 	return i, err
+}
+
+const deleteEndedSandboxSessionWebhooks = `-- name: DeleteEndedSandboxSessionWebhooks :execrows
+DELETE FROM app_webhooks WHERE id IN (
+  SELECT h.id FROM app_webhooks h JOIN sandbox_sessions s ON s.id=h.sandbox_session_id
+   WHERE h.scope='sandbox_session' AND s.state IN ('closed','expired','failed')
+     AND coalesce(s.closed_at, s.updated_at) < now()-make_interval(days=>$1::integer)
+     AND NOT EXISTS (SELECT 1 FROM app_webhook_deliveries d WHERE d.webhook_id=h.id AND d.status IN ('pending','in_flight'))
+   LIMIT $2::integer)
+`
+
+type DeleteEndedSandboxSessionWebhooksParams struct {
+	RetentionDays int32
+	Batch         int32
+}
+
+// The webhooks of sessions that ended retention_days ago and have no
+// delivery left to send; their deliveries go with them (ON DELETE CASCADE).
+func (q *Queries) DeleteEndedSandboxSessionWebhooks(ctx context.Context, db DBTX, arg DeleteEndedSandboxSessionWebhooksParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteEndedSandboxSessionWebhooks, arg.RetentionDays, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
@@ -1944,6 +1969,29 @@ func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSa
 	return i, err
 }
 
+const getSandboxSessionWebhook = `-- name: GetSandboxSessionWebhook :one
+SELECT target_url, event_filter FROM app_webhooks
+ WHERE sandbox_session_id=$1::text::uuid AND account_id=$2::text::uuid
+   AND scope='sandbox_session'
+`
+
+type GetSandboxSessionWebhookParams struct {
+	SessionID string
+	AccountID string
+}
+
+type GetSandboxSessionWebhookRow struct {
+	TargetUrl   string
+	EventFilter []string
+}
+
+func (q *Queries) GetSandboxSessionWebhook(ctx context.Context, db DBTX, arg GetSandboxSessionWebhookParams) (GetSandboxSessionWebhookRow, error) {
+	row := db.QueryRow(ctx, getSandboxSessionWebhook, arg.SessionID, arg.AccountID)
+	var i GetSandboxSessionWebhookRow
+	err := row.Scan(&i.TargetUrl, &i.EventFilter)
+	return i, err
+}
+
 const getSandboxSnapshot = `-- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
   coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at
@@ -2611,6 +2659,36 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertSandboxSessionWebhook = `-- name: InsertSandboxSessionWebhook :exec
+
+INSERT INTO app_webhooks (app_id, account_id, scope, target_url, secret_sealed, event_filter, sandbox_session_id,
+    created_by_account_id)
+VALUES (NULL, $1::text::uuid, 'sandbox_session', $2::text, $3::bytea,
+    $4::text[], $5::text::uuid, $1::text::uuid)
+`
+
+type InsertSandboxSessionWebhookParams struct {
+	AccountID    string
+	TargetUrl    string
+	SecretSealed []byte
+	Events       []string
+	SessionID    string
+}
+
+// Sandbox session webhooks (ADR-20261129090000): a session's own webhook is
+// an app_webhooks row of scope sandbox_session, written in its admission
+// transaction; the sandbox_sessions trigger fans transitions out to it.
+func (q *Queries) InsertSandboxSessionWebhook(ctx context.Context, db DBTX, arg InsertSandboxSessionWebhookParams) error {
+	_, err := db.Exec(ctx, insertSandboxSessionWebhook,
+		arg.AccountID,
+		arg.TargetUrl,
+		arg.SecretSealed,
+		arg.Events,
+		arg.SessionID,
+	)
+	return err
 }
 
 const insertSandboxSnapshot = `-- name: InsertSandboxSnapshot :exec
@@ -4602,7 +4680,7 @@ func (q *Queries) NotifySandboxSessionRequest(ctx context.Context, db DBTX, sess
 
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
-  durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+  pause_reason='vm_lost', durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(days=>($1::integer[])[array_position($2::text[], a.plan)]),
   updated_at=now()
   FROM accounts a
@@ -4636,7 +4714,7 @@ func (q *Queries) PauseExpiredPersistentSandboxSessions(ctx context.Context, db 
 
 const pauseLostSandboxSession = `-- name: PauseLostSandboxSession :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
-  durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
+  pause_reason='vm_lost', durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
  WHERE sb.id=$2::text::uuid AND sb.lease_token=$3::text
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing')

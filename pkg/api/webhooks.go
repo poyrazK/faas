@@ -205,6 +205,63 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
+// Sandbox session lifecycle events (ADR-20261129090000): one per
+// transition, queued by a trigger on sandbox_sessions. Like agent_run.*,
+// they reach only accounts in the agents rollout and stay out of the CLI
+// and the public spec until the sandbox launch.
+const (
+	SandboxCreatedWebhookEvent    = "sandbox.created"
+	SandboxReadyWebhookEvent      = "sandbox.ready"
+	SandboxPausedWebhookEvent     = "sandbox.paused"
+	SandboxIdlePausedWebhookEvent = "sandbox.idle_paused"
+	SandboxResumedWebhookEvent    = "sandbox.resumed"
+	SandboxClosedWebhookEvent     = "sandbox.closed"
+	SandboxExpiredWebhookEvent    = "sandbox.expired"
+	SandboxFailedWebhookEvent     = "sandbox.failed"
+)
+
+// AllowedSandboxWebhookEvents are the sandbox events, for account receivers
+// and a session's own webhook alike.
+var AllowedSandboxWebhookEvents = []string{SandboxCreatedWebhookEvent, SandboxReadyWebhookEvent, SandboxPausedWebhookEvent,
+	SandboxIdlePausedWebhookEvent, SandboxResumedWebhookEvent, SandboxClosedWebhookEvent, SandboxExpiredWebhookEvent,
+	SandboxFailedWebhookEvent}
+
+// SandboxWebhookPayload is a sandbox.* delivery body. Reason is set on
+// sandbox.paused and sandbox.idle_paused; Outcome and Usage on the
+// terminal events (closed, expired, failed).
+type SandboxWebhookPayload struct {
+	SandboxID     string                   `json:"sandbox_id"`
+	Kind          string                   `json:"kind"`
+	Preset        string                   `json:"preset"`
+	State         string                   `json:"state"`
+	PreviousState string                   `json:"previous_state,omitempty"`
+	Tenant        string                   `json:"tenant,omitempty"`
+	ForkedFrom    string                   `json:"forked_from,omitempty"`
+	Labels        map[string]string        `json:"labels"`
+	OccurredAt    time.Time                `json:"occurred_at"`
+	Reason        string                   `json:"reason,omitempty"`
+	Outcome       *SandboxWebhookOutcome   `json:"outcome,omitempty"`
+	Usage         *SandboxWebhookUsageView `json:"usage,omitempty"`
+}
+
+// SandboxWebhookOutcome is why a session ended.
+type SandboxWebhookOutcome struct {
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// SandboxWebhookUsageView is the session's measured usage at its end, in
+// integers: MeasuredMillis of VM time (FrozenMillis of it frozen),
+// BillableMBMillis of memory, and the peak private memory. Final is false
+// when the VM's last record never arrived.
+type SandboxWebhookUsageView struct {
+	MeasuredMillis   int64 `json:"measured_ms"`
+	FrozenMillis     int64 `json:"frozen_ms"`
+	BillableMBMillis int64 `json:"billable_mb_ms"`
+	PeakPrivateMB    int64 `json:"peak_private_mb"`
+	Final            bool  `json:"final"`
+}
+
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and

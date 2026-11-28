@@ -58,7 +58,7 @@ type SandboxStore interface {
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
 	// Persistent sessions (ADR-20261122132055).
-	BeginSandboxPause(ctx context.Context, id, token string) error
+	BeginSandboxPause(ctx context.Context, id, token, reason string) error
 	CancelSandboxPause(ctx context.Context, id, token string, frozen bool) error
 	ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration) error
 	TouchSandboxCaptures(ctx context.Context, ids []string) error
@@ -324,6 +324,9 @@ type session struct {
 	pausing      bool
 	captureID    string
 	pauseAsked   time.Time
+	// pauseReason is why the session pauses, as the row records it
+	// (ADR-20261129090000): requested, idle, run_limit or evacuated.
+	pauseReason  string
 	paused       bool
 	pauseRetryAt time.Time
 	// lateCaptureID is a pause agentd stopped waiting for: vmmd may still
@@ -824,9 +827,20 @@ func (s *Sandboxes) pauseDue(ss *session, now time.Time, idle time.Duration) str
 	return ""
 }
 
+// sandboxPauseReason is the row's pause_reason for pauseDue's why: an
+// evacuation's reason (a drain, a vmmd stop) records as evacuated.
+func sandboxPauseReason(why string) string {
+	switch why {
+	case "requested", "idle", "run_limit":
+		return why
+	}
+	return "evacuated"
+}
+
 // pause moves the session to pausing and asks vmmd to capture it.
 func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send func(*scheddpb.SandboxRunRequest) error) {
-	if err := s.store.BeginSandboxPause(ctx, ss.claim.ID, ss.claim.LeaseToken); err != nil {
+	reason := sandboxPauseReason(why)
+	if err := s.store.BeginSandboxPause(ctx, ss.claim.ID, ss.claim.LeaseToken, reason); err != nil {
 		s.log.Warn("agentd: begin sandbox pause failed", "sandbox_id", ss.claim.ID, "err", err)
 		ss.mu.Lock()
 		ss.pauseRetryAt = s.now().Add(sandboxPauseRetry)
@@ -835,7 +849,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	}
 	captureID := uuid.NewString()
 	ss.mu.Lock()
-	ss.pausing, ss.captureID, ss.pauseAsked = true, captureID, s.now()
+	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseReason = true, captureID, s.now(), reason
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: &scheddpb.SandboxRunPause{CaptureId: captureID}}}); err != nil {
@@ -847,7 +861,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 // lease; the stream ends after this.
 func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.SandboxRunPaused) error {
 	ss.mu.Lock()
-	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
+	captureID, node, asked, evacuated, reason := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != "", ss.pauseReason
 	late := captureID == "" && ss.lateCaptureID != ""
 	if late {
 		captureID, asked = ss.lateCaptureID, ss.lateAsked
@@ -859,7 +873,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	if late {
 		// The pause agentd stopped waiting for landed after all: the row went
 		// back to ready, so it pauses again to take the capture.
-		if err := s.store.BeginSandboxPause(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken); err != nil {
+		if err := s.store.BeginSandboxPause(context.WithoutCancel(ctx), ss.claim.ID, ss.claim.LeaseToken, reason); err != nil {
 			return err
 		}
 	}

@@ -95,7 +95,7 @@ func TestGrowPausedVolumeUsesUpTheCapture(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	id := liveWithVolume(t, pool, s, "tok-a", true, true)
-	if err := s.BeginSandboxPause(ctx, id, "tok-a"); err != nil {
+	if err := s.BeginSandboxPause(ctx, id, "tok-a", "requested"); err != nil {
 		t.Fatal(err)
 	}
 	const captureID = "44444444-4444-4444-4444-444444444444"

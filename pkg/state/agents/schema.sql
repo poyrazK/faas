@@ -13,11 +13,16 @@ CREATE TABLE platform_tenants (
  status text NOT NULL
 );
 CREATE TABLE app_webhooks (
- id uuid NOT NULL,
+ id uuid NOT NULL DEFAULT gen_random_uuid(),
+ app_id uuid,
  account_id uuid NOT NULL,
  scope text NOT NULL DEFAULT 'app',
+ target_url text NOT NULL DEFAULT '',
+ secret_sealed bytea NOT NULL DEFAULT '\\x',
  enabled boolean NOT NULL DEFAULT true,
- event_filter text[] NOT NULL DEFAULT '{}'
+ event_filter text[] NOT NULL DEFAULT '{}',
+ sandbox_session_id uuid,
+ created_by_account_id uuid
 );
 CREATE TABLE app_webhook_deliveries (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -26,6 +31,7 @@ CREATE TABLE app_webhook_deliveries (
  account_id uuid NOT NULL,
  event text NOT NULL,
  payload jsonb NOT NULL,
+ status text NOT NULL DEFAULT 'pending',
  source_event_id uuid
 );
 CREATE TABLE github_installations (
@@ -269,7 +275,8 @@ CREATE TABLE sandbox_sessions (
  durability text,
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
- resume_not_before timestamptz
+ resume_not_before timestamptz,
+ pause_reason text
 );
 
 CREATE TABLE sandbox_session_captures (

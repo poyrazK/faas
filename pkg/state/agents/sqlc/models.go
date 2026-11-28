@@ -216,11 +216,16 @@ type App struct {
 }
 
 type AppWebhook struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	Scope       string
-	Enabled     bool
-	EventFilter []string
+	ID                 pgtype.UUID
+	AppID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Scope              string
+	TargetUrl          string
+	SecretSealed       []byte
+	Enabled            bool
+	EventFilter        []string
+	SandboxSessionID   pgtype.UUID
+	CreatedByAccountID pgtype.UUID
 }
 
 type AppWebhookDelivery struct {
@@ -230,6 +235,7 @@ type AppWebhookDelivery struct {
 	AccountID     pgtype.UUID
 	Event         string
 	Payload       []byte
+	Status        string
 	SourceEventID pgtype.UUID
 }
 
@@ -370,6 +376,7 @@ type SandboxSession struct {
 	ResumedCold         bool
 	ForkedFrom          pgtype.UUID
 	ResumeNotBefore     pgtype.Timestamptz
+	PauseReason         pgtype.Text
 }
 
 type SandboxSessionCapture struct {
