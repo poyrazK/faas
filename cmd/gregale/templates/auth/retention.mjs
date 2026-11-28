@@ -44,6 +44,23 @@ const unusedClientStatement = `UPDATE auth.oauth_clients SET deleted_at = now() 
       AND NOT EXISTS (SELECT 1 FROM auth.oauth_authorizations a WHERE a.client_id = c.id AND a.created_at > now() - make_interval(hours => $1))
     LIMIT $2)`
 
+// Sign-in records (sql/0025) older than limits.newDeviceDays: past that, a
+// network or device kind counts as new again.
+const signInSeenStatement = `DELETE FROM gregale_auth.sign_in_seen WHERE key IN (
+    SELECT key FROM gregale_auth.sign_in_seen WHERE last_seen < now() - make_interval(days => $1) LIMIT $2)`
+
+// Security events (sql/0026) AUTH_SECURITY_LOG_DAYS after their last one.
+const securityEventStatement = `DELETE FROM gregale_auth.security_events WHERE id IN (
+    SELECT id FROM gregale_auth.security_events WHERE last_at < now() - make_interval(days => $1) LIMIT $2)`
+
+export function createSecurityEventPruner(options) {
+  return createPruner({ ...options, statement: securityEventStatement, event: 'security_events' })
+}
+
+export function createSignInSeenPruner(options) {
+  return createPruner({ ...options, days: limits.newDeviceDays, statement: signInSeenStatement, event: 'sign_in_seen' })
+}
+
 export function createUnusedClientPruner(options) {
   return createPruner({ ...options, days: limits.oauthUnusedClientHours, statement: unusedClientStatement, event: 'unused_oauth_clients' })
 }

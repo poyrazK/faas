@@ -1,4 +1,4 @@
--- filename: 20261128135329100_mcp_tool_scan.sql
+-- filename: 20261128192911100_mcp_tool_scan.sql
 -- migration-compat: expand
 
 -- +goose Up

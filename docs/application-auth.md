@@ -185,7 +185,10 @@ treat it like the user's own) and:
 - cannot leave access behind in the user's organizations: no
   service-account secrets or invitations, role changes, or changes to the
   organization's second-factor rule, identity providers or domains (use the
-  admin key for those, so they are recorded as yours);
+  admin key for those, so they are recorded as yours). It may remove
+  members and revoke invitations, including as team actions; those, like
+  every organization change it makes, carry `impersonated_by` with your
+  admin key's ID in the organization's audit log and team action history;
 - appears to the user on their account page as opened by support.
 
 Only users with a confirmed email address can be opened: GoTrue has no
@@ -242,6 +245,7 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--brand-name`, `--brand-color`, `--brand-logo-url` | The hosted pages' name, accent colour and logo (see Hosted pages); `none` removes one. |
 | `--captcha turnstile\|hcaptcha\|off`, `--captcha-site-key`, `--captcha-secret-stdin` | A CAPTCHA on sign-up, sign-in and password reset (see CAPTCHA). |
 | `--activity-retention DAYS\|forever` | How long sign-in activity is kept (see Manage users). |
+| `--security-log-days N\|default` | How long security events are kept, 30 days by default (see Security events). |
 | `--sms PROVIDER\|off`, `--sms-account`, `--sms-sender`, `--sms-secret-stdin` | Phone sign-in by text message (see Phone sign-in). |
 | `--sms-countries CODES\|all` | The countries phone sign-in may text (see Phone sign-in). |
 | `--sso on\|off` | Organization single sign-on with SAML (see Organization single sign-on). |
@@ -491,15 +495,170 @@ parking and waking:
 | Wrong passwords for one account from any address | 50 |
 | Wrong authenticator, SMS or recovery codes for one user | 10 |
 
-A spent budget answers `429` with `error_code` `too_many_attempts` and a
-`Retry-After` header until its window ends, before GoTrue checks the
-password; a correct password from the same address is held too. A correct
-password from another address still signs in and resets the account's
-count. Someone who spends an account's budget from many addresses pauses
-password sign-in for that account, not magic links, codes, providers or
-passkeys. Failed service-account secrets are counted the same way, per client
-address. Counts are kept as digests, never as addresses or numbers, and
-are deleted a day after their window.
+A spent budget answers `429` with `error_code` `too_many_attempts`, the
+limit, the count, this page's address and a `Retry-After` header until its
+window ends, before GoTrue checks the
+password; a correct password from the same address is held too. Held
+attempts are not counted, so hammering a held address does not spend the
+account's budget.
+
+Someone who spends an account's budget from many addresses cannot lock its
+owner out on a network they use: past that budget, a password sign-in
+still goes ahead from a network (an IPv4 address or IPv6 /64) the account
+signed in from in the last 30 days, or, when the app uses
+[CAPTCHA](#captcha), from anywhere with a solved CAPTCHA, which GoTrue
+checks on every password sign-in, up to four times the budget (200 in 15
+minutes). Without CAPTCHA, the owner on a network
+they have not used (travelling, a new provider) waits for the window to
+end like everyone else, so turn CAPTCHA on if that matters; magic links,
+codes, providers and passkeys keep working meanwhile. A network counts as
+trusted only once a client used a session there (a sign-in only an email
+link's redirect showed is not enough, since link scanners follow those,
+and refreshing a session trusts only a network the account is already
+trusted on or where that device just got a session by redirect, so a
+stolen refresh token does not make its network trusted),
+and never when more than 20 accounts signed in from it in those 30 days,
+such as your own server signing users in. Sign-ins your server completes
+for a user (a code exchange or sign-in from Node, Python, Go, curl and
+similar HTTP libraries, or with no user agent; Android's okhttp counts as a
+device) are not recorded at all: they
+neither trust a network nor alert. Signing in clears the address's count
+but leaves the account's failures, so it does not hand the guesser a fresh
+budget; a correct password is never counted as a failure. Failed
+service-account secrets are counted the same way, per client address.
+Counts are kept as digests, never as addresses or numbers, and are deleted
+a day after their window.
+
+### Messages sent
+
+Sign-in codes, magic links, password resets, confirmation emails and texts,
+email and phone changes, re-authentication codes and SMS second-factor
+challenges cost you money and may reach a stranger. The Auth app counts
+each request that may send one, in its database:
+
+| Budget | Default an hour | Change it with |
+| --- | --- | --- |
+| Messages to one email address, phone number or (for re-authentication and SMS challenges) user | 5 | `--messages-per-recipient` (1-50, or `default`) |
+| Messages one network asks for | off | `--messages-per-network` (1-1000, or `off`) |
+
+```sh
+gregale auth config shop-auth --messages-per-recipient 3 --messages-per-network 100
+```
+
+A spent budget answers `429` with `code` and `error_code`
+`too_many_messages` (supabase-js reads the latter), `scope`
+(`recipient` or `network`), the limit, the count, `Retry-After` and this
+page's address, before GoTrue sends anything. A request GoTrue refuses is
+not counted, nor is one GoTrue never answered. An email or phone change
+also counts against the signed-in user, since GoTrue writes to the current
+address too; a forged token's count is given back when GoTrue refuses it,
+and a profile save that leaves the email and phone unchanged is not counted.
+An email address's budget is its inbox's: `ann+1@example.com` shares
+`ann@example.com`'s, and Gmail addresses ignore dots. So that a stranger asking
+for someone's links cannot keep them from signing in, a request from a
+network that account trusts (see above) passes a spent recipient budget,
+up to four times the budget. The network budget is off by default
+because an app that sends sign-in emails from its own server asks from one
+network for all its users; turn it on only if your users call the Auth app
+from their own browsers or apps.
+
+### New-device alerts
+
+When the app has an [email provider](#email), a sign-in from both a network
+and a device the account has not used in 90 days emails the person, naming
+the browser and system, the network and the time, so they can reset their
+password if it was not them. A first sign-in, or the first after 90 days
+away, sends nothing, and so does a sign-in only an email link's redirect
+showed (link scanners follow those); a refreshed session from a new network
+and device alerts, since a stolen refresh token looks like that. At most
+one alert goes out per device in 90 days; if sending fails, the sign-in is
+still recorded and the next sign-in from that device tries again. Sessions support staff open as a
+user are never recorded. The device is what
+the client says it is, so someone who copies the person's browser and
+system from a new network gets no alert; the alert is a signal, not a
+guarantee. Without an email provider, `gregale auth config` shows alerts as
+on but none are sent. Change the wording
+with the `new_device` email; turn alerts off with:
+
+```sh
+gregale auth config shop-auth --new-device-alerts off
+```
+
+The Auth app remembers networks and devices as digests per user (a device
+is its browser's user agent without version numbers), never as addresses,
+and forgets them after 90 days.
+
+### Security events
+
+GoTrue's activity log shows sign-ins, but not what the protections above
+did. The Auth app records that itself, so you can tell someone guessing
+passwords from a user who forgot theirs:
+
+| Event | When |
+| --- | --- |
+| `password_failed` | A wrong password |
+| `code_failed` | A wrong second-step code (authenticator, SMS or recovery code) |
+| `held` | An attempt refused because a budget is spent (`429 too_many_attempts`) |
+| `captcha_pass` | A sign-in past a spent account budget because the app checks a CAPTCHA |
+| `trusted_pass` | A sign-in, or a message, past a spent budget from a network the account trusts |
+| `message_limited` | A message refused because a budget is spent (`429 too_many_messages`) |
+| `new_device_alert` | A sign-in from a network and a device the account had not used in 90 days (`emailed` says whether the new-device email went out) |
+| `released` | An administrator released the user's holds (`budgets` cleared, `admin_key`) |
+
+Alike events share one entry with a count: wrong passwords for one account
+from one network in one minute, or every attempt one spent budget refused
+for one account from one network until it reopened. `captcha_pass` is
+recorded only when GoTrue accepted the CAPTCHA and went on to check the
+password. An entry names the network (an IPv4 /24 or IPv6 /48),
+never the address, and keeps a digest of the first address it saw (the
+same address always gives the same digest); it does not count how many
+addresses in the network took part. A wrong password for an address no account has
+is recorded without a user.
+
+On the dashboard's **Security** tab, search for a kind such as `held` or a
+network such as `203.0.113.0/24` (an address, an IPv4 /24 or an IPv6 /48). A user's panel shows their recent events
+and, while a budget still holds them, what holds them and until when. From
+a terminal:
+
+```sh
+printf '%s' "$ADMIN_KEY" | gregale auth activity shop-auth --security --kind held --admin-key-stdin
+```
+
+`--user ID` and `--network NET` narrow it, and `--json` prints the entries.
+The admin API serves them at `GET /admin/v1/security-events` (scope
+`users:read`; `user`, `kind`, `network`, `page`, `per_page`), and
+`GET /admin/v1/users/ID` lists `holds`.
+
+To let a held user sign in again at once, release their holds: the user
+panel's **Release holds**, or
+
+```sh
+gregale auth users release shop-auth ada@example.com
+```
+
+(`POST /admin/v1/users/ID/release-holds`, scope `users:write`). It clears
+every budget that may hold them: wrong passwords for their email address
+and phone number, from every network their security events name, wrong
+second-step codes, and messages to them, but never a limit a whole network
+shares. The release is recorded as a `released` event with the admin key's
+ID. If someone is still guessing,
+the next wrong passwords hold the account again.
+
+Entries are kept 30 days after their last event, and go with their user.
+Keep them longer or shorter:
+
+```sh
+gregale auth config shop-auth --security-log-days 90   # 1-365, or default
+```
+
+Recording never slows or fails a sign-in: if the database cannot take an
+entry, the Auth app logs `security_event_failed` and carries on. Entries
+are written one at a time from a queue in which alike events merge into
+one count; if more than 1,000 different entries are waiting, new ones are
+dropped and the app logs `security_events_dropped` with how many, at most
+once a minute. Address
+digests are keyed from the app's JWT secret, so rotating that secret
+starts new digests.
 
 ### Rate limits
 
@@ -978,6 +1137,7 @@ email, so templates cannot add markup. Separate paragraphs with a blank line.
 | `code` | a one-time code is needed, such as before a sensitive change | `{{app}}` `{{email}}` `{{code}}` |
 | `security_notice` | a password, address, phone, sign-in method or second factor changes | `{{app}}` `{{email}}` `{{event}}` |
 | `organization_invitation` | a member invites someone to an organization | `{{app}}` `{{email}}` `{{org}}` `{{link}}` |
+| `new_device` | the account signs in from a new network and device ([alerts](#new-device-alerts)) | `{{app}}` `{{email}}` `{{device}}` `{{network}}` `{{time}}` |
 
 When an email carries a link or code and your body does not place
 `{{link}}` or `{{code}}`, it is added at the end. Subjects take at most 150
@@ -1243,6 +1403,8 @@ The Auth app then publishes these events from its source (`app.<auth app id>`):
 | `auth.user.banned` | A ban starts | `until` |
 | `auth.user.unbanned` | A ban is lifted | |
 | `auth.user.deleted` | A user is deleted | |
+| `auth.user.locked` | Wrong passwords for the account, or wrong second-step codes, from anywhere spend its budget, so sign-ins are held (once per hold; one address's holds raise none) | `budget` (`password_account` or `second_step`), `until` |
+| `auth.user.new_device` | A sign-in from a network and a device the account had not used in 90 days (whether or not the new-device email is on; once per device kind in 90 days, and once more if you turn the email on) | `device`, such as `Firefox on macOS` |
 
 Events carry the user ID and these facts only, never an address, a phone number or metadata,
 because Gregale stores published events. Look the user up in your own
@@ -1305,6 +1467,7 @@ terminal:
 gregale auth users list shop-auth --search example.com
 gregale auth users get shop-auth ada@example.com
 gregale auth users sign-out shop-auth ada@example.com
+gregale auth users release shop-auth ada@example.com   # lift sign-in holds
 gregale auth users ban shop-auth ada@example.com --for 7d
 gregale auth users unban shop-auth ada@example.com
 gregale auth users claims shop-auth ada@example.com --set plan=pro
@@ -1379,6 +1542,13 @@ reported as `email_exists`.
   clients yourself with `gregale auth oauth-clients` or turn
   self-registration off.
 - Failed sign-in and second-step budgets count an IPv6 client by its /64.
+- An account trusts the networks it signed in from in the last 30 days
+  (see [Wrong passwords and codes](#wrong-passwords-and-codes)).
+- One recipient gets at most 5 sign-in messages an hour unless you change
+  it (at most 50); a network limit (at most 1,000) is off unless you set
+  one (`429 too_many_messages`).
+- A network more than 20 accounts signed in from in 30 days is trusted for
+  none of them.
 - `/settings/v1/admin-keys/<ID>` answers 60 lookups an hour per client
   address.
 - The dashboard page reaches the Auth app at its canonical address. If you

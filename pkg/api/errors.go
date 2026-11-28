@@ -5051,12 +5051,34 @@ func ErrPlanJobsNotAllowed(p Plan) *Problem {
 // 403 (not 402) because the plan DOES unlock jobs — the right copy
 // is "delete / cancel / shrink to add another", not "upgrade".
 func ErrJobQuota(plan Plan, quotaName string, limit, observed int) *Problem {
+	// A per-job setting over the plan cap was told to cancel a task or
+	// delete a job (prod hunt r80, --ram over the cap); only the count caps
+	// free up that way.
+	if setting, ok := jobQuotaSettings[quotaName]; ok {
+		return NewProblem(http.StatusForbidden, CodeJobQuotaExceeded,
+			"Job setting over plan limit",
+			fmt.Sprintf("%s plan allows at most %d for a job's %s; this job asks for %d. Lower it to %d or less, or upgrade the plan.",
+				plan, limit, setting, observed, limit)).
+			WithLimit(int64(limit), int64(observed)).
+			WithDocs(docsBase + "/plans")
+	}
 	return NewProblem(http.StatusForbidden, CodeJobQuotaExceeded,
 		"Job limit reached",
 		fmt.Sprintf("%s plan caps jobs at %d for %s; you have %d. Cancel a task or delete a job to free capacity.",
 			plan, limit, quotaName, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/plans")
+}
+
+// jobQuotaSettings names the per-job caps of ErrJobQuota, as the setting a
+// customer lowers (the CLI flag in parentheses).
+var jobQuotaSettings = map[string]string{
+	"ram_mb":          "memory in MB (--ram)",
+	"task_timeout_s":  "task timeout in seconds (--timeout)",
+	"timeout_sec":     "timeout in seconds (--timeout)",
+	"max_parallelism": "parallelism (--parallelism)",
+	"tasks_per_run":   "task count",
+	"retry_max":       "retries (--retries)",
 }
 
 // ValidateJobRAMMB refuses a job or image run whose memory cannot boot a
@@ -7748,6 +7770,45 @@ func ErrOrgInvitationCapExceeded(limit, observed int) *Problem {
 		fmt.Sprintf("the plan caps this organization at %d pending invitation(s); you have %d.",
 			limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgPlanHasNoSeats is the 403 an organization whose plan has no member
+// seats (Free) answers to an invitation. It keeps the invitation-cap code so
+// clients that branch on it still do, and names the upgrade instead of a
+// "0 of 0" limit (ADR-20261127200000).
+func ErrOrgPlanHasNoSeats(slug string, plan Plan) *Problem {
+	detail := fmt.Sprintf("organization %s is on the %s plan, which has no seats for other members; upgrade the organization before inviting.",
+		slug, plan)
+	if !plan.Valid() {
+		detail = fmt.Sprintf("organization %s has no plan with seats for other members; choose a paid plan for it before inviting.", slug)
+	}
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationCapExceeded,
+		"Organization plan has no member seats", detail).
+		WithLimit(0, 0).
+		WithFix("gregale --org " + slug + " billing plan hobby").
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgSeatsUnavailable is the 403 an invitation accept answers when the
+// organization's plan has no member seats: the invitation stays pending until
+// an owner upgrades the organization.
+func ErrOrgSeatsUnavailable() *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgMemberCapExceeded,
+		"Organization plan has no member seats",
+		"this organization's plan has no seats for other members; ask its owner to upgrade the organization, then accept the invitation again.").
+		WithLimit(0, 0).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgSeatsFull is the 403 an invitation accept answers when the
+// organization's paid plan has no free seat. The invitee is not a member yet,
+// so it names neither the limit nor the headcount; members read those from
+// seat_usage.
+func ErrOrgSeatsFull() *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgMemberCapExceeded,
+		"Organization has no free member seat",
+		"every member seat on this organization's plan is taken; ask its owner to free a seat or upgrade the plan, then accept the invitation again.").
 		WithDocs(docsBase + "/orgs#member-limits")
 }
 

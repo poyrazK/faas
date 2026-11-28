@@ -3630,6 +3630,10 @@ const (
 	// OutboundAISemanticCacheIndexBytesMax bounds one outboundd process's
 	// semantic index across every integration.
 	OutboundAISemanticCacheIndexBytesMax = 64 << 20
+	// OutboundCacheSnapshotMaxAgeSeconds is the oldest cache snapshot a
+	// starting outboundd loads (ADR-20261128150000): a snapshot left by a
+	// generation that stopped longer ago is stale and deleted unread.
+	OutboundCacheSnapshotMaxAgeSeconds = 600
 	// Managed prompts (ADR 20261114180740): a version's messages, distinct
 	// variables, stop strings and size (messages, defaults and params); the
 	// largest response_format object; description and note lengths; the
@@ -5215,10 +5219,11 @@ func PlanMeetsMinimumPlan(customer, minimumPlan Plan) bool {
 // FullRootfsAllowedPlans (M-3 / ADR-141 §Decision 2) is the closed
 // set of plans whose customers may auto-dispatch to the
 // full-rootfs build path on the typed `oci.ErrLayersNotAboveBase`
-// signal. PlanFree is intentionally absent — Free customers
-// must explicitly opt in via `deployment.FullRootfsOverride=&true`.
+// signal. Every plan is in it since the ADR-147 amendment of
+// 2026-11-28: a full-rootfs layer is held to the plan's existing
+// app-layer cap, so Free gains no disk beyond its 256 MB.
 // Order matters for PlanMeetsFullRootfs's rank comparison.
-var FullRootfsAllowedPlans = []Plan{PlanHobby, PlanPro, PlanScale}
+var FullRootfsAllowedPlans = []Plan{PlanFree, PlanHobby, PlanPro, PlanScale}
 
 // PlanMeetsFullRootfs returns true iff the customer's plan is in
 // FullRootfsAllowedPlans. Mirrors PlanMeetsMinimumPlan's closed-set
@@ -5228,10 +5233,8 @@ var FullRootfsAllowedPlans = []Plan{PlanHobby, PlanPro, PlanScale}
 //
 // imaged.buildImageLayer consults this on the typed
 // `ErrLayersNotAboveBase` dispatch (commit 6) to decide whether
-// to auto-dispatch. Free-plan customers must pass
-// `FullRootfsOverride=&true` to opt in; the dispatch table
-// honours override-first so an explicit override wins over the
-// auto gate.
+// to auto-dispatch. The dispatch table honours override-first so
+// an explicit override wins over the auto gate.
 func PlanMeetsFullRootfs(p Plan) bool {
 	for _, allowed := range FullRootfsAllowedPlans {
 		if p == allowed {
@@ -5252,15 +5255,16 @@ const (
 // cap on the number of /etc/passwd entries BuildFullRootfs merges
 // into /etc/faas/app_passwd. Hobby 16 / Pro 64 / Scale 256 — the
 // scale cap matches the on-disk binary table ceiling
-// (defaultPasswdTableMaxEntries in pkg/rootfs). PlanFree is 0
-// because Free does not auto-dispatch to full-rootfs.
+// (defaultPasswdTableMaxEntries in pkg/rootfs). Free matches Hobby
+// (ADR-147 amendment 2026-11-28): at 0, a Free image's named USER
+// such as distroless' "nonroot" could not be resolved at boot.
 //
 // Excess entries are silently dropped at table-write time; the
 // metric counter imaged_passwd_entries_total{outcome="over_cap"}
 // fires so the dashboard tripwires on misbuilt images without
 // polluting the success series. Lookup is O(1) per call.
 var UserUIDOverrideMax = map[Plan]int{
-	PlanFree:  0,
+	PlanFree:  16,
 	PlanHobby: 16,
 	PlanPro:   64,
 	PlanScale: 256,
@@ -5268,27 +5272,28 @@ var UserUIDOverrideMax = map[Plan]int{
 
 // MaxFullRootfsLayerBytes (M-3 / ADR-141 §Decision 5) is the
 // per-plan ceiling on the unpacked full-rootfs staging tree size.
-// Hobby 256 MB / Pro 1 GB / Scale 4 GB. PlanFree absent because
-// Free cannot auto-dispatch; an explicit Free + override deploy
-// is gated at admission time on PlanMeetsFullRootfs.
+// Free 256 MB / Hobby 256 MB / Pro 1 GB / Scale 4 GB. Free's entry
+// equals its AppLayerMaxMB, so full-rootfs gives Free no more disk
+// than a two-drive layer (ADR-147 amendment 2026-11-28).
 //
 // pkg/rootfs.CheckCapForStaging consults this in addition to the
 // two-drive AppLayerMaxMB ceiling so a Hobby customer cannot ship
 // a 4 GB full-rootfs image that would push them onto the
 // Scale-plan billing rate.
 var MaxFullRootfsLayerBytes = map[Plan]int64{
+	PlanFree:  256 << 20, // 256 MB
 	PlanHobby: 256 << 20, // 256 MB
 	PlanPro:   1 << 30,   // 1 GB
 	PlanScale: 4 << 30,   // 4 GB
 }
 
 // FullRootfsAllowAutoDefault (M-3 / ADR-141 §Decision 2) is the
-// per-plan default for state.Deployment.FullRootfsAllowAuto. Free
-// customers default to false (no auto-dispatch); paid plans default
-// to true. The customer can override per-deployment via
-// FullRootfsOverride (commit 6's tri-state).
+// per-plan default for state.Deployment.FullRootfsAllowAuto. Every
+// plan defaults to true since the ADR-147 amendment of 2026-11-28.
+// The customer can override per-deployment via FullRootfsOverride
+// (commit 6's tri-state).
 var FullRootfsAllowAutoDefault = map[Plan]bool{
-	PlanFree:  false,
+	PlanFree:  true,
 	PlanHobby: true,
 	PlanPro:   true,
 	PlanScale: true,
@@ -6356,6 +6361,14 @@ type Limits struct {
 	// pkg/state.PgStore.CreateCronIfUnderQuota.
 	CronLimitPerApp     int
 	CronLimitPerAccount int
+
+	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
+	// sessions, `app cp`, `app port-forward`) one account may have queued or
+	// running at once, across all its apps. Each holds a VM of the app's size.
+	// Release commands, command crons and platform probes are not counted.
+	// The hot `app_task_concurrency` runtime-config key overrides it per plan
+	// (pkg/api/app_task_concurrency.go).
+	AppTaskConcurrency int
 
 	// EventSubscriptionsPerApp and EventSubscriptionsPerAccount cap the
 	// enabled event subscriptions (gregale.yaml event_triggers) of one app
@@ -7679,6 +7692,7 @@ var planLimits = map[Plan]Limits{
 		// value the store still reads.
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
+		AppTaskConcurrency:           2,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
 		// M-2 / ADR-137+138: Free stays request-only — same
@@ -8131,6 +8145,7 @@ var planLimits = map[Plan]Limits{
 		// template's tutorials.
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
+		AppTaskConcurrency:           4,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
 		// M-2 / ADR-137+138: Hobby gets the documented 30 s
@@ -8584,6 +8599,7 @@ var planLimits = map[Plan]Limits{
 		// run more apps (25) than Hobby (5).
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
+		AppTaskConcurrency:           10,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
 		// M-2 / ADR-137+138: Pro doubles Hobby's defaults
@@ -9011,6 +9027,7 @@ var planLimits = map[Plan]Limits{
 		// at the per-app cap, the typical SaaS fan-out.
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
+		AppTaskConcurrency:           25,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
 		// M-2 / ADR-137+138: Scale doubles Pro (ADR-138
@@ -10497,6 +10514,14 @@ const (
 	// requests a second. The rest of the rule's inspect_body_bytes is still
 	// sampled off-path and reported.
 	EdgeWAFMaxInlineBodyBytes = 2 << 10
+	// EdgeWAFMaxInlineBodyFields is how many JSON leaf values or form fields
+	// of that prefix a warn or block rule scores in-path. CRS runs each
+	// body rule once per parsed field, so the cost grows with fields, not
+	// bytes; the rest of the prefix is sampled off-path and reported. On
+	// the 4-vCPU test host (2026-11-28) 6 fields kept the in-path p95 at
+	// 1.5-2.0 ms at 100-500 req/s; 8 fields reached 2.5 ms and 16 fields
+	// 4 ms at 500 req/s, past criterion W1's 2 ms.
+	EdgeWAFMaxInlineBodyFields = 6
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
@@ -18515,6 +18540,54 @@ const (
 	// look up an admin key's scopes by ID in an hour, so IDs cannot be
 	// enumerated.
 	AuthAdminKeyLookupsPerAddress = 60
+	// AuthTrustedNetworkDays is how long a network (an IPv4 address or IPv6
+	// /64) a user signed in from stays trusted: from it, the user's password
+	// sign-ins pass even while their account-wide failure budget is spent,
+	// so a stranger guessing from elsewhere cannot lock them out.
+	AuthTrustedNetworkDays = 30
+	// AuthTrustedNetworkMaxAccounts: a network more accounts than this
+	// signed in from in AuthTrustedNetworkDays (an app's own server, a shared
+	// egress) is trusted for none of them.
+	AuthTrustedNetworkMaxAccounts = 20
+	// AuthTrustedBudgetMultiplier caps the exceptions to a spent budget: a
+	// solved CAPTCHA passes a spent account-wide password budget, and a
+	// trusted network a spent message budget for one recipient, only up to
+	// this many times the budget.
+	AuthTrustedBudgetMultiplier = 4
+	// AuthNewDeviceDays is how long an Auth app remembers the networks and
+	// device kinds a user signed in from; a sign-in from both a network and a
+	// device kind unseen that long emails the user (new-device alerts).
+	// AuthSignInSeenRefreshSeconds is how often one sign-in record is
+	// refreshed, so frequent token refreshes do not each write.
+	AuthNewDeviceDays            = 90
+	AuthSignInSeenRefreshSeconds = 3600
+	// AuthMessagesPerRecipientDefault bounds the sign-in codes, magic links,
+	// password resets and confirmations an Auth app sends in
+	// AuthMessageWindowSeconds to one email address or phone number, unless
+	// the owner sets AUTH_MESSAGES_PER_RECIPIENT, up to
+	// AuthMessagesPerRecipientMax. AUTH_MESSAGES_PER_NETWORK, off by default
+	// because an app sending from its own server asks from one network for
+	// all its users, bounds those one network asks for, up to
+	// AuthMessagesPerNetworkMax. Each message costs the owner money and may
+	// land in a stranger's inbox.
+	AuthMessagesPerRecipientDefault = 5
+	AuthMessagesPerRecipientMax     = 50
+	AuthMessagesPerNetworkMax       = 1000
+	AuthMessageWindowSeconds        = 3600
+	// AuthSecurityLogDaysDefault is how long an Auth app keeps its security
+	// events (wrong passwords and codes, holds, passes past a spent account
+	// budget, message limits and new-device alerts) after the last one alike,
+	// unless the owner sets AUTH_SECURITY_LOG_DAYS, up to
+	// AuthSecurityLogMaxDays. They name networks and keyed address digests,
+	// never addresses, and live in the owner's own database.
+	AuthSecurityLogDaysDefault = 30
+	AuthSecurityLogMaxDays     = 365
+	// AuthSecurityEventsQueued bounds the security-event rows an Auth app
+	// instance holds waiting for its one writer; alike events merge into a
+	// waiting row's count, and past the bound events are dropped (and the
+	// count logged), so recording neither grows memory nor takes more than
+	// one of the front's database connections during an attack.
+	AuthSecurityEventsQueued = 1000
 	// AuthAnonymousRetentionMaxDays bounds how long idle anonymous users may
 	// be kept before the Auth app deletes them, when the owner sets a limit.
 	AuthAnonymousRetentionMaxDays = 3650
