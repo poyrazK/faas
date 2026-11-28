@@ -53789,6 +53789,18 @@ components:
           items: {$ref: '#/components/schemas/RouteCustomerObservation'}
         customers_truncated: {type: boolean, description: "More identity pairs matched than the customer detail limit."}
         other_customer_requests: {type: integer, format: int64, minimum: 0, description: "Identified requests belonging to identity pairs omitted by the detail cap."}
+    MCPToolScanFinding:
+      description: "One rule match of a tool safety scan."
+      type: object
+      required: [rule, severity, kind, name, path]
+      properties:
+        rule: {type: string, description: "Such as instruction_override, concealment, sensitive_file or exfiltration."}
+        severity: {type: string, enum: [high, medium, low]}
+        kind: {type: string, enum: [tool, prompt, resource, resource_template]}
+        name: {type: string}
+        path: {type: string, description: "JSON pointer to the matched text within the item."}
+        excerpt: {type: string, description: "The matched text, escaped and at most 120 characters."}
+        text_sha256: {type: string, description: "SHA-256 of the whole field; a review covers exactly this text."}
     RouteCustomerUsageResponse:
       type: object
       description: "Bounded observed customer usage for one app, deployment and half-open retained telemetry window."
@@ -55372,6 +55384,12 @@ components:
             programmatic consumer can render the same UI for both
             rejection paths. Optional + omitempty.
           items: {$ref: '#/components/schemas/SecretFinding'}
+        tool_scan_findings:
+          type: array
+          description: |
+            High-severity tool safety scan findings. Populated by 422
+            `code: mcp_tool_scan_blocked` (ADR-20261128135329).
+          items: {$ref: '#/components/schemas/MCPToolScanFinding'}
         secret_hint:
           type: string
           description: |
