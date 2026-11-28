@@ -3703,7 +3703,8 @@ message RunSandboxStart {
 message RunSandboxAction {
   // action_id is agentd's, echoed on action_done.
   string action_id = 1;
-  // kind is one of navigate, click, type, press, scroll, back, snapshot:
+  // kind is one of navigate, click, type, press, scroll, back, snapshot,
+  // select, hover, wait, upload, tab_open, tab_switch or tab_close:
   // gregale-browser act <kind>. vmmd builds the command from the validated
   // fields below, never from shell text.
   string kind = 2;
@@ -3726,6 +3727,16 @@ message RunSandboxAction {
   // screenshot has the action also capture the viewport as a JPEG, which
   // vmmd stores at storagekey.SandboxScreenshot (ADR-20261117065818 §5).
   bool screenshot = 12;
+  // ADR-20261128180713 §3. values are select's options (by value or
+  // label, at most 20); wait_for is wait's condition (text, ref_gone,
+  // url_contains, load or ms) with its value in text, ref or wait_ms;
+  // paths are upload's files under /workspace (at most 10); tab is
+  // tab_switch's and tab_close's tab, from the snapshot's tabs.
+  repeated string values = 13;
+  string wait_for = 14;
+  int64 wait_ms = 15;
+  repeated string paths = 16;
+  int32 tab = 17;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and

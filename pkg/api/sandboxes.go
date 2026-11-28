@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,6 +120,52 @@ func ValidSandboxBrowseURL(raw string) bool {
 		return false
 	}
 	return SandboxWebHost(u.Hostname())
+}
+
+// ValidSandboxLoopbackURL reports whether raw is an http URL on the
+// session's own loopback: the pages a session in none or registries mode
+// may drive (ADR-20261128180713 §3).
+func ValidSandboxLoopbackURL(raw string) bool {
+	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return false
+	}
+	// The browser's own CDP, live view and guest-init's ports are not pages.
+	switch u.Port() {
+	case "", "80", "443":
+		return true
+	case strconv.Itoa(SandboxBrowserCDPPort), strconv.Itoa(SandboxBrowserCDPPort - 1), strconv.Itoa(SandboxBrowserLivePort):
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port < 65536 && !slices.Contains(SandboxReservedPorts, port)
+}
+
+// ValidSandboxActionURL reports whether a browser action may load raw in a
+// session of network mode: a public host in web mode, the session's own
+// loopback otherwise (ADR-20261128180713 §3).
+func ValidSandboxActionURL(raw, mode string) bool {
+	if mode == SandboxNetworkWeb {
+		return ValidSandboxBrowseURL(raw)
+	}
+	return ValidSandboxLoopbackURL(raw)
+}
+
+// ValidSandboxUploadPath reports whether p is a file an upload action may
+// hand a page: a clean absolute path under /workspace, with no "..".
+func ValidSandboxUploadPath(p string) bool {
+	if len(p) > 1024 || !strings.HasPrefix(p, "/workspace/") || strings.ContainsAny(p, "\x00\r\n") {
+		return false
+	}
+	return path.Clean(p) == p && !strings.Contains(p, "/../") && !strings.HasSuffix(p, "/..")
 }
 
 // Sandbox problem codes.
@@ -323,6 +371,22 @@ const SandboxPresetImage = "image"
 // SandboxBrowserCDPPort is the guest port gregale-browser serves the
 // browser's DevTools protocol on (ADR-20261112133503).
 const SandboxBrowserCDPPort = 9222
+
+// SandboxBrowserLivePort is the guest port gregale-browser serves the live
+// view on (ADR-20261128180713 §1).
+const SandboxBrowserLivePort = 9223
+
+// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3), as
+// gregale-browser act takes them.
+var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close"}
+
+// SandboxBrowserWaitFor are the conditions a wait action takes.
+var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
+
+// SandboxBrowserKeys are the keys a press action takes.
+var SandboxBrowserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+	"PageUp", "PageDown", "Home", "End"}
 
 // SandboxImageDefaultRAMMB is a seller-image session's RAM when ram_mb is
 // omitted, within the plan's AgentRunRAMMBMax.

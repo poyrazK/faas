@@ -194,6 +194,13 @@ type SandboxAction struct {
 	MaxOutputBytes int64
 	// Screenshot has vmmd also store the viewport (ADR-20261117065818 §5).
 	Screenshot bool
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of the kinds
+	// ADR-20261128180713 §3 adds: select, wait, upload and the tab kinds.
+	Values  []string
+	WaitFor string
+	WaitMS  int64
+	Paths   []string
+	Tab     int
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -863,7 +870,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
-				Screenshot: a.Screenshot}}}
+				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab)}}}
 		}
 	}
 	return nil

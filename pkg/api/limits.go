@@ -12270,6 +12270,15 @@ var (
 	SandboxBrowserActionTimeoutSec     = [4]int{0, 30, 30, 30}
 	SandboxBrowserSnapshotDefaultChars = 4000
 	SandboxBrowserTypeMaxChars         = 2048
+	// ADR-20261128180713 §3: a select sets at most
+	// SandboxBrowserSelectValuesMax options and an upload hands at most
+	// SandboxBrowserUploadPathsMax files, each value at most
+	// SandboxBrowserValueMaxChars; a wait waits at most the action's
+	// timeout; a session keeps at most SandboxBrowserTabsMax tabs.
+	SandboxBrowserSelectValuesMax = 20
+	SandboxBrowserUploadPathsMax  = 10
+	SandboxBrowserValueMaxChars   = 256
+	SandboxBrowserTabsMax         = 10
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

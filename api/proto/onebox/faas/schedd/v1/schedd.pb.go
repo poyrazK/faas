@@ -4021,7 +4021,8 @@ func (x *SandboxRunTask) GetMaxOutputBytes() int64 {
 type SandboxRunAction struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	ActionId string                 `protobuf:"bytes,1,opt,name=action_id,json=actionId,proto3" json:"action_id,omitempty"`
-	// kind is one of navigate, click, type, press, scroll, back, snapshot:
+	// kind is one of navigate, click, type, press, scroll, back, snapshot,
+	// select, hover, wait, upload, tab_open, tab_switch or tab_close:
 	// gregale-browser act <kind>. vmmd builds the command from the validated
 	// fields below, never from shell text.
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -4043,7 +4044,17 @@ type SandboxRunAction struct {
 	MaxOutputBytes int64 `protobuf:"varint,11,opt,name=max_output_bytes,json=maxOutputBytes,proto3" json:"max_output_bytes,omitempty"`
 	// screenshot has the action also capture the viewport as a JPEG, which
 	// vmmd stores at storagekey.SandboxScreenshot (ADR-20261117065818 §5).
-	Screenshot    bool `protobuf:"varint,12,opt,name=screenshot,proto3" json:"screenshot,omitempty"`
+	Screenshot bool `protobuf:"varint,12,opt,name=screenshot,proto3" json:"screenshot,omitempty"`
+	// ADR-20261128180713 §3. values are select's options (by value or
+	// label, at most 20); wait_for is wait's condition (text, ref_gone,
+	// url_contains, load or ms) with its value in text, ref or wait_ms;
+	// paths are upload's files under /workspace (at most 10); tab is
+	// tab_switch's and tab_close's tab, from the snapshot's tabs.
+	Values        []string `protobuf:"bytes,13,rep,name=values,proto3" json:"values,omitempty"`
+	WaitFor       string   `protobuf:"bytes,14,opt,name=wait_for,json=waitFor,proto3" json:"wait_for,omitempty"`
+	WaitMs        int64    `protobuf:"varint,15,opt,name=wait_ms,json=waitMs,proto3" json:"wait_ms,omitempty"`
+	Paths         []string `protobuf:"bytes,16,rep,name=paths,proto3" json:"paths,omitempty"`
+	Tab           int32    `protobuf:"varint,17,opt,name=tab,proto3" json:"tab,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4160,6 +4171,41 @@ func (x *SandboxRunAction) GetScreenshot() bool {
 		return x.Screenshot
 	}
 	return false
+}
+
+func (x *SandboxRunAction) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *SandboxRunAction) GetWaitFor() string {
+	if x != nil {
+		return x.WaitFor
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetWaitMs() int64 {
+	if x != nil {
+		return x.WaitMs
+	}
+	return 0
+}
+
+func (x *SandboxRunAction) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *SandboxRunAction) GetTab() int32 {
+	if x != nil {
+		return x.Tab
+	}
+	return 0
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -11370,7 +11416,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xc9\x02\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xbd\x03\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -11387,7 +11433,12 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x10max_output_bytes\x18\v \x01(\x03R\x0emaxOutputBytes\x12\x1e\n" +
 	"\n" +
 	"screenshot\x18\f \x01(\bR\n" +
-	"screenshot\"\xe4\x01\n" +
+	"screenshot\x12\x16\n" +
+	"\x06values\x18\r \x03(\tR\x06values\x12\x19\n" +
+	"\bwait_for\x18\x0e \x01(\tR\awaitFor\x12\x17\n" +
+	"\await_ms\x18\x0f \x01(\x03R\x06waitMs\x12\x14\n" +
+	"\x05paths\x18\x10 \x03(\tR\x05paths\x12\x10\n" +
+	"\x03tab\x18\x11 \x01(\x05R\x03tab\"\xe4\x01\n" +
 	"\x14SandboxRunActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +

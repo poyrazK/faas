@@ -6,7 +6,54 @@ import net from 'node:net';
 import { test } from 'node:test';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, actArgs, fetchArgs, isLocal, pageResult, refScript, relay, rewriteBody, snapshotScript, upgradeHead } = await import('./gregale-browser.mjs');
+const { ACT_KEYS, TABS_MAX, actArgs, fetchArgs, isLocal, pageResult, reconcileTabs, refScript, relay, rewriteBody, snapshotScript, tabsView,
+  upgradeHead, uploadPath } = await import('./gregale-browser.mjs');
+
+test('act reads the kinds ADR-20261128180713 adds', () => {
+  assert.deepEqual(actArgs(['select', '--ref', '2', '--', 'Red', '--blue']).values, ['Red', '--blue']);
+  assert.equal(actArgs(['hover', '--ref', '4']).ref, 4);
+  assert.equal(actArgs(['wait', '--for', 'text', '--', 'Signed in']).value, 'Signed in');
+  assert.equal(actArgs(['wait', '--for', 'ref_gone', '--ref', '3']).waitFor, 'ref_gone');
+  assert.equal(actArgs(['wait', '--for', 'ms', '--ms', '1500']).ms, 1500);
+  assert.equal(actArgs(['wait', '--for', 'load']).waitFor, 'load');
+  assert.deepEqual(actArgs(['upload', '--ref', '5', '--', '/workspace/a.pdf', '/workspace/b c.png']).values,
+    ['/workspace/a.pdf', '/workspace/b c.png']);
+  assert.equal(actArgs(['tab_open', '--', 'https://example.com/']).value, 'https://example.com/');
+  assert.equal(actArgs(['tab_switch', '--tab', '2']).tab, 2);
+  for (const bad of [['select', '--ref', '2'], ['select', '--', 'x'], ['hover'], ['wait'], ['wait', '--for', 'script'],
+    ['wait', '--for', 'text'], ['wait', '--for', 'ms', '--ms', '31000'], ['wait', '--for', 'ref_gone'],
+    ['upload', '--ref', '1', '--', '/etc/passwd'], ['upload', '--ref', '1', '--', '/workspace/../etc/passwd'], ['upload', '--ref', '1'],
+    ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('upload takes only clean paths under /workspace', () => {
+  for (const ok of ['/workspace/a.pdf', '/workspace/dir/b c.png']) {
+    assert.ok(uploadPath(ok), ok);
+  }
+  for (const bad of ['/workspace', '/workspace/', '/workspace/../x', '/workspace/./x', '/workspace//x', '/tmp/x', 'workspace/x', '/workspace/a\nb']) {
+    assert.ok(!uploadPath(bad), bad);
+  }
+});
+
+test('tabs keep their order, and a popup becomes the active tab', () => {
+  // Chromium lists pages newest first.
+  let s = reconcileTabs({ order: [], active: '' }, [{ id: 'a' }]);
+  assert.deepEqual(s, { order: ['a'], active: 'a', close: [] });
+  s = reconcileTabs(s, [{ id: 'c' }, { id: 'b' }, { id: 'a' }]);
+  assert.deepEqual(s, { order: ['a', 'b', 'c'], active: 'c', close: [] });
+  s = reconcileTabs({ order: s.order, active: 'a' }, [{ id: 'c' }, { id: 'a' }]);
+  assert.deepEqual(s, { order: ['a', 'c'], active: 'a', close: [] }, 'a closed tab leaves; the active one stays');
+  s = reconcileTabs({ order: ['a', 'c'], active: 'gone' }, [{ id: 'c' }, { id: 'a' }]);
+  assert.equal(s.active, 'c', 'a lost active tab falls back to the newest');
+  const full = Array.from({ length: TABS_MAX }, (_, i) => `t${i}`);
+  s = reconcileTabs({ order: full, active: 't0' }, [{ id: 'extra' }, ...full.map((id) => ({ id })).reverse()]);
+  assert.deepEqual(s.close, ['extra'], 'a popup past the cap is closed');
+  assert.equal(s.active, 't0');
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, [{ id: 'c', url: 'https://c/', title: 'C' }, { id: 'a', url: 'https://a/', title: 'A' }]),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/', title: 'C', active: true }]);
+});
 
 test('answers point WebSocket URLs at the caller', () => {
   const body = '{"webSocketDebuggerUrl":"ws://127.0.0.1:19221/devtools/browser/b","devtoolsFrontendUrl":"/x?ws=127.0.0.1:19221/devtools/page/p"}';

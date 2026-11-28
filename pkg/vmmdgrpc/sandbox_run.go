@@ -10,6 +10,7 @@ package vmmdgrpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -266,7 +267,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			s.endSandboxActivity(wake.Instance, act)
 		}
 	}()
-	if runner != nil && wake.Browser && wake.Network == api.SandboxNetworkWeb && task == nil {
+	// Any browser session takes actions: a web one on public pages, the
+	// others on the pages they serve themselves (ADR-20261128180713 §3).
+	if runner != nil && wake.Browser && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
@@ -871,9 +874,11 @@ func runSandboxTask(ctx context.Context, runner sandboxTaskRunner, wake fcvm.San
 }
 
 // sandboxActionCommand validates a browser action and builds its command
-// (ADR-20261117065818 §2). The command is fixed; the caller's fields reach
-// it only as validated flags and, after "--", one value.
-func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
+// (ADR-20261117065818 §2, ADR-20261128180713 §3). The command is fixed; the
+// caller's fields reach it only as validated flags and, after "--", values
+// that are each one argv entry. network is the session's mode, which
+// decides the URLs it may load.
+func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network string) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
 	idx := plan.PlanIndex()
 	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
 	switch {
@@ -900,16 +905,77 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []str
 		argv = append(argv, "--ref", strconv.Itoa(int(a.GetRef())))
 		return true
 	}
+	value := func(v string) bool {
+		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) &&
+			!strings.ContainsRune(v, 0)
+	}
 	switch a.GetKind() {
-	case "navigate":
-		if !api.ValidSandboxBrowseURL(a.GetUrl()) {
-			return nil, 0, 0, "url must be an http or https URL of a public host"
+	case "navigate", "tab_open":
+		if !api.ValidSandboxActionURL(a.GetUrl(), network) {
+			if network == api.SandboxNetworkWeb {
+				return nil, 0, 0, "url must be an http or https URL of a public host"
+			}
+			return nil, 0, 0, "url must be an http URL on the session's own localhost"
 		}
 		argv = append(argv, "--", a.GetUrl())
-	case "click":
+	case "click", "hover":
 		if !ref() {
 			return nil, 0, 0, "ref is out of range"
 		}
+	case "select":
+		if !ref() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if len(a.GetValues()) == 0 || len(a.GetValues()) > api.SandboxBrowserSelectValuesMax {
+			return nil, 0, 0, fmt.Sprintf("select takes 1-%d values", api.SandboxBrowserSelectValuesMax)
+		}
+		for _, v := range a.GetValues() {
+			if !value(v) {
+				return nil, 0, 0, "a select value is empty, too long or not text"
+			}
+		}
+		argv = append(argv, "--")
+		argv = append(argv, a.GetValues()...)
+	case "upload":
+		if !ref() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if len(a.GetPaths()) == 0 || len(a.GetPaths()) > api.SandboxBrowserUploadPathsMax {
+			return nil, 0, 0, fmt.Sprintf("upload takes 1-%d paths", api.SandboxBrowserUploadPathsMax)
+		}
+		for _, p := range a.GetPaths() {
+			if !api.ValidSandboxUploadPath(p) {
+				return nil, 0, 0, "an upload path must be a clean path under /workspace"
+			}
+		}
+		argv = append(argv, "--")
+		argv = append(argv, a.GetPaths()...)
+	case "wait":
+		argv = append(argv, "--for", a.GetWaitFor())
+		switch a.GetWaitFor() {
+		case "text", "url_contains":
+			if !value(a.GetText()) {
+				return nil, 0, 0, "wait needs the text to wait for, at most 256 characters"
+			}
+			argv = append(argv, "--", a.GetText())
+		case "ref_gone":
+			if !ref() {
+				return nil, 0, 0, "ref is out of range"
+			}
+		case "ms":
+			if a.GetWaitMs() < 1 || a.GetWaitMs() > timeout.Milliseconds() {
+				return nil, 0, 0, "wait_ms must be within the action's timeout"
+			}
+			argv = append(argv, "--ms", strconv.FormatInt(a.GetWaitMs(), 10))
+		case "load":
+		default:
+			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load or ms"
+		}
+	case "tab_switch", "tab_close":
+		if a.GetTab() < 1 || int(a.GetTab()) > api.SandboxBrowserTabsMax {
+			return nil, 0, 0, "tab is out of range"
+		}
+		argv = append(argv, "--tab", strconv.Itoa(int(a.GetTab())))
 	case "type":
 		if !ref() {
 			return nil, 0, 0, "ref is out of range"
@@ -934,7 +1000,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []str
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
 	default:
-		return nil, 0, 0, "kind must be navigate, click, type, press, scroll, back or snapshot"
+		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
 }
@@ -963,7 +1029,7 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan)
+	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}

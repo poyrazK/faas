@@ -39,9 +39,10 @@
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import { join } from 'node:path';
 
 const RELAY_PORT = Number(process.env.GREGALE_BROWSER_PORT || 9222);
 const CDP_PORT = RELAY_PORT - 1;
@@ -389,7 +390,13 @@ async function fetchMain(argv) {
 
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
-export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot'];
+export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close'];
+// WAIT_FOR are the conditions wait takes (ADR-20261128180713 §3).
+export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms'];
+// TABS_MAX is the most tabs a session keeps; a page's popups past it are
+// closed.
+export const TABS_MAX = 10;
 export const ACT_KEYS = {
   Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
   Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
@@ -417,6 +424,10 @@ export function actArgs(argv) {
   const dash = rest.indexOf('--');
   const flags = dash >= 0 ? rest.slice(0, dash) : rest;
   const out = { kind, maxChars: 4000, timeout: 30, value: dash >= 0 ? rest[dash + 1] : undefined, submit: false };
+  if (kind === 'select' || kind === 'upload') {
+    // Their values are every argument after --, each one value.
+    out.values = dash >= 0 ? rest.slice(dash + 1) : [];
+  }
   for (let i = 0; i < flags.length; i++) {
     const flag = flags[i];
     if (flag === '--submit') {
@@ -424,6 +435,13 @@ export function actArgs(argv) {
       continue;
     }
     const raw = flags[++i];
+    if (flag === '--for') {
+      if (!WAIT_FOR.includes(raw)) {
+        throw new Error(`gregale-browser act: --for must be one of ${WAIT_FOR.join(', ')}`);
+      }
+      out.waitFor = raw;
+      continue;
+    }
     if (flag === '--key') {
       if (!Object.hasOwn(ACT_KEYS, raw)) {
         throw new Error(`gregale-browser act: --key must be one of ${Object.keys(ACT_KEYS).join(', ')}`);
@@ -455,23 +473,58 @@ export function actArgs(argv) {
       out.maxChars = value;
     } else if (flag === '--timeout') {
       out.timeout = value;
+    } else if (flag === '--ms') {
+      out.ms = value;
+    } else if (flag === '--tab') {
+      out.tab = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
   }
+  const url = () => out.value && /^https?:\/\//i.test(out.value);
   const need = {
-    navigate: () => out.value && /^https?:\/\//i.test(out.value),
+    navigate: url,
     click: () => out.ref,
     type: () => out.ref && out.value !== undefined,
     press: () => out.key,
     scroll: () => out.direction,
     back: () => true,
     snapshot: () => true,
+    select: () => out.ref && out.values.length > 0,
+    hover: () => out.ref,
+    wait: () => {
+      switch (out.waitFor) {
+        case 'text':
+        case 'url_contains':
+          return out.value !== undefined && out.value !== '';
+        case 'ref_gone':
+          return out.ref;
+        case 'ms':
+          return out.ms && out.ms <= out.timeout * 1000;
+        case 'load':
+          return true;
+        default:
+          return false;
+      }
+    },
+    upload: () => out.ref && out.values.length > 0 && out.values.every(uploadPath),
+    tab_open: url,
+    tab_switch: () => out.tab,
+    tab_close: () => out.tab,
   };
   if (!need[kind]()) {
-    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate: -- <url>; click: --ref; type: --ref and -- <text>; press: --key; scroll: --direction)`);
+    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
+      'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
+      'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab)');
   }
   return out;
+}
+
+// uploadPath reports whether p is a file upload may hand a page: a clean
+// path under /workspace, as vmmd validated it.
+export function uploadPath(p) {
+  return typeof p === 'string' && p.startsWith('/workspace/') && !p.split('/').some((s) => s === '..' || s === '.') &&
+    !p.includes('//') && !p.endsWith('/') && !/[\0\r\n]/.test(p);
 }
 
 // SNAPSHOT is the page script that stamps refs on the visible interactive
@@ -568,47 +621,190 @@ async function cdpJSON(port, method, path) {
   });
 }
 
-// sessionPage is the session's one page: the first page target, or a new
-// one when there is none.
-async function sessionPage(port) {
-  const targets = await cdpJSON(port, 'GET', '/json/list');
-  const page = targets.find((t) => t.type === 'page');
-  return page || cdpJSON(port, 'PUT', '/json/new?about:blank');
+// stateDir holds what act keeps between actions: the session's tabs.
+function stateDir() {
+  return process.env.GREGALE_BROWSER_STATE || '/run/gregale-browser';
 }
 
-// actOn takes one action on the session's page and returns its snapshot.
-// Refs belong to the last snapshot, so an unknown ref fails rather than
-// acting elsewhere.
-export async function actOn(port, args) {
-  const deadline = Date.now() + args.timeout * 1000;
-  const target = await sessionPage(port);
+// readTabs reads the session's tabs: their target IDs in the order they
+// opened, and the active one (ADR-20261128180713 §3).
+export function readTabs(dir = stateDir()) {
+  try {
+    const s = JSON.parse(readFileSync(join(dir, 'tabs.json'), 'utf8'));
+    return { order: Array.isArray(s.order) ? s.order.filter((id) => typeof id === 'string') : [], active: typeof s.active === 'string' ? s.active : '' };
+  } catch {
+    return { order: [], active: '' };
+  }
+}
+
+function writeTabs(s, dir = stateDir()) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, `tabs.json.${process.pid}`);
+  writeFileSync(tmp, JSON.stringify({ order: s.order, active: s.active }), { mode: 0o600 });
+  renameSync(tmp, join(dir, 'tabs.json'));
+}
+
+// reconcileTabs folds the browser's page targets into the kept tabs: tabs
+// that closed leave, pages the session did not open itself (a link with
+// target=_blank, window.open) join and the newest becomes active, and
+// pages past max are returned to close. pages lists targets newest first,
+// as Chromium's /json/list does.
+export function reconcileTabs(kept, pages, max = TABS_MAX) {
+  const live = new Set(pages.map((p) => p.id));
+  const order = kept.order.filter((id) => live.has(id));
+  const fresh = pages.map((p) => p.id).filter((id) => !order.includes(id)).reverse();
+  let active = live.has(kept.active) ? kept.active : '';
+  const close = [];
+  for (const id of fresh) {
+    if (order.length >= max) {
+      close.push(id);
+      continue;
+    }
+    order.push(id);
+    active = id;
+  }
+  if (!active && order.length > 0) {
+    active = order[order.length - 1];
+  }
+  return { order, active, close };
+}
+
+// tabsView is the snapshot's tabs, numbered from 1 in the order they
+// opened.
+export function tabsView(state, pages) {
+  const byID = new Map(pages.map((p) => [p.id, p]));
+  return state.order.map((id, i) => ({ tab: i + 1, url: byID.get(id)?.url || '', title: Array.from(byID.get(id)?.title || '').slice(0, 200).join(''),
+    active: id === state.active }));
+}
+
+async function pageTargets(port) {
+  return (await cdpJSON(port, 'GET', '/json/list')).filter((t) => t.type === 'page');
+}
+
+// syncTabs reads the browser's pages, folds them into the kept tabs,
+// closes popups past TABS_MAX, opens a blank tab when none is left, and
+// keeps the result.
+async function syncTabs(port) {
+  let pages = await pageTargets(port);
+  const state = reconcileTabs(readTabs(), pages);
+  for (const id of state.close) {
+    await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
+  }
+  if (state.order.length === 0) {
+    const t = await cdpJSON(port, 'PUT', '/json/new?about:blank');
+    state.order.push(t.id);
+    state.active = t.id;
+    pages = [t, ...pages];
+  }
+  writeTabs(state);
+  return { state, pages: pages.filter((p) => !state.close.includes(p.id)), blocked: state.close.length };
+}
+
+async function connect(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
     ws.addEventListener('error', () => reject(new Error('the browser refused the page connection')), { once: true });
   });
-  const cdp = cdpSession(ws);
+  return ws;
+}
+
+// SELECT_FN sets a <select>'s chosen options by value or visible label. It
+// runs on the element with the values as call arguments: data, never
+// script.
+const SELECT_FN = `function (values) {
+  if (!(this instanceof HTMLSelectElement)) return 'ref is not a select';
+  const want = new Set(values.map((v) => String(v).trim()));
+  let n = 0;
+  for (const o of this.options) {
+    const on = want.has(o.value) || want.has(o.label.trim()) || want.has(o.text.trim());
+    o.selected = on && (this.multiple || n === 0);
+    if (on) n++;
+  }
+  if (n === 0) return 'no option of the select matches';
+  this.dispatchEvent(new Event('input', { bubbles: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return '';
+}`;
+
+const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
+const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
+const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
+
+// actOn takes one action on the session's active tab and returns its
+// snapshot. Refs belong to the last snapshot, so an unknown ref fails
+// rather than acting elsewhere.
+export async function actOn(port, args) {
+  const deadline = Date.now() + args.timeout * 1000;
+  let { state, pages } = await syncTabs(port);
+  let blocked = 0;
+  switch (args.kind) {
+    case 'tab_open': {
+      if (state.order.length >= TABS_MAX) {
+        throw new Error(`the session has its ${TABS_MAX} tabs; close one first`);
+      }
+      const t = await cdpJSON(port, 'PUT', '/json/new?about:blank');
+      state.order.push(t.id);
+      state.active = t.id;
+      pages = [t, ...pages];
+      writeTabs(state);
+      break;
+    }
+    case 'tab_switch':
+    case 'tab_close': {
+      const id = state.order[args.tab - 1];
+      if (!id) {
+        throw new Error(`tab ${args.tab} is not open; take a snapshot and use one of its tabs`);
+      }
+      if (args.kind === 'tab_switch') {
+        state.active = id;
+      } else {
+        await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
+        const at = state.order.indexOf(id);
+        state.order.splice(at, 1);
+        pages = pages.filter((p) => p.id !== id);
+        if (state.active === id) {
+          state.active = state.order[Math.min(at, state.order.length - 1)] || '';
+        }
+      }
+      writeTabs(state);
+      ({ state, pages } = await syncTabs(port));
+      break;
+    }
+    default:
+      break;
+  }
+  let target = pages.find((p) => p.id === state.active);
+  await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+  let ws = await connect(target);
+  let cdp = cdpSession(ws);
   try {
     let status = 0;
     let loading = false;
     let loaded;
     let load = new Promise((r) => (loaded = r));
-    cdp.on('Page.frameStartedLoading', () => {
-      loading = true;
-    });
-    cdp.on('Page.loadEventFired', () => {
-      loading = false;
-      loaded();
-      load = new Promise((r) => (loaded = r));
-    });
-    cdp.on('Network.responseReceived', (p) => {
-      if (p.type === 'Document') {
-        status = p.response.status;
-      }
-    });
-    await cdp.send('Page.enable');
-    await cdp.send('Network.enable');
-    await cdp.send('Page.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+    const listen = (c) => {
+      c.on('Page.frameStartedLoading', () => {
+        loading = true;
+      });
+      c.on('Page.loadEventFired', () => {
+        loading = false;
+        loaded();
+        load = new Promise((r) => (loaded = r));
+      });
+      c.on('Network.responseReceived', (p) => {
+        if (p.type === 'Document') {
+          status = p.response.status;
+        }
+      });
+    };
+    const enable = async (c) => {
+      await c.send('Page.enable');
+      await c.send('Network.enable');
+      await c.send('Page.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+    };
+    listen(cdp);
+    await enable(cdp);
     const left = () => Math.max(0, deadline - Date.now() - 2000);
     // settle waits for a load the action started, or briefly for one to
     // start, leaving time to read the page.
@@ -625,20 +821,37 @@ export async function actOn(port, args) {
       }
       return result.value;
     };
+    const refError = () => new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
     const point = async () => {
       const at = await evaluate(refScript(args.ref));
       if (!at) {
-        throw new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+        throw refError();
       }
       return at;
     };
+    // callOn runs fn on an object with values as its arguments.
+    const callOn = async (objectExpression, fn, values = []) => {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: objectExpression });
+      if (!result || !result.objectId) {
+        return undefined;
+      }
+      const r = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: fn,
+        arguments: values.map((value) => ({ value })), returnByValue: true });
+      if (r.exceptionDetails) {
+        throw new Error('the page refused the action script');
+      }
+      return { objectId: result.objectId, value: r.result.value };
+    };
+    const refObject = `document.querySelector('[data-gregale-ref="${Number(args.ref)}"]')`;
     const key = async (name) => {
       const k = ACT_KEYS[name];
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
     };
+    let waitMet;
     switch (args.kind) {
-      case 'navigate': {
+      case 'navigate':
+      case 'tab_open': {
         const nav = await cdp.send('Page.navigate', { url: args.value });
         if (nav.errorText) {
           throw new Error(`could not load ${args.value}: ${nav.errorText}`);
@@ -655,15 +868,80 @@ export async function actOn(port, args) {
         await settle(500);
         break;
       }
+      case 'hover': {
+        const at = await point();
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+        await settle(300);
+        break;
+      }
       case 'type': {
         await point();
         if (!(await evaluate(clearScript(args.ref)))) {
-          throw new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+          throw refError();
         }
         await cdp.send('Input.insertText', { text: args.value });
         if (args.submit) {
           await key('Enter');
           await settle(500);
+        }
+        break;
+      }
+      case 'select': {
+        await point();
+        const r = await callOn(refObject, SELECT_FN, [args.values]);
+        if (!r) {
+          throw refError();
+        }
+        if (r.value) {
+          throw new Error(`select: ${r.value}`);
+        }
+        await settle(300);
+        break;
+      }
+      case 'upload': {
+        await point();
+        const r = await callOn(refObject, FILE_INPUT_FN);
+        if (!r) {
+          throw refError();
+        }
+        if (!r.value) {
+          throw new Error(`ref ${args.ref} is not a file input`);
+        }
+        if (r.value === 'single' && args.values.length > 1) {
+          throw new Error(`ref ${args.ref} takes one file`);
+        }
+        for (const p of args.values) {
+          if (!existsSync(p)) {
+            throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+          }
+        }
+        await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+        await settle(300);
+        break;
+      }
+      case 'wait': {
+        const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+        const met = async () => {
+          switch (args.waitFor) {
+            case 'text':
+              return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+            case 'url_contains':
+              return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
+            case 'ref_gone':
+              return !(await evaluate(`!!${refObject}`));
+            case 'load':
+              return !loading && (await evaluate('document.readyState')) === 'complete';
+            default:
+              return false;
+          }
+        };
+        waitMet = args.waitFor === 'ms';
+        while (Date.now() < until) {
+          if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
+            waitMet = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
         }
         break;
       }
@@ -687,9 +965,33 @@ export async function actOn(port, args) {
       default:
         break;
     }
+    // A page the action opened (a link with target=_blank, window.open)
+    // becomes the active tab, and the snapshot reads it.
+    const after = await syncTabs(port);
+    blocked += after.blocked;
+    if (after.state.active !== target.id) {
+      ws.close();
+      target = after.pages.find((p) => p.id === after.state.active);
+      await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+      ws = await connect(target);
+      cdp = cdpSession(ws);
+      status = 0;
+      listen(cdp);
+      await enable(cdp);
+      if ((await evaluate('document.readyState')) !== 'complete') {
+        loading = true;
+        await settle(0);
+      }
+    }
     const snap = await evaluate(snapshotScript(args.maxChars));
     const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-      text: snap.text, truncated: snap.truncated };
+      text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+    if (blocked > 0) {
+      page.popups_blocked = blocked;
+    }
+    if (waitMet !== undefined) {
+      page.wait_met = waitMet;
+    }
     if (args.screenshot) {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
       const image = Buffer.from(shot.data, 'base64');
