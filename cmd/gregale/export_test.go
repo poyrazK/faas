@@ -535,6 +535,7 @@ var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
+var SandboxSessionPoll = &sandboxSessionPoll
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -3323,5 +3324,8 @@ func SetDoctorBootAppClass(cleanup func(func()), class string) {
 func RunDeployBootCheck(ctx context.Context, image string) int {
 	return runDeployBootCheck(ctx, deployBootFlags{image: image, app: "demo"})
 }
+
+// RetainedLineMatches applies `logs --grep` to an archived log frame.
+var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks

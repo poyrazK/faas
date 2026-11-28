@@ -180,6 +180,64 @@ info and debug lines, and replaces personal fields (`actor_username`, `email`,
 `phone`) in the warnings and errors it keeps. `--autoconfirm` (development)
 and `--disable-signup` map to GoTrue's own settings.
 
+Amendment (2026-11-28, security events): GoTrue's audit log records
+sign-ins but none of the front's protection, so the owner could not tell a
+guessing attack from a forgotten password. The front now records, in
+`gregale_auth.security_events` (sql/0026, the owner's database), wrong
+passwords and second-step codes, holds (`429 too_many_attempts`), passes past
+a spent account or recipient budget (CAPTCHA, trusted network), message
+limits (`429 too_many_messages`) and new-device alerts sent. A row stands
+for alike events and counts them: failures and passes per account, network
+and minute; refusals per spent budget, account and network until the budget's
+window ends (the dedupe key is derived in SQL from the budget's
+`window_ends_at`, or the minute when that row is already gone); a CAPTCHA
+pass is recorded only when GoTrue went on to judge the password, and a
+trusted network's pass of a message budget only once GoTrue took the
+request. It names the network
+(IPv4 /24, IPv6 /48) and a 16-byte HMAC of the address keyed from the JWT
+secret, never the address (owner's choice: enough to group one source,
+less personal data); the account comes from the sign-in subject or token,
+and an unknown account leaves it empty. Rows go `AUTH_SECURITY_LOG_DAYS`
+(`AuthSecurityLogDaysDefault` 30, up to `AuthSecurityLogMaxDays`) after their
+last event, on the request-driven prune schedule, and with their user.
+Writes are fire-and-forget: a failed write is logged
+(`security_event_failed`), never fails the request: one writer per instance
+drains an in-memory queue where alike events merge into one row's count,
+so recording takes at most one of the front's two pool connections and never
+waits on its own row locks; past `AuthSecurityEventsQueued` waiting rows
+events are dropped and counted (`security_events_dropped`, at most once a
+minute). Shutdown waits up to two seconds for the queue. A row keeps the
+first address's digest; network filters take an address, IPv4 /24 or IPv6
+/48 in any spelling and compare the compressed label (other prefixes are
+refused). Owners read
+them with `GET /admin/v1/security-events` (`users:read`; filters user, kind,
+network), `gregale auth activity --security` and the dashboard's Security
+tab; `GET /admin/v1/users/<id>` adds `holds`, the user's spent budgets whose
+window is still open.
+
+Amendment (2026-11-28, releasing holds and security lifecycle events):
+`POST /admin/v1/users/<id>/release-holds` (`users:write`; CLI `gregale auth
+users release`, dashboard **Release holds**) deletes every attempt budget
+that may hold the user (owner's choice: all at once, not one by one): the
+account-wide password budgets for their email and phone, second-step,
+message budgets for their inbox, phone and `user:<id>`, every budget with
+their `owner` (sql/0027 adds `attempt_budgets.owner`, a digest of the
+sign-in subject that password budgets now carry, so per-address budgets are
+found without events), and the budgets their `held` and recipient
+`message_limited` events name (never a network budget); in one statement
+it ends those events' `until` and records a `released` event with the admin
+key ID. The user ID is lower-cased first, as the front keys budgets. sql/0027 adds an AFTER INSERT trigger on `security_events` writing
+the lifecycle outbox while lifecycle events are on: `auth.user.locked`
+(`budget`, `until`) for the first `held` row of an account-wide password or
+second-step budget with no other row of that budget still holding (owner's
+choice: per-address holds raise none), and `auth.user.new_device`
+(`device` label only, owner's choice: no network). New devices are now
+noted whether or not the email goes out (alerts off or no provider), with
+a marker of its own (`new-device-noted`), so turning alerts on later still
+emails; the event's `emailed` says which. Because these come from security events, an event the
+security log drops (its queue full) raises no lifecycle event; the security
+log pokes the publisher after a drain that wrote a hold or a new device.
+
 ### Database credential mode `auth`
 
 GoTrue's migrations enable RLS on every `auth` table, and its runtime needs
