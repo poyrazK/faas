@@ -594,7 +594,7 @@ UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 
 -- name: GetSandboxSessionClaim :one
 -- A session that starts from a persisted workspace carries its archive's
 -- key; workspace_missing marks one whose snapshot is gone or deleted.
-SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at,
+SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at, sb.created_at,
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,

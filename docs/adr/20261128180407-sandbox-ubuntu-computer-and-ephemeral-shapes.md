@@ -69,3 +69,13 @@ Customer release follows the sandbox release plan, with docs and SDK preset name
 - **A second shared drive0 staged by imaged.** Faster starts, but it touches imaged, schedd, vmmd and the snapshot shapes. It is a later step if measurements call for it.
 - **Switching agent-base to Ubuntu.** This changes every run and session at once and cannot ship dark.
 - **New size values in `limits.go` behind a flag.** Each change would need a release; the owner chose hot config.
+
+## Amendment 1 (2026-11-28): startup metric
+
+Startup is measured before a warm pool or a shared Ubuntu drive0 is built. agentd records `sandbox_session_start_seconds{stage, source, method}` for every fresh session start (not resumes or reattaches):
+
+- `stage`: `queue` (created to claimed), `place` (claimed to placed), `relay` (placed to booted, less vmm), `vmm` (vmmd's `boot_ms`: drive or image prep plus boot or restore) and `total` (created to ready).
+- `source`: `preset`, `image` (including platform images such as `ubuntu`), `template`, `browser` or `fork`.
+- `method`: `restore` (vmmd's `WAKE_RESTORE`) or `cold`.
+
+`created` is the session row's `created_at`, written by Postgres; a stage whose instants are out of order (clock skew) is skipped rather than recorded negative. The metric is internal telemetry and changes nothing customers see. The agent runs dashboard shows its p95.

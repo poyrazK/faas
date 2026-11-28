@@ -334,6 +334,9 @@ type session struct {
 	abandoned []string
 	// placedNode is where schedd placed the VM.
 	placedNode string
+	// claimedAt and placedAt time the session's start for
+	// sandbox_session_start_seconds.
+	claimedAt, placedAt time.Time
 	// evacuate is why the session must leave its node (ADR-20261122132055
 	// §7), once asked: a persistent session pauses and resumes after.
 	evacuate string
@@ -456,7 +459,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]string{}, pauseAsked: claimed,
-		frozen: claim.Frozen}
+		frozen: claim.Frozen, claimedAt: claimed}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -556,7 +559,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetPlaced() != nil:
 			placed = ev.GetPlaced()
 			ss.mu.Lock()
-			ss.placedNode = placed.GetNodeId()
+			ss.placedNode, ss.placedAt = placed.GetNodeId(), s.now()
 			ss.mu.Unlock()
 			// ADR-20261117190000: the node reads the session's image and
 			// snapshot through secretd grants before it boots the VM. A
@@ -597,6 +600,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if ss.claim.ForkOf != "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
+				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
 			}
 			if ss.claim.Reattach == nil {
 				if err := s.markVolumeNode(ctx, ss, placed.GetNodeId()); err != nil {
@@ -985,6 +989,37 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 // vmmdWakeRestore is the booted method of a restored VM, as schedd relays
 // vmmd's WakeMethod name.
 const vmmdWakeRestore = "WAKE_RESTORE"
+
+// startTimes are a fresh session's start instants, booted now.
+func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return sandboxStartTimes{created: ss.claim.CreatedAt, claimed: ss.claimedAt, placed: ss.placedAt,
+		booted: s.now(), vmm: time.Duration(bootMs) * time.Millisecond}
+}
+
+// sandboxStartSource is the source label of a fresh session's start.
+func sandboxStartSource(c agentstore.SandboxClaim) string {
+	switch {
+	case c.ForkOf != "":
+		return "fork"
+	case c.Browser:
+		return "browser"
+	case c.StartCmd != "":
+		return "template"
+	case c.ImageKey != "":
+		return "image"
+	}
+	return "preset"
+}
+
+// sandboxStartMethod is the method label: restore from a snapshot or cold.
+func sandboxStartMethod(method string) string {
+	if method == vmmdWakeRestore {
+		return "restore"
+	}
+	return "cold"
+}
 
 // sweepCaptures deletes the objects of consumed pause captures, then their
 // rows (ADR-20261122132055 §2: a capture restores once). A capture whose

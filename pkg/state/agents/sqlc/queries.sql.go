@@ -1761,7 +1761,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 }
 
 const getSandboxSessionClaim = `-- name: GetSandboxSessionClaim :one
-SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at,
+SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at, sb.created_at,
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,
@@ -1807,6 +1807,7 @@ type GetSandboxSessionClaimRow struct {
 	NetworkMode              string
 	IdleTimeoutSec           int32
 	ExpiresAt                pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
 	CloseRequested           bool
 	WorkspaceKey             string
 	WorkspaceMissing         bool
@@ -1854,6 +1855,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.NetworkMode,
 		&i.IdleTimeoutSec,
 		&i.ExpiresAt,
+		&i.CreatedAt,
 		&i.CloseRequested,
 		&i.WorkspaceKey,
 		&i.WorkspaceMissing,
