@@ -3668,6 +3668,11 @@ const (
 	// Admission-time reservations (ADR-991): the output reserve when a call
 	// names no output ceiling, and the bytes per estimated input token.
 	OutboundAIDefaultOutputReserveTokens int64 = 4096
+	// OutboundAIBudgetOutputCapMinTokens is the smallest output ceiling the
+	// gateway writes into a call that names none when its model's longest
+	// response does not fit the budget left (ADR-20261128190000). Below it
+	// the call is refused: an answer cut that short is rarely useful.
+	OutboundAIBudgetOutputCapMinTokens int64 = 256
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -10518,10 +10523,11 @@ const (
 	// of that prefix a warn or block rule scores in-path. CRS runs each
 	// body rule once per parsed field, so the cost grows with fields, not
 	// bytes; the rest of the prefix is sampled off-path and reported. On
-	// the 4-vCPU test host (2026-11-28) 6 fields kept the in-path p95 at
-	// 1.5-2.0 ms at 100-500 req/s; 8 fields reached 2.5 ms and 16 fields
-	// 4 ms at 500 req/s, past criterion W1's 2 ms.
-	EdgeWAFMaxInlineBodyFields = 6
+	// the 4-vCPU test host (2026-11-28), with the vendored Coraza's FindAll
+	// cache (amendment 23), 12 fields kept the in-path p95 at 1.6-1.9 ms at
+	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
+	// W1's 2 ms. Stock Coraza managed 6.
+	EdgeWAFMaxInlineBodyFields = 12
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
