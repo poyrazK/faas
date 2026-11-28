@@ -41,7 +41,7 @@ class AppStaticEgressIPResponse:
     for Free / Hobby / Pro so the CLI can render the upsell.
     """
     active: bool
-    """Whether the pin takes effect (ADR-20261128090000): `true`
+    """Whether the pin takes effect: `true`
     when an IP is pinned and the plan allows static egress.
     A pin kept after a downgrade is inactive; the app leaves
     through shared egress until the account upgrades.

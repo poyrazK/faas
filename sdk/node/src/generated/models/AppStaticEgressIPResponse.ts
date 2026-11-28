@@ -40,7 +40,7 @@ export type AppStaticEgressIPResponse = {
    */
   plan_allowed: boolean;
   /**
-   * Whether the pin takes effect (ADR-20261128090000): `true`
+   * Whether the pin takes effect: `true`
    * when an IP is pinned and the plan allows static egress.
    * A pin kept after a downgrade is inactive; the app leaves
    * through shared egress until the account upgrades.
