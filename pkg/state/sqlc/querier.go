@@ -5591,6 +5591,9 @@ type Querier interface {
 	MarkManagedPostgresCreationCleanup(ctx context.Context, db DBTX, arg MarkManagedPostgresCreationCleanupParams) (ManagedPostgresCreationReceipt, error)
 	MarkProjectEnvironmentCloneObjectManifestEntryCopied(ctx context.Context, db DBTX, arg MarkProjectEnvironmentCloneObjectManifestEntryCopiedParams) (int64, error)
 	MarkPromotionMigrationDestroyed(ctx context.Context, db DBTX, promotionID string) error
+	// ADR-20261121170000 amendment 6: the route's app serves only through its
+	// source's route rule. Both apps must belong to the same account.
+	MarkRouteApp(ctx context.Context, db DBTX, arg MarkRouteAppParams) (int64, error)
 	// Resolve a route's active insights of the given kinds with the fix that
 	// resolved them (ADR-20261020161310). The webhook trigger reports each as
 	// resolved.
@@ -7988,6 +7991,8 @@ type Querier interface {
 	ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ReleaseManagedPostgresComputeHoldParams) (int64, error)
 	ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error)
 	ReleaseManagedPostgresDrainHostPorts(ctx context.Context, db DBTX, arg ReleaseManagedPostgresDrainHostPortsParams) error
+	// A release without an error code is the provider still working, not a
+	// failed attempt: it resets the attempt count retry backoff grows with.
 	ReleaseManagedPostgresLifecycleLease(ctx context.Context, db DBTX, arg ReleaseManagedPostgresLifecycleLeaseParams) (int64, error)
 	// ADR-1448: managed PostgreSQL databases whose migration binding delivers a
 	// secret into this app scope, the rows a release task receives.

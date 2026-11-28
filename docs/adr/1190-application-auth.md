@@ -122,17 +122,121 @@ failed service-account secrets per client address
 account from the sign-in body as GoTrue does, refuses a body it cannot
 parse or that names the account twice, counts GoTrue's `invalid_credentials`
 and `mfa_verification_failed` answers before relaying them, clears the
-account's budgets on success and answers `429 too_many_attempts` while one
-is spent, without asking GoTrue. If the budgets cannot be read it answers
-503 rather than passing the attempt on. Spending an account's budget from
-many addresses pauses its password sign-in only; other sign-in methods
-keep working. Owners tune GoTrue's own limits with `GOTRUE_RATE_LIMIT_*`
+address's budget (not the account's) on success and answers `429
+too_many_attempts` while one is spent, without asking GoTrue; a held
+attempt gives back what it counted. If the budgets cannot be read it
+answers 503 rather than passing the attempt on.
+
+Amendment (2026-11-28, sign-in hardening): a spent account-wide budget no
+longer locks the owner out. After each sign-in (every token grant's answer,
+`POST /verify`, and redirects that hand over a session in the fragment) the
+front records the network (`addressBucket`) and the device kind (user agent
+without digits) per user in `gregale_auth.sign_in_seen` (sql/0025), as
+digests, refreshed at most hourly (`AuthSignInSeenRefreshSeconds`) and
+pruned after `AuthNewDeviceDays`. Past the account budget, a password
+sign-in goes ahead from a network the account used within
+`AuthTrustedNetworkDays`, or anywhere when CAPTCHA is on, since GoTrue
+verifies it on every password sign-in. A network grants trust only after a
+token grant there (a session redirect alone, which a mail scanner may
+follow, records it untrusted), and never while more than
+`AuthTrustedNetworkMaxAccounts` accounts signed in from it in that window
+(an SSR app's server); the row keeps the network's own digest for that
+count. A refresh trusts only a network the account is trusted on, or one
+where a redirect handed the same device kind a session, and otherwise
+writes nothing (a stolen refresh token gains nothing) but may alert;
+sign-ins from server user agents (HTTP libraries, none) are not recorded;
+a success gives back its account-budget count; user-keyed message budgets
+(re-authentication, phone challenges, email/phone change) are checked
+counted on arrival and given back when GoTrue refuses; email budgets key
+on the inbox (no +tag, Gmail without dots); records are written before the
+alert, one alert per device kind per `AuthNewDeviceDays`, and a failed send
+gives its marker back and rolls back only the device record; a redirect-only
+sign-in neither alerts nor counts as seen; impersonated tokens (`act`) are
+not recorded; one alert per device kind and day is claimed in
+`attempt_budgets`. The CAPTCHA exception, and a trusted network's pass of
+a spent recipient budget, stop at `AuthTrustedBudgetMultiplier` times the
+budget. Budgets are given back when GoTrue never answers. Without CAPTCHA,
+an owner on an unused network still waits out the window. A sign-in from both a network and a
+device kind unseen for `AuthNewDeviceDays`, by a user with other records,
+sends the `new_device` email when a provider is set and
+`AUTH_NEW_DEVICE_ALERTS` is not `0` (refreshes never alert; one email per
+device kind and day). Requests that may send a message (`/otp`,
+`/magiclink`, `/signup`, `/recover`, `/resend`, `PUT /user`, `GET
+/reauthenticate`, a phone factor's challenge) spend per-recipient and
+per-network budgets in `attempt_budgets` (`AuthMessagesPerRecipientDefault`,
+owner-tunable up to the `*Max` limits with
+`AUTH_MESSAGES_PER_RECIPIENT` and `AUTH_MESSAGES_PER_NETWORK`; the network
+budget is off unless set, since an SSR app asks from one network for all
+its users), refused with `429 too_many_messages` before GoTrue sends and
+given back when GoTrue refuses; a network the recipient's account trusts
+passes a spent recipient budget. A weekly workflow (`gotrue-release-watch.yml`) opens an issue when
+upstream supabase/auth releases past the pinned version; the pin moves only
+by hand. Other sign-in methods keep working while a password budget is
+spent. Owners tune GoTrue's own limits with `GOTRUE_RATE_LIMIT_*`
 secrets, validated at start, except the address header and texts sent. GoTrue v2.197.0
 logs requests and audit events at info, with user email addresses, even when
 its log level is set to `warn`, so the front reads GoTrue's output and drops
 info and debug lines, and replaces personal fields (`actor_username`, `email`,
 `phone`) in the warnings and errors it keeps. `--autoconfirm` (development)
 and `--disable-signup` map to GoTrue's own settings.
+
+Amendment (2026-11-28, security events): GoTrue's audit log records
+sign-ins but none of the front's protection, so the owner could not tell a
+guessing attack from a forgotten password. The front now records, in
+`gregale_auth.security_events` (sql/0026, the owner's database), wrong
+passwords and second-step codes, holds (`429 too_many_attempts`), passes past
+a spent account or recipient budget (CAPTCHA, trusted network), message
+limits (`429 too_many_messages`) and new-device alerts sent. A row stands
+for alike events and counts them: failures and passes per account, network
+and minute; refusals per spent budget, account and network until the budget's
+window ends (the dedupe key is derived in SQL from the budget's
+`window_ends_at`, or the minute when that row is already gone); a CAPTCHA
+pass is recorded only when GoTrue went on to judge the password, and a
+trusted network's pass of a message budget only once GoTrue took the
+request. It names the network
+(IPv4 /24, IPv6 /48) and a 16-byte HMAC of the address keyed from the JWT
+secret, never the address (owner's choice: enough to group one source,
+less personal data); the account comes from the sign-in subject or token,
+and an unknown account leaves it empty. Rows go `AUTH_SECURITY_LOG_DAYS`
+(`AuthSecurityLogDaysDefault` 30, up to `AuthSecurityLogMaxDays`) after their
+last event, on the request-driven prune schedule, and with their user.
+Writes are fire-and-forget: a failed write is logged
+(`security_event_failed`), never fails the request: one writer per instance
+drains an in-memory queue where alike events merge into one row's count,
+so recording takes at most one of the front's two pool connections and never
+waits on its own row locks; past `AuthSecurityEventsQueued` waiting rows
+events are dropped and counted (`security_events_dropped`, at most once a
+minute). Shutdown waits up to two seconds for the queue. A row keeps the
+first address's digest; network filters take an address, IPv4 /24 or IPv6
+/48 in any spelling and compare the compressed label (other prefixes are
+refused). Owners read
+them with `GET /admin/v1/security-events` (`users:read`; filters user, kind,
+network), `gregale auth activity --security` and the dashboard's Security
+tab; `GET /admin/v1/users/<id>` adds `holds`, the user's spent budgets whose
+window is still open.
+
+Amendment (2026-11-28, releasing holds and security lifecycle events):
+`POST /admin/v1/users/<id>/release-holds` (`users:write`; CLI `gregale auth
+users release`, dashboard **Release holds**) deletes every attempt budget
+that may hold the user (owner's choice: all at once, not one by one): the
+account-wide password budgets for their email and phone, second-step,
+message budgets for their inbox, phone and `user:<id>`, every budget with
+their `owner` (sql/0027 adds `attempt_budgets.owner`, a digest of the
+sign-in subject that password budgets now carry, so per-address budgets are
+found without events), and the budgets their `held` and recipient
+`message_limited` events name (never a network budget); in one statement
+it ends those events' `until` and records a `released` event with the admin
+key ID. The user ID is lower-cased first, as the front keys budgets. sql/0027 adds an AFTER INSERT trigger on `security_events` writing
+the lifecycle outbox while lifecycle events are on: `auth.user.locked`
+(`budget`, `until`) for the first `held` row of an account-wide password or
+second-step budget with no other row of that budget still holding (owner's
+choice: per-address holds raise none), and `auth.user.new_device`
+(`device` label only, owner's choice: no network). New devices are now
+noted whether or not the email goes out (alerts off or no provider), with
+a marker of its own (`new-device-noted`), so turning alerts on later still
+emails; the event's `emailed` says which. Because these come from security events, an event the
+security log drops (its queue full) raises no lifecycle event; the security
+log pokes the publisher after a drain that wrote a hold or a new device.
 
 ### Database credential mode `auth`
 
@@ -459,8 +563,13 @@ token's signature, so reading the unverified payload there is safe. Nor may
 such a token leave access that outlives the capped session in the person's
 organizations: issuing service-account secrets or invitations, changing
 roles, or changing the organization's second-factor rule, identity
-providers or domains, or taking team actions, is refused the same way; the
-operator does those with the admin key. The check reads the path as the
+providers or domains, is refused the same way; the operator does those with
+the admin key. Team actions are refused by the team route, which reads the
+body: an impersonated session (its verified token's `act` claim) may remove
+members and revoke invitations but not invite or set roles. Those, like any
+organization change from such a session, record `impersonated_by` (the
+operator's admin key) in the team action's result and, through
+`record_org_event` (sql/0025), in the organization audit log. The check reads the path as the
 routers do (repeated and trailing slashes collapse), and the `/authz/v1`
 router refuses a path with an empty segment, so no spelling of a refused
 path reaches its handler. Admin keys now carry their IDs so the record names the key
