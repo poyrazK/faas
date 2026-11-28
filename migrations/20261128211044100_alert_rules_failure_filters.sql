@@ -1,4 +1,4 @@
--- filename: 20261128175748100_alert_rules_failure_filters.sql
+-- filename: 20261128211044100_alert_rules_failure_filters.sql
 -- migration-compat: expand
 -- ADR-045 amendment 1: a failure alert can watch one job or one cron.
 -- job_name narrows a job_failures rule to the account's job of that name;

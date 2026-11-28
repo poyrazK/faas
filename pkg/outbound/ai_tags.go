@@ -52,18 +52,6 @@ type aiTagState struct {
 	limit, used, held int64
 }
 
-// aiTagBudgetExhausted refuses a call when one of its limited tags cannot
-// fit its reservation, like the other cost limits (ADR-991).
-func aiTagBudgetExhausted(utcNow time.Time, tags []aiTagState, reserve aiReservation) (string, time.Duration, bool) {
-	nextDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day()+1, 0, 0, 0, 0, time.UTC)
-	for _, tag := range tags {
-		if tag.used >= tag.limit || tag.used+tag.held+reserve.cost > tag.limit {
-			return ReasonTagDailyCostLimit, retryUntil(utcNow, nextDay), true
-		}
-	}
-	return "", 0, false
-}
-
 // tagOverflow is the overflow row of a tag's key.
 func tagOverflow(tag string) string {
 	return api.OutboundAITagKey(tag) + "=" + api.OutboundAITagOverflowValue
