@@ -442,7 +442,7 @@ func cmdOrgsMembersLs(args []string) int {
 		if name == "" {
 			name = "-"
 		}
-		fmt.Printf("%-36s %-32s %-24s %-12s %s\n", m.AccountID, m.Email, name, m.Role, m.JoinedAt)
+		_, _ = fmt.Fprintf(osStdout, "%-36s %-32s %-24s %-12s %s\n", m.AccountID, m.Email, name, m.Role, m.JoinedAt)
 	}
 	return 0
 }

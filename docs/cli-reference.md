@@ -11613,7 +11613,11 @@ Change a member&#39;s role
 
 List org members
 
-`gregale org members list <slug>`
+`gregale org members list [--org <SLUG>] [slug]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
 
 #### org members invite
 
