@@ -329,10 +329,12 @@ func leadingNumber(version string) int {
 	return n
 }
 
+// authPythonMentions reports a dependency named at the start of a
+// requirements line or quoted, as in pyproject.toml's dependencies list.
 func authPythonMentions(dir, name string) bool {
 	for _, manifest := range []string{"requirements.txt", "pyproject.toml"} {
 		raw, err := os.ReadFile(filepath.Join(dir, manifest))
-		if err == nil && regexp.MustCompile(`(?im)^\s*["']?`+name+`\b`).Match(raw) {
+		if err == nil && regexp.MustCompile(`(?im)(^\s*|["'])`+regexp.QuoteMeta(name)+`\b`).Match(raw) {
 			return true
 		}
 	}
