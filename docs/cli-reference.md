@@ -11644,11 +11644,11 @@ Remove a member
 
 ### org owner
 
-Transfer org ownership
+Transfer org ownership in your signed-in browser
 
 #### org owner set
 
-Transfer org ownership
+Transfer org ownership in your signed-in browser
 
 `gregale org owner set --org <SLUG> --to <USER-ID>`
 
@@ -11713,13 +11713,13 @@ Show the global infrastructure timeline
 
 ### org delete
 
-Delete one org
+Delete one org in your signed-in browser
 
 `gregale org delete [--yes] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--yes` | skip the confirmation prompt (aliases: -q, --quiet) |  |
+| `--yes` | accepted for compatibility; the browser page confirms (aliases: -q, --quiet) |  |
 
 ### org leave
 

@@ -5778,7 +5778,7 @@ var cliCommands = []cliCommand{
 				{Name: "app-id", Short: "filter by application UUID", Value: "UUID"},
 				{Name: "limit", Short: "page size (1..100)", Value: "N"},
 			}},
-			{Name: "rm", Short: "Delete one org", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "yes", Short: "skip the confirmation prompt (aliases: -q, --quiet)", Bool: true}}},
+			{Name: "rm", Short: "Delete one org in your signed-in browser", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "yes", Short: "accepted for compatibility; the browser page confirms (aliases: -q, --quiet)", Bool: true}}},
 			{Name: "members", Short: "Manage org members", Subcommands: []cliSub{
 				{Name: "list", Short: "List org members", Positionals: []string{"<slug>"}},
 				{Name: "invite", Short: "Invite a member by email", Flags: []cliFlag{
@@ -5830,7 +5830,7 @@ var cliCommands = []cliCommand{
 					{Name: "clear-max-budget", Short: "remove the ceiling on agents' budgets", Bool: true},
 				}},
 			}},
-			{Name: "transfer-ownership", Short: "Transfer org ownership", Flags: []cliFlag{
+			{Name: "transfer-ownership", Short: "Transfer org ownership in your signed-in browser", Flags: []cliFlag{
 				orgSlugFlag,
 				{Name: "to", Short: "user ID of the new owner", Value: "USER-ID", Req: true},
 			}},

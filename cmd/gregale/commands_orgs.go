@@ -26,6 +26,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/url"
@@ -378,34 +379,44 @@ func activityDisplayTime(raw string) string {
 // audit 2026-10-31). --yes and --quiet are the shared spellings of -q.
 func cmdOrgsRm(args []string) int {
 	fs := newFlagSet("orgs rm", flag.ContinueOnError)
-	quiet := fs.Bool("yes", false, "delete without the confirmation prompt")
+	// --yes and its aliases stay accepted: the confirmation now happens on the
+	// browser page, which asks for the slug (ADR-20261128150000).
+	quiet := fs.Bool("yes", false, "accepted for compatibility; confirm on the browser page")
 	fs.BoolVar(quiet, "q", false, "alias of --yes")
 	fs.BoolVar(quiet, "quiet", false, "alias of --yes")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org delete <slug> [--yes]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org delete <slug>", "orgs")
 		return 1
 	}
 	slug := fs.Arg(0)
-	if !*quiet {
-		question := fmt.Sprintf("This will soft-delete the org %q (apps + members retained; restore via dashboard). Continue?", slug)
-		if code := confirmYesNo(question, "--yes", "org delete"); code != 0 {
-			return code
+	return handOrgOwnerActionToBrowser(slug, "/delete",
+		"Deleting an organization needs your signed-in browser. Confirm it on this page (delete the organization's apps first)")
+}
+
+// handOrgOwnerActionToBrowser opens the dashboard page that performs an
+// owner-only action the API takes only from a signed-in browser: an API key,
+// which is what the CLI holds, cannot transfer ownership or delete an
+// organization (ADR-20261128150000).
+func handOrgOwnerActionToBrowser(slug, page, message string) int {
+	if reason := api.ValidateOrgSlug(slug); reason != "" {
+		return printErr("Invalid organization", errors.New(reason))
+	}
+	target := dashboardBaseURL(apiBase()) + "/dashboard/orgs/" + url.PathEscape(slug) + page
+	if jsonOutput {
+		return jsonOut(writeJSON(struct {
+			URL             string `json:"url"`
+			RequiresBrowser bool   `json:"requires_browser"`
+		}{target, true}))
+	}
+	PrintProgress(osStdout, "%s: %s", message, target)
+	if !nonInteractive {
+		if err := openBrowser(target); err != nil {
+			PrintProgress(osStderr, "Open the URL above in your browser: %v", err)
 		}
 	}
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	if err := client.DeleteOrg(context.Background(), slug); err != nil {
-		return printErr("Could not delete org", err)
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(map[string]any{"slug": slug, "deleted": true}))
-	}
-	PrintOK(osStdout, "Org %s scheduled for deletion", slug)
 	return 0
 }
 
@@ -614,15 +625,8 @@ func cmdOrgsTransferOwnership(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale org owner set --org <slug> --to <user-id>", "orgs")
 		return 1
 	}
-	client, err := authedClient()
-	if err != nil {
-		return printErr("Not logged in", err)
-	}
-	if _, err := client.TransferOrgOwnership(context.Background(), *slug, api.TransferOwnershipRequest{NewOwnerAccountID: *to}); err != nil {
-		return printErr("Could not transfer ownership", err)
-	}
-	PrintOK(osStdout, "Ownership of %s transferred to %s. The previous owner is now admin.", *slug, *to)
-	return 0
+	return handOrgOwnerActionToBrowser(*slug, "/transfer?to="+url.QueryEscape(*to),
+		"Transferring ownership needs your signed-in browser. Confirm it on this page; you become an admin")
 }
 
 func cmdOrgsSeatUsage(args []string) int {
