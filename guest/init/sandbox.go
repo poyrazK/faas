@@ -46,7 +46,7 @@ const (
 	// (sandboxproto.AreaBrowserProfile): root-owned /run/faas holds it, so
 	// the session's user can fill it but never point it elsewhere.
 	sandboxBrowserProfileArea = "/run/faas/browser-profile"
-	sandboxHome      = "/home/app"
+	sandboxHome               = "/home/app"
 	// sandboxUID is the guest runtime user (spec §4.8), who owns the
 	// workspace and what the files API writes.
 	sandboxUID = 1000
