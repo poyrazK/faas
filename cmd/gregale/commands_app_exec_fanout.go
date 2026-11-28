@@ -51,12 +51,16 @@ func runAppExecFanOut(f appExecFanOut) int {
 		request.Command = appExecFanOutCommand(f.request.Command, index, f.count)
 		task, err := f.client.CreateAppTask(context.Background(), f.slug, request)
 		if err != nil {
+			// printErr renders an API problem in its own shape, so the
+			// fan-out's own context goes first.
 			reportAppExecFanOutSubmitted(f.slug, tasks)
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodePlanLimitAppTasks {
-				return printErr(fmt.Sprintf("Submitted %d of %d tasks before the plan's task limit", len(tasks), f.count), fmt.Errorf("%w; lower --count to fit, or wait for these to finish", err))
+				PrintWarn(osStderr, "Submitted %d of %d tasks before the plan's task limit; lower --count to fit, or wait for these to finish", len(tasks), f.count)
+			} else {
+				PrintWarn(osStderr, "Submitted %d of %d tasks; task %d failed", len(tasks), f.count, index+1)
 			}
-			return printErr(fmt.Sprintf("Task %d of %d submission failed", index+1, f.count), err)
+			return printErr("App command submission failed", err)
 		}
 		tasks = append(tasks, task)
 	}
