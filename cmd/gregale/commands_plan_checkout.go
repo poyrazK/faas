@@ -62,7 +62,7 @@ func billingPlanCommand(plan string) string {
 // planCheckCommand is the command that shows whether the plan switched.
 func planCheckCommand() string {
 	if projectOrganization != "" {
-		return "gregale org info " + projectOrganization
+		return "gregale org get " + projectOrganization
 	}
 	return "gregale whoami"
 }
