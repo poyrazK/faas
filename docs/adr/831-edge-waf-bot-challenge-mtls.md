@@ -1648,8 +1648,9 @@ for the current count, handing each caller its own slice of pointers
 its parts report counts, and `replaceVariable` copies matches instead of
 renaming them in place, so a part's cached matches keep their own variable.
 `third_party/coraza/PATCHES.md` lists every local change and how to
-upgrade. The same patch is offered upstream; when a Coraza release includes
-it, the `replace` and the directory go.
+upgrade. The same patch is offered upstream
+(corazawaf/coraza#1889); when a Coraza release includes it, the `replace`
+and the directory go.
 
 `api.EdgeWAFMaxInlineBodyFields` rises from 6 to 12.
 
@@ -1668,7 +1669,9 @@ with 23-25% fewer allocations. Criterion W1 on the 4-vCPU EC2 test host
 12 fields passes with no check skipped and the same gatewayd-internal CPU
 per request as the control (2.4-3.4 ms); 16 fields does not hold 2 ms at
 500 req/s. Coraza's own unit tests and its CRS regression suite
-(`testing/coreruleset`, go-ftw) pass with the patch.
+(`testing/coreruleset`, go-ftw) pass with the patch, and its CRS benchmarks
+on the same host improve too (`SimpleGET` −8%, `SimplePOST` −11%,
+`LargePOST` −1%).
 
 **Consequences.** We carry a fork until upstream ships the change: a
 Coraza upgrade means replacing the directory and re-applying

@@ -25,7 +25,7 @@ allocations and about 30% of CPU.
 - Tests: `internal/collections/findall_cache_test.go`. Upstream's unit tests
   and its CRS regression suite (`testing/coreruleset`) pass.
 
-Upstream: (PR link once opened). Drop this patch and the `replace` once a
+Upstream: https://github.com/corazawaf/coraza/pull/1889. Drop this patch and the `replace` once a
 Coraza release includes it.
 
 ## Upgrading
