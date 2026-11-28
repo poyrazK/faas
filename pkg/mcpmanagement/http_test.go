@@ -422,7 +422,7 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 			aliceSession, ctx := f.connect(alice, version)
 			bobSession, _ := f.connect(bob, version)
 			aliceCatalog, err := aliceSession.ListTools(ctx, nil)
-			if err != nil || len(aliceCatalog.Tools) != 165 {
+			if err != nil || len(aliceCatalog.Tools) != 185 {
 				t.Fatalf("alice tools=%d error=%v", len(aliceCatalog.Tools), err)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)

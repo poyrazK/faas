@@ -179,6 +179,10 @@ func toolIdempotent(name string, readOnly bool) bool {
 	if name == "gregale_start_job" || name == "gregale_cancel_job_run" {
 		return true // Caller-stable dispatch key, or native repeat-safe cancellation.
 	}
+	switch name {
+	case "gregale_close_sandbox", "gregale_kill_sandbox_command", "gregale_close_sandbox_port", "gregale_remove_sandbox_file", "gregale_write_sandbox_file", "gregale_update_sandbox":
+		return true // Repeating the call leaves the session as the first left it.
+	}
 	if strings.HasPrefix(name, "gregale_plan_") || name == "gregale_request_secret" || name == "gregale_create_source_upload" {
 		return false
 	}

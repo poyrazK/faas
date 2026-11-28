@@ -2555,3 +2555,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261118150000: SDK pipeline output resources](20261118150000-sdk-pipeline-output-resources.md) — verified pipeline report links and reads through MCP.
 - [ADR-20261118160001: SDK pipeline Task client](20261118160001-sdk-pipeline-task-client.md) — typed Task consumers with portable checkpoints and reconnecting watches.
 - [ADR-20261118170000: SDK pipeline Task manifests and bindings](20261118170000-sdk-pipeline-task-manifest.md) — scoped discovery and deterministic client generation.
+- [ADR-20261128213000: Sandbox session tools in the management MCP](20261128213000-mcp-sandbox-tools.md) — opt-in `sandbox` toolset: sessions, commands, code, files, ports, pause/resume/fork; session token kept server-side; public ports ask the user.

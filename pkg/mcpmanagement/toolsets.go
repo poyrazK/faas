@@ -33,6 +33,9 @@ const (
 	ToolsetRegistry = "registry"
 	// ToolsetInvoke dispatches explicitly approved registered tool versions.
 	ToolsetInvoke = "invoke"
+	// ToolsetSandbox creates sandbox sessions and runs commands, code and
+	// file operations in them (ADR-20261128213000).
+	ToolsetSandbox = "sandbox"
 	// ToolsetAll explicitly opts into every tool. Core is the default.
 	ToolsetAll = "all"
 )
@@ -320,10 +323,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox or all", name)
 		}
 	}
 	if all {

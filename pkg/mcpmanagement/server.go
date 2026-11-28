@@ -142,6 +142,8 @@ type management struct {
 	configRollbacks              map[string]configRollbackLookup
 	toolPublications             map[string]*toolPublication
 	taskExecutions               map[string]bool
+	// sandboxTokens caches each sandbox session's data-plane token (sandboxes.go).
+	sandboxTokens map[string]sandboxToken
 }
 
 // NewServer constructs a management server without making API calls.
@@ -298,6 +300,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
 	registerExecution(s, m)
+	registerSandboxes(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
 	registerToolRegistry(s, m)
