@@ -23,25 +23,25 @@ const dispatchStaticEgress = "static-egress-ips"
 
 const staticEgressAdminPath = "/v1/admin/ops/static-egress-ips"
 
-func cmdStaticEgressDispatch(args []string) int {
+func cmdStaticEgressIPs(args []string) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl static-egress-ips: missing subcommand; want list|set|remove")
 		return 2
 	}
 	switch args[0] {
 	case "list":
-		return cmdStaticEgressList(args[1:])
+		return cmdStaticEgressIPsList(args[1:])
 	case "set":
-		return cmdStaticEgressSet(args[1:])
+		return cmdStaticEgressIPsSet(args[1:])
 	case "remove":
-		return cmdStaticEgressRemove(args[1:])
+		return cmdStaticEgressIPsRemove(args[1:])
 	default:
 		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips: unknown subcommand %q\n", args[0])
 		return 2
 	}
 }
 
-func cmdStaticEgressList(args []string) int {
+func cmdStaticEgressIPsList(args []string) int {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	if err := fs.Parse(args); err != nil {
@@ -73,9 +73,9 @@ func cmdStaticEgressList(args []string) int {
 	return 0
 }
 
-// cmdStaticEgressSet adds an address or replaces its node, account and note.
+// cmdStaticEgressIPsSet adds an address or replaces its node, account and note.
 // Without --account-id the address is (or becomes) unassigned.
-func cmdStaticEgressSet(args []string) int {
+func cmdStaticEgressIPsSet(args []string) int {
 	fs := flag.NewFlagSet("set", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	ip := fs.String("ip", "", "the public IPv4 address")
@@ -121,7 +121,7 @@ func cmdStaticEgressSet(args []string) int {
 	return 0
 }
 
-func cmdStaticEgressRemove(args []string) int {
+func cmdStaticEgressIPsRemove(args []string) int {
 	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	ip := fs.String("ip", "", "the public IPv4 address")

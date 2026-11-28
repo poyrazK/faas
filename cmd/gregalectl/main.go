@@ -258,7 +258,7 @@ func run(args []string) int {
 		return cmdConfigDispatch(args[1:])
 	case dispatchStaticEgress:
 		// ADR-20261128090000: the static egress address inventory.
-		return cmdStaticEgressDispatch(args[1:])
+		return cmdStaticEgressIPs(args[1:])
 	case dispatchFlags:
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.
