@@ -760,7 +760,7 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	switch project.Framework {
 	case "next":
 		if edge := authEdgeFile(result.Files); edge != nil && edge.Action == "exists" {
-			steps = append(steps, fmt.Sprintf("%s already exists, so init did not protect /dashboard: in it, verify the %s cookie with verifier from lib/gregale-auth-server and redirect to /sign-in when it is missing or invalid (see the Quickstart in docs/application-auth.md)", authOr(edge.Existing, edge.Path), authTokenCookie))
+			steps = append(steps, fmt.Sprintf("%s already exists, so init did not protect /dashboard: in it, verify the %s cookie with verifier from lib/gregale-auth-server and redirect to /sign-in when it is missing or invalid (see the Quickstart in docs/application-auth.md)", authFirstNonEmpty(edge.Existing, edge.Path), authTokenCookie))
 		} else {
 			steps = append(steps, "Run the app and open /dashboard: middleware sends you to /sign-in, which uses the hosted pages", "Protect more routes in config.matcher; read the user in server code with currentUser()")
 		}
@@ -790,7 +790,7 @@ func authEdgeFile(files []authFile) *authFile {
 	return nil
 }
 
-func authOr(value, fallback string) string {
+func authFirstNonEmpty(value, fallback string) string {
 	if value != "" {
 		return value
 	}

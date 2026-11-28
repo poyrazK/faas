@@ -61,7 +61,7 @@ func TestAuthSetupPlansThenCreates(t *testing.T) {
 	}
 	args["confirm"] = true
 	created := callTool(t, ctx, cs, "gregale_auth_setup", args, false)
-	if !strings.Contains(string(created["files"]), "app/sign-in/page.tsx") {
+	if !strings.Contains(string(created["files"]), "app/sign-in/page.tsx") || !strings.Contains(string(created["note"]), "not compared with the project") {
 		t.Fatalf("created = %v", created)
 	}
 	want := [][]string{
@@ -80,6 +80,14 @@ func TestAuthSetupCommandValidates(t *testing.T) {
 	command, err := authSetupCommand(good)
 	if err != nil || strings.Join(command, " ") != "auth init shop-auth --framework python --no-write --database shop-db --site-url https://shop.example.com --region us-east --dry-run" {
 		t.Fatalf("command = %v, %v", command, err)
+	}
+	flagged := authSetupArgs{App: "shop-auth", Framework: "next", NextMajor: 16, Src: true, Confirm: true, Reason: "sign-in"}
+	if command, err := authSetupCommand(flagged); err != nil || strings.Join(command, " ") != "auth init shop-auth --framework next --no-write --src --next-major 16 --yes" {
+		t.Fatalf("flagged command = %v, %v", command, err)
+	}
+	python := authSetupArgs{App: "api-auth", Framework: "python", FastAPI: true, Reason: "sign-in"}
+	if command, err := authSetupCommand(python); err != nil || !slices.Contains(command, "--fastapi") {
+		t.Fatalf("python command = %v, %v", command, err)
 	}
 	for name, mutate := range map[string]func(*authSetupArgs){
 		"app":       func(a *authSetupArgs) { a.App = "Shop Auth" },

@@ -3345,4 +3345,8 @@ var (
 	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
+	AuthPathTaken         = authPathTaken
+	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
+		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
+	}
 )

@@ -46,6 +46,8 @@ func TestDetectAuthProject(t *testing.T) {
 			"", main.AuthProject{Framework: "python", FastAPI: true, DevURL: "http://localhost:8000"}},
 		{"plain html in public", map[string]string{"public/index.html": "<html></html>"},
 			"", main.AuthProject{Framework: "html", Base: "public", DevURL: "http://localhost:8080"}},
+		{"python with a frontend package.json", map[string]string{"package.json": `{"devDependencies":{"tailwindcss":"^3"}}`, "pyproject.toml": "[project]\ndependencies = [\"fastapi\"]\n"},
+			"", main.AuthProject{Framework: "python", FastAPI: true, DevURL: "http://localhost:8000"}},
 		{"framework flag wins", map[string]string{"package.json": `{"dependencies":{"next":"15"}}`},
 			"node", main.AuthProject{Framework: "node", DevURL: "http://localhost:3000"}},
 	} {
@@ -61,6 +63,9 @@ func TestDetectAuthProject(t *testing.T) {
 	}
 	if _, err := main.DetectAuthProject(t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "--framework") {
 		t.Fatalf("an empty directory: %v, want a hint to pass --framework", err)
+	}
+	if _, err := main.DetectAuthProject(writeAuthProject(t, map[string]string{"package.json": `{"dependencies":{"react":"^18","react-scripts":"5"}}`}), ""); err == nil || !strings.Contains(err.Error(), "Vite") {
+		t.Fatalf("React without Vite: %v, want a refusal naming Vite", err)
 	}
 	if _, err := main.DetectAuthProject(writeAuthProject(t, map[string]string{"package.json": "{"}), ""); err == nil {
 		t.Fatal("a malformed package.json was accepted")
@@ -239,8 +244,22 @@ func TestDefaultAuthAppNameAndRedirects(t *testing.T) {
 	if got := main.DefaultAuthAppName(dir); got != "my-shop-app-auth" {
 		t.Errorf("name %q", got)
 	}
-	if !main.AuthAllowsRedirectURL("http://localhost:3000/", nil, "http://localhost:3000") || main.AuthAllowsRedirectURL("https://shop.example.com", []string{"https://x.example.com"}, "http://localhost:3000") {
-		t.Error("redirect allowance")
+	for _, tc := range []struct {
+		site      string
+		redirects []string
+		target    string
+		want      bool
+	}{
+		{"http://localhost:3000/", nil, "http://localhost:3000", true},
+		{"http://localhost:3000", nil, "http://localhost:3000/sign-in", true},
+		{"http://localhost:3000/app", nil, "http://localhost:3000/sign-in", false},
+		{"https://shop.example.com", []string{"http://localhost:3000/callback"}, "http://localhost:3000/callback/x", true},
+		{"https://shop.example.com", []string{"http://localhost:3000/callback"}, "http://localhost:3000/callback-other", false},
+		{"https://shop.example.com", []string{"https://x.example.com"}, "http://localhost:3000", false},
+	} {
+		if got := main.AuthAllowsRedirectURL(tc.site, tc.redirects, tc.target); got != tc.want {
+			t.Errorf("site %s redirects %v target %s: %v, want %v", tc.site, tc.redirects, tc.target, got, tc.want)
+		}
 	}
 }
 
@@ -271,5 +290,62 @@ func TestAuthProjectFilesParse(t *testing.T) {
 	}
 	for _, project := range []main.AuthProject{{Framework: "python"}, {Framework: "python", FastAPI: true}} {
 		check("python3", main.AuthProjectFiles(project, "https://shop-auth.gregale.app")[0], "-m", "py_compile")
+	}
+}
+
+// A file under another extension, or the other Next.js edge file, takes the
+// generated file's place: writing beside it breaks the build.
+func TestWireAuthProjectSeesOtherExtensionsAndEdgeFiles(t *testing.T) {
+	dir := writeAuthProject(t, map[string]string{
+		"package.json":          "{\n  \"dependencies\": {\n    \"next\": \"^16.0.0\"\n  }\n}\n",
+		"app/dashboard/page.js": "// mine\n",
+		"middleware.js":         "// mine\n",
+	})
+	project, err := main.DetectAuthProject(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project = main.OverrideAuthProjectBy(project, true, false, 0, false, false)
+	if taken, ok := main.AuthPathTaken(dir, "proxy.ts"); !ok || taken != "middleware.js" {
+		t.Fatalf("proxy.ts taken by %q, %v", taken, ok)
+	}
+	result := main.AuthInitResult{URL: "https://shop-auth.gregale.app"}
+	if err := main.WireAuthProject(dir, project, &result, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range result.Files {
+		switch file.Path {
+		case "app/dashboard/page.tsx":
+			if file.Action != "exists" || file.Existing != "app/dashboard/page.js" {
+				t.Errorf("dashboard: %+v", file)
+			}
+		case "proxy.ts":
+			if file.Action != "exists" || file.Existing != "middleware.js" {
+				t.Errorf("edge file: %+v", file)
+			}
+		}
+	}
+	for _, name := range []string{"app/dashboard/page.tsx", "proxy.ts"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s was written beside the project's own file", name)
+		}
+	}
+	if !strings.Contains(strings.Join(result.NextSteps, "\n"), "middleware.js already exists, so init did not protect /dashboard") {
+		t.Errorf("next steps do not ask to protect /dashboard by hand: %v", result.NextSteps)
+	}
+}
+
+func TestOverrideAuthProject(t *testing.T) {
+	next := main.OverrideAuthProjectBy(main.AuthProject{Framework: "next"}, true, true, 16, true, true)
+	if !next.TypeScript || next.Base != "src" || next.NextMajor != 16 || next.FastAPI || next.ESM {
+		t.Errorf("next: %+v", next)
+	}
+	python := main.OverrideAuthProjectBy(main.AuthProject{Framework: "python"}, true, true, 16, true, true)
+	if python.TypeScript || python.Base != "" || !python.FastAPI || python.NextMajor != 0 {
+		t.Errorf("python: %+v", python)
+	}
+	node := main.OverrideAuthProjectBy(main.AuthProject{Framework: "node"}, false, false, 0, false, true)
+	if !node.ESM {
+		t.Errorf("node: %+v", node)
 	}
 }

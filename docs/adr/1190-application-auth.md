@@ -1030,16 +1030,21 @@ directory, so a developer goes from no Auth to a working sign-in in one
 command.
 
 - **Detection.** package.json with `next` is Next.js (App Router). `vite` with
-  `react` is React. Other package.json projects are a Node backend.
-  pyproject.toml, requirements.txt or setup.py is a Python backend.
+  `react` is React, and React without Vite is refused. pyproject.toml,
+  requirements.txt or setup.py is a Python backend, even beside a
+  package.json for frontend assets. Other package.json projects are a Node
+  backend.
   `index.html` is plain HTML. `--framework` overrides. tsconfig.json selects
-  TypeScript; `--typescript` and `--src` override the checks, for a directory
-  that does not hold the project (the MCP tool's).
+  TypeScript; `--typescript`, `--src`, `--next-major`, `--fastapi` and
+  `--esm` override the checks, for a directory that does not hold the project
+  (the MCP tool's, which passes them from its arguments).
 - **Resources.** NAME defaults to the folder's slug plus `-auth`. A running
   Auth app of that name is reused; the check is that its `/settings/v1`
   answers with a signing key, and any other app of the name is refused.
   Otherwise `--database` or `NAME-db` is reused, or `NAME-db` is created: a
-  development database that scales to zero, with an idempotency key. The
+  development database that scales to zero. Its idempotency key is new for
+  each run, so a database deleted since an earlier run is never replayed. If
+  the deploy then fails, the CLI says the database was kept. The
   creation is refused up front when the plan includes no managed PostgreSQL
   or its databases are all used. Creating asks first and shows the plan's
   allowance and the compute overage price from `pkg/api/limits.go`. `--yes`
@@ -1047,8 +1052,12 @@ command.
   then made exactly as `auth create` makes it (shared `deployAuthApp`). Its
   site URL is `--site-url`, or else the framework's loopback dev URL, which
   `authRedirectURL` accepts.
-- **Wiring.** Files are added and never overwritten: an existing path is
-  reported as `exists`. The Auth URL goes in `.env.local` (Next.js, Vite) or
+- **Wiring.** Files are added and never overwritten. A path is taken when a
+  file exists there under any script extension (ts, tsx, js, jsx, mjs), and
+  for Next.js when either edge file (middleware or proxy) exists, because
+  Next.js refuses duplicates. A taken path is reported as `exists` with the
+  file that holds it, and a taken edge file becomes a next step to add the
+  cookie check by hand. The Auth URL goes in `.env.local` (Next.js, Vite) or
   `.env` (backends). A different existing value is reported, not replaced.
   Plain HTML gets the URL in its script, which is public anyway.
   `@gregale/auth` is inserted into package.json `dependencies` in place,
@@ -1063,6 +1072,9 @@ command.
   expired cookie sends the visitor to `/sign-in`. That page refreshes the
   stored session, or signs in on the hosted pages, and then returns to the
   page that was asked for (kept in sessionStorage, same-origin paths only).
+  The middleware answers 503 when verification fails with the SDK's 503 (the
+  keys cannot be fetched), and `/sign-in` sends a session back at most once
+  in ten seconds, so the two pages cannot redirect each other in a loop.
   The cookie carries only the access token, which the browser already holds;
   the refresh token never leaves localStorage.
 - **MCP.** `gregale_auth_setup` runs `auth init --no-write` through the
