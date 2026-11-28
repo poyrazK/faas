@@ -43,11 +43,15 @@ type TokenVerifier interface {
 }
 
 // Handler serves the data-plane routes. Now is time.Now unless set.
+// Sessions, when set, resumes a paused session for a call (resume.go); a
+// call waits up to ResumeWait, SandboxResumeWaitSec unless set.
 type Handler struct {
-	Tokens TokenVerifier
-	Nodes  Nodes
-	Log    *slog.Logger
-	Now    func() time.Time
+	Tokens     TokenVerifier
+	Nodes      Nodes
+	Sessions   Sessions
+	Log        *slog.Logger
+	Now        func() time.Time
+	ResumeWait time.Duration
 }
 
 const (
@@ -104,6 +108,14 @@ func (h *Handler) claims(w http.ResponseWriter, r *http.Request) (sandboxtoken.C
 		http.NotFound(w, r)
 		return sandboxtoken.Claims{}, false
 	}
+	if !c.Placed() && h.Sessions != nil {
+		moved, problem := h.relocate(r.Context(), c)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return sandboxtoken.Claims{}, false
+		}
+		return moved, true
+	}
 	if !c.Placed() {
 		w.Header().Set("Retry-After", "1")
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
@@ -115,32 +127,71 @@ func (h *Handler) claims(w http.ResponseWriter, r *http.Request) (sandboxtoken.C
 
 // call runs one operation on the session's VM. upload, when set, is sent as
 // the operation's data; onFrame sees each stream and data frame. It returns
-// the result's JSON, or the problem to answer.
+// the result's JSON, or the problem to answer. With Sessions set, a call the
+// VM does not know (the session paused or moved since the token was minted)
+// follows the session and runs once more, unless it already answered frames;
+// an upload checks the placement first, since its body cannot be sent twice.
 func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
 	onFrame func(frameType uint32, body []byte) error) (json.RawMessage, *api.Problem) {
 	if err := req.Validate(); err != nil {
 		return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": "))
 	}
+	if h.Sessions == nil {
+		out, problem, _ := h.callOnce(ctx, c, req, upload, onFrame)
+		return out, problem
+	}
+	if upload != nil {
+		placed, problem := h.placeForUpload(ctx, c)
+		if problem != nil {
+			return nil, problem
+		}
+		out, problem, _ := h.callOnce(ctx, placed, req, upload, onFrame)
+		return out, problem
+	}
+	framed := false
+	seen := onFrame
+	if onFrame != nil {
+		seen = func(frameType uint32, body []byte) error {
+			framed = true
+			return onFrame(frameType, body)
+		}
+	}
+	out, problem, missed := h.callOnce(ctx, c, req, nil, seen)
+	if !missed || framed {
+		return out, problem
+	}
+	moved, relocateProblem := h.relocate(ctx, c)
+	if relocateProblem != nil {
+		return nil, relocateProblem
+	}
+	out, problem, _ = h.callOnce(ctx, moved, req, nil, onFrame)
+	return out, problem
+}
+
+// callOnce runs the operation on the VM the claims name; missed reports a
+// VM that does not run the session.
+func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
+	onFrame func(frameType uint32, body []byte) error) (out json.RawMessage, problem *api.Problem, missed bool) {
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)
 	client, closer, ok := h.Nodes.ClientFor(dialCtx, c.NodeID)
 	cancel()
 	if !ok {
-		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable")
+		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), false
 	}
 	defer func() { _ = closer.Close() }()
 	callCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	stream, err := client.SandboxCall(callCtx)
 	if err != nil {
-		return nil, callProblem(err)
+		return nil, callProblem(err), status.Code(err) == codes.NotFound
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, api.ErrInternal("encode the sandbox request")
+		return nil, api.ErrInternal("encode the sandbox request"), false
 	}
 	start := &vmmdpb.SandboxCallStart{Instance: c.InstanceID, SandboxId: c.SandboxID, Request: body}
 	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return nil, callProblem(err)
+		return nil, callProblem(err), status.Code(err) == codes.NotFound
 	}
 	// The upload is sent before the answer is read, so the request body is
 	// never read after the handler returns; an early guest refusal ends the
@@ -149,18 +200,18 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 	for {
 		ev, err := stream.Recv()
 		if err != nil {
-			return nil, callProblem(err)
+			return nil, callProblem(err), status.Code(err) == codes.NotFound
 		}
 		f := ev.GetFrame()
 		switch f.GetType() {
 		case sandboxproto.FrameResult:
-			return f.GetBody(), nil
+			return f.GetBody(), nil, false
 		case sandboxproto.FrameError:
-			return nil, guestProblem(f.GetBody())
+			return nil, guestProblem(f.GetBody()), false
 		default:
 			if onFrame != nil {
 				if err := onFrame(f.GetType(), f.GetBody()); err != nil {
-					return nil, api.ErrInternal("the response could not be written")
+					return nil, api.ErrInternal("the response could not be written"), false
 				}
 			}
 		}

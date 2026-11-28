@@ -185,7 +185,7 @@ Each step is one PR on the sandbox branches until the owner asks for PRs. Every 
 - **Publication.** Superseded by step 4 below.
 - **Resume.** A paused session asked to resume is claimable; schedd prefers the capture's node. A resume that never booted goes back to `paused` (its request kept for transient failures). Without volumes (step 5), a cold resume starts from a fresh workspace.
 - **Timers.** A running persistent session pauses on request, at `SandboxPersistentRunMaxSec` and after `SandboxPersistentIdlePauseSec` without calls. A paused session's `expires_at` is its retention end.
-- **Not yet:** the implicit resume on a data-plane call (calls to a paused session fail until it is resumed); usage across a resume (the pause's usage record is final, so step 9 meters resumed VMs).
+- **Not yet:** usage across a resume (the pause's usage record is final, so step 9 meters resumed VMs). The implicit resume on a data-plane call came later (amendment below).
 
 ### Step 4 as built
 
@@ -256,6 +256,11 @@ A fork of a running session still waited for its capture's upload to the shared 
 - **Marker.** agentd sends a fork's source in `SandboxRunResume.forked_from`. schedd passes it to vmmd as `RunSandboxStart.forked_from`, which vmmd accepts only with `session_capture` and only when it names another session. Once the fork's guest answers, vmmd sends it the host-only `forked` op. From then on, guest-init sets `GREGALE_FORKED_FROM` in every command's environment, over the session's env and the command's own. A guest-init from before this amendment refuses the op; vmmd logs it and the fork runs on without the marker.
 - **Reseed hook.** `POST …/exec` takes `reseed_on_fork` for a background command. A foreground command ends with its call, so it never runs on in a fork, and the flag is refused there. On `forked`, guest-init sends `SIGUSR2` to the process group of each running command that asked. Commands that did not ask are left alone.
 - **Metrics.** `sandbox_fork_seconds{count_bucket=1|2-4|5+}` is the time from agentd asking for a running session's fork capture to vmmd recording it. `sandbox_forks_total{outcome}` counts fork starts: `node` (restored on the capture's node), `remote` (from the shared store), `cold`, `refused_node` (the capture's node refused it and it waits for the upload) and `orphaned` (its source ended before the capture). Both are on the agent runs dashboard.
+
+### Amendment: implicit resume and plan downgrades
+
+- **Implicit resume (§1).** gatewayd-internal reads a session's row only when a call's token does not reach a running VM: the token was minted while the session was paused (no placement), or vmmd answers `NotFound` before any frame. A paused session is asked to resume (the same store call as `POST …/resume`), and the call waits up to `SandboxResumeWaitSec`, reading the row every 500 ms, then runs once on the new VM. Past the wait it answers 503 `sandbox_not_ready` with `Retry-After: 2`; an ended session answers 404 `sandbox_not_found`. An upload reads the row before sending its body, since a body cannot be sent twice. Calls to a running VM never touch the database.
+- **Downgrades.** A plan with `SandboxPersistentMax` 0 (Free) refuses a resume with 403 `agent_limit` (`SandboxPersistentMax`), from the API, the implicit resume and agentd alike. agentd puts a resume asked for before the downgrade back to `paused` with its request dropped and its capture kept, instead of failing the session, which would delete its volume. The session keeps the retention it was paused with; an upgrade resumes it.
 
 ## Open questions
 

@@ -21,9 +21,42 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	if deps.nodeCache == nil || tokens == nil {
 		return nil
 	}
+	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}
+	if deps.pool != nil {
+		h.Sessions = sandboxSessions{store: agentstore.New(deps.pool)}
+	}
 	mux := http.NewServeMux()
-	(&sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}).Routes(mux)
+	h.Routes(mux)
 	return mux
+}
+
+// sandboxSessions reads a session's placement and asks for its resume, for
+// the implicit resume of a paused session (ADR-20261122132055 §1). Calls
+// read it only when their token does not reach a running VM.
+type sandboxSessions struct{ store *agentstore.Store }
+
+func (s sandboxSessions) SandboxPlacement(ctx context.Context, accountID, sandboxID string) (sandboxdata.Placement, error) {
+	sb, err := s.store.Sandbox(ctx, accountID, sandboxID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return sandboxdata.Placement{}, sandboxdata.ErrSessionNotFound
+	}
+	if err != nil {
+		return sandboxdata.Placement{}, err
+	}
+	return sandboxdata.Placement{State: sb.State, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
+}
+
+func (s sandboxSessions) ResumeSandbox(ctx context.Context, accountID, sandboxID string) error {
+	_, err := s.store.ResumeSandbox(ctx, accountID, sandboxID)
+	switch {
+	case errors.Is(err, agentstore.ErrNotFound), errors.Is(err, agentstore.ErrSandboxNotPausable):
+		return sandboxdata.ErrSessionNotFound
+	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
+		// The session stays paused with its capture, so an upgrade resumes it.
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
+			"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1)
+	}
+	return err
 }
 
 // sandboxDataCarveOut routes sandbox data-plane paths to their handler ahead

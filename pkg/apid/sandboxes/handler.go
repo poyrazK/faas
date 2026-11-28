@@ -185,24 +185,57 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		api.WriteProblem(w, prob)
 		return
 	}
-	limit := f.Limit
-	f.Limit++
-	rows, err := h.Store.Sandboxes(r.Context(), acct.ID, f)
+	out, err := h.listPage(r.Context(), acct, f, selector)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.list", err))
 		return
 	}
-	out := api.SandboxList{Items: []api.Sandbox{}}
-	for i, sb := range rows {
-		if i == limit {
-			out.NextBefore = rows[i-1].ID
-			break
-		}
-		if selector.Matches(sb.Labels) {
-			out.Items = append(out.Items, h.view(acct, sb, false))
-		}
-	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// sandboxListScanMax bounds the rows one filtered page reads. A selector
+// that matches rarely answers a shorter page with next_before set, and the
+// next page goes on from where this one stopped.
+const sandboxListScanMax = 1000
+
+// listPage reads rows in batches until the page holds f.Limit sessions the
+// selector matches, so a selector filters before the page is cut, not after.
+func (h *Handler) listPage(ctx context.Context, acct state.Account, f agentstore.SandboxFilter, selector labels.Selector) (api.SandboxList, error) {
+	out := api.SandboxList{Items: []api.Sandbox{}}
+	limit, batch := f.Limit, f.Limit+1
+	if !selector.Empty() {
+		batch = max(batch, 100)
+	}
+	var lastItem string
+	scanned := 0
+	for {
+		rows, err := h.Store.Sandboxes(ctx, acct.ID, agentstore.SandboxFilter{State: f.State, Before: f.Before, Limit: batch})
+		if err != nil {
+			return out, err
+		}
+		for i := range rows {
+			scanned++
+			if !selector.Matches(rows[i].Labels) {
+				continue
+			}
+			if len(out.Items) == limit {
+				// One more match exists: the next page starts after the last item.
+				out.NextBefore = lastItem
+				return out, nil
+			}
+			out.Items = append(out.Items, h.view(acct, rows[i], false))
+			lastItem = rows[i].ID
+		}
+		if len(rows) < batch {
+			return out, nil
+		}
+		last := rows[len(rows)-1]
+		if scanned >= sandboxListScanMax {
+			out.NextBefore = last.ID
+			return out, nil
+		}
+		f.Before = &last
+	}
 }
 
 // Get handles GET /v1/sandboxes/{id}. A live session's view carries a
@@ -457,6 +490,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")
+	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
+		// The session stays paused with its capture, so an upgrade resumes it.
+		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
 	}
 	return httpkit.CustomerInternalProblem(h.Log, operation, "the sandbox request could not be completed", "retry the request", err)
 }

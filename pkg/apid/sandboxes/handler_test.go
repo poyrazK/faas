@@ -41,6 +41,9 @@ type fakeStore struct {
 	egress agentstore.SandboxEgressPolicy
 	queued int // queued agent runs, which share the cap
 	err    error
+	// resumeErr fails ResumeSandbox, as the store refuses a plan without
+	// persistent sessions.
+	resumeErr error
 	// snapshots are persisted workspaces, newest first.
 	snapshots []agentstore.SandboxSnapshot
 	// ports are exposed ports by session.
@@ -225,6 +228,9 @@ func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmis
 }
 
 func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	if f.resumeErr != nil {
+		return agentstore.Sandbox{}, f.resumeErr
+	}
 	return f.pauseOrResume(accountID, id, false)
 }
 
@@ -542,6 +548,52 @@ func TestListFiltersAndPages(t *testing.T) {
 		if code := f.call(t, f.h.List, pro(), http.MethodGet, "/v1/sandboxes?"+q, "", "", nil); code/100 != 4 {
 			t.Errorf("%s: list = %d, want a 4xx", q, code)
 		}
+	}
+}
+
+// TestListSelectorFillsPages: a selector filters before the page is cut, so
+// a page holds limit matches even when they are sparse, and next_before
+// continues after the last match without skipping any.
+func TestListSelectorFillsPages(t *testing.T) {
+	f := newFixture(t)
+	for i := range 250 {
+		team := "a"
+		if i%50 == 0 {
+			team = "b" // 5 matches, spread across more than one store batch
+		}
+		if _, code := f.create(t, pro(), `{"preset":"codex","labels":{"team":"`+team+`"}}`); code != http.StatusCreated {
+			t.Fatalf("create %d = %d", i, code)
+		}
+		f.store.queued = 0
+		f.store.sessions[0].State = agentstore.SandboxReady
+	}
+	seen := map[string]bool{}
+	before := ""
+	for page := 0; ; page++ {
+		target := "/v1/sandboxes?selector=team%3Db&limit=2"
+		if before != "" {
+			target += "&before=" + before
+		}
+		var got api.SandboxList
+		if code := f.call(t, f.h.List, pro(), http.MethodGet, target, "", "", &got); code != http.StatusOK {
+			t.Fatalf("page %d = %d", page, code)
+		}
+		for _, it := range got.Items {
+			if it.Labels["team"] != "b" || seen[it.ID] {
+				t.Fatalf("page %d item %+v (seen %v)", page, it, seen[it.ID])
+			}
+			seen[it.ID] = true
+		}
+		if got.NextBefore == "" {
+			break
+		}
+		if len(got.Items) != 2 {
+			t.Fatalf("page %d holds %d matches before its end", page, len(got.Items))
+		}
+		before = got.NextBefore
+	}
+	if len(seen) != 5 {
+		t.Fatalf("matches listed = %d, want 5", len(seen))
 	}
 }
 

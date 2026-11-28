@@ -364,10 +364,21 @@ func (ss *session) decided() *sessionEnd {
 	return ss.end
 }
 
+// errSandboxPlanNoPersistent is why a resume went back to paused: the
+// account's plan has no persistent sessions any more.
+var errSandboxPlanNoPersistent = status.Error(codes.FailedPrecondition, "the account's plan has no persistent sandbox sessions")
+
 // drive holds one claimed session to its end.
 func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	plan := api.Plan(claim.Plan)
-	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 {
+	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 || claim.Resuming && api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+		// A paused session asked to resume after a downgrade stays paused
+		// with its capture and volume: failing it would let the sweeps delete
+		// both. apid refuses such a resume; this covers one asked before.
+		if claim.Resuming {
+			s.returnResume(ctx, claim, false, errSandboxPlanNoPersistent)
+			return
+		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeUnplanned, "the account's plan has no sandbox sessions"})
 		return
 	}
