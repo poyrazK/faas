@@ -354,6 +354,24 @@ app's network, with its egress policy, private networks and service names, so
 you can reach internal services and managed databases from your laptop. All
 local connections share one session; stop it with Ctrl-C.
 
+### Run one command as several tasks
+
+`--count N` submits the command as N tasks (2 to 100), each in its own VM.
+`{index}` (0 to N-1) and `{count}` in the command are replaced per task, so
+each one can take its own shard:
+
+```sh
+gregale app exec my-api --count 4 -- bin/backfill --shard {index}/{count}
+gregale app exec my-api --count 4 --detach -- bin/backfill --shard {index}/{count}
+```
+
+The CLI waits for all of them, prints each task's output under an `[index]`
+header, and exits 0 only when every task succeeded, otherwise with the first
+failing task's exit code. Ctrl-C cancels the unfinished ones. Each task counts
+toward the account's limit on tasks queued or running at once; when a
+submission hits it, the CLI stops, lists the tasks it already started and
+exits non-zero, so choose a `--count` that fits your plan.
+
 ### Task history
 
 Every `app exec`, release command and command cron leaves a task record with
