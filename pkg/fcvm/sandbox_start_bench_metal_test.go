@@ -127,7 +127,7 @@ func TestMetalSandboxStartBench(t *testing.T) {
 	t.Logf("sandbox starts, %d each, %d MB, 1 vCPU (ms):", n, ramMB)
 	t.Logf("%-22s %8s %8s %8s %8s   %8s %8s", "case", "ready50", "ready95", "min", "max", "first50", "first95")
 	for _, c := range cases {
-		t.Logf("%-22s %8d %8d %8d %8d   %8d %8d", c.Name, pct(c.Ready, 50), pct(c.Ready, 95), slices.Min(c.Ready), slices.Max(c.Ready), pct(c.First, 50), pct(c.First, 95))
+		t.Logf("%-22s %8d %8d %8d %8d   %8d %8d", c.Name, benchPct(c.Ready, 50), benchPct(c.Ready, 95), slices.Min(c.Ready), slices.Max(c.Ready), benchPct(c.First, 50), benchPct(c.First, 95))
 	}
 	if out := os.Getenv("FAAS_TEST_SANDBOX_BENCH_OUT"); out != "" {
 		raw, err := json.MarshalIndent(cases, "", "  ")
@@ -140,8 +140,8 @@ func TestMetalSandboxStartBench(t *testing.T) {
 	}
 }
 
-// pct is the nearest-rank percentile p of samples.
-func pct(samples []int64, p int) int64 {
+// benchPct is the nearest-rank percentile p of samples.
+func benchPct(samples []int64, p int) int64 {
 	s := slices.Clone(samples)
 	slices.Sort(s)
 	i := (p*len(s)+99)/100 - 1
