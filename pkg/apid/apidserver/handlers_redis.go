@@ -168,6 +168,45 @@ func (s *server) provisionRedisCache(r *http.Request, acct state.Account, req ap
 		return state.App{}, state.ManagedValkeyCache{}, errPrivateServiceTCPOff()
 	}
 	req = redisCacheDefaults(acct.Plan, req)
+	created, cache, problem := s.admitRedisCache(r, store, acct, req)
+	if problem != nil {
+		return state.App{}, state.ManagedValkeyCache{}, problem
+	}
+	s.emitAppCreated(r.Context(), created)
+	if problem := s.deployRedisCache(r, acct, created, req); problem != nil {
+		return state.App{}, state.ManagedValkeyCache{}, problem
+	}
+	s.audit.Emit(r.Context(), "redis.created", &acct.ID, map[string]any{
+		"app_id": created.ID, "name": created.Slug, "memory_mb": cache.MemoryMB, "eviction_policy": cache.EvictionPolicy,
+	})
+	return created, cache, nil
+}
+
+// redisNameTaken refuses a cache name another app or cache holds. A name
+// the caller's own deleted app or cache still holds names the purge that
+// frees it; the refusal gave no way forward (prod hunt 2026-11-28).
+func (s *server) redisNameTaken(ctx context.Context, acct state.Account, name string) *api.Problem {
+	problem := api.NewProblem(http.StatusConflict, api.CodeValidation, "Name taken",
+		"the name "+name+" is already in use by an app or cache")
+	if app, err := s.store.AppBySlugIncludingDeleted(ctx, name); err == nil && app.AccountID == acct.ID &&
+		(app.Status == state.AppDeleted || app.DeletedAt != nil) {
+		return problem.WithHint(fmt.Sprintf("Your deleted app or cache %s still holds the name. Run gregale app purge %s to free it, or pick another name.", name, name))
+	}
+	return problem.WithHint("Pick another name; gregale redis list and gregale apps list show the names you use.")
+}
+
+// admitRedisCache checks the plan and records the cache's app and marker
+// under the account's cache lock, so concurrent creates count each other
+// (prod hunt 2026-11-28: nine at once left an account at 12 of 10).
+func (s *server) admitRedisCache(r *http.Request, store state.ManagedValkeyStore, acct state.Account, req api.CreateRedisCacheRequest) (state.App, state.ManagedValkeyCache, *api.Problem) {
+	if locker, ok := s.store.(state.ManagedValkeyLocker); ok {
+		release, err := locker.AcquireManagedValkeyLock(r.Context(), state.ManagedValkeyAccountLockKey(acct.ID))
+		if err != nil {
+			s.log.WarnContext(r.Context(), "apid: redis cache admission lock", "account_id", acct.ID, "err", err)
+			return state.App{}, state.ManagedValkeyCache{}, api.ErrCapacity("could not lock the account's Redis caches; retry")
+		}
+		defer release(context.WithoutCancel(r.Context()))
+	}
 	if problem := s.redisCacheAdmission(r, store, acct, req); problem != nil {
 		return state.App{}, state.ManagedValkeyCache{}, problem
 	}
@@ -181,13 +220,6 @@ func (s *server) provisionRedisCache(r *http.Request, acct state.Account, req ap
 	if err != nil {
 		return state.App{}, state.ManagedValkeyCache{}, api.ErrCapacity("could not record Redis cache")
 	}
-	s.emitAppCreated(r.Context(), created)
-	if problem := s.deployRedisCache(r, acct, created, req); problem != nil {
-		return state.App{}, state.ManagedValkeyCache{}, problem
-	}
-	s.audit.Emit(r.Context(), "redis.created", &acct.ID, map[string]any{
-		"app_id": created.ID, "name": created.Slug, "memory_mb": cache.MemoryMB, "eviction_policy": cache.EvictionPolicy,
-	})
 	return created, cache, nil
 }
 
@@ -203,8 +235,9 @@ func (s *server) createRedisCacheApp(r *http.Request, acct state.Account, req ap
 	if problem != nil {
 		return state.App{}, problem
 	}
-	floor, ceiling := limits.IdleTimeoutBounds()
-	app.IdleTimeoutS = min(max(req.IdleTimeoutS, floor), ceiling)
+	// Plan idle timeouts for apps do not apply to a cache
+	// (ADR-20261116192126); schedd's reaper applies the cache bounds too.
+	app.IdleTimeoutS = api.ManagedValkeyEffectiveIdleTimeoutS(req.IdleTimeoutS)
 	app.MaxConcurrency = 1
 	app.MinInstances = 0
 	app.Manifest.Port = api.ManagedValkeyPort
@@ -220,8 +253,7 @@ func (s *server) createRedisCacheApp(r *http.Request, acct state.Account, req ap
 		return state.App{}, api.NewProblem(http.StatusForbidden, api.CodeValidation, "App limit reached",
 			"a Redis cache counts as an app; delete an app or upgrade")
 	case errors.Is(err, state.ErrConflict):
-		return state.App{}, api.NewProblem(http.StatusConflict, api.CodeValidation, "Name taken",
-			"the name "+req.Name+" is already in use by an app or cache")
+		return state.App{}, s.redisNameTaken(r.Context(), acct, req.Name)
 	case err != nil:
 		return state.App{}, api.ErrCapacity("could not create Redis cache")
 	}
@@ -303,7 +335,7 @@ func (s *server) redisCacheStillBound(ctx context.Context, cacheApp state.App) *
 // replication handoff (ADR-20261116192126 slice 4): the new VM copies the
 // running cache before it serves, so no data is lost.
 func (s *server) updateRedisCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	app, cache, ok := s.loadRedisCache(w, r, acct)
+	app, _, ok := s.loadRedisCache(w, r, acct)
 	if !ok {
 		return
 	}
@@ -312,6 +344,16 @@ func (s *server) updateRedisCache(w http.ResponseWriter, r *http.Request, acct s
 		s.refuseRedisChange(w, r, app, api.ErrValidation(err.Error()), nil)
 		return
 	}
+	nothing := api.ErrValidation("nothing to change: give memory_mb, eviction_policy or idle_timeout_s")
+	if req.MemoryMB == 0 && req.EvictionPolicy == "" && req.IdleTimeoutS == 0 {
+		s.refuseRedisChange(w, r, app, nothing, nil)
+		return
+	}
+	release, cache, ok := s.beginRedisCacheChange(w, r, app)
+	if !ok {
+		return
+	}
+	defer release(context.WithoutCancel(r.Context()))
 	next := cache
 	if req.MemoryMB != 0 {
 		next.MemoryMB = req.MemoryMB
@@ -319,11 +361,13 @@ func (s *server) updateRedisCache(w http.ResponseWriter, r *http.Request, acct s
 	if req.EvictionPolicy != "" {
 		next.EvictionPolicy = req.EvictionPolicy
 	}
-	if next.MemoryMB == cache.MemoryMB && next.EvictionPolicy == cache.EvictionPolicy {
-		s.refuseRedisChange(w, r, app, api.ErrValidation("nothing to change: give memory_mb or eviction_policy"), nil)
+	handoff := next.MemoryMB != cache.MemoryMB || next.EvictionPolicy != cache.EvictionPolicy
+	if !handoff && req.IdleTimeoutS == 0 {
+		s.refuseRedisChange(w, r, app, nothing, nil)
 		return
 	}
-	if problem := firstProblem(api.ValidateManagedValkeyMemory(acct.Plan, next.MemoryMB), api.ValidateManagedValkeyEvictionPolicy(next.EvictionPolicy)); problem != nil {
+	if problem := firstProblem(api.ValidateManagedValkeyMemory(acct.Plan, next.MemoryMB), api.ValidateManagedValkeyEvictionPolicy(next.EvictionPolicy),
+		api.ValidateManagedValkeyIdleTimeout(req.IdleTimeoutS)); problem != nil {
 		s.refuseRedisChange(w, r, app, problem, nil)
 		return
 	}
@@ -331,7 +375,28 @@ func (s *server) updateRedisCache(w http.ResponseWriter, r *http.Request, acct s
 		s.refuseRedisChange(w, r, app, errRedisShrinkNeedsEvict(app.Slug, cache, next), nil)
 		return
 	}
+	if app, ok = s.setRedisIdleTimeout(w, r, app, req.IdleTimeoutS); !ok {
+		return
+	}
+	if !handoff {
+		writeJSON(w, http.StatusOK, api.RedisCacheChange{Cache: redisCacheResponse(app, cache)})
+		return
+	}
 	s.handOffRedisCache(w, r, acct, app, next)
+}
+
+// setRedisIdleTimeout records a new idle timeout on the cache's app. It
+// takes effect at the reaper's next tick; the running VM is untouched.
+func (s *server) setRedisIdleTimeout(w http.ResponseWriter, r *http.Request, app state.App, seconds int) (state.App, bool) {
+	if seconds == 0 || seconds == app.IdleTimeoutS {
+		return app, true
+	}
+	updated, err := s.store.UpdateApp(r.Context(), app.ID, state.UpdateAppParams{IdleTimeoutS: &seconds, SetIdleTimeout: true})
+	if err != nil {
+		s.refuseRedisChange(w, r, app, api.ErrCapacity("could not change the cache's idle timeout"), err)
+		return app, false
+	}
+	return updated, true
 }
 
 // errRedisShrinkNeedsEvict refuses a shrink the caller did not allow to evict
@@ -373,11 +438,69 @@ func (s *server) refuseRedis(w http.ResponseWriter, r *http.Request, problem *ap
 // upgradeRedisCache moves a cache to the current Valkey image through the
 // same handoff, keeping its size, policy and data.
 func (s *server) upgradeRedisCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	app, cache, ok := s.loadRedisCache(w, r, acct)
+	app, _, ok := s.loadRedisCache(w, r, acct)
 	if !ok {
 		return
 	}
+	release, cache, ok := s.beginRedisCacheChange(w, r, app)
+	if !ok {
+		return
+	}
+	defer release(context.WithoutCancel(r.Context()))
 	s.handOffRedisCache(w, r, acct, app, cache)
+}
+
+// beginRedisCacheChange takes the cache's change lock, refuses while an
+// earlier resize or update is still bringing up its VM, and re-reads the
+// settings under the lock. Two concurrent resizes on prod (hunt 2026-11-28)
+// both started a handoff: the record kept one size and the VM that went live
+// ran the other's maxmemory.
+func (s *server) beginRedisCacheChange(w http.ResponseWriter, r *http.Request, app state.App) (func(context.Context), state.ManagedValkeyCache, bool) {
+	store, ok := s.redisStore(w)
+	if !ok {
+		return nil, state.ManagedValkeyCache{}, false
+	}
+	release := func(context.Context) {}
+	if locker, ok := s.store.(state.ManagedValkeyLocker); ok {
+		var err error
+		if release, err = locker.AcquireManagedValkeyLock(r.Context(), state.ManagedValkeyCacheLockKey(app.ID)); err != nil {
+			s.refuseRedisChange(w, r, app, api.ErrCapacity("could not lock the Redis cache for the change; retry"), err)
+			return nil, state.ManagedValkeyCache{}, false
+		}
+	}
+	if problem := s.redisChangeInFlight(r.Context(), app); problem != nil {
+		release(context.WithoutCancel(r.Context()))
+		s.refuseRedisChange(w, r, app, problem, nil)
+		return nil, state.ManagedValkeyCache{}, false
+	}
+	cache, err := store.GetManagedValkeyCache(r.Context(), app.ID)
+	if err != nil {
+		release(context.WithoutCancel(r.Context()))
+		s.refuseRedisChange(w, r, app, api.ErrCapacity("could not load Redis cache"), err)
+		return nil, state.ManagedValkeyCache{}, false
+	}
+	return release, cache, true
+}
+
+// redisChangeInFlight refuses a change while the cache's latest deployment
+// is still coming up. One older than the handoff window no longer copies
+// the cache and does not block.
+func (s *server) redisChangeInFlight(ctx context.Context, app state.App) *api.Problem {
+	dep, err := s.store.LatestDeployment(ctx, app.ID)
+	if err != nil {
+		return nil
+	}
+	switch dep.Status {
+	case state.DeployPending, state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting:
+	default:
+		return nil
+	}
+	if !dep.CreatedAt.IsZero() && timeNow().Sub(dep.CreatedAt) > api.ManagedValkeyHandoffWindowS*time.Second {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, "redis_change_in_progress", "Redis cache change in progress",
+		fmt.Sprintf("%s is still starting the VM of an earlier create, resize or update", app.Slug)).
+		WithHint(fmt.Sprintf("Wait until gregale redis get %s shows it active, then retry.", app.Slug))
 }
 
 // handOffRedisCache records the cache's next settings and deploys a VM that
@@ -512,7 +635,7 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 		s.refuseRedisChange(w, r, cacheApp, api.ErrValidation("app is required"), nil)
 		return
 	}
-	if p := api.ValidateEnvKey(req.EnvKey); p != nil {
+	if p := api.ValidateManagedValkeyBindingEnvKey(req.EnvKey); p != nil {
 		s.refuseRedisChange(w, r, cacheApp, p, nil)
 		return
 	}
@@ -522,6 +645,10 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	if target.ID == cacheApp.ID {
 		s.refuseRedisChange(w, r, cacheApp, api.ErrValidation("a cache cannot be bound to itself"), nil)
+		return
+	}
+	if problem := s.redisBindingOverwrites(r.Context(), acct, cacheApp, target, req); problem != nil {
+		s.refuseRedisChange(w, r, cacheApp, problem, nil)
 		return
 	}
 	if problem := s.grantRedisCache(r.Context(), acct, cacheApp, target); problem != nil {
@@ -538,6 +665,32 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 		"cache_app_id": cacheApp.ID, "app_id": target.ID, "env_key": req.EnvKey,
 	})
 	writeJSON(w, http.StatusOK, api.RedisCacheBinding{Cache: cacheApp.Slug, App: target.Slug, EnvKey: req.EnvKey})
+}
+
+// redisBindingOverwrites refuses a binding that would replace a variable the
+// app already has, unless the app is already bound to this cache (a rebind
+// rewrites the same URL) or the caller asked to replace it. A bind silently
+// replaced another cache's REDIS_URL on prod (hunt 2026-11-28).
+func (s *server) redisBindingOverwrites(ctx context.Context, acct state.Account, cacheApp, target state.App, req api.BindRedisCacheRequest) *api.Problem {
+	if req.Replace {
+		return nil
+	}
+	existing, err := s.store.GetAppSecretInScope(ctx, acct.ID, target.ID, api.DefaultEnvScope, req.EnvKey)
+	if errors.Is(err, state.ErrNotFound) || err == nil && existing == nil {
+		return nil
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: redis bind: read existing variable", "app_id", target.ID, "err", err)
+		return api.ErrCapacity("could not check the app's existing variables; retry the bind")
+	}
+	if grants, ok := s.store.(state.ManagedValkeyGrantStore); ok {
+		if bound, err := grants.ManagedValkeyCacheGranted(ctx, cacheApp.ID, target.ID); err == nil && bound {
+			return nil
+		}
+	}
+	return api.NewProblem(http.StatusConflict, "redis_binding_env_exists", "Variable already set",
+		fmt.Sprintf("%s already has %s; binding %s would replace it", target.Slug, req.EnvKey, cacheApp.Slug)).
+		WithHint(fmt.Sprintf("Bind under another name (gregale redis bind %s --app %s --env CACHE_URL), or replace it with --replace.", cacheApp.Slug, target.Slug))
 }
 
 // grantRedisCache lets app call the cache: binding grants the call
