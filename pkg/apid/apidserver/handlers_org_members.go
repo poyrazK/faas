@@ -399,6 +399,12 @@ func (s *server) leaveOrg(w http.ResponseWriter, r *http.Request, acct state.Acc
 }
 
 func (s *server) leaveOrgRefusal(ctx context.Context, mem *state.OrgMembership) *api.Problem {
+	// An organization-owned key is not its minter: it cannot make them leave
+	// (ADR-20261129100000).
+	if _, ok := state.OrgKeyPrincipalFrom(ctx); ok {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Organization key cannot leave", "an organization's API key acts for the organization; leave with your own sign-in or personal key")
+	}
 	if mem.Role == state.OrgRoleOwner {
 		return api.NewProblem(http.StatusConflict, api.CodeOrgLastOwner,
 			"Owner cannot leave", "transfer ownership to another member before leaving")

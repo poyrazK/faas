@@ -509,7 +509,7 @@ func (s *pgCore) apiKeyByStoredHash(ctx context.Context, hash []byte) (APIKey, e
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
 		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
-		        runs_principal_id
+		        runs_principal_id, coalesce(org_role, '')
 		 from api_keys where key_sha256 = $1`, hash)
 	return scanAPIKeyWithRunsPrincipal(row)
 }
@@ -903,11 +903,13 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 		createdIP     *string
 		parent        *string
 		runsPrincipal pgtype.UUID
+		orgRole       string
 	)
 	dest := []any{&k.ID, &k.AccountID, &k.OrgID, &hashBytes, &k.Label, &k.Scopes, &k.CreatedAt, &k.LastUsedAt,
 		&expiresAt, &k.Status, &revokedAt, &rotated, &createdIP, &k.CreatedUA, &parent}
 	if withRunsPrincipal {
-		dest = append(dest, &runsPrincipal)
+		// The auth read also loads the organization role (ADR-20261129100000).
+		dest = append(dest, &runsPrincipal, &orgRole)
 	}
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -931,6 +933,7 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 	k.ParentKeyID = parent
 	if withRunsPrincipal {
 		k.RunsPrincipalID = pgUUIDString(runsPrincipal)
+		k.OrgRole = OrgRole(orgRole)
 	}
 	return k, nil
 }
@@ -30971,6 +30974,11 @@ func (s *PgStore) CountActiveOrgMembers(ctx context.Context, orgID string) (int,
 
 // OrgMemberByAccount returns the single (org, account) row.
 func (s *PgStore) OrgMemberByAccount(ctx context.Context, orgID, accountID string) (OrgMembership, error) {
+	// An organization-owned key acts with its own role, whatever its
+	// minter's membership (ADR-20261129100000).
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
+		return p.membership(), nil
+	}
 	row := s.pool.QueryRow(ctx, `
 		select org_id, account_id, role, invited_by_account_id, joined_at, removed_at
 		  from org_memberships

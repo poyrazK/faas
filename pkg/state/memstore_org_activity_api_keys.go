@@ -39,6 +39,7 @@ func (m *MemStore) CreateOrgAPIKeyWithActivity(_ context.Context, orgID, account
 	if err != nil {
 		return APIKey{}, 0, err
 	}
+	key.OrgRole = m.orgKeyRoleLocked(key)
 	m.keys[key.ID] = key
 	m.keyByHash[hashKey] = key
 	return key, m.enqueueOrgActivityOutboxLocked(activity), nil
@@ -89,7 +90,7 @@ func (m *MemStore) RotateOrgAPIKeyWithActivity(_ context.Context, orgID, oldKeyI
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, 0, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, 0, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -130,6 +131,7 @@ func (m *MemStore) RotateOrgAPIKeyWithActivity(_ context.Context, orgID, oldKeyI
 		deadline := now.Add(graceWindow)
 		old.ExpiresAt = &deadline
 	}
+	newKey.OrgRole = m.orgKeyRoleLocked(newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)

@@ -3481,6 +3481,7 @@ func (m *MemStore) CreateOrgAPIKeyWithProvenance(_ context.Context, orgID, accou
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	k.OrgRole = m.orgKeyRoleLocked(k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3500,7 +3501,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -3530,6 +3531,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	newKey.OrgRole = m.orgKeyRoleLocked(newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -3901,6 +3903,7 @@ func (m *MemStore) CreateOrgAPIKey(_ context.Context, orgID, accountID string, h
 		Status:          string(APIKeyStatusActive),
 		ExpiresAt:       expiresAt,
 	}
+	k.OrgRole = m.orgKeyRoleLocked(k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3963,7 +3966,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -3990,6 +3993,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 		Status:          string(APIKeyStatusActive),
 		RotatedFromID:   &rotatedFrom,
 	}
+	newKey.OrgRole = m.orgKeyRoleLocked(newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -28733,7 +28737,10 @@ func (m *MemStore) CountActiveOrgMembers(_ context.Context, orgID string) (int, 
 }
 
 // OrgMemberByAccount looks up the (org, account) row.
-func (m *MemStore) OrgMemberByAccount(_ context.Context, orgID, accountID string) (OrgMembership, error) {
+func (m *MemStore) OrgMemberByAccount(ctx context.Context, orgID, accountID string) (OrgMembership, error) {
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
+		return p.membership(), nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mem, ok := m.memberships[orgAccountKey{OrgID: orgID, AccountID: accountID}]

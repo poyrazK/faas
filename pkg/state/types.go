@@ -1413,7 +1413,12 @@ type APIKey struct {
 	// cutover) bump to AuthenticateKey's signature will thread this
 	// into admission decisions; PR 6 only adds the field so the
 	// Store/handler/auth triple don't need a coordinated rename.
-	OrgID         string
+	OrgID string
+	// OrgRole is set on a shared organization's key: the key belongs to the
+	// organization and acts with this role, whether or not the member who
+	// minted it still belongs (ADR-20261129100000). The auth read loads it;
+	// other key reads leave it empty. Personal and legacy keys have none.
+	OrgRole       OrgRole
 	Hash          []byte
 	Label         string
 	Scopes        []string

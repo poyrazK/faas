@@ -45,6 +45,9 @@ func (s *PgStore) CheckOrgAccess(ctx context.Context) error {
 }
 
 func (s *PgStore) OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (OrgAccessSnapshot, error) {
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
+		return OrgAccessSnapshot{Role: p.Role}, nil
+	}
 	row, err := accesssql.New().Snapshot(ctx, s.pool.Pool, accesssql.SnapshotParams{
 		OrgID: mustPgUUID(orgID), AccountID: mustPgUUID(accountID),
 	})
@@ -122,6 +125,9 @@ func checkOrgAccessSnapshot(ctx context.Context, tx pgx.Tx, f OrgAccessFence) er
 	if f.SupportGrantID != "" {
 		return lockSupportGrant(ctx, tx, f, false)
 	}
+	if p, ok := orgKeyPrincipalFor(ctx, f.OrgID, f.AccountID); ok {
+		return lockOrgKey(ctx, tx, p, false)
+	}
 	row, err := accesssql.New().Snapshot(ctx, tx, accesssql.SnapshotParams{OrgID: mustPgUUID(f.OrgID), AccountID: mustPgUUID(f.AccountID)})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.AccessRevision != f.Revision {
 		return rejectOrgAccess(ctx)
@@ -132,6 +138,11 @@ func checkOrgAccessSnapshot(ctx context.Context, tx pgx.Tx, f OrgAccessFence) er
 func lockOrgAccess(ctx context.Context, tx pgx.Tx, f OrgAccessFence) error {
 	if f.SupportGrantID != "" {
 		return lockSupportGrant(ctx, tx, f, true)
+	}
+	// An organization-owned key is fenced by itself, not by its minter's
+	// membership (ADR-20261129100000).
+	if p, ok := orgKeyPrincipalFor(ctx, f.OrgID, f.AccountID); ok {
+		return lockOrgKey(ctx, tx, p, true)
 	}
 	q := accesssql.New()
 	row, err := q.LockMembership(ctx, tx, accesssql.LockMembershipParams{OrgID: mustPgUUID(f.OrgID), AccountID: mustPgUUID(f.AccountID)})
@@ -149,6 +160,22 @@ func lockOrgAccess(ctx context.Context, tx pgx.Tx, f OrgAccessFence) error {
 		_, err = q.LockOIDCBearer(ctx, tx, accesssql.LockOIDCBearerParams{ID: mustPgUUID(f.CredentialID), AccountID: mustPgUUID(f.AccountID)})
 	} else {
 		_, err = q.LockAPIKey(ctx, tx, accesssql.LockAPIKeyParams{ID: mustPgUUID(f.CredentialID), AccountID: mustPgUUID(f.AccountID), OrgID: mustPgUUID(f.CredentialOrgID)})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return rejectOrgAccess(ctx)
+	}
+	return err
+}
+
+// lockOrgKey keeps an organization-owned key's request authorized while the
+// key is usable. lock takes a share lock so a revoke orders against the write.
+func lockOrgKey(ctx context.Context, tx pgx.Tx, p OrgKeyPrincipal, lock bool) error {
+	q := accesssql.New()
+	var err error
+	if lock {
+		_, err = q.LockOrgKey(ctx, tx, accesssql.LockOrgKeyParams{ID: mustPgUUID(p.KeyID), OrgID: mustPgUUID(p.OrgID)})
+	} else {
+		_, err = q.CheckOrgKey(ctx, tx, accesssql.CheckOrgKeyParams{ID: mustPgUUID(p.KeyID), OrgID: mustPgUUID(p.OrgID)})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return rejectOrgAccess(ctx)

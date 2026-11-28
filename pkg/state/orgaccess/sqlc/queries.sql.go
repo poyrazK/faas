@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkOrgKey = `-- name: CheckOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+`
+
+type CheckOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// CheckOrgKey is LockOrgKey for a read-only transaction.
+func (q *Queries) CheckOrgKey(ctx context.Context, db DBTX, arg CheckOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, checkOrgKey, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const checkSupportGrant = `-- name: CheckSupportGrant :one
 SELECT g.id FROM support_grants g
 JOIN orgs o ON o.id = g.org_id
@@ -117,6 +136,28 @@ type LockOIDCBearerParams struct {
 
 func (q *Queries) LockOIDCBearer(ctx context.Context, db DBTX, arg LockOIDCBearerParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockOIDCBearer, arg.ID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockOrgKey = `-- name: LockOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+FOR SHARE
+`
+
+type LockOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// An organization-owned key fences its own requests instead of its
+// minter's membership: it stays authorized while it is unrevoked and
+// unexpired, whoever minted it (ADR-20261129100000).
+func (q *Queries) LockOrgKey(ctx context.Context, db DBTX, arg LockOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockOrgKey, arg.ID, arg.OrgID)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

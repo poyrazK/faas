@@ -15,7 +15,10 @@ func (m *MemStore) CheckOrgAccess(ctx context.Context) error {
 	return m.checkOrgAccessLocked(ctx)
 }
 
-func (m *MemStore) OrgAccessSnapshot(_ context.Context, orgID, accountID string) (OrgAccessSnapshot, error) {
+func (m *MemStore) OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (OrgAccessSnapshot, error) {
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
+		return OrgAccessSnapshot{Role: p.Role}, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mem, ok := m.memberships[orgAccountKey{OrgID: orgID, AccountID: accountID}]
@@ -48,7 +51,8 @@ func sameRemovalTime(a, b *time.Time) bool {
 func (m *MemStore) revokeOrgMemberCredentialsLocked(orgID, accountID string) {
 	now := time.Now().UTC()
 	for id, key := range m.keys {
-		if key.OrgID == orgID && key.AccountID == accountID && key.Status != string(APIKeyStatusRevoked) {
+		// An organization-owned key outlives its minter (ADR-20261129100000).
+		if key.OrgID == orgID && key.AccountID == accountID && key.OrgRole == "" && key.Status != string(APIKeyStatusRevoked) {
 			key.Status, key.RevokedAt = string(APIKeyStatusRevoked), &now
 			m.keys[id], m.keyByHash[hex.EncodeToString(key.Hash)] = key, key
 		}
@@ -75,6 +79,14 @@ func (m *MemStore) checkOrgAccessLocked(ctx context.Context) error {
 	}
 	if f.SupportGrantID != "" {
 		return m.checkSupportGrantFenceLocked(ctx, f)
+	}
+	if p, ok := orgKeyPrincipalFor(ctx, f.OrgID, f.AccountID); ok {
+		key, found := m.keys[p.KeyID]
+		if !found || key.OrgID != p.OrgID || key.OrgRole == "" || key.Status == string(APIKeyStatusRevoked) ||
+			key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) {
+			return rejectOrgAccess(ctx)
+		}
+		return nil
 	}
 	mem, exists := m.memberships[orgAccountKey{OrgID: f.OrgID, AccountID: f.AccountID}]
 	if !exists || mem.RemovedAt != nil || m.orgAccessRevisions[orgAccountKey{OrgID: f.OrgID, AccountID: f.AccountID}] != f.Revision ||
@@ -127,6 +139,40 @@ func (m *MemStore) checkOrgCredentialMemberLocked(orgID, accountID string) error
 		return ErrOrgAccessRevoked
 	}
 	return nil
+}
+
+// orgKeyRoleLocked is the organization role a new key gets, as the
+// api_keys default trigger assigns it (ADR-20261129100000): a rotation keeps
+// its predecessor's role; a key minted in a shared organization by an active
+// member takes the member's role, an owner's as admin. Personal keys get none.
+func (m *MemStore) orgKeyRoleLocked(k APIKey) OrgRole {
+	if k.OrgRole != "" {
+		return k.OrgRole
+	}
+	if k.RotatedFromID != nil {
+		return m.keys[*k.RotatedFromID].OrgRole
+	}
+	org, ok := m.orgs[k.OrgID]
+	if !ok || org.Personal {
+		return ""
+	}
+	member, ok := m.memberships[orgAccountKey{OrgID: k.OrgID, AccountID: k.AccountID}]
+	if !ok || member.RemovedAt != nil {
+		return ""
+	}
+	if member.Role == OrgRoleOwner {
+		return OrgRoleAdmin
+	}
+	return member.Role
+}
+
+// checkOrgKeyRotationLocked lets an organization-owned key rotate whoever
+// minted it; a member's own key still needs its member.
+func (m *MemStore) checkOrgKeyRotationLocked(orgID string, old APIKey) error {
+	if old.OrgRole != "" {
+		return nil
+	}
+	return m.checkOrgCredentialMemberLocked(orgID, old.AccountID)
 }
 
 // WithMemoryIntentFence gives independent in-memory catalogues the same

@@ -21,6 +21,21 @@ WHERE id = $1 AND account_id = $2 AND org_id = $3
   AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
 FOR SHARE;
 
+-- An organization-owned key fences its own requests instead of its
+-- minter's membership: it stays authorized while it is unrevoked and
+-- unexpired, whoever minted it (ADR-20261129100000).
+-- name: LockOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+FOR SHARE;
+
+-- CheckOrgKey is LockOrgKey for a read-only transaction.
+-- name: CheckOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now());
+
 -- A token authenticates as its minter when it has one (ADR 20261110190500).
 -- name: LockDeployToken :one
 SELECT id FROM deploy_tokens
