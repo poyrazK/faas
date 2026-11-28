@@ -42,8 +42,10 @@ class PipelineStartPreviewPolicy(Generic[I, P, A]):
 
     def __post_init__(self) -> None:
         if (
-            not isinstance(self.signing_key, str) or len(self.signing_key.encode()) < 32
-            or not callable(self.read) or self.contract.spec["input"]["type"] != "null"
+            not isinstance(self.signing_key, str)
+            or len(self.signing_key.encode()) < 32
+            or not callable(self.read)
+            or self.contract.spec["input"]["type"] != "null"
         ):
             raise PipelineToolError("invalid_input")
 
@@ -57,8 +59,14 @@ def _preview_contract(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _check_preview(
-    policy: PipelineStartPreviewPolicy[I, P, A], intent: dict[str, Any], input: I, access: A, timeout: float,
-    *, confirm: bool = False, token: str | None = None,
+    policy: PipelineStartPreviewPolicy[I, P, A],
+    intent: dict[str, Any],
+    input: I,
+    access: A,
+    timeout: float,
+    *,
+    confirm: bool = False,
+    token: str | None = None,
 ) -> tuple[PipelineStartPreview[P], PinnedPipelineSource | None]:
     if confirm and not token:
         raise PipelineToolError("preview_required")
@@ -75,14 +83,28 @@ async def _check_preview(
         raise PipelineToolError("request_failed")
     summary = policy.contract.output(prepared.summary)
     scope = intent["scope"]
-    pinned = _parse_pinned_source(
-        prepared.pinned_source, scope["base_url"], scope["app_slug"], intent["owner_id"],
-    ) if prepared.pinned_source is not None else None
-    fingerprint = job_value_hash([
-        _DOMAIN, intent["identity"], intent["input_sha256"],
-        policy.contract.sha256, prepared.source_version, summary, expires,
-        *([pinned] if pinned is not None else []),
-    ])
+    pinned = (
+        _parse_pinned_source(
+            prepared.pinned_source,
+            scope["base_url"],
+            scope["app_slug"],
+            intent["owner_id"],
+        )
+        if prepared.pinned_source is not None
+        else None
+    )
+    fingerprint = job_value_hash(
+        [
+            _DOMAIN,
+            intent["identity"],
+            intent["input_sha256"],
+            policy.contract.sha256,
+            prepared.source_version,
+            summary,
+            expires,
+            *([pinned] if pinned is not None else []),
+        ]
+    )
     proof = str(expires) + "." + hmac.digest(policy.signing_key.encode(), fingerprint.encode(), "sha256").hex()
     if _preview_expired(expires) or (token and not hmac.compare_digest(token, proof)):
         raise PipelineToolError("preview_stale")

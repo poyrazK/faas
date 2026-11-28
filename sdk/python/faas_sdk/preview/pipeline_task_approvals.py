@@ -30,12 +30,21 @@ class PipelineTaskApprovalReceipt(TypedDict):
 
 
 class PipelineTaskApproval(Generic[R, D, A]):
-    def __init__(self, *, contract: JobContract[R, D], service: PipelineGateService[R, D, A],
-                 title: str, scopes: Sequence[str]):
-        if (not isinstance(title, str) or not title.strip() or len(title.encode("utf-16-le")) > 2048
-            or isinstance(scopes, str) or not 1 <= len(scopes) <= 32
-            or any(not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope) for scope in scopes)
-            or len(set(scopes)) != len(scopes)):
+    def __init__(
+        self, *, contract: JobContract[R, D], service: PipelineGateService[R, D, A], title: str, scopes: Sequence[str]
+    ):
+        if (
+            not isinstance(title, str)
+            or not title.strip()
+            or len(title.encode("utf-16-le")) > 2048
+            or isinstance(scopes, str)
+            or not 1 <= len(scopes) <= 32
+            or any(
+                not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope)
+                for scope in scopes
+            )
+            or len(set(scopes)) != len(scopes)
+        ):
             raise QueryToolError("invalid_input")
         self._contract: JobContract[R, D] = JobContract(contract.spec)
         self._service, self.title, self.scopes = service, title, tuple(scopes)
@@ -53,15 +62,31 @@ class PipelineTaskApproval(Generic[R, D, A]):
                 return None
             raise
 
-    async def decide(self, identity: str, binding: str, state: PipelineTaskApprovalChoice, value: object,
-                     principal: A, handoff: PipelineGateHandoff, *, timeout: float) -> str:
+    async def decide(
+        self,
+        identity: str,
+        binding: str,
+        state: PipelineTaskApprovalChoice,
+        value: object,
+        principal: A,
+        handoff: PipelineGateHandoff,
+        *,
+        timeout: float,
+    ) -> str:
         try:
             payload = self._contract.output(value)
         except JobError:
             raise QueryToolError("invalid_input") from None
         try:
-            gate = await self._service.decide_handoff(identity, binding_sha256=binding, state=state, payload=payload,
-                                                      auth=principal, handoff=handoff, timeout=timeout)
+            gate = await self._service.decide_handoff(
+                identity,
+                binding_sha256=binding,
+                state=state,
+                payload=payload,
+                auth=principal,
+                handoff=handoff,
+                timeout=timeout,
+            )
         except PipelineGateError as error:
             if error.code == "forbidden":
                 raise QueryToolError("not_found") from None

@@ -7522,6 +7522,7 @@ var cliCommands = []cliCommand{
 				{Name: "wait-for-ack", Short: "wait until every active authorized runtime confirms it removed the secret"},
 				{Name: "timeout", Short: "maximum time to wait for runtime acknowledgements (requires --wait-for-ack)", Value: "DURATION"},
 				{Name: "no-guard", Short: "do not open a config guard for this change", Bool: true},
+				{Name: "purge-history", Short: "also delete the key's retained earlier values (kept 30 days for rollback), e.g. after a leak", Bool: true},
 				{Name: "yes", Short: "accepted for scripts; removing named keys does not prompt", Bool: true},
 			}},
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
@@ -7534,7 +7535,7 @@ var cliCommands = []cliCommand{
 				{Name: "older-than", Short: "required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h)", Value: "DURATION", Req: true},
 				{Name: "fail-on-stale", Short: "exit non-zero when any secret exceeds the age threshold"},
 			}},
-			{Name: subRotate, Short: "Rotate a secret and optionally wait for runtime application", Examples: []string{"printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m"}, Positionals: []string{"[<KEY=VALUE>]"}, Flags: []cliFlag{
+			{Name: subRotate, Short: "Rotate a secret and optionally wait for runtime application", Examples: []string{"printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m", "gregale env rotate --undo STRIPE_SECRET_KEY --app my-api"}, Positionals: []string{"[<KEY=VALUE>|<KEY>]"}, Flags: []cliFlag{
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
 				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
 				{Name: "from-stdin", Short: "read one KEY=VALUE pair from stdin"},
@@ -7542,6 +7543,7 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app and apply the rotated secret now"},
 				{Name: "wait-for-ack", Short: "wait until every active authorized runtime confirms it applied the secret; needs com.gregale.secret-reload-signal, even with --restart"},
 				{Name: "timeout", Short: "maximum time to wait for application acknowledgements (requires --wait-for-ack)", Value: "DURATION"},
+				{Name: "undo", Short: "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one", Bool: true},
 			}},
 		},
 	},

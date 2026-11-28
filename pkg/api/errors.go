@@ -1245,6 +1245,9 @@ const (
 	CodeSecretInvalidKey    = "secret_invalid_key"
 	CodeSecretValueTooLarge = "secret_value_too_large"
 	CodeSecretNotFound      = "secret_not_found"
+	// CodeSecretVersionNotRetained: `env rotate --undo` found no earlier
+	// value of the key in its 30-day history (ADR-20261128195037).
+	CodeSecretVersionNotRetained = "secret_version_not_retained"
 
 	// CodeRekeyDisabled — ADR-089 PR-C. Returned with 503 by
 	// GET /v1/admin/secrets/rekey-progress when FAAS_REKEY_ENABLED
@@ -6002,6 +6005,16 @@ func ErrSecretValueTooLarge(l Limits, observedBytes int) *Problem {
 // ErrSecretNotFound is returned by DELETE /v1/apps/{slug}/secrets/{key} when
 // the key isn't set on the app. Distinct from CodeNotFound because the URL
 // shape (the resource IS the secret) is intentional.
+// ErrSecretVersionNotRetained is returned by POST …/secrets/{key}/undo when
+// no earlier value of the key is retained.
+func ErrSecretVersionNotRetained(key string) *Problem {
+	return NewProblem(http.StatusNotFound, CodeSecretVersionNotRetained,
+		"No earlier value retained",
+		fmt.Sprintf("no earlier value of %q is retained; values are kept for 30 days, at most 10 per key.", key)).
+		WithHint("Set the value again with `gregale env set`.").
+		WithDocs(docsBase + "/secrets")
+}
+
 func ErrSecretNotFound(key string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretNotFound,
 		"Secret not set",

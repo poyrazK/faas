@@ -42,7 +42,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -226,7 +226,7 @@ def _organization(payload: Mapping[str, Any]) -> Organization | None:
 
 
 def _utc(seconds: float) -> datetime:
-    return datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return datetime.fromtimestamp(seconds, tz=UTC)
 
 
 def _ecdsa():
@@ -236,7 +236,9 @@ def _ecdsa():
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
     except ImportError as exc:  # pragma: no cover - exercised only without the extra
-        raise ImportError("faas_sdk.preview.auth needs the 'auth' extra: install gregale-sdk[auth] as https://gregale.dev/docs/sdks shows") from exc
+        raise ImportError(
+            "faas_sdk.preview.auth needs the 'auth' extra: install gregale-sdk[auth] as https://gregale.dev/docs/sdks shows"
+        ) from exc
     return InvalidSignature, hashes, ec, encode_dss_signature
 
 

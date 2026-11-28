@@ -3480,7 +3480,7 @@ gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
 
 Remove named sealed secrets (alias: rm)
 
-`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [--yes] [<KEY>...]`
+`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [--purge-history] [--yes] [<KEY>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3492,6 +3492,7 @@ Remove named sealed secrets (alias: rm)
 | `--wait-for-ack` | wait until every active authorized runtime confirms it removed the secret |  |
 | `--timeout <DURATION>` | maximum time to wait for runtime acknowledgements (requires --wait-for-ack) |  |
 | `--no-guard` | do not open a config guard for this change |  |
+| `--purge-history` | also delete the key&#39;s retained earlier values (kept 30 days for rollback), e.g. after a leak |  |
 | `--yes` | accepted for scripts; removing named keys does not prompt |  |
 
 Examples:
@@ -3538,7 +3539,7 @@ Delivery counts describe runtime-start delivery; runtime reload and application 
 
 Rotate a secret and optionally wait for runtime application
 
-`gregale env rotate [--dry-run] [--app <slug>] [--from-stdin] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [<KEY=VALUE>]`
+`gregale env rotate [--dry-run] [--app <slug>] [--from-stdin] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--undo] [<KEY=VALUE>|<KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3549,12 +3550,14 @@ Rotate a secret and optionally wait for runtime application
 | `--restart` | restart the app and apply the rotated secret now |  |
 | `--wait-for-ack` | wait until every active authorized runtime confirms it applied the secret; needs com.gregale.secret-reload-signal, even with --restart |  |
 | `--timeout <DURATION>` | maximum time to wait for application acknowledgements (requires --wait-for-ack) |  |
+| `--undo` | restore KEY&#39;s previous value from its retained history (kept 30 days) instead of setting a new one |  |
 
 Examples:
 
 ```sh
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m
+gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
 ### env audit

@@ -243,13 +243,26 @@ class PostgresPipelineGateStore:
         return record
 
     async def decide_handoff(
-        self, identity: str, binding: str, proposal: dict[str, Any], handoff: PipelineGateHandoff,
+        self,
+        identity: str,
+        binding: str,
+        proposal: dict[str, Any],
+        handoff: PipelineGateHandoff,
     ) -> PipelineGateRecord[Any, Any]:
         if proposal.get("state") not in ("submitted", "approved", "rejected"):
             raise PipelineGateError("forbidden")
-        rows = await self._rows(SQL["task_handoff_decide"], [
-            identity, binding, _json(proposal), handoff["namespace"], handoff["id"], handoff["reviewer_hash"], handoff["run_id"],
-        ])
+        rows = await self._rows(
+            SQL["task_handoff_decide"],
+            [
+                identity,
+                binding,
+                _json(proposal),
+                handoff["namespace"],
+                handoff["id"],
+                handoff["reviewer_hash"],
+                handoff["run_id"],
+            ],
+        )
         if len(rows) != 1:
             raise PipelineGateError("forbidden")
         return rows[0]
@@ -528,13 +541,24 @@ class PipelineGateService(Generic[R, D, A]):
         return await self._execute(timeout, work)
 
     async def decide_handoff(
-        self, identity: str, *, binding_sha256: str, auth: A, payload: D,
-        handoff: PipelineGateHandoff, timeout: float,
+        self,
+        identity: str,
+        *,
+        binding_sha256: str,
+        auth: A,
+        payload: D,
+        handoff: PipelineGateHandoff,
+        timeout: float,
         state: Literal["submitted", "approved", "rejected"] = "submitted",
     ) -> PipelineGateView[R, D]:
         return await self.decide(
-            identity, binding_sha256=binding_sha256, state=state, auth=auth, payload=payload,
-            timeout=timeout, _handoff=handoff,
+            identity,
+            binding_sha256=binding_sha256,
+            state=state,
+            auth=auth,
+            payload=payload,
+            timeout=timeout,
+            _handoff=handoff,
         )
 
     async def drain(self, limit: int, *, timeout: float) -> int:

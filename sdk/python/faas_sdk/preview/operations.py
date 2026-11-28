@@ -20,7 +20,9 @@ from ._operation_contract import (
     OPERATION_TYPE_BYTES,
 )
 
-customer_operation_receipt_schema = files(__package__).joinpath("customer_operation_schema.sql").read_text(encoding="utf-8")
+customer_operation_receipt_schema = (
+    files(__package__).joinpath("customer_operation_schema.sql").read_text(encoding="utf-8")
+)
 operation_receipt_schema = files(__package__).joinpath("operation_schema.sql").read_text(encoding="utf-8")
 _SUPPORTED = object()
 
@@ -80,7 +82,9 @@ def _uuid(value: str) -> str:
 def _normalize(request: OperationRequest) -> OperationRequest:
     if request._support is not _SUPPORTED:
         raise ValueError("use operation_request_from_headers with negotiated support")
-    if request._receipt_binding and (not re.fullmatch(r"[0-9a-f]{64}", request._receipt_binding) or not request.platform_tenant_id):
+    if request._receipt_binding and (
+        not re.fullmatch(r"[0-9a-f]{64}", request._receipt_binding) or not request.platform_tenant_id
+    ):
         raise ValueError("invalid customer receipt binding")
     if type(request.generation) is not int or not 1 <= request.generation <= 9223372036854775807:
         raise ValueError("operation generation must be a positive int64")
@@ -142,7 +146,11 @@ def operation_request_from_headers(
 
 def operation_request_digest(input: OperationRequest) -> bytes:
     request = _normalize(input)
-    domain = f"gregale-customer-operation-request-v1\n{request._receipt_binding}\n" if request._receipt_binding else "gregale-operation-request-v1\n"
+    domain = (
+        f"gregale-customer-operation-request-v1\n{request._receipt_binding}\n"
+        if request._receipt_binding
+        else "gregale-operation-request-v1\n"
+    )
     prefix = f"{domain}{request.method}\n{request.path}\n".encode()
     return hashlib.sha256(prefix + request.body).digest()
 
@@ -293,7 +301,9 @@ def with_operation_transaction(
 
 
 def _with_operation_transaction(
-    connection: Any, input: OperationRequest, handler: Callable[[Any], OperationOutcome],
+    connection: Any,
+    input: OperationRequest,
+    handler: Callable[[Any], OperationOutcome],
     guard: Callable[[Any, bytes, bool], None] | None = None,
 ) -> OperationTransactionResult:
     request = _normalize(input)
@@ -335,7 +345,9 @@ async def awith_operation_transaction(
 
 
 async def _awith_operation_transaction(
-    connection: Any, input: OperationRequest, handler: Callable[[Any], Awaitable[OperationOutcome]],
+    connection: Any,
+    input: OperationRequest,
+    handler: Callable[[Any], Awaitable[OperationOutcome]],
     guard: Callable[[Any, bytes, bool], Awaitable[None]] | None = None,
 ) -> OperationTransactionResult:
     request = _normalize(input)
@@ -382,8 +394,11 @@ def customer_operation_request_from_headers(
     This factory does not authenticate arbitrary external HTTP servers.
     """
     allowed = {
-        "x-gregale-customer-operation-id", "x-gregale-customer-operation-receipt-version",
-        "x-gregale-customer-operation-receipt-binding", "x-gregale-operation-attempt", "x-gregale-operation-capability",
+        "x-gregale-customer-operation-id",
+        "x-gregale-customer-operation-receipt-version",
+        "x-gregale-customer-operation-receipt-binding",
+        "x-gregale-operation-attempt",
+        "x-gregale-operation-capability",
     }
     for name in headers:
         lower = name.lower()
@@ -400,19 +415,33 @@ def customer_operation_request_from_headers(
         return values[0]
 
     attempt = read("x-gregale-operation-attempt")
-    if (read("x-gregale-customer-operation-receipt-version") != "1"
-        or not re.fullmatch(r"[1-9][0-9]{0,9}", attempt) or int(attempt) > 2_147_483_647
-        or not re.fullmatch(r"[0-9a-f]{64}", read("x-gregale-operation-capability"))):
+    if (
+        read("x-gregale-customer-operation-receipt-version") != "1"
+        or not re.fullmatch(r"[1-9][0-9]{0,9}", attempt)
+        or int(attempt) > 2_147_483_647
+        or not re.fullmatch(r"[0-9a-f]{64}", read("x-gregale-operation-capability"))
+    ):
         raise ValueError("invalid customer receipt execution context")
     _uuid(read("x-faas-invocation-id"))
     binding = read("x-gregale-customer-operation-receipt-binding")
     if not re.fullmatch(r"[0-9a-f]{64}", binding):
         raise ValueError("invalid customer receipt binding")
-    return CustomerOperationRequest(_normalize(OperationRequest(
-        operation_id=read("x-gregale-customer-operation-id"), account_id=read("x-faas-tenant-id"),
-        app_id=read("x-faas-app-id"), platform_tenant_id=read("x-faas-platform-tenant-id"), generation=int(attempt),
-        method=method, path=path, body=body, _support=_SUPPORTED, _receipt_binding=binding,
-    )))
+    return CustomerOperationRequest(
+        _normalize(
+            OperationRequest(
+                operation_id=read("x-gregale-customer-operation-id"),
+                account_id=read("x-faas-tenant-id"),
+                app_id=read("x-faas-app-id"),
+                platform_tenant_id=read("x-faas-platform-tenant-id"),
+                generation=int(attempt),
+                method=method,
+                path=path,
+                body=body,
+                _support=_SUPPORTED,
+                _receipt_binding=binding,
+            )
+        )
+    )
 
 
 def customer_operation_request_digest(input: CustomerOperationRequest) -> bytes:

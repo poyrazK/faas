@@ -27061,6 +27061,35 @@ $$;
 
 
 --
+-- Name: record_app_secret_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_app_secret_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.managed_postgres_binding_id IS NOT NULL OR OLD.managed_object_storage_credential_id IS NOT NULL THEN
+        RETURN NULL;
+    END IF;
+    -- A cascade from an account or app removal: nothing to keep.
+    IF NOT EXISTS (SELECT 1 FROM resource_namespaces WHERE id = OLD.account_id)
+       OR NOT EXISTS (SELECT 1 FROM apps WHERE id = OLD.app_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO app_secret_versions (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, replaced_by)
+    VALUES (OLD.account_id, OLD.app_id, OLD.scope, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_class,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM app_secret_versions v
+     WHERE v.app_id = OLD.app_id AND v.scope = OLD.scope AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM app_secret_versions
+                         WHERE app_id = OLD.app_id AND scope = OLD.scope AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_clone_checkpoint_migration_adoption(uuid, uuid, uuid, uuid, text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -27459,6 +27488,31 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: record_project_environment_secret_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_project_environment_secret_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM resource_namespaces WHERE id = OLD.account_id)
+       OR NOT EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO project_environment_secret_versions (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, replaced_by)
+    VALUES (OLD.account_id, OLD.project_id, OLD.environment_slug, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM project_environment_secret_versions v
+     WHERE v.project_id = OLD.project_id AND v.environment_slug = OLD.environment_slug AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM project_environment_secret_versions
+                         WHERE project_id = OLD.project_id AND environment_slug = OLD.environment_slug AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
 
 
 --
@@ -35885,6 +35939,45 @@ CREATE TABLE public.app_secret_runtime_reload_observations (
     CONSTRAINT app_secret_runtime_reload_observation_signal_chk CHECK ((signal = ANY (ARRAY['sent'::text, 'queued'::text, 'failed'::text, 'not_attempted'::text]))),
     CONSTRAINT app_secret_runtime_reload_observation_version_chk CHECK ((secret_version >= 1)),
     CONSTRAINT app_secret_runtime_reload_observation_workload_name_chk CHECK (((workload_name = ''::text) OR (workload_name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)))
+);
+
+
+--
+-- Name: app_secret_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_secret_versions (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    scope text NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text,
+    value_hash text,
+    secret_class text NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT app_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT app_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT app_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT app_secret_versions_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
+    CONSTRAINT app_secret_versions_secret_class_check CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))),
+    CONSTRAINT app_secret_versions_value_hash_check CHECK (((value_hash IS NULL) OR (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: app_secret_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_secret_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.app_secret_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -60090,6 +60183,43 @@ CREATE TABLE public.project_environment_route_policies (
 
 
 --
+-- Name: project_environment_secret_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_secret_versions (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_slug text NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_environment_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT project_environment_secret_versions_environment_slug_check CHECK ((environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text)),
+    CONSTRAINT project_environment_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT project_environment_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT project_environment_secret_versions_value_hash_check CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: project_environment_secret_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.project_environment_secret_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.project_environment_secret_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: project_environment_workload_deployment_specs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -68550,6 +68680,14 @@ ALTER TABLE ONLY public.app_secret_runtime_processes
 
 ALTER TABLE ONLY public.app_secret_runtime_reload_observations
     ADD CONSTRAINT app_secret_runtime_reload_observations_pkey PRIMARY KEY (app_id, scope, key, instance_id, workload_name);
+
+
+--
+-- Name: app_secret_versions app_secret_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_pkey PRIMARY KEY (id);
 
 
 --
@@ -79489,6 +79627,14 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 
 --
+-- Name: project_environment_secret_versions project_environment_secret_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: project_environment_secrets project_environment_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83687,6 +83833,20 @@ CREATE INDEX app_secret_runtime_process_app_idx ON public.app_secret_runtime_pro
 --
 
 CREATE INDEX app_secret_runtime_reload_observations_instance_idx ON public.app_secret_runtime_reload_observations USING btree (instance_id);
+
+
+--
+-- Name: app_secret_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_secret_versions_key_idx ON public.app_secret_versions USING btree (app_id, scope, key, id DESC);
+
+
+--
+-- Name: app_secret_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_secret_versions_replaced_at_idx ON public.app_secret_versions USING btree (replaced_at);
 
 
 --
@@ -92248,6 +92408,20 @@ CREATE INDEX project_environment_route_policies_project_idx ON public.project_en
 
 
 --
+-- Name: project_environment_secret_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_secret_versions_key_idx ON public.project_environment_secret_versions USING btree (project_id, environment_slug, key, id DESC);
+
+
+--
+-- Name: project_environment_secret_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_secret_versions_replaced_at_idx ON public.project_environment_secret_versions USING btree (replaced_at);
+
+
+--
 -- Name: project_environment_secrets_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -95756,6 +95930,20 @@ CREATE TRIGGER app_runtime_generation_workload_specs AFTER INSERT OR DELETE OR U
 --
 
 CREATE TRIGGER app_secret_managed_postgres_owner_guard BEFORE INSERT OR UPDATE OF account_id, app_id, scope, key, managed_postgres_binding_id, managed_credential_generation ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_secret_owner();
+
+
+--
+-- Name: app_secrets app_secret_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_secret_version_on_delete AFTER DELETE ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.record_app_secret_version();
+
+
+--
+-- Name: app_secrets app_secret_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_secret_version_on_update AFTER UPDATE OF ciphertext ON public.app_secrets FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND ((old.value_hash IS DISTINCT FROM new.value_hash) OR ((old.value_hash IS NULL) AND (NOT (old.kid IS DISTINCT FROM new.kid)))))) EXECUTE FUNCTION public.record_app_secret_version();
 
 
 --
@@ -101299,6 +101487,20 @@ CREATE TRIGGER project_environment_secret_value_change AFTER UPDATE ON public.pr
 
 
 --
+-- Name: project_environment_secrets project_environment_secret_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environment_secret_version_on_delete AFTER DELETE ON public.project_environment_secrets FOR EACH ROW EXECUTE FUNCTION public.record_project_environment_secret_version();
+
+
+--
+-- Name: project_environment_secrets project_environment_secret_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_environment_secret_version_on_update AFTER UPDATE OF ciphertext ON public.project_environment_secrets FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.record_project_environment_secret_version();
+
+
+--
 -- Name: project_environment_secrets project_environment_secret_write_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -105379,6 +105581,22 @@ ALTER TABLE ONLY public.app_secret_runtime_reload_observations
 
 ALTER TABLE ONLY public.app_secret_runtime_reload_observations
     ADD CONSTRAINT app_secret_runtime_reload_observation_secret_fkey FOREIGN KEY (app_id, scope, key) REFERENCES public.app_secrets(app_id, scope, key) ON DELETE CASCADE;
+
+
+--
+-- Name: app_secret_versions app_secret_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_secret_versions app_secret_versions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_secret_versions
+    ADD CONSTRAINT app_secret_versions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -117979,6 +118197,22 @@ ALTER TABLE ONLY public.project_environment_route_policies
 
 ALTER TABLE ONLY public.project_environment_route_policies
     ADD CONSTRAINT project_environment_route_policies_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_secret_versions project_environment_secret_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_secret_versions project_environment_secret_versions_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_secret_versions
+    ADD CONSTRAINT project_environment_secret_versions_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --

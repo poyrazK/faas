@@ -4,6 +4,7 @@ The connection must be idle/autocommit and psycopg-compatible. These helpers own
 a read-only snapshot and always roll it back. Connection/I/O timeouts remain
 driver configuration; the generated probe sets bounded statement/lock timeouts.
 """
+
 import asyncio
 import json
 from datetime import UTC, datetime
@@ -18,18 +19,38 @@ def _probe() -> dict[str, Any]:
     return json.loads(files(__package__).joinpath("data_repair_readiness_probe.json").read_text(encoding="utf-8"))
 
 
-def _options(p: dict[str, Any], *, account_id: str, app_id: str, environment: str, table: str,
-             release: str, platform_tenant_id: str = "", receipt_protocol: str = "managed") -> dict[str, Any]:
+def _options(
+    p: dict[str, Any],
+    *,
+    account_id: str,
+    app_id: str,
+    environment: str,
+    table: str,
+    release: str,
+    platform_tenant_id: str = "",
+    receipt_protocol: str = "managed",
+) -> dict[str, Any]:
     try:
         for value in (account_id, app_id, *([platform_tenant_id] if platform_tenant_id else [])):
             if not isinstance(value, str) or str(UUID(value)) != value or UUID(value).int == 0:
                 raise ValueError("invalid UUID")
         for value in (environment, release):
-            if not isinstance(value, str) or not value or len(value.encode("utf-8")) > p["max_context_bytes"] or "\0" in value:
+            if (
+                not isinstance(value, str)
+                or not value
+                or len(value.encode("utf-8")) > p["max_context_bytes"]
+                or "\0" in value
+            ):
                 raise ValueError("invalid context")
-        if (not isinstance(table, str) or table.strip() != table or "." not in table or "\0" in table
-                or len(table.encode("utf-8")) > p["max_table_bytes"] or receipt_protocol not in ("managed", "customer")
-                or (receipt_protocol == "customer" and not platform_tenant_id)):
+        if (
+            not isinstance(table, str)
+            or table.strip() != table
+            or "." not in table
+            or "\0" in table
+            or len(table.encode("utf-8")) > p["max_table_bytes"]
+            or receipt_protocol not in ("managed", "customer")
+            or (receipt_protocol == "customer" and not platform_tenant_id)
+        ):
             raise ValueError("invalid table or receipt protocol")
     except (ValueError, TypeError, AttributeError) as error:
         raise ValueError("invalid data repair capture readiness options") from error
@@ -42,22 +63,49 @@ def _options(p: dict[str, Any], *, account_id: str, app_id: str, environment: st
 def _finding(p: dict[str, Any], identity: str, code: str, objects: list[str] | None = None) -> dict[str, Any]:
     objects = [] if objects is None else objects
     m = p["messages"].get(code)
-    if (not m or (m["id"] and m["id"] != identity) or identity not in p["finding_ids"]
-            or not isinstance(objects, list) or len(objects) > p["max_objects"]
-            or any(not isinstance(o, str) or not o or len(o.encode("utf-8")) > p["max_table_bytes"] or "\0" in o for o in objects)):
+    if (
+        not m
+        or (m["id"] and m["id"] != identity)
+        or identity not in p["finding_ids"]
+        or not isinstance(objects, list)
+        or len(objects) > p["max_objects"]
+        or any(
+            not isinstance(o, str) or not o or len(o.encode("utf-8")) > p["max_table_bytes"] or "\0" in o
+            for o in objects
+        )
+    ):
         raise ValueError("invalid capture probe frame")
-    return {"id": identity, "code": code, "status": m["status"], "summary": m["summary"], "action": m["action"], "objects": objects}
+    return {
+        "id": identity,
+        "code": code,
+        "status": m["status"],
+        "summary": m["summary"],
+        "action": m["action"],
+        "objects": objects,
+    }
 
 
 def _report(p: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-    return {"version": p["version"], "profile": "capture", **config, "checked_at": datetime.now(UTC).isoformat(),
-            "status": "unknown", "findings": [_finding(p, identity, "writer_unavailable" if identity == "connection" else "not_inspected")
-                                               for identity in p["finding_ids"]]}
+    return {
+        "version": p["version"],
+        "profile": "capture",
+        **config,
+        "checked_at": datetime.now(UTC).isoformat(),
+        "status": "unknown",
+        "findings": [
+            _finding(p, identity, "writer_unavailable" if identity == "connection" else "not_inspected")
+            for identity in p["finding_ids"]
+        ],
+    }
 
 
 def _merge(p: dict[str, Any], report: dict[str, Any], frame: Any) -> bool:
-    if (not isinstance(frame, dict) or len(json.dumps(frame).encode("utf-8")) > p["max_response_bytes"]
-            or not isinstance(frame.get("findings"), list) or not isinstance(frame.get("inspect_enrollment"), bool)):
+    if (
+        not isinstance(frame, dict)
+        or len(json.dumps(frame).encode("utf-8")) > p["max_response_bytes"]
+        or not isinstance(frame.get("findings"), list)
+        or not isinstance(frame.get("inspect_enrollment"), bool)
+    ):
         raise ValueError("invalid capture probe frame")
     seen = set()
     for row in frame["findings"]:

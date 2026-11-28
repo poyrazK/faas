@@ -33,9 +33,7 @@ HEADER_NAME = "Idempotency-Key"
 IdempotencyKey = str
 
 #: Context-local key. None = no explicit key; auto-mint fires.
-_idempotency_key: ContextVar[IdempotencyKey | None] = ContextVar(
-    "faas_sdk_idempotency_key", default=None
-)
+_idempotency_key: ContextVar[IdempotencyKey | None] = ContextVar("faas_sdk_idempotency_key", default=None)
 
 
 def mint_idempotency_key() -> IdempotencyKey:

@@ -254,9 +254,18 @@ class JobPipelineClient(Generic[I, O]):
             "owner_id": self.owner_id,
             "contract_sha256": self.contract.sha256,
             field: content,
-            **({"pinned_source": _parse_pinned_source(
-                value["pinned_source"], self.scope.base_url, self.scope.app_slug, self.owner_id,
-            )} if field == "input" and "pinned_source" in value else {}),
+            **(
+                {
+                    "pinned_source": _parse_pinned_source(
+                        value["pinned_source"],
+                        self.scope.base_url,
+                        self.scope.app_slug,
+                        self.owner_id,
+                    )
+                }
+                if field == "input" and "pinned_source" in value
+                else {}
+            ),
             **({"lineage": _parse_pipeline_lineage(value["lineage"])} if "lineage" in value else {}),
             **({"trigger": _parse_pipeline_trigger(value["trigger"])} if "trigger" in value else {}),
         }
@@ -357,9 +366,16 @@ class JobPipelineClient(Generic[I, O]):
         captured = self.contract.input(value)
         bound_lineage = _parse_pipeline_lineage(lineage) if lineage is not None else None
         bound_trigger = _parse_pipeline_trigger(trigger) if trigger is not None else None
-        pinned = _parse_pinned_source(
-            pinned_source, self.scope.base_url, self.scope.app_slug, self.owner_id,
-        ) if pinned_source is not None else None
+        pinned = (
+            _parse_pinned_source(
+                pinned_source,
+                self.scope.base_url,
+                self.scope.app_slug,
+                self.owner_id,
+            )
+            if pinned_source is not None
+            else None
+        )
         if not isinstance(idempotency_key, str) or re.fullmatch(r"[!-~]{1,128}", idempotency_key) is None:
             raise PipelineError("invalid_input")
 

@@ -155,7 +155,9 @@ class PostgresPipelineToolStore:
         if len(rows) > 1 or retained is None:
             raise PipelineToolError("receipt_conflict")
         matches = (
-            job_value_hash(retained.intent) == job_value_hash(intent) if rows else same_pipeline_tool_request(retained.intent, intent)
+            job_value_hash(retained.intent) == job_value_hash(intent)
+            if rows
+            else same_pipeline_tool_request(retained.intent, intent)
         )
         if not matches:
             raise PipelineToolError("receipt_conflict")

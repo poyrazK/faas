@@ -78,11 +78,17 @@ class _AsyncClientBinding(Generic[T, C, V, E]):
     hooks must cooperate with cancellation and bound their own I/O. No replay.
     """
 
-    def __init__(self, load: Callable[[Mapping[str, str]], C],
-                 factory: Callable[[C, AsyncSecretReloadCancellation], Awaitable[T]],
-                 value: Callable[[C], V], error: Callable[[str], E], *,
-                 validate: Callable[..., Awaitable[None]], retire: Callable[[T], Awaitable[None]],
-                 on_retire_error: Callable[[E], None] | None = None):
+    def __init__(
+        self,
+        load: Callable[[Mapping[str, str]], C],
+        factory: Callable[[C, AsyncSecretReloadCancellation], Awaitable[T]],
+        value: Callable[[C], V],
+        error: Callable[[str], E],
+        *,
+        validate: Callable[..., Awaitable[None]],
+        retire: Callable[[T], Awaitable[None]],
+        on_retire_error: Callable[[E], None] | None = None,
+    ):
         self._load, self._factory, self._value, self._error = load, factory, value, error
         self._validate, self._retire = validate, retire
         self._on_retire_error = on_retire_error
@@ -134,8 +140,9 @@ class _AsyncClientBinding(Generic[T, C, V, E]):
                 task.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
 
-    async def _reload(self, values: Mapping[str, str], epoch: int, token: AsyncSecretReloadCancellation,
-                      local: asyncio.Event) -> None:
+    async def _reload(
+        self, values: Mapping[str, str], epoch: int, token: AsyncSecretReloadCancellation, local: asyncio.Event
+    ) -> None:
         def check() -> None:
             token.check()
             if local.is_set() or epoch != self._epoch:
@@ -192,6 +199,7 @@ class _AsyncClientBinding(Generic[T, C, V, E]):
     def secret_consumer(self) -> AsyncSecretConsumer:
         async def apply(snapshot, cancel):
             await self.reload(snapshot.secrets, cancel)
+
         return AsyncSecretConsumer(apply, self.invalidate)
 
     def _acquire(self) -> _LeaseState[T, V]:

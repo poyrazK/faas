@@ -1,4 +1,5 @@
 """Durable build diagnostic watches. Stopping a watcher leaves the build running."""
+
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +13,13 @@ from .models.execution_environment_events_response import ExecutionEnvironmentEv
 
 
 def _validate(after: int, interval: float) -> None:
-    if isinstance(after, bool) or not isinstance(after, int) or after < 0 or not math.isfinite(interval) or interval <= 0:
+    if (
+        isinstance(after, bool)
+        or not isinstance(after, int)
+        or after < 0
+        or not math.isfinite(interval)
+        or interval <= 0
+    ):
         raise ValueError("Invalid environment watch options")
 
 
@@ -27,7 +34,9 @@ def _events(page: ExecutionEnvironmentEventsResponse, after: int) -> Iterator[di
         yield {"type": "terminal", "status": page.status, "next_sequence": page.next_sequence}
 
 
-def watch_execution_environment(client: Any, environment_id: str, *, after: int = 0, poll_interval: float = 2.0) -> Iterator[dict[str, Any]]:
+def watch_execution_environment(
+    client: Any, environment_id: str, *, after: int = 0, poll_interval: float = 2.0
+) -> Iterator[dict[str, Any]]:
     _validate(after, poll_interval)
     while True:
         page = get_execution_environment_events.sync(environment_id, client=client._gen, after=after)
@@ -40,7 +49,9 @@ def watch_execution_environment(client: Any, environment_id: str, *, after: int 
         time.sleep(poll_interval)
 
 
-async def awatch_execution_environment(client: Any, environment_id: str, *, after: int = 0, poll_interval: float = 2.0) -> AsyncIterator[dict[str, Any]]:
+async def awatch_execution_environment(
+    client: Any, environment_id: str, *, after: int = 0, poll_interval: float = 2.0
+) -> AsyncIterator[dict[str, Any]]:
     _validate(after, poll_interval)
     while True:
         page = await get_execution_environment_events.asyncio(environment_id, client=client._gen, after=after)

@@ -10,6 +10,7 @@ from .._binding_client_runtime import _ClientBinding, _ClientLease
 
 T = TypeVar("T")
 
+
 class ObjectStorageBindingError(Exception):
     """Sanitized configuration error; never includes driver diagnostics."""
 
@@ -66,16 +67,31 @@ class ObjectStorageBinding(_ClientBinding[T, ObjectStorageClientConfig, ObjectSt
     Factories must configure explicit credentials and path-style addressing.
     """
 
-    def __init__(self, prefix: str, factory: Callable[[ObjectStorageClientConfig], T], *,
-                 retire: Callable[[T], None] | None = None,
-                 on_retire_error: Callable[[ObjectStorageBindingError], None] | None = None):
-        if (not re.fullmatch(r"[A-Z][A-Z0-9_]{0,47}", prefix) or not callable(factory)
-                or retire is not None and not callable(retire)
-                or on_retire_error is not None and not callable(on_retire_error)):
+    def __init__(
+        self,
+        prefix: str,
+        factory: Callable[[ObjectStorageClientConfig], T],
+        *,
+        retire: Callable[[T], None] | None = None,
+        on_retire_error: Callable[[ObjectStorageBindingError], None] | None = None,
+    ):
+        if (
+            not re.fullmatch(r"[A-Z][A-Z0-9_]{0,47}", prefix)
+            or not callable(factory)
+            or retire is not None
+            and not callable(retire)
+            or on_retire_error is not None
+            and not callable(on_retire_error)
+        ):
             raise ObjectStorageBindingError("Invalid object-storage binding")
-        super().__init__(lambda values: _configuration(prefix, values), lambda config, _cancel: factory(config),
-                         lambda config: config.bucket, lambda message: ObjectStorageBindingError(f"Object-storage {message}"),
-                         retire=retire, on_retire_error=on_retire_error)
+        super().__init__(
+            lambda values: _configuration(prefix, values),
+            lambda config, _cancel: factory(config),
+            lambda config: config.bucket,
+            lambda message: ObjectStorageBindingError(f"Object-storage {message}"),
+            retire=retire,
+            on_retire_error=on_retire_error,
+        )
 
     def current(self) -> tuple[T, str]:
         return self._current()

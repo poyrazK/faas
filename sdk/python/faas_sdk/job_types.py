@@ -16,7 +16,11 @@ def generate_job_types(spec: dict[str, Any], language: Literal["typescript", "py
 
 
 def _render_job_types(
-    spec: dict[str, Any], language: Literal["typescript", "python"], input_name: str, output_name: str, contract_name: str
+    spec: dict[str, Any],
+    language: Literal["typescript", "python"],
+    input_name: str,
+    output_name: str,
+    contract_name: str,
 ) -> tuple[str, str]:
     if language not in ("typescript", "python"):
         raise ValueError("Unsupported language")
@@ -91,7 +95,8 @@ def _render_job_types(
         declarations.append(output_name + ": TypeAlias = " + output_type)
     return (
         "# Generated from a Gregale job contract.\n# ruff: noqa: F401\nimport json\nfrom typing import Literal, NotRequired, TypeAlias, TypedDict\nfrom faas_sdk.job_runtime import JobContract\n",
-        "\n".join(declarations) + "\n"
+        "\n".join(declarations)
+        + "\n"
         + f"{contract_name}: JobContract[{input_name}, {output_name}] = JobContract(json.loads({compact(compact(spec))}))\n",
     )
 

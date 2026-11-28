@@ -1,4 +1,5 @@
 """Durable pipeline progress watches. Stopping a watcher leaves the pipeline running."""
+
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +13,13 @@ from .models.execution_pipeline_events_response import ExecutionPipelineEventsRe
 
 
 def _validate(after: int, interval: float) -> None:
-    if isinstance(after, bool) or not isinstance(after, int) or after < 0 or not math.isfinite(interval) or interval <= 0:
+    if (
+        isinstance(after, bool)
+        or not isinstance(after, int)
+        or after < 0
+        or not math.isfinite(interval)
+        or interval <= 0
+    ):
         raise ValueError("Invalid pipeline watch options")
 
 
@@ -24,10 +31,16 @@ def _events(page: ExecutionPipelineEventsResponse, after: int) -> Iterator[dict[
     for event in page.events:
         yield {"type": "progress", "event": event.to_dict()}
     if page.terminal:
-        yield {"type": "terminal", "status": page.progress.status if hasattr(page.progress,"status") else "terminal", "next_sequence": page.next_sequence}
+        yield {
+            "type": "terminal",
+            "status": page.progress.status if hasattr(page.progress, "status") else "terminal",
+            "next_sequence": page.next_sequence,
+        }
 
 
-def watch_execution_pipeline(client: Any, pipeline_id: str, *, after: int = 0, poll_interval: float = 2.0) -> Iterator[dict[str, Any]]:
+def watch_execution_pipeline(
+    client: Any, pipeline_id: str, *, after: int = 0, poll_interval: float = 2.0
+) -> Iterator[dict[str, Any]]:
     _validate(after, poll_interval)
     while True:
         page = get_execution_pipeline_events.sync(pipeline_id, client=client._gen, after=after)
@@ -40,7 +53,9 @@ def watch_execution_pipeline(client: Any, pipeline_id: str, *, after: int = 0, p
         time.sleep(poll_interval)
 
 
-async def awatch_execution_pipeline(client: Any, pipeline_id: str, *, after: int = 0, poll_interval: float = 2.0) -> AsyncIterator[dict[str, Any]]:
+async def awatch_execution_pipeline(
+    client: Any, pipeline_id: str, *, after: int = 0, poll_interval: float = 2.0
+) -> AsyncIterator[dict[str, Any]]:
     _validate(after, poll_interval)
     while True:
         page = await get_execution_pipeline_events.asyncio(pipeline_id, client=client._gen, after=after)

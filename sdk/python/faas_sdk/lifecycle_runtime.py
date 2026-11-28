@@ -82,16 +82,20 @@ class LifecycleHooks:
         """Close an SQLAlchemy engine's pooled connections before a checkpoint and
         after a restore; their sockets point at connections the database closed
         while the instance was parked or frozen. Closing is local and fast."""
+
         def dispose() -> None:
             engine.dispose()
+
         self.on_before_checkpoint(dispose)
         self.on_after_restore(dispose)
 
     def expire_asyncpg(self, pool: Any) -> None:
         """Expire an asyncpg pool's connections before a checkpoint and after a
         restore, so each is replaced on its next acquire. ASGI only."""
+
         async def expire() -> None:
             await pool.expire_connections()
+
         self.on_before_checkpoint(expire)
         self.on_after_restore(expire)
 
@@ -120,7 +124,7 @@ class LifecycleHooks:
             task.add_done_callback(forget)
         try:
             await asyncio.wait_for(asyncio.shield(task), self.budget_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise LifecycleHookError("lifecycle callbacks exceeded their budget") from None
 
     async def _execute_async(self, callbacks: list[Callback]) -> None:
@@ -132,7 +136,7 @@ class LifecycleHooks:
             if inspect.iscoroutinefunction(callback):
                 try:
                     await asyncio.wait_for(callback(), remaining)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     raise LifecycleHookError("lifecycle callbacks exceeded their budget") from None
                 continue
             result = await asyncio.to_thread(callback)
@@ -181,6 +185,7 @@ class LifecycleHooks:
 
     def asgi(self, app: Any) -> Any:
         """Wrap an ASGI app: answer the hook paths, pass everything else through."""
+
         async def wrapped(scope: dict[str, Any], receive: Any, send: Any) -> None:
             kind = self.paths.get(scope.get("path", "")) if scope.get("type") == "http" else None
             if kind is None:
@@ -196,10 +201,12 @@ class LifecycleHooks:
                 except Exception:  # noqa: BLE001 - the platform only needs the status
                     status = 500
             await _asgi_respond(send, status)
+
         return wrapped
 
     def wsgi(self, app: Any) -> Any:
         """Wrap a WSGI app: answer the hook paths, pass everything else through."""
+
         def wrapped(environ: dict[str, Any], start_response: Any) -> Any:
             kind = self.paths.get(environ.get("PATH_INFO", ""))
             if kind is None:
@@ -212,10 +219,13 @@ class LifecycleHooks:
                     status = 204
                 except Exception:  # noqa: BLE001
                     status = 500
-            reason = {204: "No Content", 403: "Forbidden", 405: "Method Not Allowed", 500: "Internal Server Error"}[status]
+            reason = {204: "No Content", 403: "Forbidden", 405: "Method Not Allowed", 500: "Internal Server Error"}[
+                status
+            ]
             headers = [("Allow", "POST")] if status == 405 else []
             start_response(f"{status} {reason}", headers + [("Content-Length", "0")])
             return [b""]
+
         return wrapped
 
     @staticmethod

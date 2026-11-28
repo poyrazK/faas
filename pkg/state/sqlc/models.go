@@ -2305,6 +2305,20 @@ type AppSecretRuntimeReloadObservation struct {
 	ApplicationAckGeneration string
 }
 
+type AppSecretVersion struct {
+	ID          int64
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	Scope       string
+	Key         string
+	Ciphertext  []byte
+	Kid         pgtype.Text
+	ValueHash   pgtype.Text
+	SecretClass string
+	ReplacedBy  string
+	ReplacedAt  pgtype.Timestamptz
+}
+
 type AppServiceAddressCursor struct {
 	AccountID pgtype.UUID
 	LastIndex int32
@@ -15452,6 +15466,19 @@ type ProjectEnvironmentSecret struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type ProjectEnvironmentSecretVersion struct {
+	ID              int64
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	Key             string
+	Ciphertext      []byte
+	Kid             string
+	ValueHash       string
+	ReplacedBy      string
+	ReplacedAt      pgtype.Timestamptz
 }
 
 type ProjectEnvironmentWorkloadDeploymentSpec struct {

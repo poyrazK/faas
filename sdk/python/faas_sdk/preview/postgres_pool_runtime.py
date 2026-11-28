@@ -46,20 +46,49 @@ def postgres_pool_max(value: str | None = None) -> int | None:
 def _configuration(key: str, values: Mapping[str, str]) -> PostgresPoolConfig:
     value = values.get(key)
     invalid = "Postgres binding connection URI is incomplete or invalid"
-    if (not isinstance(value, str) or not value or re.search(r"[\x00-\x20\x7f#]", value)
-            or re.search(r"%(?![0-9a-fA-F]{2})", value)):
+    if (
+        not isinstance(value, str)
+        or not value
+        or re.search(r"[\x00-\x20\x7f#]", value)
+        or re.search(r"%(?![0-9a-fA-F]{2})", value)
+    ):
         raise PostgresPoolBindingError(invalid)
     try:
         url = urlsplit(value)
-        if (url.scheme not in ("postgres", "postgresql") or not url.hostname or re.search(r"[%/\\\x00\r\n\t ]", url.hostname)
-                or not url.username or not url.password
-                or not url.path or url.path == "/" or url.netloc.endswith(":")
-                or url.port is None or not 1 <= url.port <= 65535
-                or re.search(r"[\x00-\x1f\x7f]", unquote(url.username + url.password + url.path))):
+        if (
+            url.scheme not in ("postgres", "postgresql")
+            or not url.hostname
+            or re.search(r"[%/\\\x00\r\n\t ]", url.hostname)
+            or not url.username
+            or not url.password
+            or not url.path
+            or url.path == "/"
+            or url.netloc.endswith(":")
+            or url.port is None
+            or not 1 <= url.port <= 65535
+            or re.search(r"[\x00-\x1f\x7f]", unquote(url.username + url.password + url.path))
+        ):
             raise ValueError
-        if any(name.lower() in {"host", "hostaddr", "port", "user", "username", "password", "dbname", "database", "service",
-                                "servicefile", "passfile", "connectionstring", "connection_string", "dsn"}
-               for name, _ in parse_qsl(url.query, keep_blank_values=True)):
+        if any(
+            name.lower()
+            in {
+                "host",
+                "hostaddr",
+                "port",
+                "user",
+                "username",
+                "password",
+                "dbname",
+                "database",
+                "service",
+                "servicefile",
+                "passfile",
+                "connectionstring",
+                "connection_string",
+                "dsn",
+            }
+            for name, _ in parse_qsl(url.query, keep_blank_values=True)
+        ):
             raise ValueError
     except ValueError:
         raise PostgresPoolBindingError(invalid) from None
@@ -91,15 +120,34 @@ class PostgresPoolBinding(_ClientBinding[T, PostgresPoolConfig, PostgresPoolBind
     Leases neither extend server credential validity nor replay transactions.
     """
 
-    def __init__(self, key: str, factory: Callable[[PostgresPoolConfig, _Cancellation | None], T], *,
-                 validate: Callable[[T, _Cancellation | None], None], retire: Callable[[T], None],
-                 on_retire_error: Callable[[PostgresPoolBindingError], None] | None = None):
-        if (not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or not callable(factory) or not callable(validate)
-                or not callable(retire) or on_retire_error is not None and not callable(on_retire_error)):
+    def __init__(
+        self,
+        key: str,
+        factory: Callable[[PostgresPoolConfig, _Cancellation | None], T],
+        *,
+        validate: Callable[[T, _Cancellation | None], None],
+        retire: Callable[[T], None],
+        on_retire_error: Callable[[PostgresPoolBindingError], None] | None = None,
+    ):
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
+            or not callable(factory)
+            or not callable(validate)
+            or not callable(retire)
+            or on_retire_error is not None
+            and not callable(on_retire_error)
+        ):
             raise PostgresPoolBindingError("Invalid postgres pool binding")
-        super().__init__(lambda values: _configuration(key, values), factory, lambda _config: "",
-                         lambda message: PostgresPoolBindingError(f"Postgres {message.replace('client', 'pool')}"),
-                         validate=validate, retire=retire, on_retire_error=on_retire_error)
+        super().__init__(
+            lambda values: _configuration(key, values),
+            factory,
+            lambda _config: "",
+            lambda message: PostgresPoolBindingError(f"Postgres {message.replace('client', 'pool')}"),
+            validate=validate,
+            retire=retire,
+            on_retire_error=on_retire_error,
+        )
 
     def acquire(self) -> PostgresPoolLease[T]:
         return PostgresPoolLease(self._acquire())

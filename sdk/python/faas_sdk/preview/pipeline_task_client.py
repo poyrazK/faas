@@ -182,8 +182,14 @@ def _check_tool_result(result: dict[str, Any], *, handoff: bool = False) -> None
                 error = None
             if isinstance(error, dict):
                 code = error.get("code")
-                if code in ("revision_unavailable", "preview_required", "preview_stale",
-                            "recovery_blocked", "recovery_exists", "not_found") or (handoff and code in ("invalid_input", "deadline")):
+                if code in (
+                    "revision_unavailable",
+                    "preview_required",
+                    "preview_stale",
+                    "recovery_blocked",
+                    "recovery_exists",
+                    "not_found",
+                ) or (handoff and code in ("invalid_input", "deadline")):
                     raise PipelineTaskClientError(code)
     raise PipelineTaskClientError("tool_failed")
 
@@ -193,12 +199,17 @@ def _read_preview(result: dict[str, Any], contract: JobContract[None, P]) -> Pip
     body = _record(result.get("structuredContent"))
     token, expires = body.get("preview_token"), body.get("expires_at")
     if (
-        result.get("isError") is not False or not isinstance(token, str) or not re.fullmatch(_TOKEN_PATTERN, token)
-        or type(expires) is not int or expires != int(token.split(".", 1)[0])
+        result.get("isError") is not False
+        or not isinstance(token, str)
+        or not re.fullmatch(_TOKEN_PATTERN, token)
+        or type(expires) is not int
+        or expires != int(token.split(".", 1)[0])
     ):
         raise PipelineTaskClientError("invalid_response")
     return PipelineStartPreview(
-        summary=_output(contract, body.get("summary"), "invalid_response"), preview_token=token, expires_at=expires,
+        summary=_output(contract, body.get("summary"), "invalid_response"),
+        preview_token=token,
+        expires_at=expires,
     )
 
 
@@ -413,14 +424,23 @@ class PipelineTaskReader(Generic[I, O, R]):
         }
 
     async def preview_recovery(
-        self, recovery_request_id: str, contract: JobContract[None, P], *, timeout: float,
+        self,
+        recovery_request_id: str,
+        contract: JobContract[None, P],
+        *,
+        timeout: float,
     ) -> PipelineTaskRecoveryPreview[P]:
         args = self._recovery_arguments(recovery_request_id)
 
         async def work() -> PipelineTaskRecoveryPreview[P]:
-            raw = await self._client.transport.request("tools/call", {
-                "name": WIRE["task_recovery"]["preview"]["name"], "arguments": args,
-            }, timeout=timeout)
+            raw = await self._client.transport.request(
+                "tools/call",
+                {
+                    "name": WIRE["task_recovery"]["preview"]["name"],
+                    "arguments": args,
+                },
+                timeout=timeout,
+            )
             result = _record(raw)
             preview = _read_preview(result, contract)
             body = _record(result.get("structuredContent"))
@@ -428,35 +448,55 @@ class PipelineTaskReader(Generic[I, O, R]):
             if replaces != self._checkpoint["task_id"] or not isinstance(previous, str) or not _hash(previous):
                 raise PipelineTaskClientError("invalid_response")
             return PipelineTaskRecoveryPreview(
-                **preview, replaces_task_id=replaces, previous_source_sha256=previous,
+                **preview,
+                replaces_task_id=replaces,
+                previous_source_sha256=previous,
             )
 
         return await _bounded(timeout, work)
 
     async def confirm_recovery(
-        self, recovery_request_id: str, preview_token: str, *, timeout: float,
+        self,
+        recovery_request_id: str,
+        preview_token: str,
+        *,
+        timeout: float,
     ) -> PipelineTaskCheckpoint:
         args = self._recovery_arguments(recovery_request_id)
         if not isinstance(preview_token, str) or not re.fullmatch(_TOKEN_PATTERN, preview_token):
             raise PipelineTaskClientError("invalid_input")
 
         async def work() -> PipelineTaskCheckpoint:
-            result = _record(await self._client.transport.request("tools/call", {
-                "name": WIRE["task_recovery"]["confirm"]["name"],
-                "arguments": args | {"preview_token": preview_token},
-            }, timeout=timeout))
+            result = _record(
+                await self._client.transport.request(
+                    "tools/call",
+                    {
+                        "name": WIRE["task_recovery"]["confirm"]["name"],
+                        "arguments": args | {"preview_token": preview_token},
+                    },
+                    timeout=timeout,
+                )
+            )
             _check_tool_result(result)
             metadata = _record(_record(result.get("_meta")).get("io.gregale/pipeline-recovery"))
             if (
-                result.get("resultType") != "task" or result.get("status") != "working" or not _uuid(result.get("taskId"))
-                or result["taskId"] == self._checkpoint["task_id"] or metadata.get("replaces_task_id") != self._checkpoint["task_id"]
-                or metadata.get("recovery_request_id") != recovery_request_id or metadata.get("tool") != self._client.tool
-                or metadata.get("contract_sha256") != self._client.contract.sha256 or not _uuid(metadata.get("request_id"))
+                result.get("resultType") != "task"
+                or result.get("status") != "working"
+                or not _uuid(result.get("taskId"))
+                or result["taskId"] == self._checkpoint["task_id"]
+                or metadata.get("replaces_task_id") != self._checkpoint["task_id"]
+                or metadata.get("recovery_request_id") != recovery_request_id
+                or metadata.get("tool") != self._client.tool
+                or metadata.get("contract_sha256") != self._client.contract.sha256
+                or not _uuid(metadata.get("request_id"))
             ):
                 raise PipelineTaskClientError("invalid_response")
             return PipelineTaskCheckpoint(
-                version=1, tool=self._client.tool, contract_sha256=self._client.contract.sha256,
-                task_id=result["taskId"], request_id=metadata["request_id"],
+                version=1,
+                tool=self._client.tool,
+                contract_sha256=self._client.contract.sha256,
+                task_id=result["taskId"],
+                request_id=metadata["request_id"],
             )
 
         return await _bounded(timeout, work)
@@ -630,24 +670,46 @@ class PipelineTaskClient(Generic[I, O, R]):
             raise PipelineTaskClientError("invalid_input") from None
 
     async def preview(
-        self, value: I, request_id: str, contract: JobContract[None, P], *, timeout: float,
+        self,
+        value: I,
+        request_id: str,
+        contract: JobContract[None, P],
+        *,
+        timeout: float,
     ) -> PipelineStartPreview[P]:
         data = self._start_input(value, request_id)
 
         async def work() -> PipelineStartPreview[P]:
-            result = _record(await self.transport.request("tools/call", {
-                "name": self.tool + "_preview",
-                "arguments": {"request_id": request_id, "input": data, "expected_contract_sha256": self.contract.sha256},
-            }, timeout=timeout))
+            result = _record(
+                await self.transport.request(
+                    "tools/call",
+                    {
+                        "name": self.tool + "_preview",
+                        "arguments": {
+                            "request_id": request_id,
+                            "input": data,
+                            "expected_contract_sha256": self.contract.sha256,
+                        },
+                    },
+                    timeout=timeout,
+                )
+            )
             return _read_preview(result, contract)
 
         return await _bounded(timeout, work)
 
     async def start(
-        self, value: I, request_id: str, *, timeout: float, preview_token: str | None = None,
+        self,
+        value: I,
+        request_id: str,
+        *,
+        timeout: float,
+        preview_token: str | None = None,
     ) -> PipelineTaskCheckpoint:
         data = self._start_input(value, request_id)
-        if preview_token is not None and (not isinstance(preview_token, str) or not re.fullmatch(_TOKEN_PATTERN, preview_token)):
+        if preview_token is not None and (
+            not isinstance(preview_token, str) or not re.fullmatch(_TOKEN_PATTERN, preview_token)
+        ):
             raise PipelineTaskClientError("invalid_input")
 
         async def work() -> PipelineTaskCheckpoint:
@@ -697,6 +759,7 @@ class PipelineTaskClient(Generic[I, O, R]):
             raise PipelineTaskClientError("invalid_input")
         return PipelineTaskReader(self, cast(PipelineTaskCheckpoint, value))
 
+
 class PipelineTaskHandoffClient(Generic[R]):
     """Reconnect to the named reviewer's one pending clarification."""
 
@@ -707,9 +770,16 @@ class PipelineTaskHandoffClient(Generic[R]):
 
     async def _call(self, name: str, arguments: dict[str, Any], timeout: float) -> dict[str, Any]:
         async def work() -> dict[str, Any]:
-            result = _record(await self._transport.request("tools/call", {
-                "name": name, "arguments": {"handoff_id": self._id, **arguments},
-            }, timeout=timeout))
+            result = _record(
+                await self._transport.request(
+                    "tools/call",
+                    {
+                        "name": name,
+                        "arguments": {"handoff_id": self._id, **arguments},
+                    },
+                    timeout=timeout,
+                )
+            )
             _check_tool_result(result, handoff=True)
             body = _record(result.get("structuredContent"))
             if result.get("isError") is not False or body.get("handoff_id") != self._id:
@@ -725,8 +795,10 @@ class PipelineTaskHandoffClient(Generic[R]):
         advertised = _form_contract(params)
         key, expires = body.get("request_key"), body.get("expires_at")
         if (
-            form.get("method") != "elicitation/create" or not isinstance(key, str)
-            or not re.fullmatch(_KEY, key) or not isinstance(expires, str)
+            form.get("method") != "elicitation/create"
+            or not isinstance(key, str)
+            or not re.fullmatch(_KEY, key)
+            or not isinstance(expires, str)
             or job_value_hash(self._contract.spec["output"]) != job_value_hash(advertised.spec["output"])
         ):
             raise PipelineTaskClientError("invalid_response")
@@ -736,19 +808,35 @@ class PipelineTaskHandoffClient(Generic[R]):
         except (ValueError, OverflowError):
             raise PipelineTaskClientError("invalid_response") from None
         return PipelineTaskHandoffView(
-            handoff_id=self._id, request_key=key, expires_at=expires,
-            form={"method": "elicitation/create", "params": {
-                "mode": "form", "message": params["message"], "requestedSchema": advertised.spec["output"],
-            }},
+            handoff_id=self._id,
+            request_key=key,
+            expires_at=expires,
+            form={
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": params["message"],
+                    "requestedSchema": advertised.spec["output"],
+                },
+            },
         )
 
     async def answer(self, view: PipelineTaskHandoffView, value: R, *, timeout: float) -> None:
-        if (not isinstance(view, dict) or view.get("handoff_id") != self._id or not isinstance(view.get("request_key"), str)
-            or not re.fullmatch(_KEY, view["request_key"])):
+        if (
+            not isinstance(view, dict)
+            or view.get("handoff_id") != self._id
+            or not isinstance(view.get("request_key"), str)
+            or not re.fullmatch(_KEY, view["request_key"])
+        ):
             raise PipelineTaskClientError("invalid_input")
-        body = await self._call(WIRE["task_handoff"]["reply"]["name"], {
-            "request_key": view["request_key"], "input": _output(self._contract, value, "invalid_input"),
-        }, timeout)
+        body = await self._call(
+            WIRE["task_handoff"]["reply"]["name"],
+            {
+                "request_key": view["request_key"],
+                "input": _output(self._contract, value, "invalid_input"),
+            },
+            timeout,
+        )
         if body.get("submitted") is not True:
             raise PipelineTaskClientError("invalid_response")
 
@@ -758,9 +846,15 @@ def _read_handoff_summary(raw: Any, include_approvals: bool) -> PipelineTaskHand
     handoff_id, expires_at, question = value.get("handoff_id"), value.get("expires_at"), value.get("question")
     approval = include_approvals and value.get("kind") == "approval"
     fields = {"handoff_id", "expires_at", "question", "kind"} if approval else {"handoff_id", "expires_at", "question"}
-    if (set(value) != fields or not isinstance(handoff_id, str)
-        or not _uuid(handoff_id) or not isinstance(question, str) or not question.strip()
-        or len(question.encode("utf-16-le", errors="surrogatepass")) > 2048 or not isinstance(expires_at, str)):
+    if (
+        set(value) != fields
+        or not isinstance(handoff_id, str)
+        or not _uuid(handoff_id)
+        or not isinstance(question, str)
+        or not question.strip()
+        or len(question.encode("utf-16-le", errors="surrogatepass")) > 2048
+        or not isinstance(expires_at, str)
+    ):
         raise PipelineTaskClientError("invalid_response")
     try:
         if datetime.fromisoformat(expires_at).tzinfo is None:
@@ -787,10 +881,19 @@ class PipelineTaskReviewerInbox:
         self._transport = transport
 
     async def page(
-        self, *, timeout: float, page_size: int = 20, cursor: str | None = None, include_approvals: bool = False,
+        self,
+        *,
+        timeout: float,
+        page_size: int = 20,
+        cursor: str | None = None,
+        include_approvals: bool = False,
     ) -> PipelineTaskHandoffPage:
-        if (type(include_approvals) is not bool or type(page_size) is not int or not 1 <= page_size <= _PAGE_LIMIT
-            or (cursor is not None and (not isinstance(cursor, str) or not _CURSOR.fullmatch(cursor)))):
+        if (
+            type(include_approvals) is not bool
+            or type(page_size) is not int
+            or not 1 <= page_size <= _PAGE_LIMIT
+            or (cursor is not None and (not isinstance(cursor, str) or not _CURSOR.fullmatch(cursor)))
+        ):
             raise PipelineTaskClientError("invalid_input")
 
         async def work() -> PipelineTaskHandoffPage:
@@ -799,16 +902,29 @@ class PipelineTaskReviewerInbox:
                 arguments["cursor"] = cursor
             if include_approvals:
                 arguments["include_approvals"] = True
-            result = _record(await self._transport.request("tools/call", {
-                "name": WIRE["task_handoff"]["list"]["name"], "arguments": arguments,
-            }, timeout=timeout))
+            result = _record(
+                await self._transport.request(
+                    "tools/call",
+                    {
+                        "name": WIRE["task_handoff"]["list"]["name"],
+                        "arguments": arguments,
+                    },
+                    timeout=timeout,
+                )
+            )
             _check_tool_result(result, handoff=True)
             body = _record(result.get("structuredContent"))
             items, following = body.get("items"), body.get("next_cursor")
-            if (result.get("isError") is not False or set(body) != {"items", "next_cursor"}
-                or not isinstance(items, list) or len(items) > page_size
-                or (following is not None and (not isinstance(following, str)
-                    or not _CURSOR.fullmatch(following) or following == cursor))):
+            if (
+                result.get("isError") is not False
+                or set(body) != {"items", "next_cursor"}
+                or not isinstance(items, list)
+                or len(items) > page_size
+                or (
+                    following is not None
+                    and (not isinstance(following, str) or not _CURSOR.fullmatch(following) or following == cursor)
+                )
+            ):
                 raise PipelineTaskClientError("invalid_response")
             entries = [_read_handoff_summary(item, include_approvals) for item in items]
             if len({item["handoff_id"] for item in entries}) != len(entries):
@@ -818,8 +934,14 @@ class PipelineTaskReviewerInbox:
         return await _bounded(timeout, work)
 
     def watch(
-        self, *, timeout: float, page_size: int = 20, max_pages: int = 10, include_approvals: bool = False,
-        max_snapshots: int = 1000, refresh_interval: float = 15,
+        self,
+        *,
+        timeout: float,
+        page_size: int = 20,
+        max_pages: int = 10,
+        include_approvals: bool = False,
+        max_snapshots: int = 1000,
+        refresh_interval: float = 15,
         notifications: tuple[str, LiveWorkInboxSource] | None = None,
     ) -> AsyncIterator[PipelineTaskHandoffSnapshot]:
         if type(max_pages) is not int or not 1 <= max_pages <= 20:
@@ -837,7 +959,9 @@ class PipelineTaskReviewerInbox:
                     left = deadline - loop.time()
                     if left <= 0:
                         raise LiveWorkInboxError("deadline")
-                    result = await self.page(page_size=page_size, cursor=cursor, timeout=left, include_approvals=include_approvals)
+                    result = await self.page(
+                        page_size=page_size, cursor=cursor, timeout=left, include_approvals=include_approvals
+                    )
                     for entry in result["items"]:
                         if entry["handoff_id"] in entries:
                             raise LiveWorkInboxError("invalid_snapshot")
@@ -858,10 +982,15 @@ class PipelineTaskReviewerInbox:
 
         return _watch_inbox_snapshots(
             target={"resource_id": resource_id, "business_ref": "reviewer-inbox"},
-            source=source, load_snapshot=load_snapshot, parse=lambda snapshot, _: snapshot,
-            timeout=timeout, refresh_interval=refresh_interval, max_snapshots=max_snapshots,
+            source=source,
+            load_snapshot=load_snapshot,
+            parse=lambda snapshot, _: snapshot,
+            timeout=timeout,
+            refresh_interval=refresh_interval,
+            max_snapshots=max_snapshots,
             retry_read=lambda error: isinstance(error, PipelineTaskClientError) and error.code == "request_failed",
         )
+
 
 _Decision = TypeVar("_Decision")
 
@@ -876,23 +1005,38 @@ class PipelineTaskApprovalClient(Generic[R, _Decision]):
 
     async def _call(self, name: str, arguments: dict[str, Any], timeout: float) -> dict[str, Any]:
         async def work() -> dict[str, Any]:
-            result = _record(await self._transport.request("tools/call", {
-                "name": name, "arguments": {"handoff_id": self._id, **arguments},
-            }, timeout=timeout))
+            result = _record(
+                await self._transport.request(
+                    "tools/call",
+                    {
+                        "name": name,
+                        "arguments": {"handoff_id": self._id, **arguments},
+                    },
+                    timeout=timeout,
+                )
+            )
             _check_tool_result(result, handoff=True)
             body = _record(result.get("structuredContent"))
             if result.get("isError") is not False or body.get("handoff_id") != self._id:
                 raise PipelineTaskClientError("invalid_response")
             return body
+
         return await _bounded(timeout, work)
 
     async def get(self, *, timeout: float) -> PipelineTaskApprovalView[R]:
         body = await self._call(WIRE["task_handoff"]["approval"]["name"], {}, timeout)
         title, expires = body.get("title"), body.get("expires_at")
         key, digest = body.get("decision_key"), body.get("review_sha256")
-        if (body.get("contract_sha256") != self._contract.sha256 or not isinstance(key, str) or not _hash(key) or not _hash(digest)
-            or not isinstance(title, str) or not title.strip()
-            or len(title.encode("utf-16-le", errors="surrogatepass")) > 2048 or not isinstance(expires, str)):
+        if (
+            body.get("contract_sha256") != self._contract.sha256
+            or not isinstance(key, str)
+            or not _hash(key)
+            or not _hash(digest)
+            or not isinstance(title, str)
+            or not title.strip()
+            or len(title.encode("utf-16-le", errors="surrogatepass")) > 2048
+            or not isinstance(expires, str)
+        ):
             raise PipelineTaskClientError("invalid_response")
         try:
             if datetime.fromisoformat(expires).tzinfo is None:
@@ -903,15 +1047,25 @@ class PipelineTaskApprovalClient(Generic[R, _Decision]):
         except (JobError, KeyError, ValueError, OverflowError):
             raise PipelineTaskClientError("invalid_response") from None
         return PipelineTaskApprovalView(
-            handoff_id=self._id, expires_at=expires, title=title, review=review,
-            contract_sha256=self._contract.sha256, review_sha256=digest, decision_key=key,
+            handoff_id=self._id,
+            expires_at=expires,
+            title=title,
+            review=review,
+            contract_sha256=self._contract.sha256,
+            review_sha256=digest,
+            decision_key=key,
         )
 
-    async def decide(self, view: PipelineTaskApprovalView[R], state: PipelineTaskApprovalChoice,
-                     value: _Decision, *, timeout: float) -> PipelineTaskApprovalReceipt:
-        if (not isinstance(view, dict) or view.get("handoff_id") != self._id
-            or view.get("contract_sha256") != self._contract.sha256 or not _hash(view.get("decision_key"))
-            or state not in ("approved", "rejected")):
+    async def decide(
+        self, view: PipelineTaskApprovalView[R], state: PipelineTaskApprovalChoice, value: _Decision, *, timeout: float
+    ) -> PipelineTaskApprovalReceipt:
+        if (
+            not isinstance(view, dict)
+            or view.get("handoff_id") != self._id
+            or view.get("contract_sha256") != self._contract.sha256
+            or not _hash(view.get("decision_key"))
+            or state not in ("approved", "rejected")
+        ):
             raise PipelineTaskClientError("invalid_input")
         try:
             if job_value_hash(self._contract.input(view["review"])) != view["review_sha256"]:
@@ -919,9 +1073,15 @@ class PipelineTaskApprovalClient(Generic[R, _Decision]):
             payload = self._contract.output(value)
         except (JobError, KeyError, ValueError):
             raise PipelineTaskClientError("invalid_input") from None
-        body = await self._call(WIRE["task_handoff"]["decide"]["name"], {
-            "state": state, "input": payload, "decision_key": view["decision_key"],
-        }, timeout)
+        body = await self._call(
+            WIRE["task_handoff"]["decide"]["name"],
+            {
+                "state": state,
+                "input": payload,
+                "decision_key": view["decision_key"],
+            },
+            timeout,
+        )
         decided_at = body.get("decided_at")
         if body.get("state") != state or not isinstance(decided_at, str):
             raise PipelineTaskClientError("invalid_response")

@@ -13,10 +13,9 @@ from importlib.resources import files
 from typing import Any
 from uuid import UUID, uuid4
 
+from attrs import evolve
+
 from ._operation_contract import (
-    OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES,
-    OPERATION_WORKFLOW_BLOCKER_ACTION_BYTES,
-    OPERATION_WORKFLOW_BLOCKER_IMPACT_BYTES,
     OPERATION_IDENTITY_BYTES,
     OPERATION_MILESTONE_BATCH_BYTES,
     OPERATION_MILESTONE_PAYLOAD_BYTES,
@@ -24,37 +23,43 @@ from ._operation_contract import (
     OPERATION_REQUEST_BYTES,
     OPERATION_RESPONSE_BYTES,
     OPERATION_SUBJECT_ID_BYTES,
+    OPERATION_WORKFLOW_BLOCKER_ACTION_BYTES,
+    OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES,
+    OPERATION_WORKFLOW_BLOCKER_IMPACT_BYTES,
+    OPERATION_WORKFLOW_PATH_SELECTIONS,
     OPERATION_WORKFLOW_STATE_BATCH_BYTES,
     OPERATION_WORKFLOW_STATE_REPORTS,
-    OPERATION_WORKFLOW_PATH_SELECTIONS,
 )
-from .models.operation_milestone_request import OperationMilestoneRequest
-from .models.operation_workflow_evidence_milestone import OperationWorkflowEvidenceMilestone
-from .models.operation_workflow_path_selection import OperationWorkflowPathSelection
+from .business_compensation import OperationBusinessCompensation
+from .business_decisions import OperationBusinessDecision
+from .business_effects import OperationBusinessEffect
+from .business_invariants import OperationBusinessInvariant
 from .models.operation_business_condition_result import OperationBusinessConditionResult
-from .models.operation_workflow_change_reason import OperationWorkflowChangeReason
-from .models.operation_workflow_state_report import OperationWorkflowStateReport
-from .models.operation_workflow_dependency import OperationWorkflowDependency
+from .models.operation_milestone_request import OperationMilestoneRequest
+from .models.operation_milestones_response import OperationMilestonesResponse
+from .models.operation_subject import OperationSubject
 from .models.operation_workflow_blocker import OperationWorkflowBlocker
 from .models.operation_workflow_blocker_resolution import OperationWorkflowBlockerResolution
-from .operations import OperationCommitUnknownError, OperationConflictError, OperationTransactionResult
+from .models.operation_workflow_change_reason import OperationWorkflowChangeReason
+from .models.operation_workflow_dependency import OperationWorkflowDependency
+from .models.operation_workflow_evidence_milestone import OperationWorkflowEvidenceMilestone
+from .models.operation_workflow_path_selection import OperationWorkflowPathSelection
+from .models.operation_workflow_planned_decision import OperationWorkflowPlannedDecision
+from .models.operation_workflow_planned_effect import OperationWorkflowPlannedEffect
+from .models.operation_workflow_planned_invariant import OperationWorkflowPlannedInvariant
 from .models.operation_workflow_readiness_request import OperationWorkflowReadinessRequest
 from .models.operation_workflow_readiness_response import OperationWorkflowReadinessResponse
-from attrs import evolve
-from .workflow_reconciliation import OperationWorkflowReconciliationInput, OperationWorkflowReconciliation, evaluate_reconciliation
-from .models.operation_subject import OperationSubject
-from .models.operation_milestones_response import OperationMilestonesResponse
-from .business_compensation import OperationBusinessCompensation
-from .business_effects import OperationBusinessEffect
-from .models.operation_workflow_planned_effect import OperationWorkflowPlannedEffect
-from .business_invariants import OperationBusinessInvariant
-from .models.operation_workflow_planned_invariant import OperationWorkflowPlannedInvariant
-from .business_decisions import OperationBusinessDecision
-from .models.operation_workflow_planned_decision import OperationWorkflowPlannedDecision
+from .models.operation_workflow_state_report import OperationWorkflowStateReport
+from .operations import OperationCommitUnknownError, OperationConflictError, OperationTransactionResult
 from .types import UNSET
+from .workflow_reconciliation import (
+    OperationWorkflowReconciliation,
+    OperationWorkflowReconciliationInput,
+    evaluate_reconciliation,
+)
 
-customer_operation_receipt_schema = files(__package__).joinpath("customer_operation_schema.sql").read_text(
-    encoding="utf-8"
+customer_operation_receipt_schema = (
+    files(__package__).joinpath("customer_operation_schema.sql").read_text(encoding="utf-8")
 )
 
 _SUPPORTED = object()
@@ -148,7 +153,8 @@ def _normalize_request(request: CustomerOperationRequest) -> CustomerOperationRe
         or not request.path.startswith("/")
         or any(char in request.path for char in "\r\n\0")
         or not isinstance(request.body, bytes)
-        or len(request.method.encode()) + len(request.path.encode("utf-8")) + len(request.body) > OPERATION_REQUEST_BYTES
+        or len(request.method.encode()) + len(request.path.encode("utf-8")) + len(request.body)
+        > OPERATION_REQUEST_BYTES
     ):
         raise ValueError("invalid or oversized Customer Operation request")
     return CustomerOperationRequest(
@@ -231,7 +237,7 @@ def customer_operation_request_from_headers(
 
 def customer_operation_request_digest(input: CustomerOperationRequest) -> bytes:
     request = _normalize_request(input)
-    prefix = f"gregale-customer-operation-request-v1\n{request.method}\n{request.path}\n".encode("utf-8")
+    prefix = f"gregale-customer-operation-request-v1\n{request.method}\n{request.path}\n".encode()
     return hashlib.sha256(prefix + request.body).digest()
 
 
@@ -311,7 +317,7 @@ class CustomerOperationTransaction:
                 raise ValueError("milestone payload exceeds its byte limit")
             snapshot = json.loads(payload_bytes, parse_constant=_reject_constant)
             report = OperationMilestoneRequest(
-                id=uuid4(), name=name, payload=snapshot, occurred_at=dt.datetime.now(dt.timezone.utc)
+                id=uuid4(), name=name, payload=snapshot, occurred_at=dt.datetime.now(dt.UTC)
             )
             batch = _json_bytes({"milestones": [item.to_dict() for item in (*self._milestones, report)]})
         except (TypeError, ValueError, UnicodeError) as error:
@@ -320,12 +326,14 @@ class CustomerOperationTransaction:
             raise ValueError("Customer Operation milestone batch exceeds its byte limit")
         self._milestones.append(report)
 
-    def report_business_invariant(self, milestone: str, input: OperationBusinessInvariant,
-                                  current: list[OperationWorkflowBlocker]) -> list[OperationWorkflowBlocker]:
+    def report_business_invariant(
+        self, milestone: str, input: OperationBusinessInvariant, current: list[OperationWorkflowBlocker]
+    ) -> list[OperationWorkflowBlocker]:
         """Evaluate in application code; supply the complete locked blocker head."""
         try:
             self._check_open("Invariant reports")
-            if self._guard_error is not None: raise self._guard_error
+            if self._guard_error is not None:
+                raise self._guard_error
             invariant = input.canonical()
             blockers = invariant.apply(current)
             prior_facts, prior_states = self._milestones, self._workflow_states
@@ -338,23 +346,27 @@ class CustomerOperationTransaction:
                 raise
             return blockers
         except BaseException as error:
-            if self._guard_error is None: self._guard_error = error
+            if self._guard_error is None:
+                self._guard_error = error
             raise
 
     def business_compensation(self, milestone: str, compensation: OperationBusinessCompensation) -> None:
         """Record a reversal observation; never execute the reversal here."""
-        self.milestone(milestone,compensation.to_payload())
+        self.milestone(milestone, compensation.to_payload())
 
     def business_effect(self, milestone: str, effect: OperationBusinessEffect) -> None:
         """Record a bounded observation; this does not execute an external effect."""
-        self.milestone(milestone,effect.to_payload())
+        self.milestone(milestone, effect.to_payload())
 
     def business_decision(self, milestone: str, decision: OperationBusinessDecision) -> None:
         """Queue reasoning as a declared milestone in the business transaction."""
         self.milestone(milestone, decision.to_payload())
 
     async def reconcile_workflow_state(
-        self, milestone: str, scope: str, subject: OperationSubject,
+        self,
+        milestone: str,
+        scope: str,
+        subject: OperationSubject,
         input: OperationWorkflowReconciliationInput,
         read: Callable[[dict[str, Any]], Awaitable[OperationMilestonesResponse]],
     ) -> OperationWorkflowReconciliation:
@@ -362,19 +374,29 @@ class CustomerOperationTransaction:
         self._pending_guards += 1
         try:
             self._check_open("Reconciliation")
-            if self._guard_error is not None: raise self._guard_error
+            if self._guard_error is not None:
+                raise self._guard_error
             input.validate()
             if not scope or not subject.type_ or not subject.id:
                 raise ValueError("Reconciliation requires a scoped business reference")
             prior_counts = (len(self._milestones), len(self._workflow_states))
-            page = await read({"app_id": self._request.app_id, "scope": scope,
-                "subject_type": subject.type_, "subject_id": subject.id,
-                "workflow": input.workflow, "workflow_instance_id": input.instance_id, "limit": 1})
+            page = await read(
+                {
+                    "app_id": self._request.app_id,
+                    "scope": scope,
+                    "subject_type": subject.type_,
+                    "subject_id": subject.id,
+                    "workflow": input.workflow,
+                    "workflow_instance_id": input.instance_id,
+                    "limit": 1,
+                }
+            )
             self._check_open("Reconciliation")
             if prior_counts != (len(self._milestones), len(self._workflow_states)):
                 raise ValueError("Await reconciliation sequentially inside the callback")
             result = evaluate_reconciliation(input, page.workflow_instance)
-            if result.status == "in_sync": return result
+            if result.status == "in_sync":
+                return result
             prior_facts, prior_states = self._milestones, self._workflow_states
             self._milestones, self._workflow_states = list(prior_facts), list(prior_states)
             try:
@@ -383,13 +405,16 @@ class CustomerOperationTransaction:
                 self.milestone(milestone, result.to_payload())
                 if result.refresh_needed:
                     fact = self._milestones[-1]
-                    self._workflow_states[-1].evidence_milestones = [OperationWorkflowEvidenceMilestone(id=fact.id, name=fact.name)]
+                    self._workflow_states[-1].evidence_milestones = [
+                        OperationWorkflowEvidenceMilestone(id=fact.id, name=fact.name)
+                    ]
             except BaseException:
                 self._milestones, self._workflow_states = prior_facts, prior_states
                 raise
             return result
         except BaseException as error:
-            if self._guard_error is None: self._guard_error = error
+            if self._guard_error is None:
+                self._guard_error = error
             raise
         finally:
             self._pending_guards -= 1
@@ -411,14 +436,19 @@ class CustomerOperationTransaction:
         payload = fact.payload
         if not isinstance(payload, dict) or payload.get("kind") != "gregale.business-decision.v1":
             raise ValueError("change reason requires a business decision")
-        reason = _canonical_workflow_change_reason(OperationWorkflowChangeReason.from_dict({"milestone_id":str(fact.id),"decision":payload["decision"]}))
+        reason = _canonical_workflow_change_reason(
+            OperationWorkflowChangeReason.from_dict({"milestone_id": str(fact.id), "decision": payload["decision"]})
+        )
         if reason.decision.workflow != prior.workflow or reason.decision.instance_id != prior.instance_id:
             raise ValueError("change reason requires a matching workflow decision")
         evidence = [] if prior.evidence_milestones is UNSET else list(prior.evidence_milestones)
         if not any(e.id == fact.id for e in evidence):
-            evidence.append(OperationWorkflowEvidenceMilestone(id=fact.id,name=fact.name))
-        self._workflow_states[-1] = evolve(prior,change_reason=reason,evidence_milestones=evidence)
-        if len(_json_bytes({"workflow_states":[r.to_dict() for r in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+            evidence.append(OperationWorkflowEvidenceMilestone(id=fact.id, name=fact.name))
+        self._workflow_states[-1] = evolve(prior, change_reason=reason, evidence_milestones=evidence)
+        if (
+            len(_json_bytes({"workflow_states": [r.to_dict() for r in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states[-1] = prior
             raise ValueError("workflow state batch exceeds its byte limit")
 
@@ -430,26 +460,58 @@ class CustomerOperationTransaction:
             raise ValueError("path decision requires exactly one queued milestone")
         fact = facts[0]
         payload = fact.payload
-        if not isinstance(payload, dict) or payload.get("kind") != "gregale.business-decision.v1" or not isinstance(payload.get("decision"), dict):
+        if (
+            not isinstance(payload, dict)
+            or payload.get("kind") != "gregale.business-decision.v1"
+            or not isinstance(payload.get("decision"), dict)
+        ):
             raise ValueError("path reference requires a business decision milestone")
         decision = OperationBusinessDecision(**payload["decision"])
         decision.to_payload()
-        return _canonical_workflow_paths([OperationWorkflowPathSelection(
-            group_id=group, path_id=path, decision_milestone_id=fact.id,
-            decision_code=decision.code, decision_description=decision.description,
-            decision_rule_id=decision.rule_id, decision_rule_version=decision.rule_version, decision_conditions=([OperationBusinessConditionResult.from_dict(c) for c in decision.to_payload()["decision"].get("conditions", [])] or UNSET))])[0]
+        return _canonical_workflow_paths(
+            [
+                OperationWorkflowPathSelection(
+                    group_id=group,
+                    path_id=path,
+                    decision_milestone_id=fact.id,
+                    decision_code=decision.code,
+                    decision_description=decision.description,
+                    decision_rule_id=decision.rule_id,
+                    decision_rule_version=decision.rule_version,
+                    decision_conditions=(
+                        [
+                            OperationBusinessConditionResult.from_dict(c)
+                            for c in decision.to_payload()["decision"].get("conditions", [])
+                        ]
+                        or UNSET
+                    ),
+                )
+            ]
+        )[0]
 
-    def workflow_transition(self, workflow: str, instance_id: str, from_state: str, to_state: str, *, selected_paths: Sequence[OperationWorkflowPathSelection] = ()) -> None:
+    def workflow_transition(
+        self,
+        workflow: str,
+        instance_id: str,
+        from_state: str,
+        to_state: str,
+        *,
+        selected_paths: Sequence[OperationWorkflowPathSelection] = (),
+    ) -> None:
         selected = _canonical_workflow_paths(selected_paths)
         self._queue_workflow_state(workflow, instance_id, to_state, from_state)
         report = self._workflow_states[-1]
         report.selected_paths = selected
-        if len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+        if (
+            len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states.pop()
             raise ValueError("workflow state batch exceeds its byte limit")
 
     async def guarded_workflow_transition(
-        self, proposal: OperationWorkflowReadinessRequest,
+        self,
+        proposal: OperationWorkflowReadinessRequest,
         facts: Sequence[tuple[str, Any]],
         check: Callable[[OperationWorkflowReadinessRequest], Awaitable[OperationWorkflowReadinessResponse]],
     ) -> OperationWorkflowReadinessResponse:
@@ -459,75 +521,178 @@ class CustomerOperationTransaction:
             self._check_open("Readiness guards")
             if self._guard_error is not None:
                 raise self._guard_error
-            if (str(proposal.app_id) != self._request.app_id or proposal.tenant_id is not UNSET
-                or type(proposal.state_revision) is not int or proposal.state_revision <= 0
-                or type(proposal.contract_version) is not int or proposal.contract_version <= 0):
+            if (
+                str(proposal.app_id) != self._request.app_id
+                or proposal.tenant_id is not UNSET
+                or type(proposal.state_revision) is not int
+                or proposal.state_revision <= 0
+                or type(proposal.contract_version) is not int
+                or proposal.contract_version <= 0
+            ):
                 raise ValueError("Guard requires matching app and positive locked revision and contract version")
-            decisions = [OperationWorkflowPlannedDecision(name, OperationBusinessDecision(**payload["decision"])) for name, payload in facts if isinstance(payload, dict) and payload.get("kind") == "gregale.business-decision.v1"]
-            for planned in decisions: planned.decision.to_payload()
-            invariants=[OperationWorkflowPlannedInvariant(name,OperationBusinessInvariant(**payload["invariant"]).canonical()) for name,payload in facts if isinstance(payload,dict) and payload.get("kind")=="gregale.business-invariant.v1"]
-            effects=[OperationWorkflowPlannedEffect(name,OperationBusinessEffect(**payload["effect"])) for name,payload in facts if isinstance(payload,dict) and payload.get("kind")=="gregale.business-effect.v1"]
-            for planned in effects: planned.effect.to_payload()
-            request = evolve(proposal, selected_paths=_canonical_workflow_paths([] if proposal.selected_paths is UNSET else proposal.selected_paths), subject=evolve(proposal.subject), effects=effects, invariants=invariants, decisions=decisions, milestones=list(dict.fromkeys(name for name, _ in facts)))
+            decisions = [
+                OperationWorkflowPlannedDecision(name, OperationBusinessDecision(**payload["decision"]))
+                for name, payload in facts
+                if isinstance(payload, dict) and payload.get("kind") == "gregale.business-decision.v1"
+            ]
+            for planned in decisions:
+                planned.decision.to_payload()
+            invariants = [
+                OperationWorkflowPlannedInvariant(name, OperationBusinessInvariant(**payload["invariant"]).canonical())
+                for name, payload in facts
+                if isinstance(payload, dict) and payload.get("kind") == "gregale.business-invariant.v1"
+            ]
+            effects = [
+                OperationWorkflowPlannedEffect(name, OperationBusinessEffect(**payload["effect"]))
+                for name, payload in facts
+                if isinstance(payload, dict) and payload.get("kind") == "gregale.business-effect.v1"
+            ]
+            for planned in effects:
+                planned.effect.to_payload()
+            request = evolve(
+                proposal,
+                selected_paths=_canonical_workflow_paths(
+                    [] if proposal.selected_paths is UNSET else proposal.selected_paths
+                ),
+                subject=evolve(proposal.subject),
+                effects=effects,
+                invariants=invariants,
+                decisions=decisions,
+                milestones=list(dict.fromkeys(name for name, _ in facts)),
+            )
             prior_facts, prior_states = self._milestones, self._workflow_states
             prior_fact_count, prior_state_count = len(prior_facts), len(prior_states)
             self._milestones, self._workflow_states = list(prior_facts), list(prior_states)
             try:
                 for name, payload in facts:
                     self.milestone(name, payload)
-                self.workflow_transition(request.workflow, request.instance_id, request.from_state, request.to_state, selected_paths=request.selected_paths)
+                self.workflow_transition(
+                    request.workflow,
+                    request.instance_id,
+                    request.from_state,
+                    request.to_state,
+                    selected_paths=request.selected_paths,
+                )
                 staged_facts, staged_states = self._milestones, self._workflow_states
             finally:
                 self._milestones, self._workflow_states = prior_facts, prior_states
-            response = await check(evolve(request, decisions=[evolve(p) for p in request.decisions], milestones=list(request.milestones), selected_paths=_canonical_workflow_paths(request.selected_paths)))
+            response = await check(
+                evolve(
+                    request,
+                    decisions=[evolve(p) for p in request.decisions],
+                    milestones=list(request.milestones),
+                    selected_paths=_canonical_workflow_paths(request.selected_paths),
+                )
+            )
             self._check_open("Readiness guards")
             if len(self._milestones) != prior_fact_count or len(self._workflow_states) != prior_state_count:
                 raise ValueError("Do not queue evidence concurrently with a readiness guard")
             r = response.readiness
             for pending in reversed(self._workflow_states):
-                if pending.workflow != request.workflow or pending.instance_id != request.instance_id or pending.blockers_only is not True:
+                if (
+                    pending.workflow != request.workflow
+                    or pending.instance_id != request.instance_id
+                    or pending.blockers_only is not True
+                ):
                     continue
                 for blocker in pending.blockers:
-                    if blocker.operation != request.operation or not blocker.code.startswith("invariant-"): continue
+                    if blocker.operation != request.operation or not blocker.code.startswith("invariant-"):
+                        continue
                     if not any(b.code == blocker.code and b.operation == blocker.operation for b in r.blockers):
                         r.blockers.append(blocker)
-                    if r.invariant_blockers is UNSET: r.invariant_blockers = []
-                    if not any(b.code == blocker.code and b.operation == blocker.operation for b in r.invariant_blockers):
+                    if r.invariant_blockers is UNSET:
+                        r.invariant_blockers = []
+                    if not any(
+                        b.code == blocker.code and b.operation == blocker.operation for b in r.invariant_blockers
+                    ):
                         r.invariant_blockers.append(blocker)
-                    if "application_blocked" not in r.reasons: r.reasons.append("application_blocked")
+                    if "application_blocked" not in r.reasons:
+                        r.reasons.append("application_blocked")
                     r.ready = False
                 break
-            if (response.subject != request.subject or response.workflow != request.workflow
-                or response.instance_id != request.instance_id or r.transition.operation != request.operation
-                or r.transition.from_ != request.from_state or r.transition.to != request.to_state):
+            if (
+                response.subject != request.subject
+                or response.workflow != request.workflow
+                or response.instance_id != request.instance_id
+                or r.transition.operation != request.operation
+                or r.transition.from_ != request.from_state
+                or r.transition.to != request.to_state
+            ):
                 raise ValueError("Readiness response does not match proposed transition")
-            freshness_rules = [] if r.transition.retained_milestone_freshness is UNSET else r.transition.retained_milestone_freshness
+            freshness_rules = (
+                [] if r.transition.retained_milestone_freshness is UNSET else r.transition.retained_milestone_freshness
+            )
+
             def usable(e):
                 f = e.freshness
-                return (e.status == "verified" and e.evidence is not UNSET and e.invalidation is UNSET
-                    and (f is UNSET or (f.max_age_seconds > 0 and f.expires_at is not UNSET
-                        and f.expires_at > f.evaluated_at and f.age_seconds is not UNSET and f.age_seconds >= 0
-                        and f.remaining_seconds is not UNSET and 0 < f.remaining_seconds <= f.max_age_seconds))
-                    and all(rule.prerequisite.operation != e.requirement.operation
+                return (
+                    e.status == "verified"
+                    and e.evidence is not UNSET
+                    and e.invalidation is UNSET
+                    and (
+                        f is UNSET
+                        or (
+                            f.max_age_seconds > 0
+                            and f.expires_at is not UNSET
+                            and f.expires_at > f.evaluated_at
+                            and f.age_seconds is not UNSET
+                            and f.age_seconds >= 0
+                            and f.remaining_seconds is not UNSET
+                            and 0 < f.remaining_seconds <= f.max_age_seconds
+                        )
+                    )
+                    and all(
+                        rule.prerequisite.operation != e.requirement.operation
                         or rule.prerequisite.milestone != e.requirement.milestone
-                        or (f is not UNSET and f.max_age_seconds == rule.max_age_seconds
-                            and f.evaluated_at == response.evaluated_at) for rule in freshness_rules))
+                        or (
+                            f is not UNSET
+                            and f.max_age_seconds == rule.max_age_seconds
+                            and f.evaluated_at == response.evaluated_at
+                        )
+                        for rule in freshness_rules
+                    )
+                )
+
             retained = [] if r.retained_milestones is UNSET else r.retained_milestones
-            required_retained = [] if r.transition.required_retained_milestones is UNSET else r.transition.required_retained_milestones
-            retained_missing = any(not any(e.requirement.operation == p.operation and e.requirement.milestone == p.milestone
-                and usable(e) for e in retained) for p in required_retained)
+            required_retained = (
+                [] if r.transition.required_retained_milestones is UNSET else r.transition.required_retained_milestones
+            )
+            retained_missing = any(
+                not any(
+                    e.requirement.operation == p.operation and e.requirement.milestone == p.milestone and usable(e)
+                    for e in retained
+                )
+                for p in required_retained
+            )
+
             def evaluate_facts(expected, facts, all_required):
-                complete = bool(expected) and len(facts) == len(expected) and all(
-                    sum(e.requirement.operation == p.operation and e.requirement.milestone == p.milestone
-                        for e in facts) == 1 for p in expected)
+                complete = (
+                    bool(expected)
+                    and len(facts) == len(expected)
+                    and all(
+                        sum(
+                            e.requirement.operation == p.operation and e.requirement.milestone == p.milestone
+                            for e in facts
+                        )
+                        == 1
+                        for p in expected
+                    )
+                )
                 valid = all(usable(e) for e in facts) if all_required else any(usable(e) for e in facts)
                 return complete, valid
-            expected_groups = [] if r.transition.retained_milestone_groups is UNSET else r.transition.retained_milestone_groups
+
+            expected_groups = (
+                [] if r.transition.retained_milestone_groups is UNSET else r.transition.retained_milestone_groups
+            )
             groups = [] if r.retained_milestone_groups is UNSET else r.retained_milestone_groups
             selected = {p.group_id: p.path_id for p in request.selected_paths}
             for selection in request.selected_paths:
-                if not any(group.id == selection.group_id and group.paths is not UNSET
-                    and any(path.id == selection.path_id for path in group.paths) for group in expected_groups):
+                if not any(
+                    group.id == selection.group_id
+                    and group.paths is not UNSET
+                    and any(path.id == selection.path_id for path in group.paths)
+                    for group in expected_groups
+                ):
                     raise ValueError("Selected path is not declared for this transition")
             for group in expected_groups:
                 if group.paths is not UNSET and group.paths and group.id not in selected:
@@ -539,7 +704,9 @@ class CustomerOperationTransaction:
                     groups_missing = True
                     continue
                 group = matches[0]
-                if not group.satisfied or ("" if group.selected_path_id is UNSET else group.selected_path_id) != selected.get(expected.id, ""):
+                if not group.satisfied or (
+                    "" if group.selected_path_id is UNSET else group.selected_path_id
+                ) != selected.get(expected.id, ""):
                     groups_missing = True
                 choices = [] if expected.any_of is UNSET else expected.any_of
                 paths = [] if expected.paths is UNSET else expected.paths
@@ -565,20 +732,47 @@ class CustomerOperationTransaction:
                             groups_missing = True
                     else:
                         rule, d = expected_path.decision, path.decision
-                        if d is UNSET or any(getattr(d.requirement, key) != getattr(rule, key) for key in ("milestone", "code", "rule_id", "rule_version")):
+                        if d is UNSET or any(
+                            getattr(d.requirement, key) != getattr(rule, key)
+                            for key in ("milestone", "code", "rule_id", "rule_version")
+                        ):
                             groups_missing = True
                             continue
                         planned = next((p.decision for p in request.decisions if p.milestone == rule.milestone), None)
-                        matches_rule = (planned is not None and rule.milestone in request.milestones
-                            and planned.workflow == request.workflow and planned.instance_id == request.instance_id
-                            and planned.code == rule.code and planned.rule_id == rule.rule_id and planned.rule_version == rule.rule_version)
-                        selection = next((p for p in request.selected_paths if p.group_id == expected.id and p.path_id == path.id), None)
+                        matches_rule = (
+                            planned is not None
+                            and rule.milestone in request.milestones
+                            and planned.workflow == request.workflow
+                            and planned.instance_id == request.instance_id
+                            and planned.code == rule.code
+                            and planned.rule_id == rule.rule_id
+                            and planned.rule_version == rule.rule_version
+                        )
+                        selection = next(
+                            (p for p in request.selected_paths if p.group_id == expected.id and p.path_id == path.id),
+                            None,
+                        )
                         if selection is not None and selection.decision_milestone_id is not UNSET:
-                            matches_rule = matches_rule and selection.decision_code == rule.code and selection.decision_rule_id == rule.rule_id and selection.decision_rule_version == rule.rule_version
-                        if ((d.reported is not UNSET) != (planned is not None)
-                            or planned is not None and any(getattr(d.reported, key, None) != getattr(planned, key) for key in ("workflow", "instance_id", "code", "description", "rule_id", "rule_version"))
-                            or planned is not None and (d.reported is UNSET or d.reported.to_dict().get("conditions", []) != planned.to_dict().get("conditions", []))
-                            or d.satisfied != matches_rule):
+                            matches_rule = (
+                                matches_rule
+                                and selection.decision_code == rule.code
+                                and selection.decision_rule_id == rule.rule_id
+                                and selection.decision_rule_version == rule.rule_version
+                            )
+                        if (
+                            (d.reported is not UNSET) != (planned is not None)
+                            or planned is not None
+                            and any(
+                                getattr(d.reported, key, None) != getattr(planned, key)
+                                for key in ("workflow", "instance_id", "code", "description", "rule_id", "rule_version")
+                            )
+                            or planned is not None
+                            and (
+                                d.reported is UNSET
+                                or d.reported.to_dict().get("conditions", []) != planned.to_dict().get("conditions", [])
+                            )
+                            or d.satisfied != matches_rule
+                        ):
                             groups_missing = True
                         valid = valid and matches_rule
                     if not complete or path.satisfied != valid:
@@ -587,13 +781,27 @@ class CustomerOperationTransaction:
                         satisfied = satisfied or valid
                 if not satisfied:
                     groups_missing = True
-            if (groups_missing or retained_missing or not r.ready or not r.declared or r.state_revision != request.state_revision
-                or r.contract_version != request.contract_version or r.reasons or r.blockers
-                or (r.retained_milestones is not UNSET and any(not usable(e) for e in r.retained_milestones)) or r.unmet_dependencies or r.missing_milestones or (r.missing_policies is not UNSET and r.missing_policies) or (r.missing_dependency_workflows is not UNSET and r.missing_dependency_workflows) or (r.unmet_invariants is not UNSET and r.unmet_invariants) or (r.unmet_effects is not UNSET and r.unmet_effects)):
+            if (
+                groups_missing
+                or retained_missing
+                or not r.ready
+                or not r.declared
+                or r.state_revision != request.state_revision
+                or r.contract_version != request.contract_version
+                or r.reasons
+                or r.blockers
+                or (r.retained_milestones is not UNSET and any(not usable(e) for e in r.retained_milestones))
+                or r.unmet_dependencies
+                or r.missing_milestones
+                or (r.missing_policies is not UNSET and r.missing_policies)
+                or (r.missing_dependency_workflows is not UNSET and r.missing_dependency_workflows)
+                or (r.unmet_invariants is not UNSET and r.unmet_invariants)
+                or (r.unmet_effects is not UNSET and r.unmet_effects)
+            ):
                 raise CustomerOperationReadinessError(response)
             linked_choices = _canonical_workflow_paths(request.selected_paths)
             for group in expected_groups:
-                for path in ([] if group.paths is UNSET else group.paths):
+                for path in [] if group.paths is UNSET else group.paths:
                     if path.decision is UNSET:
                         continue
                     for i, selection in enumerate(linked_choices):
@@ -604,15 +812,34 @@ class CustomerOperationTransaction:
                             raise ValueError("path decision requires exactly one staged fact")
                         fact = matches[0]
                         decision = OperationBusinessDecision(**fact.payload["decision"])
-                        linked = _canonical_workflow_paths([OperationWorkflowPathSelection(
-                            group_id=group.id, path_id=path.id, decision_milestone_id=fact.id,
-                            decision_code=decision.code, decision_description=decision.description,
-                            decision_rule_id=decision.rule_id, decision_rule_version=decision.rule_version, decision_conditions=([OperationBusinessConditionResult.from_dict(c) for c in decision.to_payload()["decision"].get("conditions", [])] or UNSET))])[0]
+                        linked = _canonical_workflow_paths(
+                            [
+                                OperationWorkflowPathSelection(
+                                    group_id=group.id,
+                                    path_id=path.id,
+                                    decision_milestone_id=fact.id,
+                                    decision_code=decision.code,
+                                    decision_description=decision.description,
+                                    decision_rule_id=decision.rule_id,
+                                    decision_rule_version=decision.rule_version,
+                                    decision_conditions=(
+                                        [
+                                            OperationBusinessConditionResult.from_dict(c)
+                                            for c in decision.to_payload()["decision"].get("conditions", [])
+                                        ]
+                                        or UNSET
+                                    ),
+                                )
+                            ]
+                        )[0]
                         if selection.decision_milestone_id is not UNSET and selection.to_dict() != linked.to_dict():
                             raise ValueError("path decision reference differs from staged evidence")
                         linked_choices[i] = linked
             staged_states[-1].selected_paths = linked_choices
-            if len(_json_bytes({"workflow_states": [item.to_dict() for item in staged_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+            if (
+                len(_json_bytes({"workflow_states": [item.to_dict() for item in staged_states]}))
+                > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+            ):
                 raise ValueError("workflow state batch exceeds its byte limit")
             self._milestones, self._workflow_states = staged_facts, staged_states
             return response
@@ -623,13 +850,18 @@ class CustomerOperationTransaction:
         finally:
             self._pending_guards -= 1
 
-    def workflow_dependencies(self, workflow: str, instance_id: str, state: str, dependencies: list[OperationWorkflowDependency]) -> None:
+    def workflow_dependencies(
+        self, workflow: str, instance_id: str, state: str, dependencies: list[OperationWorkflowDependency]
+    ) -> None:
         """Replace direct prerequisites; [] removes all links while preserving blockers."""
-        canonical=_canonical_workflow_dependencies(dependencies)
+        canonical = _canonical_workflow_dependencies(dependencies)
         self._queue_workflow_state(workflow, instance_id, state, state)
-        report=self._workflow_states[-1]
-        report.depends_on,report.dependencies_only=canonical,True
-        if len(_json_bytes({"workflow_states":[item.to_dict() for item in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+        report = self._workflow_states[-1]
+        report.depends_on, report.dependencies_only = canonical, True
+        if (
+            len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states.pop()
             raise ValueError("dependency report batch exceeds its byte limit")
 
@@ -639,7 +871,10 @@ class CustomerOperationTransaction:
         self._queue_workflow_state(workflow, instance_id, state, state)
         report = self._workflow_states[-1]
         report.outcome_code, report.outcome_description, report.outcome_only = code, description, True
-        if len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+        if (
+            len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states.pop()
             raise ValueError("workflow outcome batch exceeds its byte limit")
 
@@ -650,11 +885,22 @@ class CustomerOperationTransaction:
         report = self._workflow_states[-1]
         report.deadline_at = due_at
         report.deadline_only = True
-        if len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+        if (
+            len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states.pop()
             raise ValueError("workflow deadline batch exceeds its byte limit")
 
-    def workflow_blockers(self, workflow: str, instance_id: str, state: str, blockers: list[OperationWorkflowBlocker], *, resolutions: list[OperationWorkflowBlockerResolution] | None = None) -> None:
+    def workflow_blockers(
+        self,
+        workflow: str,
+        instance_id: str,
+        state: str,
+        blockers: list[OperationWorkflowBlocker],
+        *,
+        resolutions: list[OperationWorkflowBlockerResolution] | None = None,
+    ) -> None:
         """Replace public blockers while preserving the locked business row state; [] clears."""
         canonical = _canonical_workflow_blockers(blockers)
         canonical_resolutions = _canonical_workflow_resolutions([] if resolutions is None else resolutions, canonical)
@@ -663,7 +909,10 @@ class CustomerOperationTransaction:
         report.blockers = canonical
         report.blockers_only = True
         report.blocker_resolutions = canonical_resolutions
-        if len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]})) > OPERATION_WORKFLOW_STATE_BATCH_BYTES:
+        if (
+            len(_json_bytes({"workflow_states": [item.to_dict() for item in self._workflow_states]}))
+            > OPERATION_WORKFLOW_STATE_BATCH_BYTES
+        ):
             self._workflow_states.pop()
             raise ValueError("workflow blocker batch exceeds its byte limit")
 
@@ -694,7 +943,7 @@ class CustomerOperationTransaction:
             "instance_id": instance_id,
             "state": state,
             "revision": 0,
-            "occurred_at": dt.datetime.now(dt.timezone.utc),
+            "occurred_at": dt.datetime.now(dt.UTC),
         }
         if from_state is not None:
             kwargs["from_state"] = from_state
@@ -882,7 +1131,14 @@ async def _save_workflow_states(
             raise ValueError("workflow transition source does not match the latest app-reported state")
 
         state_evidence: list[OperationWorkflowEvidenceMilestone] = []
-        if from_state and report.blockers_only is not True and report.deadline_only is not True and report.outcome_only is not True and report.dependencies_only is not True and evidence:
+        if (
+            from_state
+            and report.blockers_only is not True
+            and report.deadline_only is not True
+            and report.outcome_only is not True
+            and report.dependencies_only is not True
+            and evidence
+        ):
             state_evidence = evidence
         report_data = report.to_dict()
         report_data["revision"] = revision
@@ -897,16 +1153,25 @@ async def _save_workflow_states(
             report_data["blockers"] = previous
         if report.deadline_only is not True and report_data.get("deadline_at", "") == "" and head[4] == revision - 1:
             report_data["deadline_at"] = _canonical_workflow_deadline(head[3])
-        if report.outcome_only is not True and not report_data.get("outcome_code") and last_state == report.state and head[7] == revision - 1:
-            if head[5]: report_data["outcome_code"], report_data["outcome_description"] = head[5], head[6]
+        if (
+            report.outcome_only is not True
+            and not report_data.get("outcome_code")
+            and last_state == report.state
+            and head[7] == revision - 1
+        ):
+            if head[5]:
+                report_data["outcome_code"], report_data["outcome_description"] = head[5], head[6]
         if report_data.get("outcome_code") or report_data.get("outcome_description"):
             _validate_workflow_outcome(report_data.get("outcome_code"), report_data.get("outcome_description"))
         if report.dependencies_only is not True and "depends_on" not in report_data and head[9] == revision - 1:
-            last_dependencies=head[8] if not isinstance(head[8],str) else json.loads(head[8])
-            report_data["depends_on"]=last_dependencies
-        dependencies=_canonical_workflow_dependencies([OperationWorkflowDependency.from_dict(v) for v in report_data.get("depends_on",[])])
-        report_data["depends_on"]=[d.to_dict() for d in dependencies]
-        if "deadline_at" in report_data: report_data["deadline_at"] = _canonical_workflow_deadline(report_data["deadline_at"])
+            last_dependencies = head[8] if not isinstance(head[8], str) else json.loads(head[8])
+            report_data["depends_on"] = last_dependencies
+        dependencies = _canonical_workflow_dependencies(
+            [OperationWorkflowDependency.from_dict(v) for v in report_data.get("depends_on", [])]
+        )
+        report_data["depends_on"] = [d.to_dict() for d in dependencies]
+        if "deadline_at" in report_data:
+            report_data["deadline_at"] = _canonical_workflow_deadline(report_data["deadline_at"])
         previous = {(b["operation"], b["code"]): b for b in previous}
         for b in report_data.get("blockers", []):
             if head[2] == revision - 1:
@@ -914,12 +1179,19 @@ async def _save_workflow_states(
                 if prior is not None and prior.get("first_observed_at"):
                     b["first_observed_at"] = prior["first_observed_at"]
                 elif prior is None and "first_observed_at" not in b:
-                    b["first_observed_at"] = report.occurred_at.astimezone(dt.timezone.utc).isoformat()
-            if "first_observed_at" in b and dt.datetime.fromisoformat(b["first_observed_at"].replace("Z", "+00:00")) > report.occurred_at:
+                    b["first_observed_at"] = report.occurred_at.astimezone(dt.UTC).isoformat()
+            if (
+                "first_observed_at" in b
+                and dt.datetime.fromisoformat(b["first_observed_at"].replace("Z", "+00:00")) > report.occurred_at
+            ):
                 raise ValueError("blocker first observation exceeds report time")
             if b.get("acknowledged_at"):
                 ack = dt.datetime.fromisoformat(b["acknowledged_at"].replace("Z", "+00:00"))
-                if ack > report.occurred_at or b.get("first_observed_at") and ack < dt.datetime.fromisoformat(b["first_observed_at"].replace("Z", "+00:00")):
+                if (
+                    ack > report.occurred_at
+                    or b.get("first_observed_at")
+                    and ack < dt.datetime.fromisoformat(b["first_observed_at"].replace("Z", "+00:00"))
+                ):
                     raise ValueError("blocker acknowledgement is outside observation/report interval")
         saved_report = OperationWorkflowStateReport.from_dict(report_data)
         evidence_json = _json_bytes([item.to_dict() for item in state_evidence]).decode("utf-8")
@@ -939,9 +1211,15 @@ async def _save_workflow_states(
                 saved_report.revision,
                 evidence_json,
                 saved_report.occurred_at,
-                _json_bytes([b.to_dict() for b in saved_report.blockers] if saved_report.blockers is not UNSET else []).decode("utf-8"),
+                _json_bytes(
+                    [b.to_dict() for b in saved_report.blockers] if saved_report.blockers is not UNSET else []
+                ).decode("utf-8"),
                 saved_report.blockers_only is True,
-                _json_bytes([v.to_dict() for v in saved_report.blocker_resolutions] if saved_report.blocker_resolutions is not UNSET else []).decode("utf-8"),
+                _json_bytes(
+                    [v.to_dict() for v in saved_report.blocker_resolutions]
+                    if saved_report.blocker_resolutions is not UNSET
+                    else []
+                ).decode("utf-8"),
                 saved_report.deadline_at if saved_report.deadline_at is not UNSET else "",
                 saved_report.deadline_only is True,
                 report_data.get("outcome_code", ""),
@@ -949,8 +1227,19 @@ async def _save_workflow_states(
                 saved_report.outcome_only is True,
                 _json_bytes(report_data["depends_on"]).decode("utf-8"),
                 saved_report.dependencies_only is True,
-                _json_bytes([p.to_dict() for p in _canonical_workflow_paths([] if saved_report.selected_paths is UNSET else saved_report.selected_paths)]).decode("utf-8"),
-                _json_bytes(None if saved_report.change_reason is UNSET else _canonical_workflow_change_reason(saved_report.change_reason).to_dict()).decode("utf-8"),
+                _json_bytes(
+                    [
+                        p.to_dict()
+                        for p in _canonical_workflow_paths(
+                            [] if saved_report.selected_paths is UNSET else saved_report.selected_paths
+                        )
+                    ]
+                ).decode("utf-8"),
+                _json_bytes(
+                    None
+                    if saved_report.change_reason is UNSET
+                    else _canonical_workflow_change_reason(saved_report.change_reason).to_dict()
+                ).decode("utf-8"),
             ),
         )
         await cursor.execute(
@@ -979,14 +1268,16 @@ async def _save_workflow_states(
         saved.append(saved_report)
     return saved
 
+
 def _canonical_blocker_text(value, max_bytes: int):
     if value is UNSET or value == "":
         return UNSET
-    if not isinstance(value, str) or any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff for c in value):
+    if not isinstance(value, str) or any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) <= 0xDFFF for c in value):
         raise ValueError("invalid public blocker assignment or attribution")
     if len(value.encode("utf-8")) > max_bytes:
         raise ValueError("public blocker assignment or attribution exceeds byte limit")
     return value
+
 
 def _canonical_workflow_blockers(blockers: list[OperationWorkflowBlocker]) -> list[OperationWorkflowBlocker]:
     if not isinstance(blockers, list) or len(blockers) > 16:
@@ -994,16 +1285,25 @@ def _canonical_workflow_blockers(blockers: list[OperationWorkflowBlocker]) -> li
     result: list[OperationWorkflowBlocker] = []
     seen: set[tuple[str, str]] = set()
     for b in blockers:
-        if (not isinstance(b, OperationWorkflowBlocker) or not isinstance(b.code, str) or not _STATE.fullmatch(b.code)
-            or not isinstance(b.operation, str) or not _STATE.fullmatch(b.operation)
-            or not isinstance(b.description, str) or not b.description or len(b.description.encode("utf-8")) > 512
-            or any(ord(c) < 0x20 or ord(c) == 0x7f for c in b.description) or (b.operation, b.code) in seen):
+        if (
+            not isinstance(b, OperationWorkflowBlocker)
+            or not isinstance(b.code, str)
+            or not _STATE.fullmatch(b.code)
+            or not isinstance(b.operation, str)
+            or not _STATE.fullmatch(b.operation)
+            or not isinstance(b.description, str)
+            or not b.description
+            or len(b.description.encode("utf-8")) > 512
+            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in b.description)
+            or (b.operation, b.code) in seen
+        ):
             raise ValueError("invalid workflow blocker public fields or duplicate target/code")
         seen.add((b.operation, b.code))
         priority = b.priority
         if priority is not UNSET and priority not in ("", "low", "normal", "high", "urgent"):
             raise ValueError("invalid blocker priority")
-        if priority == "": priority = UNSET
+        if priority == "":
+            priority = UNSET
         first = b.first_observed_at
         if first is not UNSET:
             if isinstance(first, str):
@@ -1014,35 +1314,68 @@ def _canonical_workflow_blockers(blockers: list[OperationWorkflowBlocker]) -> li
                 raise ValueError("invalid blocker observation time")
             if first.tzinfo is None or first.utcoffset() is None:
                 raise ValueError("blocker observation needs a timezone")
-            first = first.astimezone(dt.timezone.utc)
+            first = first.astimezone(dt.UTC)
+
         def canonical_time(value):
-            if value is UNSET or value == "": return UNSET
+            if value is UNSET or value == "":
+                return UNSET
             if isinstance(value, str):
                 if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
                     raise ValueError("invalid blocker acknowledgement timestamp")
                 value = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
             if not isinstance(value, dt.datetime) or value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError("blocker timestamp needs a timezone")
-            return value.astimezone(dt.timezone.utc)
+            return value.astimezone(dt.UTC)
+
         ack, due = canonical_time(b.acknowledged_at), canonical_time(b.follow_up_at)
         actor = _canonical_blocker_text(b.acknowledged_by, OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES)
-        if (ack is UNSET) != (actor is UNSET) or due is not UNSET and ack is UNSET or ack is not UNSET and first is not UNSET and ack < first or due is not UNSET and due < ack:
+        if (
+            (ack is UNSET) != (actor is UNSET)
+            or due is not UNSET
+            and ack is UNSET
+            or ack is not UNSET
+            and first is not UNSET
+            and ack < first
+            or due is not UNSET
+            and due < ack
+        ):
             raise ValueError("invalid blocker acknowledgement or follow-up")
-        result.append(OperationWorkflowBlocker(priority=priority, business_impact=_canonical_blocker_text(b.business_impact, OPERATION_WORKFLOW_BLOCKER_IMPACT_BYTES), acknowledged_at=ack, acknowledged_by=actor, follow_up_at=due, code=b.code, description=b.description, operation=b.operation, first_observed_at=first,
-            owner=_canonical_blocker_text(b.owner, OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES), next_action=_canonical_blocker_text(b.next_action, OPERATION_WORKFLOW_BLOCKER_ACTION_BYTES)))
+        result.append(
+            OperationWorkflowBlocker(
+                priority=priority,
+                business_impact=_canonical_blocker_text(b.business_impact, OPERATION_WORKFLOW_BLOCKER_IMPACT_BYTES),
+                acknowledged_at=ack,
+                acknowledged_by=actor,
+                follow_up_at=due,
+                code=b.code,
+                description=b.description,
+                operation=b.operation,
+                first_observed_at=first,
+                owner=_canonical_blocker_text(b.owner, OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES),
+                next_action=_canonical_blocker_text(b.next_action, OPERATION_WORKFLOW_BLOCKER_ACTION_BYTES),
+            )
+        )
     return sorted(result, key=lambda b: (b.operation, b.code))
 
-def _canonical_workflow_resolutions(resolutions: list[OperationWorkflowBlockerResolution], blockers: list[OperationWorkflowBlocker]) -> list[OperationWorkflowBlockerResolution]:
+
+def _canonical_workflow_resolutions(
+    resolutions: list[OperationWorkflowBlockerResolution], blockers: list[OperationWorkflowBlocker]
+) -> list[OperationWorkflowBlockerResolution]:
     if not isinstance(resolutions, list) or len(resolutions) > 16:
         raise ValueError("workflow resolutions require at most 16 public facts")
     active = {(b.operation, b.code) for b in blockers}
     fields: list[OperationWorkflowBlocker] = []
     result: list[OperationWorkflowBlockerResolution] = []
     for v in resolutions:
-        if (not isinstance(v, OperationWorkflowBlockerResolution)
-            or not _UUID.fullmatch(str(v.blocker_operation_id)) or str(v.blocker_operation_id) == "00000000-0000-0000-0000-000000000000"
-            or not _UUID.fullmatch(str(v.blocker_report_id)) or str(v.blocker_report_id) == "00000000-0000-0000-0000-000000000000"
-            or type(v.blocker_revision) is not int or not 1 <= v.blocker_revision <= 9_007_199_254_740_991):
+        if (
+            not isinstance(v, OperationWorkflowBlockerResolution)
+            or not _UUID.fullmatch(str(v.blocker_operation_id))
+            or str(v.blocker_operation_id) == "00000000-0000-0000-0000-000000000000"
+            or not _UUID.fullmatch(str(v.blocker_report_id))
+            or str(v.blocker_report_id) == "00000000-0000-0000-0000-000000000000"
+            or type(v.blocker_revision) is not int
+            or not 1 <= v.blocker_revision <= 9_007_199_254_740_991
+        ):
             raise ValueError("resolution requires a prior report identity and revision")
         fields.append(OperationWorkflowBlocker(code=v.code, operation=v.operation, description=v.description))
         resolved = OperationWorkflowBlockerResolution.from_dict(v.to_dict())
@@ -1053,9 +1386,17 @@ def _canonical_workflow_resolutions(resolutions: list[OperationWorkflowBlockerRe
         owner = _canonical_blocker_text(v.verification_owner, OPERATION_WORKFLOW_BLOCKER_ACTOR_BYTES)
         if (mid is UNSET) != (name is UNSET) or mid is UNSET and (oid is not UNSET or owner is not UNSET):
             raise ValueError("invalid resolution verification requirement")
-        if mid is not UNSET and (not isinstance(mid, str) or not _UUID.fullmatch(mid) or mid == "00000000-0000-0000-0000-000000000000" or not isinstance(name, str) or not _STATE.fullmatch(name)):
+        if mid is not UNSET and (
+            not isinstance(mid, str)
+            or not _UUID.fullmatch(mid)
+            or mid == "00000000-0000-0000-0000-000000000000"
+            or not isinstance(name, str)
+            or not _STATE.fullmatch(name)
+        ):
             raise ValueError("invalid resolution verification milestone")
-        if oid is not UNSET and (not isinstance(oid, str) or not _UUID.fullmatch(oid) or oid == "00000000-0000-0000-0000-000000000000"):
+        if oid is not UNSET and (
+            not isinstance(oid, str) or not _UUID.fullmatch(oid) or oid == "00000000-0000-0000-0000-000000000000"
+        ):
             raise ValueError("invalid resolution verification Operation")
         resolved.verification_milestone_id, resolved.verification_milestone_name = mid, name
         resolved.verification_operation_id, resolved.verification_owner = oid, owner
@@ -1066,30 +1407,72 @@ def _canonical_workflow_resolutions(resolutions: list[OperationWorkflowBlockerRe
         raise ValueError("a resolved blocker cannot remain in the replacement list")
     return sorted(result, key=lambda v: (v.operation, v.code))
 
+
 def _canonical_workflow_deadline(value: str) -> str:
-    if value == "": return ""
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+    if value == "":
+        return ""
+    if not isinstance(value, str) or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value
+    ):
         raise ValueError("deadline requires a finite RFC3339 timestamp")
     due = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return due.astimezone(dt.timezone.utc).isoformat()
+    return due.astimezone(dt.UTC).isoformat()
+
 
 def _validate_workflow_outcome(code: str, description: str) -> None:
-    if not isinstance(code, str) or not _STATE.fullmatch(code) or not isinstance(description, str) or not description or len(description.encode("utf-8")) > 512 or any(ord(c) < 0x20 or ord(c) == 0x7f for c in description):
+    if (
+        not isinstance(code, str)
+        or not _STATE.fullmatch(code)
+        or not isinstance(description, str)
+        or not description
+        or len(description.encode("utf-8")) > 512
+        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in description)
+    ):
         raise ValueError("outcome requires a bounded public code and description")
 
+
 def _canonical_workflow_dependencies(value: list[OperationWorkflowDependency]) -> list[OperationWorkflowDependency]:
-    if not isinstance(value,list) or len(value)>16: raise ValueError("at most 16 direct dependencies are supported")
-    result=[];seen=set()
+    if not isinstance(value, list) or len(value) > 16:
+        raise ValueError("at most 16 direct dependencies are supported")
+    result = []
+    seen = set()
+
     def valid_id(value: str) -> bool:
-        return isinstance(value,str) and bool(value) and len(value.encode("utf-8"))<=256 and not any(ord(c)<0x20 or ord(c)==0x7f for c in value)
+        return (
+            isinstance(value, str)
+            and bool(value)
+            and len(value.encode("utf-8")) <= 256
+            and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+        )
+
     for d in value:
-        if not isinstance(d,OperationWorkflowDependency) or not isinstance(d.subject_type,str) or not _STATE.fullmatch(d.subject_type) or not valid_id(d.subject_id) or not isinstance(d.workflow,str) or not _WORKFLOW.fullmatch(d.workflow) or not valid_id(d.instance_id): raise ValueError("invalid dependency reference")
-        key=(d.subject_type,d.subject_id,d.workflow,d.instance_id)
-        if key in seen: raise ValueError("duplicate dependency")
-        seen.add(key);code=d.required_outcome_code
-        if code is not UNSET and (not isinstance(code,str) or code and not _STATE.fullmatch(code)): raise ValueError("invalid required outcome")
-        result.append(OperationWorkflowDependency(subject_type=d.subject_type,subject_id=d.subject_id,workflow=d.workflow,instance_id=d.instance_id,required_outcome_code=code if code else UNSET))
-    return sorted(result,key=lambda d:(d.subject_type,d.subject_id,d.workflow,d.instance_id))
+        if (
+            not isinstance(d, OperationWorkflowDependency)
+            or not isinstance(d.subject_type, str)
+            or not _STATE.fullmatch(d.subject_type)
+            or not valid_id(d.subject_id)
+            or not isinstance(d.workflow, str)
+            or not _WORKFLOW.fullmatch(d.workflow)
+            or not valid_id(d.instance_id)
+        ):
+            raise ValueError("invalid dependency reference")
+        key = (d.subject_type, d.subject_id, d.workflow, d.instance_id)
+        if key in seen:
+            raise ValueError("duplicate dependency")
+        seen.add(key)
+        code = d.required_outcome_code
+        if code is not UNSET and (not isinstance(code, str) or code and not _STATE.fullmatch(code)):
+            raise ValueError("invalid required outcome")
+        result.append(
+            OperationWorkflowDependency(
+                subject_type=d.subject_type,
+                subject_id=d.subject_id,
+                workflow=d.workflow,
+                instance_id=d.instance_id,
+                required_outcome_code=code if code else UNSET,
+            )
+        )
+    return sorted(result, key=lambda d: (d.subject_type, d.subject_id, d.workflow, d.instance_id))
 
 
 def _canonical_workflow_paths(input: Sequence[OperationWorkflowPathSelection]) -> list[OperationWorkflowPathSelection]:
@@ -1098,9 +1481,14 @@ def _canonical_workflow_paths(input: Sequence[OperationWorkflowPathSelection]) -
     result = []
     seen = set()
     for p in input:
-        if (not isinstance(p, OperationWorkflowPathSelection) or not isinstance(p.group_id, str)
-            or not _STATE.fullmatch(p.group_id) or not isinstance(p.path_id, str)
-            or not _STATE.fullmatch(p.path_id) or p.group_id in seen):
+        if (
+            not isinstance(p, OperationWorkflowPathSelection)
+            or not isinstance(p.group_id, str)
+            or not _STATE.fullmatch(p.group_id)
+            or not isinstance(p.path_id, str)
+            or not _STATE.fullmatch(p.path_id)
+            or p.group_id in seen
+        ):
             raise ValueError("selected paths require valid IDs and unique groups")
         seen.add(p.group_id)
         if p.decision_conditions is not UNSET and p.decision_milestone_id is UNSET:
@@ -1112,19 +1500,30 @@ def _canonical_workflow_paths(input: Sequence[OperationWorkflowPathSelection]) -
         else:
             if not isinstance(p.decision_milestone_id, UUID) or p.decision_milestone_id.int == 0:
                 raise ValueError("path decision requires a canonical UUID")
-            OperationBusinessDecision(workflow="path", instance_id="path", code=p.decision_code,
-                description=p.decision_description, rule_id=p.decision_rule_id,
-                rule_version=p.decision_rule_version, conditions=None if p.decision_conditions is UNSET else [c.to_dict() for c in p.decision_conditions]).to_payload()
+            OperationBusinessDecision(
+                workflow="path",
+                instance_id="path",
+                code=p.decision_code,
+                description=p.decision_description,
+                rule_id=p.decision_rule_id,
+                rule_version=p.decision_rule_version,
+                conditions=None if p.decision_conditions is UNSET else [c.to_dict() for c in p.decision_conditions],
+            ).to_payload()
         copy = OperationWorkflowPathSelection.from_dict(p.to_dict())
         if copy.decision_conditions is not UNSET:
             copy.decision_conditions = sorted(copy.decision_conditions, key=lambda c: c.id) or UNSET
         result.append(copy)
     return sorted(result, key=lambda p: p.group_id)
 
+
 def _canonical_workflow_change_reason(input):
     if input is UNSET or input is None:
         return UNSET
-    if not isinstance(input, OperationWorkflowChangeReason) or not isinstance(input.milestone_id, UUID) or input.milestone_id.int == 0:
+    if (
+        not isinstance(input, OperationWorkflowChangeReason)
+        or not isinstance(input.milestone_id, UUID)
+        or input.milestone_id.int == 0
+    ):
         raise ValueError("change reason requires a canonical fact UUID")
     value = input.to_dict()
     value["decision"] = OperationBusinessDecision(**value["decision"]).to_payload()["decision"]

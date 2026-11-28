@@ -253,26 +253,41 @@ class PipelineTool(Generic[I, O, A]):
     async def replay_start(self, input: I, id: str, access: A, *, timeout: float) -> PipelineToolStart:
         return await self._start(input, id, access, timeout=timeout, replay_only=True)
 
-    async def _prepare_start(self, request: PipelineToolRequest[I], access: A, check: Callable[[], None]) -> tuple[
-        PipelineToolActor, dict[str, Any], dict[str, Any]
-    ]:
+    async def _prepare_start(
+        self, request: PipelineToolRequest[I], access: A, check: Callable[[], None]
+    ) -> tuple[PipelineToolActor, dict[str, Any], dict[str, Any]]:
         actor, binding = await self._prepare(request, access, "start", check)
         trigger = dict(version=1, kind="tool", identity=binding["identity"])
         envelope = dict(
-            version=1, scope=self._scope.to_dict(), owner_id=actor.owner_id,
-            contract_sha256=self.contract.sha256, input=request.input, trigger=trigger,
+            version=1,
+            scope=self._scope.to_dict(),
+            owner_id=actor.owner_id,
+            contract_sha256=self.contract.sha256,
+            input=request.input,
+            trigger=trigger,
         )
         return actor, binding | {"input_sha256": job_value_hash(envelope)}, envelope
 
     async def _check_preview_access(
-        self, request: PipelineToolRequest[I], access: A, check: Callable[[], None], intent: dict[str, Any], expires: int
+        self,
+        request: PipelineToolRequest[I],
+        access: A,
+        check: Callable[[], None],
+        intent: dict[str, Any],
+        expires: int,
     ) -> None:
         _, current, _ = await self._prepare_start(request, access, check)
         if _preview_expired(expires) or current != intent:
             raise PipelineToolError("preview_stale")
 
     async def preview_start(
-        self, input: I, id: str, access: A, policy: PipelineStartPreviewPolicy[I, P, A], *, timeout: float,
+        self,
+        input: I,
+        id: str,
+        access: A,
+        policy: PipelineStartPreviewPolicy[I, P, A],
+        *,
+        timeout: float,
     ) -> PipelineStartPreview[P]:
         captured = self.contract.input(input)
         request = PipelineToolRequest(request_id=request_id(id), input=captured)
@@ -286,8 +301,14 @@ class PipelineTool(Generic[I, O, A]):
         return await self._execute(timeout, work)
 
     async def start_previewed(
-        self, input: I, id: str, access: A, policy: PipelineStartPreviewPolicy[I, Any, A], *,
-        timeout: float, token: str | None = None,
+        self,
+        input: I,
+        id: str,
+        access: A,
+        policy: PipelineStartPreviewPolicy[I, Any, A],
+        *,
+        timeout: float,
+        token: str | None = None,
     ) -> PipelineToolStart:
         return await self._start(input, id, access, timeout=timeout, replay_only=False, policy=policy, token=token)
 
@@ -298,8 +319,15 @@ class PipelineTool(Generic[I, O, A]):
         return self._start_result(receipt, True)
 
     async def _start(
-        self, input: I, id: str, access: A, *, timeout: float, replay_only: bool,
-        policy: PipelineStartPreviewPolicy[I, Any, A] | None = None, token: str | None = None,
+        self,
+        input: I,
+        id: str,
+        access: A,
+        *,
+        timeout: float,
+        replay_only: bool,
+        policy: PipelineStartPreviewPolicy[I, Any, A] | None = None,
+        token: str | None = None,
     ) -> PipelineToolStart:
         captured = self.contract.input(input)
         request = PipelineToolRequest(request_id=request_id(id), input=captured)
@@ -315,7 +343,13 @@ class PipelineTool(Generic[I, O, A]):
                     raise PipelineToolError("revision_unavailable")
             if policy is not None:
                 result, pinned = await _check_preview(
-                    policy, intent, copy.deepcopy(captured), access, left(), confirm=True, token=token,
+                    policy,
+                    intent,
+                    copy.deepcopy(captured),
+                    access,
+                    left(),
+                    confirm=True,
+                    token=token,
                 )
                 await self._check_preview_access(request, access, check, intent, result["expires_at"])
             admitted = intent
@@ -335,8 +369,11 @@ class PipelineTool(Generic[I, O, A]):
             try:
                 async with self._client(actor.owner_id) as client:
                     run = await client.start(
-                        captured, timeout=left(), idempotency_key=admitted["idempotency_key"],
-                        trigger=envelope["trigger"], pinned_source=pinned,
+                        captured,
+                        timeout=left(),
+                        idempotency_key=admitted["idempotency_key"],
+                        trigger=envelope["trigger"],
+                        pinned_source=pinned,
                     )
                     check()
                     checkpoint = run.checkpoint
@@ -479,7 +516,10 @@ class PipelineTool(Generic[I, O, A]):
                                 state = "awaiting_approval" if i["kind"] == "approval" else "awaiting_input"
                 failure = info.failure.code if info.failure else None
                 return PipelineToolStatus(
-                    state=cast(Any, state), receipt=receipt, steps=info.steps, approval=approval,
+                    state=cast(Any, state),
+                    receipt=receipt,
+                    steps=info.steps,
+                    approval=approval,
                     source_failure=failure if state == "failed" and _is_pinned_source_failure(failure) else None,
                 )
 

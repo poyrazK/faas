@@ -564,6 +564,10 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	}
 	// ADR-1451: deletion is revocation; a guard never restores it.
 	s.finishConfigChange(r.Context(), change, state.ConfigSourceSecretDelete, key, true)
+	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("secret deleted, but its retained versions could not be purged; retry the delete with purge_history=true"))
+		return
+	}
 	if removesPreviewCopy {
 		s.removeFromPRPreviews(r.Context(), acct, app, previewRemoval)
 	}

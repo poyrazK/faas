@@ -23,8 +23,9 @@ def generate_pipeline_task_types(value: Any, tool: str, language: Language) -> s
         family = tool.removeprefix("family:")
         entry = next(
             (
-                item for item in pipelines if "revision" in item
-                and item["revision"] == {"family": family, "starts": "default"}
+                item
+                for item in pipelines
+                if "revision" in item and item["revision"] == {"family": family, "starts": "default"}
             ),
             None,
         )
@@ -45,7 +46,12 @@ def generate_pipeline_task_types(value: Any, tool: str, language: Language) -> s
     preview = ""
     if "preview" in entry:
         spec = json.loads(_json(_preview_contract(entry["preview"]), sort_keys=True))
-        preview = "\n" + _render_job_types(spec, language, "PreviewInput", "Preview", "previewContract" if ts else "preview_contract")[1]
+        preview = (
+            "\n"
+            + _render_job_types(
+                spec, language, "PreviewInput", "Preview", "previewContract" if ts else "preview_contract"
+            )[1]
+        )
     fingerprint = job_value_hash(["gregale.pipeline-task-binding.v1", entry])
     names = [item["name"] for item in entry["artifacts"]]
     if ts:
@@ -89,7 +95,9 @@ def _main() -> None:
         source, tool, language, output, *flags = args
         if language not in ("typescript", "python") or flags not in ([], ["--check"]):
             raise ValueError
-        generated = generate_pipeline_task_types(json.loads(Path(source).read_text(encoding="utf-8")), tool, cast(Language, language))
+        generated = generate_pipeline_task_types(
+            json.loads(Path(source).read_text(encoding="utf-8")), tool, cast(Language, language)
+        )
         destination = Path(output)
         if flags:
             if not destination.is_file() or destination.read_bytes() != generated.encode():

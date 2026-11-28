@@ -5441,6 +5441,7 @@ func (s *server) handler() http.Handler {
 	// never in a loss position because the row being overwritten
 	// is already in the customer's hand.
 	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.rotateAppSecret))))
+	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.undoAppSecret))))
 
 	// Per-app private-registry Basic Auth (issue #461 / ADR-062).
 	// Password is sealed server-side under namespace "registry_creds";

@@ -116,6 +116,9 @@ type ConfigRollbackResponse struct {
 	Set                []string                 `json:"set"`
 	Deleted            []string                 `json:"deleted"`
 	SecretsNotRestored []ConfigSecretDifference `json:"secrets_not_restored"`
+	// SecretsRestored names the secrets set back to their value at the
+	// revision from retained sealed versions (ADR-20261128195037 §2).
+	SecretsRestored []string `json:"secrets_restored"`
 }
 
 // ErrConfigRevisionNotFound is returned when a scope has no such revision.

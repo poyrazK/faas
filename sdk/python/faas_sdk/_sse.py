@@ -121,7 +121,6 @@ async def aiter_sse(response: httpx.Response, *, max_frame_bytes: int | None = N
             yield event
 
 
-
 async def _bounded_sse(response: httpx.Response, limit: int) -> AsyncIterator[SseEvent]:
     decoder = codecs.getincrementaldecoder("utf-8-sig")()
     terminator = re.compile(r"\r\n\r\n|\n\n|\r\r")
@@ -129,7 +128,7 @@ async def _bounded_sse(response: httpx.Response, limit: int) -> AsyncIterator[Ss
     async for chunk in response.aiter_bytes():
         buffer += decoder.decode(chunk)
         while (end := terminator.search(buffer)) is not None:
-            frame, buffer = buffer[:end.end()], buffer[end.end():]
+            frame, buffer = buffer[: end.end()], buffer[end.end() :]
             if len(frame.encode()) > limit:
                 raise ValueError("SSE frame exceeds the byte limit")
             event, _ = _parse_frame(frame.replace("\r\n", "\n").replace("\r", "\n"))

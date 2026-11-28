@@ -97,17 +97,22 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    loop deletes expired rows hourly. (Owner decision: 10 versions / 30 days.)
 3. **Rollback restores secrets.** `env rollback <revision>` looks up, for every
    sealed key that differs, the version whose `value_hash` matches the target
-   revision and writes that ciphertext back. Keys whose version has expired are
-   listed as today, with a `gregale env set` command. Restored values go through
+   revision and writes that ciphertext back, re-creating a removed key. Keys
+   whose version has expired, and keys added after the revision, are listed as
+   today with a command to fix them (removing a key stays manual because
+   platform-managed keys cannot be removed). Restored values go through
    the normal delivery fence, snapshot invalidation and the guard.
 4. **`env rotate --undo KEY`** restores the newest retained version of one key.
-5. **Revocation purges history.** A runtime revocation (ADR-339) or
-   `env unset --purge-history` deletes every retained version of that key, so a
-   leaked value cannot be restored and does not stay stored for 30 days.
-   App deletion and purge delete the versions with the app.
-6. **Key retirement covers history.** Envelope rotation
-   (ADR-20261019120021) rewraps `*_secret_versions` with the live rows, so a
-   retired `kid` never blocks a rollback.
+5. **Purging is explicit.** Every `env unset` is a runtime revocation
+   (ADR-339), so revocation alone does not purge: an accidental unset must stay
+   undoable. `env unset --purge-history` (`DELETE …?purge_history=true`)
+   deletes every retained version of the key, so a leaked value cannot be
+   restored and does not stay stored for 30 days. App and account removal
+   delete the versions with them.
+6. **Key retirement.** A re-seal (same value hash, new `kid`) is not a
+   version. Retained versions under an old `kid` count as short-lived runtime
+   copies in the domain migration check, like an open guard's secrets: they
+   clear within 30 days, or an operator purges them before retiring the key.
 7. Platform-managed credentials (rows carrying a managed Postgres or object
    storage binding) are not versioned: their source of truth is the binding
    generation.

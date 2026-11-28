@@ -36840,8 +36840,13 @@ paths:
       tags: [secrets]
       operationId: deleteSecret
       summary: Delete a sealed secret.
-      description: "Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster."
+      description: "Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo can restore it; pass `purge_history=true` to delete every retained value of the key as well. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster."
       parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also delete every retained earlier value of the key, for example after a leak.
+          schema: { type: boolean, default: false }
         - name: Prefer
           in: header
           required: false
@@ -36928,6 +36933,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/SecretValueTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/secrets/{key}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/ConfigGuardQuery'
+      - $ref: '#/components/parameters/EnvScope'
+    post:
+      tags: [secrets]
+      operationId: undoAppSecret
+      summary: Restore a sealed secret's previous value.
+      description: |
+        Restores the newest retained earlier value of the key that differs
+        from the current one, as a config rollback to the revision that
+        recorded it. Earlier values are kept sealed for 30 days, at most 10
+        per key; plaintext is never returned.
+      responses:
+        '200':
+          description: The rollback that restored the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigRollbackResponse' }
+        '400':
+          description: 'Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'The app does not exist, or no earlier value is retained (secret_version_not_retained).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: Configuration changed while restoring; refresh and retry.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
@@ -134557,15 +134602,16 @@ components:
         target_version: { type: integer, format: int64 }
         current_version: { type: integer, format: int64 }
     ConfigRollbackResponse:
-      description: "What a config rollback changed, and the secrets it could not restore."
+      description: "What a config rollback changed: variables set and deleted, secrets restored from their retained sealed versions (kept up to 30 days), and the secrets it could not restore."
       type: object
-      required: [restored_revision, set, deleted, secrets_not_restored]
+      required: [restored_revision, set, deleted, secrets_not_restored, secrets_restored]
       properties:
         restored_revision: { type: integer, format: int64 }
         change: { $ref: '#/components/schemas/ConfigChangeReceipt' }
         set: { type: array, items: { type: string } }
         deleted: { type: array, items: { type: string } }
         secrets_not_restored: { type: array, items: { $ref: '#/components/schemas/ConfigSecretDifference' } }
+        secrets_restored: { type: array, items: { type: string } }
     AppEnvResponse:
       description: "An env var envelope: key name + scope + timestamps. The plaintext value appears only on a `?values=true` listing."
       type: object

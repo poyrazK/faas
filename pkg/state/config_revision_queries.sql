@@ -118,14 +118,18 @@ DELETE FROM app_envs WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc
 AND scope=sqlc.arg(scope)::text AND key=sqlc.arg(key)::text;
 
 -- name: RestoreAppConfigSecret :execrows
-UPDATE app_secrets SET ciphertext=sqlc.arg(ciphertext)::bytea, kid=sqlc.arg(kid)::text,
-value_hash=nullif(sqlc.arg(value_hash)::text, ''), secret_class=sqlc.arg(secret_class)::text,
-updated_at=clock_timestamp(), secret_version=coalesce(secret_version,0)+1,
-delivery_version=delivery_version+1, delivery_status='pending',
+-- Restores a retained sealed value, re-creating a key that was removed since
+-- (ADR-20261128195037 §2). A platform-managed row is never overwritten.
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, secret_version)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(key)::text,
+        sqlc.arg(ciphertext)::bytea, sqlc.arg(kid)::text, nullif(sqlc.arg(value_hash)::text, ''), sqlc.arg(secret_class)::text, 1)
+ON CONFLICT (app_id, scope, key) DO UPDATE SET ciphertext=excluded.ciphertext, kid=excluded.kid,
+value_hash=excluded.value_hash, secret_class=excluded.secret_class,
+updated_at=clock_timestamp(), secret_version=coalesce(app_secrets.secret_version,0)+1,
+delivery_version=app_secrets.delivery_version+1, delivery_status='pending',
 last_delivery_attempt_at=NULL, last_delivery_error_code=NULL
-WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
-AND scope=sqlc.arg(scope)::text AND key=sqlc.arg(key)::text
-AND managed_postgres_binding_id IS NULL AND managed_object_storage_credential_id IS NULL;
+WHERE app_secrets.account_id=excluded.account_id
+AND app_secrets.managed_postgres_binding_id IS NULL AND app_secrets.managed_object_storage_credential_id IS NULL;
 
 -- name: StampConfigRestoreRuntimeChange :exec
 INSERT INTO app_runtime_config_changes(app_id,changed_at) VALUES(sqlc.arg(app_id)::uuid,clock_timestamp())
@@ -187,3 +191,26 @@ SELECT
     COALESCE(SUM(weight) FILTER (WHERE old), 0)::bigint AS old_requests,
     COALESCE(SUM(weight) FILTER (WHERE old AND status >= 500 AND status < 600), 0)::bigint AS old_server_errors
 FROM rows;
+
+-- name: ListAppSecretVersions :many
+-- Retained previous sealed values of one key, newest first.
+SELECT id, scope, key, ciphertext, coalesce(kid,'')::text AS kid, coalesce(value_hash,'')::text AS value_hash,
+       secret_class, replaced_by, replaced_at
+  FROM app_secret_versions
+ WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
+   AND scope=sqlc.arg(scope)::text AND key=sqlc.arg(key)::text
+   AND replaced_at > clock_timestamp() - interval '30 days'
+ ORDER BY id DESC;
+
+-- name: PurgeAppSecretVersions :execrows
+DELETE FROM app_secret_versions
+ WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
+   AND scope=sqlc.arg(scope)::text AND key=sqlc.arg(key)::text;
+
+-- name: SweepAppSecretVersions :execrows
+DELETE FROM app_secret_versions WHERE id IN (
+  SELECT id FROM app_secret_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);
+
+-- name: SweepProjectEnvironmentSecretVersions :execrows
+DELETE FROM project_environment_secret_versions WHERE id IN (
+  SELECT id FROM project_environment_secret_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);

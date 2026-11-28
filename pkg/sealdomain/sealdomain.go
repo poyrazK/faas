@@ -117,6 +117,10 @@ var registry = []Spec{
 		cols("app_secrets", "ciphertext"),
 		cols("project_environment_secrets", "ciphertext"),
 		cols("app_config_guard_secrets", "ciphertext"),
+		// ADR-20261128195037 §2: replaced values kept up to 30 days so a
+		// rollback restores them; copied as stored, never opened by apid.
+		cols("app_secret_versions", "ciphertext"),
+		cols("project_environment_secret_versions", "ciphertext"),
 		cols("managed_postgres_cutover_credentials", "ciphertext"),
 		cols("deployment_release_secret_snapshots", "values_json"),
 		cols("project_release_secret_bundles", "values_json"),

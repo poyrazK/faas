@@ -10,11 +10,11 @@ import threading
 import time
 import traceback
 import uuid
-from http.client import HTTPException
 from collections import deque
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from functools import wraps
+from http.client import HTTPException
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -49,14 +49,29 @@ def _breadcrumb_time(value: str, occurred_at: str | None) -> bool:
     try:
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         occurred = datetime.fromisoformat(occurred_at.replace("Z", "+00:00")) if occurred_at else datetime.now(UTC)
-        return stamp.tzinfo is not None and stamp != datetime.min.replace(tzinfo=UTC) and occurred.tzinfo is not None and (stamp - occurred).total_seconds() <= 300
+        return (
+            stamp.tzinfo is not None
+            and stamp != datetime.min.replace(tzinfo=UTC)
+            and occurred.tzinfo is not None
+            and (stamp - occurred).total_seconds() <= 300
+        )
     except (ValueError, OverflowError, TypeError):
         return False
 
 
 _ISSUE_TAG_KEYS = (
-    "component", "operation", "feature_flag", "feature_variant", "dependency", "region",
-    "job_type", "workflow", "state", "error_class", "release_channel", "runtime",
+    "component",
+    "operation",
+    "feature_flag",
+    "feature_variant",
+    "dependency",
+    "region",
+    "job_type",
+    "workflow",
+    "state",
+    "error_class",
+    "release_channel",
+    "runtime",
 )
 
 
@@ -77,10 +92,14 @@ def _copy_operational_context(event: dict[str, Any], context: dict[str, Any]) ->
                 stamp = stamp.isoformat()
             category, level, message = entry.get("category", "custom"), entry.get("level", "info"), entry.get("message")
             if (
-                not isinstance(stamp, str) or not stamp or len(stamp) > 64 or "\0" in stamp
+                not isinstance(stamp, str)
+                or not stamp
+                or len(stamp) > 64
+                or "\0" in stamp
                 or category not in ("http", "db", "cache", "workflow", "log", "custom")
                 or level not in ("debug", "info", "warning", "error")
-                or not isinstance(message, str) or "\0" in message
+                or not isinstance(message, str)
+                or "\0" in message
             ):
                 dropped = min(2147483647, dropped + 1)
                 continue
@@ -92,22 +111,37 @@ def _copy_operational_context(event: dict[str, Any], context: dict[str, Any]) ->
             if not _breadcrumb_time(stamp, event.get("occurred_at")):
                 dropped = min(2147483647, dropped + 1)
                 continue
-            copied.append({"occurred_at": stamp, "category": category, "level": level, "message": _bounded(message, 256)})
+            copied.append(
+                {"occurred_at": stamp, "category": category, "level": level, "message": _bounded(message, 256)}
+            )
         if copied:
             event["breadcrumbs"] = copied
     if dropped:
         event["breadcrumbs_dropped"] = dropped
     tags = context.get("tags")
     if isinstance(tags, dict):
-        copied_tags = {key: _bounded(tags[key], 128) for key in _ISSUE_TAG_KEYS
-                       if isinstance(tags.get(key), str) and "\0" not in tags[key]}
+        copied_tags = {
+            key: _bounded(tags[key], 128)
+            for key in _ISSUE_TAG_KEYS
+            if isinstance(tags.get(key), str) and "\0" not in tags[key]
+        }
         if copied_tags:
             event["tags"] = copied_tags
 
 
 def _trim_event(event: dict[str, Any]) -> bool:
     """Bound grouping evidence independently of optional context."""
-    optional_keys = ("breadcrumbs", "breadcrumbs_dropped", "tags", "request_id", "trace_id", "span_id", "invocation_id", "route", "http_status")
+    optional_keys = (
+        "breadcrumbs",
+        "breadcrumbs_dropped",
+        "tags",
+        "request_id",
+        "trace_id",
+        "span_id",
+        "invocation_id",
+        "route",
+        "http_status",
+    )
     optional = {key: event.pop(key) for key in optional_keys if key in event}
 
     def size() -> int:
@@ -207,8 +241,12 @@ class IssueReporter:
             "exception_type": _bounded(f"{type(error).__module__}.{type(error).__name__}", 256),
             "message": _bounded(str(error), 2048),
             "stack_trace": _bounded(
-                "".join(traceback.format_exception(type(error), error, error.__traceback__,
-                                                   chain=self._grouping_strategy != "cause-chain-v1")), 16384
+                "".join(
+                    traceback.format_exception(
+                        type(error), error, error.__traceback__, chain=self._grouping_strategy != "cause-chain-v1"
+                    )
+                ),
+                16384,
             ),
             "frames": [
                 {
@@ -315,7 +353,11 @@ class IssueReporter:
                 self._url,
                 data=json.dumps(event, ensure_ascii=False).encode(),
                 method="POST",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._token}", "User-Agent": self._user_agent},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self._token}",
+                    "User-Agent": self._user_agent,
+                },
             )
             with self._opener.open(request, timeout=self._timeout) as response:
                 return response.status == 202

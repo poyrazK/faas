@@ -2,6 +2,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -143,7 +144,8 @@ func (s *server) getConfigGuard(w http.ResponseWriter, r *http.Request, acct sta
 
 // rollbackConfig serves POST /v1/apps/{slug}/config/rollback?scope=: it sets and
 // deletes variables until the scope matches the revision, as a guarded
-// change. Secrets cannot be restored from a revision; they are reported.
+// change. A secret whose value at the revision is still retained as a sealed
+// version is restored (ADR-20261128195037 §2); the rest are reported.
 func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.ConfigRollbackRequest
 	if err := decodeJSON(r, &req); err != nil || req.Revision < 1 {
@@ -189,14 +191,22 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
+	restoredSecrets, notRestored, err := s.secretVersionRestores(r.Context(), acct.ID, app.ID, scope, target.Secrets, secrets)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read retained secret versions"))
+		return
+	}
 	out := api.ConfigRollbackResponse{RestoredRevision: target.Revision, Set: []string{}, Deleted: []string{},
-		SecretsNotRestored: secretDifferences(target.Secrets, secrets)}
+		SecretsNotRestored: notRestored, SecretsRestored: []string{}}
+	for _, secret := range restoredSecrets {
+		out.SecretsRestored = append(out.SecretsRestored, secret.Key)
+	}
 	restore := state.ConfigRestore{Finish: state.ConfigChangeFinish{AccountID: acct.ID, AppID: app.ID, Scope: scope,
 		Source: state.ConfigSourceRollback, RestoredRevision: target.Revision},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
-		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), ExpectedRevision: req.ExpectedRevision,
+		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if (len(restore.Variables) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
+	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -303,6 +313,45 @@ func configVariableRestores(writes []configguard.VariableWrite) []state.ConfigVa
 		out = append(out, state.ConfigVariableRestore{Key: write.Key, Value: write.Value, Delete: write.Delete})
 	}
 	return out
+}
+
+// secretVersionRestores splits the secrets that differ from a revision into
+// those a retained sealed version restores (the version whose value hash
+// matches the revision's) and those it cannot: no hash recorded, the version
+// expired or was purged, or the key did not exist at the revision (removing
+// it stays a reported difference, since platform-managed keys cannot be
+// removed).
+func (s *server) secretVersionRestores(ctx context.Context, accountID, appID, scope string, target, current map[string]state.ConfigSecretFingerprint) ([]state.ConfigGuardSecret, []api.ConfigSecretDifference, error) {
+	differing := secretDifferences(target, current)
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		return nil, differing, nil
+	}
+	var restores []state.ConfigGuardSecret
+	notRestored := make([]api.ConfigSecretDifference, 0, len(differing))
+	for _, diff := range differing {
+		want, inTarget := target[diff.Key]
+		if !inTarget || want.ValueHash == "" {
+			notRestored = append(notRestored, diff)
+			continue
+		}
+		list, err := versions.ListAppSecretVersions(ctx, accountID, appID, scope, diff.Key)
+		if err != nil {
+			return nil, nil, err
+		}
+		found := false
+		for _, v := range list {
+			if v.ValueHash == want.ValueHash {
+				restores = append(restores, v.GuardSecret())
+				found = true
+				break
+			}
+		}
+		if !found {
+			notRestored = append(notRestored, diff)
+		}
+	}
+	return restores, notRestored, nil
 }
 
 func secretDifferences(target, current map[string]state.ConfigSecretFingerprint) []api.ConfigSecretDifference {

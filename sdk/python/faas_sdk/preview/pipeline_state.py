@@ -276,7 +276,9 @@ class PostgresPipelineJobStore:
 
 
 def parse_pipeline_artifact(files: FileBucket, artifact: Mapping[str, Any], owner_id: str) -> dict[str, Any]:
-    return _artifact_in_scope(artifact, {"base_url": files.base_url, "app_slug": files.app_slug, "bucket": files.bucket}, owner_id)
+    return _artifact_in_scope(
+        artifact, {"base_url": files.base_url, "app_slug": files.app_slug, "bucket": files.bucket}, owner_id
+    )
 
 
 def _artifact_in_scope(artifact: Mapping[str, Any], scope: dict[str, str], owner_id: str) -> dict[str, Any]:
@@ -301,9 +303,13 @@ def _artifact_in_scope(artifact: Mapping[str, Any], scope: dict[str, str], owner
     ):
         raise PipelineError("artifact_changed")
     return {
-        "version": 1, "scope": scope, "owner_id": owner_id, "key": a["key"],
+        "version": 1,
+        "scope": scope,
+        "owner_id": owner_id,
+        "key": a["key"],
         **({"version_id": a["version_id"]} if a.get("version_id") else {}),
-        "size_bytes": a["size_bytes"], "sha256": a["sha256"],
+        "size_bytes": a["size_bytes"],
+        "sha256": a["sha256"],
     }
 
 
@@ -354,21 +360,32 @@ def _is_pinned_source_failure(value: Any) -> TypeGuard[PinnedPipelineSourceFailu
 def _parse_pinned_source(value: Any, base_url: str, app_slug: str, owner_id: str) -> PinnedPipelineSource:
     raw_scope = value.get("scope") if isinstance(value, dict) else None
     if (
-        not isinstance(raw_scope, dict) or not _uuid(raw_scope.get("bucket")) or not _uuid(value.get("version_id"))
+        not isinstance(raw_scope, dict)
+        or not _uuid(raw_scope.get("bucket"))
+        or not _uuid(value.get("version_id"))
         or set(value) != {"key", "owner_id", "scope", "sha256", "size_bytes", "version", "version_id"}
     ):
         raise PipelineError("source_unavailable")
     try:
-        return cast(PinnedPipelineSource, _artifact_in_scope(
-            value, {"base_url": base_url, "app_slug": app_slug, "bucket": raw_scope["bucket"]}, owner_id,
-        ))
+        return cast(
+            PinnedPipelineSource,
+            _artifact_in_scope(
+                value,
+                {"base_url": base_url, "app_slug": app_slug, "bucket": raw_scope["bucket"]},
+                owner_id,
+            ),
+        )
     except PipelineError:
         raise PipelineError("source_unavailable") from None
 
 
 async def read_pinned_pipeline_source(
-    files: FileBucket, source: PinnedPipelineSource, owner_id: str, *,
-    authorize: Callable[[PinnedPipelineSource], Awaitable[bool]], options: FileOptions,
+    files: FileBucket,
+    source: PinnedPipelineSource,
+    owner_id: str,
+    *,
+    authorize: Callable[[PinnedPipelineSource], Awaitable[bool]],
+    options: FileOptions,
 ) -> bytes:
     """Verify current authority and bytes for the pinned managed-file version."""
     artifact = _parse_pinned_source(source, files.base_url, files.app_slug, owner_id)
@@ -385,8 +402,12 @@ async def read_pinned_pipeline_source(
         await check_access()
         try:
             data = await read_pipeline_artifact(
-                files, artifact, owner_id,
-                options=FileOptions(timeout=max(0.000001, end - asyncio.get_running_loop().time()), max_bytes=options.max_bytes),
+                files,
+                artifact,
+                owner_id,
+                options=FileOptions(
+                    timeout=max(0.000001, end - asyncio.get_running_loop().time()), max_bytes=options.max_bytes
+                ),
             )
         except FileError as error:
             check()

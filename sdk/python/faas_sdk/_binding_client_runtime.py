@@ -14,8 +14,10 @@ E = TypeVar("E", bound=Exception)
 if TYPE_CHECKING:
     from .secret_reload_runtime import SecretConsumer
 
+
 class _Cancellation(Protocol):
     def is_set(self) -> bool: ...
+
 
 @dataclass(eq=False, repr=False)
 class _BindingClient(Generic[T]):
@@ -76,12 +78,17 @@ class _ClientBinding(Generic[T, C, E]):
     Factories must create fresh, exclusively owned resources.
     """
 
-    def __init__(self, load: Callable[[Mapping[str, str]], C],
-                 factory: Callable[[C, _Cancellation | None], T], value: Callable[[C], str],
-                 error: Callable[[str], E], *,
-                 validate: Callable[[T, _Cancellation | None], None] | None = None,
-                 retire: Callable[[T], None] | None = None,
-                 on_retire_error: Callable[[E], None] | None = None):
+    def __init__(
+        self,
+        load: Callable[[Mapping[str, str]], C],
+        factory: Callable[[C, _Cancellation | None], T],
+        value: Callable[[C], str],
+        error: Callable[[str], E],
+        *,
+        validate: Callable[[T, _Cancellation | None], None] | None = None,
+        retire: Callable[[T], None] | None = None,
+        on_retire_error: Callable[[E], None] | None = None,
+    ):
         self._load, self._factory, self._value = load, factory, value
         self._error, self._validate = error, validate
         self._lock = RLock()
@@ -207,7 +214,9 @@ class _ClientBinding(Generic[T, C, E]):
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     raise self._error("retirement wait timed out")
-                self._condition.wait(remaining if cancel is None else min(remaining, 0.05) if remaining is not None else 0.05)
+                self._condition.wait(
+                    remaining if cancel is None else min(remaining, 0.05) if remaining is not None else 0.05
+                )
 
     def _clear_active(self) -> None:
         if self._active is not None:

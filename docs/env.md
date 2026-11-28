@@ -113,9 +113,21 @@ gregale env rollback 12 --app my-api
 ```
 
 `gregale env rollback <revision>` sets and deletes variables until the scope
-matches that revision, as one change. Revisions never hold secret values, so a
-rollback cannot restore a secret; it lists every secret that differs, with
-both versions, so you can set it again with `gregale env set`.
+matches that revision, as one change. Revisions never hold secret values, but
+Gregale keeps each replaced or removed secret value sealed for 30 days (at
+most the last 10 per key), so a rollback restores a secret to its value at the
+revision while that value is retained. It lists the secrets it restored, and
+every secret it could not restore (expired, purged, or added after the
+revision) with a command to fix it.
+
+```bash
+gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
+gregale env unset LEAKED_TOKEN --app my-api --purge-history
+```
+
+`gregale env rotate --undo KEY` restores the key's previous value the same way.
+Retained values are never shown or returned. After a leak, remove the key with
+`--purge-history` so its earlier values are deleted too.
 
 ## Config guard
 
