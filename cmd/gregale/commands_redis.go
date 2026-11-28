@@ -78,18 +78,22 @@ func cmdRedisList(args []string) int {
 }
 
 func cmdRedisCreate(args []string) int {
-	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS]"
-	flags, positional := splitArgsForFlags(args)
+	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS] [--no-wait]"
+	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("redis create", flag.ContinueOnError)
 	memory := fs.Int("memory", 0, "data size in MB, a multiple of 32 up to 512 (default 128)")
 	policy := fs.String("eviction-policy", "", "maxmemory policy (default allkeys-lru)")
 	idle := fs.Int("idle-timeout", 0, "seconds without traffic before the cache parks (default 900)")
+	noWait := fs.Bool("no-wait", false, "return before the cache's VM is ready")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 		PrintUsage(os.Stderr, usage, "redis")
 		return 1
+	}
+	if err := redisExplicitZero(fs, "memory", "idle-timeout"); err != nil {
+		return printErr("Invalid Redis cache settings", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -100,6 +104,11 @@ func cmdRedisCreate(args []string) int {
 	})
 	if err != nil {
 		return printErr("Could not create Redis cache", err)
+	}
+	if !*noWait {
+		if err := waitRedisCacheReady(client, cache.Name, redisCreateWait); err != nil {
+			return printErr("Redis cache was created but is not ready", err)
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(cache))

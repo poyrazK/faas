@@ -87,6 +87,13 @@ func (s *server) loadRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 	if !ok {
 		return state.App{}, state.ManagedValkeyCache{}, false
 	}
+	// A name nothing holds is a missing cache, not a missing app: get and
+	// unbind of a typo answered "no such app" (prod hunt 2026-11-28).
+	if _, err := s.store.AppBySlug(r.Context(), r.PathValue("name")); errors.Is(err, state.ErrNotFound) {
+		s.refuseRedis(w, r, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Redis cache not found",
+			"no Redis cache named "+r.PathValue("name")).WithHint("gregale redis list names your caches."), nil)
+		return state.App{}, state.ManagedValkeyCache{}, false
+	}
 	app, ok := s.loadApp(w, r, acct, r.PathValue("name"))
 	if !ok {
 		return state.App{}, state.ManagedValkeyCache{}, false

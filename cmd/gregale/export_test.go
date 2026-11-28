@@ -3329,3 +3329,6 @@ func RunDeployBootCheck(ctx context.Context, image string) int {
 var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
+
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll

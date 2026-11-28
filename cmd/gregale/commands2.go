@@ -3726,14 +3726,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if !deployFunction && !deployApp {
 			doctorShape = detectShape(sourceDir)
 		}
-		// --doctor-strict blocks on errors, so env-required compares the
-		// app's env and secret names first; a reference missing only from
-		// local files is a warning (CLI audit 2026-10-31).
-		var appEnv *doctorAppEnv
-		if *doctorStrict {
-			loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
-			appEnv = &loaded
-		}
+		// env-required compares the app's env and secret names first; a
+		// reference missing only from local files is a warning (CLI audit
+		// 2026-10-31). The plain deploy reads them too: without them it
+		// warned that REDIS_URL was undeclared on an app a cache binding had
+		// set it on (prod hunt 2026-11-28). A first deploy has no app yet;
+		// the read then fails and the warning stays.
+		loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
+		appEnv := &loaded
 		rep := runDoctorChecksForApp(sourceDir, doctorShape, appEnv)
 		if projectRequested {
 			// The project root is not one app: the plan scans each Compose
