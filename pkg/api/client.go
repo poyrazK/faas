@@ -145,6 +145,11 @@ type Client struct {
 	// noConfigGuard sends `guard=false` on env and secret writes, so they
 	// open no config guard (ADR-1451, CLI --no-guard).
 	noConfigGuard bool
+	// replaceKind adds replace_kind=true to env and secret writes.
+	replaceKind bool
+	// kindChangeNotice, when set, retries a kind conflict (see
+	// WithKindChangeNotice in client_env_kind.go).
+	kindChangeNotice KindChangeNotice
 
 	// approvalWait makes a call answered approval_required wait for a
 	// person's decision and retry once (WaitForApproval).
@@ -162,6 +167,15 @@ func (c *Client) WithoutConfigGuard() *Client {
 	return &cp
 }
 
+// WithReplaceKind returns a client whose env and secret writes replace a key
+// that exists as the other kind (sealed vs plain) instead of answering 409
+// env_key_kind_conflict (ADR-20261128195037 §1.3).
+func (c *Client) WithReplaceKind() *Client {
+	cp := *c
+	cp.replaceKind = true
+	return &cp
+}
+
 // configWriteQuery is scopeQuery for env and secret writes: it also carries
 // the config guard opt-out.
 func (c *Client) configWriteQuery(path, scope string) string {
@@ -171,6 +185,9 @@ func (c *Client) configWriteQuery(path, scope string) string {
 	}
 	if c.noConfigGuard {
 		v.Set("guard", "false")
+	}
+	if c.replaceKind {
+		v.Set("replace_kind", "true")
 	}
 	if len(v) == 0 {
 		return path
@@ -5387,8 +5404,8 @@ func (c *Client) SetSecretWithScope(ctx context.Context, slug, key, value, scope
 // its snapshot-retention class. Empty class preserves an existing class and
 // defaults a new row to persistent.
 func (c *Client) SetSecretWithScopeAndClass(ctx context.Context, slug, key, value, scope, secretClass string) error {
-	return c.do(ctx, "PUT", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope),
-		PutAppSecretRequest{Value: value, SecretClass: secretClass}, nil)
+	return c.putVariable(ctx, "/v1/apps/"+slug+"/secrets/"+key, scope, key, false,
+		PutAppSecretRequest{Value: value, SecretClass: secretClass})
 }
 func (c *Client) UnsetSecret(ctx context.Context, slug, key string) error {
 	return c.UnsetSecretWithScope(ctx, slug, key, "")

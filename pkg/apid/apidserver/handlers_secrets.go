@@ -318,10 +318,21 @@ func (s *server) setSecret(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
+	replaceKind, prob := s.envKeyKindCheck(r, app, scope, key, false)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	receipt, prob := s.setAppSecret(r, acct, app, scope, key, req)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
+	}
+	if replaceKind {
+		if err := s.envKeyKindReplace(r.Context(), app, scope, key, false); err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the sealed value was saved, but the plain value of the key could not be removed; remove it with `gregale env unset --plain`"))
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`

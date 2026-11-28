@@ -24,6 +24,21 @@ key with an empty value (`KEY=`) with a warning before saving anything; remove
 a value with `gregale env unset`. `KEY=VALUE` arguments are used as your shell passes
 them.
 
+## Sealed and plain
+
+A key is either sealed (the default: encrypted, never shown again) or plain
+(`--plain`: readable, shown by `env list` and `env diff`). Use plain for
+settings such as `LOG_LEVEL`; `env set --plain` refuses a value that looks
+like a credential. A key holds one kind per scope: setting it in the other
+kind changes it, and the CLI says so (`LOG_LEVEL was sealed; it is now
+plain`). Through the API the write answers 409 `env_key_kind_conflict` until
+you repeat it with `?replace_kind=true`.
+
+```bash
+gregale env set --app my-api --plain LOG_LEVEL=info
+gregale env unset --app my-api --plain LOG_LEVEL
+```
+
 The effective precedence is OS environment, manifest environment, shared
 project configuration, the app's own variables, then sealed secrets. Changes
 invalidate cached snapshots so old configuration cannot return through restore.

@@ -36799,6 +36799,8 @@ paths:
     put:
       tags: [secrets]
       operationId: setSecret
+      parameters:
+        - $ref: '#/components/parameters/ReplaceKindQuery'
       summary: Set a sealed secret.
       description: |
         Seals the plaintext value against the host X25519 recipient and
@@ -36834,6 +36836,11 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitSecrets' }
+        '409':
+          description: 'env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '413': { $ref: '#/components/responses/SecretValueTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
@@ -38693,6 +38700,8 @@ paths:
     put:
       tags: [env]
       operationId: setEnv
+      parameters:
+        - $ref: '#/components/parameters/ReplaceKindQuery'
       summary: Set an env var.
       description: |
         Persists the plaintext value verbatim in the app_envs table (no
@@ -38730,6 +38739,11 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitEnvVars' }
+        '409':
+          description: 'env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '413': { $ref: '#/components/responses/EnvValueTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
@@ -81286,6 +81300,16 @@ components:
     # scope=default — the wire shape is byte-identical to
     # pre-PR-B. See EnvScopeInvalid / EnvScopeReserved in
     # responses/ for the 400 codes.
+    ReplaceKindQuery:
+      name: replace_kind
+      in: query
+      required: false
+      schema: { type: boolean }
+      description: |
+        `true` lets this write change the key's kind: a sealed key becomes
+        plain (or the reverse) and the other kind's row is removed. Omitted,
+        a key held as the other kind answers 409 `env_key_kind_conflict`
+        (ADR-20261128195037).
     ConfigGuardQuery:
       name: guard
       in: query
@@ -82736,25 +82760,25 @@ components:
           pattern: ^[A-Za-z0-9][A-Za-z0-9_.:/-]*$
         web_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Existing read_write native managed PostgreSQL secret reference on the reviewed web app; never
             a credential value.
         worker_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Existing read_write native managed PostgreSQL secret reference on the reviewed worker app sharing
             the selected queue.
         migration_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Worker app reference for its separate migration-only PostgreSQL role; qualification never runs
             a migration.
         observer_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Native read_only PostgreSQL secret reference on the reviewed observer app, isolated from runtime
             and migration roles.
@@ -124063,7 +124087,7 @@ components:
           type: object
           additionalProperties:
             type: string
-            pattern: '^secret:[A-Z][A-Z0-9_]*$'
+            pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$'
           description: "Sealed-secret-ref env map. Each VALUE is `secret:NAME`; the runtime resolver looks up `NAME` against `app_secrets` at wake. Counts against the shared `EnvVarsMax` cap with `env`."
         port:
           type: integer
@@ -124560,7 +124584,7 @@ components:
           description: "Plaintext env map (sealed at rest). Keys `^[A-Za-z][A-Za-z0-9_]*$`; per-value byte cap = plan EnvValueMaxBytes."
         env_secrets:
           type: object
-          additionalProperties: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+          additionalProperties: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
           description: "Per-sidecar positive allowlist of same-named app secrets, resolved in the deployment scope. Values refresh on restart by default; long-running sidecars can additionally opt into runtime projection and signal delivery through their image metadata. Sidecars never inherit main secrets."
         port:
           type: integer
@@ -126542,7 +126566,7 @@ components:
       properties:
         reference:
           type: string
-          pattern: '^secret:[A-Z][A-Z0-9_]*$'
+          pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$'
           example: 'secret:DATABASE_PRIMARY'
 
     AppSecretReferenceListResponse:
@@ -126554,7 +126578,7 @@ components:
         environment: { type: string }
         references:
           type: object
-          additionalProperties: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+          additionalProperties: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
         suppressed_keys:
           type: array
           description: Destinations excluded from primary workload secret delivery until an explicit PUT reference re-enables them. Omitted by older servers; consumes no variable slots.
@@ -126570,7 +126594,7 @@ components:
         environment_id: { type: string, format: uuid }
         environment: { type: string }
         key: { type: string }
-        reference: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+        reference: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
 
     ProjectEnvironmentCloneResponse:
       description: Non-secret copy counts for an environment clone. Managed database or bucket data appears as shared only after explicit opt-in.

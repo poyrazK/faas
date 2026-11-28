@@ -328,6 +328,11 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
+	replaceKind, prob := s.envKeyKindCheck(r, app, scope, key, true)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	if prob := req.Validate(limits.EnvValueMaxBytes); prob != nil {
 		api.WriteProblem(w, prob)
@@ -367,6 +372,12 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		return
 	}
 	revision := s.finishConfigChange(r.Context(), change, state.ConfigSourceEnvSet, key, false)
+	if replaceKind {
+		if err := s.envKeyKindReplace(r.Context(), app, scope, key, true); err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
+			return
+		}
+	}
 	// A snapshot contains the guest process environment in its memory image.
 	// Invalidate snapshots in this scope before acknowledging the mutation;
 	// default-scope values overlay every environment and invalidate all scopes.

@@ -61,14 +61,21 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    because lowercase keys such as `region` already mean "document only" in
    existing documents; widening it would start delivering them to every
    service.
-3. **One kind per key per scope.** Writing a key in the other kind replaces it:
-   the old row is deleted and the new one written in one transaction, recorded
-   as one config revision (`source = env.kind_change`). The API refuses an
-   implicit change with `409 env_key_kind_conflict` unless the request sets
-   `replace_kind: true`; the CLI sets it after saying
-   `LOG_LEVEL was sealed; it is now plain`. A migration resolves existing
-   duplicates by keeping the sealed row (today's effective value) and deleting
-   the plain one, recorded as a revision.
+3. **One kind per key per scope.** Writing a key in the other kind replaces it.
+   The API refuses an implicit change with `409 env_key_kind_conflict` unless
+   the request has `?replace_kind=true`; then the new value is saved (its own
+   config revision, guard and history as any write) and the other kind's row
+   is removed right after, as its own revision. If that removal fails the
+   request answers 503 naming the command that removes it; until then the key
+   is in both stores, which is today's behaviour (the sealed value wins). The
+   CLI retries with `replace_kind` and says `LOG_LEVEL was sealed; it is now
+   plain` on stderr. Keys bound to managed resources (Postgres, object
+   storage) are not a conflict here; they keep their own rules. A migration
+   resolves existing duplicates by keeping the sealed row (today's effective
+   value) and deleting the shadowed plain one; no revision is written because
+   no instance's environment changes. `env unset --plain` removes plain keys.
+   Since keys may be lower-case, `env unset` reads a leading all-lower-case
+   slug followed by more words as the app.
 4. **`--plain` refuses credentials.** With `--plain`, a value the secret
    scanner matches is refused for that key with a hint to drop `--plain`.
    Without `--plain` scanner hits are only notes, because the value is sealed
@@ -170,7 +177,8 @@ gregale env exec --app api --env staging -- python manage.py shell
 2. Version history: tables, writes on replace/remove, sweeper, revocation and
    app purge, envelope rotation; `env rollback` restores secrets; `env rotate
    --undo`.
-3. One model: kind conflict rule and migration, `env push --plain`, `--plain`
-   credential refusal, unified `env list`, `environment env` verbs.
+3. One model: kind conflict rule and migration, `--plain` credential refusal,
+   `env unset --plain`.
+3b. `env push --plain`, unified `env list`, `environment env` verbs.
 4. Guard restore uses version history; `app_config_guard_secrets` retired.
 5. `env exec`: permission, route, secretd RPC, CLI, docs.

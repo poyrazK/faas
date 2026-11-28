@@ -40,9 +40,9 @@ import (
 
 // appWebhookSecretSealLabel is the secretbox namespace for outbound
 // webhook secrets. Must match the dispatcher's namespace check
-// (pkg/webhook/dispatcher.go:376). Single uppercase form mirrors
+// (pkg/webhook/dispatcher.go:376). The key shape mirrors
 // the SecretKeyPattern contract (api.SecretKeyPattern =
-// `^[A-Z][A-Z0-9_]*$`).
+// `^[A-Za-z][A-Za-z0-9_]*$`).
 const appWebhookSecretSealLabel = api.AppWebhookSecretNamespace
 
 // sealAppWebhookSecret seals a webhook signing secret for schedd's

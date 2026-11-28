@@ -265,6 +265,7 @@ export class SecretsService {
     requestBody,
     guard,
     scope,
+    replaceKind,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -295,6 +296,14 @@ export class SecretsService {
      *
      */
     scope?: string,
+    /**
+     * `true` lets this write change the key's kind: a sealed key becomes
+     * plain (or the reverse) and the other kind's row is removed. Omitted,
+     * a key held as the other kind answers 409 `env_key_kind_conflict`
+     * (ADR-20261128195037).
+     *
+     */
+    replaceKind?: boolean,
   }): CancelablePromise<AppSecretResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -306,6 +315,7 @@ export class SecretsService {
       query: {
         'guard': guard,
         'scope': scope,
+        'replace_kind': replaceKind,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -313,6 +323,7 @@ export class SecretsService {
         400: `400 on PUT /v1/apps/{slug}/secrets/{key}?scope=... — any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         403: `code: plan_limit_secrets`,
+        409: `env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.`,
         413: `code: secret_value_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

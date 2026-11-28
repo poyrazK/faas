@@ -665,7 +665,7 @@ func ErrPlanLimitSecrets(l Limits, observed int) *Problem {
 }
 
 // ErrSecretInvalidKey is returned when a secret key fails the
-// ^[A-Z][A-Z0-9_]*$ pattern. Detail names the specific failure so the CLI can
+// ^[A-Za-z][A-Za-z0-9_]*$ pattern. Detail names the specific failure so the CLI can
 // render an actionable message.
 func ErrSecretInvalidKey(detail string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretInvalidKey,

@@ -3272,6 +3272,7 @@ export type { ReleaseTimelineEvent } from './models/ReleaseTimelineEvent.js';
 export type { RemoveEnvironmentGitOpsOverrideRequest } from './models/RemoveEnvironmentGitOpsOverrideRequest.js';
 export type { RenameAppRequest } from './models/RenameAppRequest.js';
 export type { ReopenSupportTicketRequest } from './models/ReopenSupportTicketRequest.js';
+export type { ReplaceKindQuery } from './models/ReplaceKindQuery.js';
 export type { ReplaceProjectEnvironmentQueueBindingsRequest } from './models/ReplaceProjectEnvironmentQueueBindingsRequest.js';
 export type { ReplayDevBridgeWebhookRequest } from './models/ReplayDevBridgeWebhookRequest.js';
 export type { ReplayEventFanoutFailureRequest } from './models/ReplayEventFanoutFailureRequest.js';

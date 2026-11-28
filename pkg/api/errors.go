@@ -1248,6 +1248,9 @@ const (
 	// CodeSecretVersionNotRetained: `env rotate --undo` found no earlier
 	// value of the key in its 30-day history (ADR-20261128195037).
 	CodeSecretVersionNotRetained = "secret_version_not_retained"
+	// CodeEnvKeyKindConflict: the key already exists in the other kind
+	// (sealed vs plain) in this scope (ADR-20261128195037 §1.3).
+	CodeEnvKeyKindConflict = "env_key_kind_conflict"
 
 	// CodeRekeyDisabled — ADR-089 PR-C. Returned with 503 by
 	// GET /v1/admin/secrets/rekey-progress when FAAS_REKEY_ENABLED
@@ -5971,7 +5974,7 @@ func ErrPlanLimitSecrets(l Limits, observed int) *Problem {
 }
 
 // ErrSecretInvalidKey is returned when a secret key fails the
-// ^[A-Z][A-Z0-9_]*$ pattern. Detail names the specific failure so the CLI can
+// ^[A-Za-z][A-Za-z0-9_]*$ pattern. Detail names the specific failure so the CLI can
 // render an actionable message.
 func ErrSecretInvalidKey(detail string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretInvalidKey,
@@ -6005,6 +6008,20 @@ func ErrSecretValueTooLarge(l Limits, observedBytes int) *Problem {
 // ErrSecretNotFound is returned by DELETE /v1/apps/{slug}/secrets/{key} when
 // the key isn't set on the app. Distinct from CodeNotFound because the URL
 // shape (the resource IS the secret) is intentional.
+// ErrEnvKeyKindConflict refuses writing a key in one kind while it exists in
+// the other in the same scope, unless the caller passes replace_kind=true.
+func ErrEnvKeyKindConflict(key string, writingPlain bool) *Problem {
+	existing, wanted, flag := "sealed", "plain", " --plain"
+	if !writingPlain {
+		existing, wanted, flag = "plain", "sealed", ""
+	}
+	return NewProblem(http.StatusConflict, CodeEnvKeyKindConflict,
+		"Key exists as another kind",
+		fmt.Sprintf("%s is already a %s variable in this scope; a key holds one kind.", key, existing)).
+		WithHint(fmt.Sprintf("To make it %s, set it again with replace_kind=true (`gregale env set%s` asks first).", wanted, flag)).
+		WithDocs(docsBase + "/env")
+}
+
 // ErrSecretVersionNotRetained is returned by POST …/secrets/{key}/undo when
 // no earlier value of the key is retained.
 func ErrSecretVersionNotRetained(key string) *Problem {

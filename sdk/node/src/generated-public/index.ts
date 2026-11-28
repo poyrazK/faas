@@ -1309,6 +1309,7 @@ export type { ReleaseSandboxID } from './models/ReleaseSandboxID.js';
 export type { ReleaseTimeline } from './models/ReleaseTimeline.js';
 export type { ReleaseTimelineEvent } from './models/ReleaseTimelineEvent.js';
 export type { RenameAppRequest } from './models/RenameAppRequest.js';
+export type { ReplaceKindQuery } from './models/ReplaceKindQuery.js';
 export type { RepoResponse } from './models/RepoResponse.js';
 export type { RequestAnalyticsComputeCost } from './models/RequestAnalyticsComputeCost.js';
 export type { RequestAnalyticsDependency } from './models/RequestAnalyticsDependency.js';

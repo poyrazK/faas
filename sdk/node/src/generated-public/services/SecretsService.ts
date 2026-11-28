@@ -7,6 +7,7 @@ import type { AppSecretReferenceListResponse } from '../models/AppSecretReferenc
 import type { AppSecretReferenceResponse } from '../models/AppSecretReferenceResponse.js';
 import type { AppSecretResponse } from '../models/AppSecretResponse.js';
 import type { AppSecretRevocationResponse } from '../models/AppSecretRevocationResponse.js';
+import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
 import type { ListSecretsForAccountResponse } from '../models/ListSecretsForAccountResponse.js';
 import type { PutAppSecretReferenceRequest } from '../models/PutAppSecretReferenceRequest.js';
 import type { PutAppSecretRequest } from '../models/PutAppSecretRequest.js';
@@ -264,6 +265,7 @@ export class SecretsService {
     requestBody,
     guard,
     scope,
+    replaceKind,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -294,6 +296,14 @@ export class SecretsService {
      *
      */
     scope?: string,
+    /**
+     * `true` lets this write change the key's kind: a sealed key becomes
+     * plain (or the reverse) and the other kind's row is removed. Omitted,
+     * a key held as the other kind answers 409 `env_key_kind_conflict`
+     * (ADR-20261128195037).
+     *
+     */
+    replaceKind?: boolean,
   }): CancelablePromise<AppSecretResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -305,6 +315,7 @@ export class SecretsService {
       query: {
         'guard': guard,
         'scope': scope,
+        'replace_kind': replaceKind,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -312,6 +323,7 @@ export class SecretsService {
         400: `400 on PUT /v1/apps/{slug}/secrets/{key}?scope=... — any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         403: `code: plan_limit_secrets`,
+        409: `env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.`,
         413: `code: secret_value_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -323,7 +335,7 @@ export class SecretsService {
   }
   /**
    * Delete a sealed secret.
-   * Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+   * Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo can restore it; pass `purge_history=true` to delete every retained value of the key as well. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
    * @returns AppSecretRevocationResponse The sealed value was removed; returned when `Prefer: return=representation` is sent.
    * @throws ApiError
    */
@@ -332,6 +344,7 @@ export class SecretsService {
     key,
     guard,
     scope,
+    purgeHistory = false,
     prefer,
   }: {
     /**
@@ -360,6 +373,10 @@ export class SecretsService {
      */
     scope?: string,
     /**
+     * Also delete every retained earlier value of the key, for example after a leak.
+     */
+    purgeHistory?: boolean,
+    /**
      * Request the revocation receipt instead of the legacy empty response.
      */
     prefer?: 'return=representation',
@@ -377,6 +394,7 @@ export class SecretsService {
       query: {
         'guard': guard,
         'scope': scope,
+        'purge_history': purgeHistory,
       },
       errors: {
         400: `400 on DELETE /v1/apps/{slug}/secrets/{key}?scope=... — any of {secret_invalid_key, secret_not_found, env_scope_invalid, env_scope_reserved}.`,
@@ -457,6 +475,76 @@ export class SecretsService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         413: `code: secret_value_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Restore a sealed secret's previous value.
+   * Restores the newest retained earlier value of the key that differs
+   * from the current one, as a config rollback to the revision that
+   * recorded it. Earlier values are kept sealed for 30 days, at most 10
+   * per key; plaintext is never returned.
+   *
+   * @returns ConfigRollbackResponse The rollback that restored the value.
+   * @throws ApiError
+   */
+  public static undoAppSecret({
+    slug,
+    key,
+    guard,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    /**
+     * `false` opts this env or secret write out of the config guard: no guard opens, and a guard already watching the scope
+     * closes as superseded. Omitted or `true` guards the change when the
+     * scope has a live deployment.
+     *
+     */
+    guard?: boolean,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+  }): CancelablePromise<ConfigRollbackResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/secrets/{key}/undo',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'guard': guard,
+        'scope': scope,
+      },
+      errors: {
+        400: `Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
+        401: `code: unauthorized`,
+        404: `The app does not exist, or no earlier value is retained (secret_version_not_retained).`,
+        409: `Configuration changed while restoring; refresh and retry.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

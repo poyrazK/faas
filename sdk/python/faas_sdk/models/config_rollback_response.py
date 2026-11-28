@@ -18,12 +18,16 @@ T = TypeVar("T", bound="ConfigRollbackResponse")
 
 @_attrs_define
 class ConfigRollbackResponse:
-    """What a config rollback changed, and the secrets it could not restore."""
+    """What a config rollback changed: variables set and deleted, secrets restored from their retained sealed versions
+    (kept up to 30 days), and the secrets it could not restore.
+
+    """
 
     restored_revision: int
     set_: list[str]
     deleted: list[str]
     secrets_not_restored: list[ConfigSecretDifference]
+    secrets_restored: list[str]
     change: ConfigChangeReceipt | Unset = UNSET
     """The config revision an env or secret write recorded and the guard watching it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -40,6 +44,8 @@ class ConfigRollbackResponse:
             secrets_not_restored_item = secrets_not_restored_item_data.to_dict()
             secrets_not_restored.append(secrets_not_restored_item)
 
+        secrets_restored = self.secrets_restored
+
         change: dict[str, Any] | Unset = UNSET
         if not isinstance(self.change, Unset):
             change = self.change.to_dict()
@@ -52,6 +58,7 @@ class ConfigRollbackResponse:
                 "set": set_,
                 "deleted": deleted,
                 "secrets_not_restored": secrets_not_restored,
+                "secrets_restored": secrets_restored,
             }
         )
         if change is not UNSET:
@@ -78,6 +85,8 @@ class ConfigRollbackResponse:
 
             secrets_not_restored.append(secrets_not_restored_item)
 
+        secrets_restored = cast(list[str], d.pop("secrets_restored"))
+
         _change = d.pop("change", UNSET)
         change: ConfigChangeReceipt | Unset
         if isinstance(_change, Unset):
@@ -90,6 +99,7 @@ class ConfigRollbackResponse:
             set_=set_,
             deleted=deleted,
             secrets_not_restored=secrets_not_restored,
+            secrets_restored=secrets_restored,
             change=change,
         )
 
