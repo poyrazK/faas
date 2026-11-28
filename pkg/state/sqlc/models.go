@@ -1214,6 +1214,7 @@ type ApiKey struct {
 	ParentKeyID     pgtype.UUID
 	RunsPrincipalID pgtype.UUID
 	DisplayPrefix   pgtype.Text
+	OrgRole         pgtype.Text
 }
 
 // ADR-20261030133644 agent client names for hosted MCP keys; apid is the only writer.
