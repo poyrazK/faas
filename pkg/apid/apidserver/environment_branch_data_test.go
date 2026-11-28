@@ -109,6 +109,11 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if response.Branch == nil || response.Branch.Data != state.EnvironmentBranchDataPending || len(response.Branch.Workloads) != 1 {
 		t.Fatalf("branch response = %s", rec.Body.String())
 	}
+	// The branch point is a latest restore's age at creation (2026-11-28).
+	if point, err := time.Parse(time.RFC3339Nano, response.Branch.BranchPoint); err != nil ||
+		time.Since(point) < managedpostgres.LatestRestoreLag || time.Since(point) > managedpostgres.LatestRestoreLag+time.Minute {
+		t.Fatalf("branch point = %q (%v); want %s before the branch's creation", response.Branch.BranchPoint, err, managedpostgres.LatestRestoreLag)
+	}
 	branchDeployment := response.Branch.Workloads[0].DeploymentID
 	if primedDeployment(notifier, branchDeployment) {
 		t.Fatal("a branch with pending data primed its workload")
@@ -120,8 +125,10 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 		t.Fatalf("the parent's credential was copied into the branch: %+v", secret)
 	}
 
-	// A pass right after create waits for the provider to archive the branch
-	// point instead of asking for a point it refuses (prod 2026-11-24).
+	// The source was made just before the branch, after its branch point
+	// (2 s back): the copy is as of the source's creation, and a pass right
+	// after create waits for the provider to archive that point instead of
+	// asking for one it refuses (prod 2026-11-24).
 	if err := srv.reconcileEnvironmentBranchData(ctx, store, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -136,8 +143,14 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if err != nil || branch.DataState != state.EnvironmentBranchDataReady {
 		t.Fatalf("branch after reconcile = %+v, %v", branch, err)
 	}
-	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(branch.BranchPoint) {
-		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, branch.BranchPoint)
+	// The source was made after the branch point, so it is copied as of its
+	// own creation, the earliest point it can be restored to.
+	copyPoint := source.CreatedAt.UTC().Truncate(time.Microsecond)
+	if !copyPoint.After(branch.BranchPoint) {
+		t.Fatalf("source made at %v, not after the branch point %v", copyPoint, branch.BranchPoint)
+	}
+	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(copyPoint) {
+		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, copyPoint)
 	}
 	secret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "pr-9", "DATABASE_URL")
 	if err != nil {

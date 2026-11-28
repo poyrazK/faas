@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -56,5 +57,31 @@ func TestEnvironmentBranchDataInProgressBudgetStartsWithTheCopy(t *testing.T) {
 	}
 	if err := apidserver.CopyStarted(copyAt, nil); err != nil {
 		t.Fatalf("CopyStarted(nil) = %v", err)
+	}
+}
+
+// A branch reads its parent as of 2 s before its creation, a point the
+// provider can restore at once (owner decision 2026-11-28). A database made
+// inside those 2 s is copied as of its creation; one made after the branch
+// keeps the branch point.
+func TestEnvironmentBranchPointIsRestorableAtCreation(t *testing.T) {
+	created := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
+	point := apidserver.EnvironmentBranchPoint(created)
+	if want := created.Add(-managedpostgres.LatestRestoreLag); !point.Equal(want) {
+		t.Fatalf("branch point = %v; want %v", point, want)
+	}
+	branch := state.ProjectEnvironmentBranch{BranchPoint: point, CreatedAt: created}
+	for _, tc := range []struct {
+		name   string
+		source time.Time
+		want   time.Time
+	}{
+		{"made before the branch point", point.Add(-time.Hour), point},
+		{"made inside the restore lag", point.Add(time.Second), point.Add(time.Second)},
+		{"made after the branch", created.Add(time.Second), point},
+	} {
+		if got := apidserver.EnvironmentBranchCopyPoint(branch, managedpostgres.Database{CreatedAt: tc.source}); !got.Equal(tc.want) {
+			t.Errorf("%s: copy point = %v; want %v", tc.name, got, tc.want)
+		}
 	}
 }

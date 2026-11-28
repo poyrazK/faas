@@ -43,6 +43,28 @@ const (
 	environmentBranchDataInProgressBudget = 10 * time.Minute
 )
 
+// environmentBranchPoint is the point a branch created at now reads its
+// parent's data as of: as old as a latest restore's, so the provider can
+// restore it at once (owner decision 2026-11-28). A point at the moment of
+// creation could not be restored for another 2 s, and every branch with a
+// database copy waited for it.
+func environmentBranchPoint(now time.Time) time.Time {
+	return now.Add(-managedpostgres.LatestRestoreLag)
+}
+
+// environmentBranchCopyPoint is the point a branch copies source as of: the
+// branch point, or the source's creation when the source was made between
+// the branch point and the branch's creation (environmentBranchPoint), the
+// earliest point it can be restored to (Database.RestoreRange). A source
+// made after the branch has nothing to copy as of the branch point.
+func environmentBranchCopyPoint(branch state.ProjectEnvironmentBranch, source managedpostgres.Database) time.Time {
+	created := source.CreatedAt.UTC().Truncate(time.Microsecond)
+	if created.After(branch.BranchPoint) && !created.After(branch.BranchPoint.Add(managedpostgres.LatestRestoreLag)) {
+		return created
+	}
+	return branch.BranchPoint
+}
+
 // errEnvironmentBranchDataInProgress marks a copy or binding that is still
 // being made, which is not a failed attempt.
 var errEnvironmentBranchDataInProgress = errors.New("environment branch data is still being copied")
@@ -417,14 +439,17 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 	// so wait until the point is as old as a latest restore's (prod
 	// 2026-11-24: a copy 112 ms after the point was refused). Waiting is not
 	// a failed attempt.
-	if wait := branch.BranchPoint.Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 && len(copies) > 0 {
-		return fmt.Errorf("the branch point is %s too recent to restore: %w", wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+	for _, id := range copies {
+		point := environmentBranchCopyPoint(branch, sources[id])
+		if wait := point.Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 {
+			return fmt.Errorf("the branch point is %s too recent to restore: %w", wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+		}
 	}
 	for _, id := range copies {
 		source := sources[id]
 		row, err := store.RecordProjectEnvironmentBranchDatabase(ctx, state.ProjectEnvironmentBranchDatabase{
 			AccountID: acct.ID, ProjectID: branch.ProjectID, EnvironmentID: branch.EnvironmentID, EnvironmentSlug: branch.Slug,
-			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: branch.BranchPoint,
+			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: environmentBranchCopyPoint(branch, source),
 		})
 		if err != nil {
 			return err

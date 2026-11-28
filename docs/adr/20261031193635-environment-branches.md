@@ -57,6 +57,13 @@ arrive with the slices that use them.
 - `--from` defaults to `production`.
 - `--at` defaults to now. It is the **branch point** T: every data layer reads the parent
   as of T.
+  - *Amendment 2026-11-28 (owner decision).* A branch's point is 2 s before it is created
+    (`managedpostgres.LatestRestoreLag`), not the moment of creation. The provider cannot
+    restore to a moment it has not archived yet, so a point at creation made every branch
+    with a database copy wait 2 s before its copy could start. Database copies and `as_of`
+    bucket views show the parent 2 s before the create; configuration and secrets are
+    still copied in the creating transaction. A copy branched from the database's head
+    would have needed a new restore lineage proof (ADR-1259).
 - `--ttl` defaults to 7 days, with a range of 1 hour to 30 days. Previews use the same
   range.
 - `--egress` defaults to `live` (section 7).

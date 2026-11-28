@@ -101,9 +101,11 @@ type environmentBranchSpec struct {
 // branch whose workloads cannot be published is deleted again.
 func (s *server) branchProjectEnvironment(ctx context.Context, store state.ProjectEnvironmentBranchStore, acct state.Account, project state.Project, spec environmentBranchSpec) (api.ProjectEnvironmentResponse, *api.Problem) {
 	limits := api.MustLimitsFor(acct.Plan)
+	now := time.Now().UTC()
 	env, branch, _, err := store.CreateProjectEnvironmentBranch(ctx, state.ProjectEnvironmentBranchCreate{
 		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: spec.parent, Slug: spec.slug,
-		ExpiresAt: time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
+		BranchPoint: environmentBranchPoint(now),
+		ExpiresAt:   now.Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
 		PullRequestNumber: spec.pullRequest,
 		MaxDepth:          api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
 		ContainedObjects: s.environmentBranchContainedObjectsEnabled,
