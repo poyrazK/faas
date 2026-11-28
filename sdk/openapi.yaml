@@ -55388,7 +55388,7 @@ components:
           type: array
           description: |
             High-severity tool safety scan findings. Populated by 422
-            `code: mcp_tool_scan_blocked` (ADR-20261128135329).
+            `code: mcp_tool_scan_blocked`.
           items: {$ref: '#/components/schemas/MCPToolScanFinding'}
         secret_hint:
           type: string

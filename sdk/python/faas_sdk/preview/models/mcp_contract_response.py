@@ -32,8 +32,7 @@ class MCPContractResponse:
     """The accepted candidate the baseline comes from; absent when it is the listing's."""
     probe_secret: str | Unset = UNSET
     baseline_tool_scan: MCPToolScan | Unset = UNSET
-    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read
-    (ADR-20261128135329)."""
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

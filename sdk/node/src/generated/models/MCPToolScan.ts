@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 /**
- * A deterministic tool safety scan of the tool, prompt and resource text clients' models read (ADR-20261128135329).
+ * A deterministic tool safety scan of the tool, prompt and resource text clients' models read.
  */
 export type MCPToolScan = {
   /**

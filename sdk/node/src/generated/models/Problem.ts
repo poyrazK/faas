@@ -145,7 +145,7 @@ export type Problem = {
   secret_findings?: Array<SecretFinding>;
   /**
    * High-severity tool safety scan findings. Populated by 422
-   * `code: mcp_tool_scan_blocked` (ADR-20261128135329).
+   * `code: mcp_tool_scan_blocked`.
    *
    */
   tool_scan_findings?: Array<MCPToolScanFinding>;

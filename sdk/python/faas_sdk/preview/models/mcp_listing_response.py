@@ -41,8 +41,7 @@ class MCPListingResponse:
     probe_secret: str | Unset = UNSET
     """The app secret the gate sends as a bearer token."""
     tool_scan: MCPToolScan | Unset = UNSET
-    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read
-    (ADR-20261128135329)."""
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

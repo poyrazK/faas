@@ -138,7 +138,7 @@ class Problem:
     """
     tool_scan_findings: list[MCPToolScanFinding] | Unset = UNSET
     """High-severity tool safety scan findings. Populated by 422
-    `code: mcp_tool_scan_blocked` (ADR-20261128135329).
+    `code: mcp_tool_scan_blocked`.
     """
     secret_hint: str | Unset = UNSET
     """Customer-facing remediation nudge attached to a

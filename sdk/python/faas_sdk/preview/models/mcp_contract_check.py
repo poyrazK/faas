@@ -34,8 +34,7 @@ class MCPContractCheck:
     accepted_at: datetime.datetime | Unset = UNSET
     """When the candidate went live."""
     tool_scan: MCPToolScan | Unset = UNSET
-    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read
-    (ADR-20261128135329)."""
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
     tool_scan_new_high: int | Unset = UNSET
     """High scan findings the baseline had not reviewed; they need a tool_scan override."""
     tool_scan_overridden: bool | Unset = UNSET

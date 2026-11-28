@@ -18,7 +18,7 @@ T = TypeVar("T", bound="MCPToolScan")
 
 @_attrs_define
 class MCPToolScan:
-    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read (ADR-20261128135329)."""
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
 
     rule_set: int
     """The scanner rule set version."""

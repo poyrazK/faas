@@ -137098,7 +137098,7 @@ components:
         probe_secret: { type: string, description: "The app secret the gate sends as a bearer token." }
         tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
     MCPToolScan:
-      description: "A deterministic tool safety scan of the tool, prompt and resource text clients' models read (ADR-20261128135329)."
+      description: "A deterministic tool safety scan of the tool, prompt and resource text clients' models read."
       type: object
       required: [rule_set, scanned_at, high, medium, low, findings]
       properties:
@@ -141016,7 +141016,7 @@ components:
           type: array
           description: |
             High-severity tool safety scan findings. Populated by 422
-            `code: mcp_tool_scan_blocked` (ADR-20261128135329).
+            `code: mcp_tool_scan_blocked`.
           items: { $ref: '#/components/schemas/MCPToolScanFinding' }
         secret_hint:
           type: string
