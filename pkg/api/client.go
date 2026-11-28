@@ -969,8 +969,30 @@ func (c *Client) PostAccountLogout(ctx context.Context) error {
 
 // ListApps returns the account's apps.
 func (c *Client) ListApps(ctx context.Context) ([]AppResponse, error) {
+	if c.projectOrg != "" {
+		return c.listOrgAppsAsApps(ctx)
+	}
 	var out []AppResponse
 	return out, c.do(ctx, "GET", "/v1/apps", nil, &out)
+}
+
+// listOrgAppsAsApps is ListApps under --org: GET /v1/apps lists only the apps
+// the caller created, so a teammate saw none of the company's other apps
+// (ADR-20261128120000). The organization's inventory carries fewer fields
+// than an app; the rest stay empty.
+func (c *Client) listOrgAppsAsApps(ctx context.Context) ([]AppResponse, error) {
+	listed, err := c.ListOrgApps(ctx, c.projectOrg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AppResponse, 0, len(listed.Apps))
+	for _, app := range listed.Apps {
+		out = append(out, AppResponse{
+			ID: app.ID, Slug: app.Slug, Type: app.Type, Runtime: app.Runtime,
+			ProjectID: app.ProjectID, Status: app.Status, URL: app.URL,
+		})
+	}
+	return out, nil
 }
 
 // ListAppsSelected lists the apps a label selector picks

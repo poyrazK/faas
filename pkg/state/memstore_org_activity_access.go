@@ -53,7 +53,7 @@ func (m *MemStore) ConsumeOrgInvitationWithActivity(_ context.Context, hash []by
 		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(invitation.Email, accepting.Email) {
-		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, 0, 0, ErrOrgInvitationEmailMismatch
 	}
 	if err := m.checkInviterLocked(invitation); err != nil {
 		return OrgMembership{}, OrgInvitation{}, 0, 0, err

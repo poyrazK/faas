@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	"github.com/onebox-faas/faas/pkg/authz"
 	mailpkg "github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -147,14 +148,15 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 	if !s.enforcePendingInvitationCap(r.Context(), w, org) {
 		return
 	}
-	// Note: enforceMemberCap is NOT called here. Pending invitations
-	// are not members — checking the member cap on the invite path
-	// would block invites above `active == limit`, contradicting the
-	// plan shape (members + pending invitations are two distinct
-	// caps). The store-side `consumeOrgInvitation` guard remains
-	// the load-bearing back-stop for accepts past the member cap;
-	// the wire flow refuses at accept time with the same 403 code
-	// the customer expects from "I tried to add and was over".
+	// An invitation that could never be accepted is refused here, not at
+	// accept: one to a member or an email already invited, and one past the
+	// seats members and pending invitations already fill
+	// (ADR-20261128120000). The store's cap inside ConsumeOrgInvitation stays
+	// the back-stop for accepts racing each other.
+	if problem := orgseats.InviteProblem(r.Context(), s.store, org, email, time.Now()); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	token, tokenHash, mintErr := s.mintOrgInvitationToken(w)
 	if mintErr {
 		return

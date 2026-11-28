@@ -251,9 +251,23 @@ so an API key alone cannot do either. The last owner cannot be removed or leave
 | Scale | 200 | 100 |
 
 The plan is the organization's own plan. `gregale org usage --org acme` shows
-how many seats are used. An invitation past the pending limit fails with
-`403 org_invitation_cap_exceeded`; accepting one when the organization is full
-fails with `403 org_member_cap_exceeded`. Besides its personal organization,
+how many seats are used. The owner holds a seat; on Free it is the only one.
+
+An invitation is refused when it could never be accepted:
+- when the members and pending invitations already fill the seats, or past
+  the pending limit: `403 org_invitation_cap_exceeded`;
+- when the email already has a pending invitation (`409 conflict`; revoke it
+  first) or belongs to a member (`409 org_already_member`).
+
+Accepting an invitation when the organization is full fails with
+`403 org_member_cap_exceeded`. Accepting while signed in with another email
+fails with `403 org_invitation_email_mismatch`, which names the account to
+use.
+
+A plan change must fit the team. Moving to a plan with fewer seats than the
+organization has members, or a smaller pending limit than its pending
+invitations, fails with `409 conflict`, which says how many to remove or
+revoke first. Besides its personal organization,
 an account can own one team organization on the Free plan; creating or taking
 over another fails with `403 org_free_limit_exceeded` until one is upgraded.
 
