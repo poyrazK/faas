@@ -36,7 +36,7 @@ func TestRedisCacheCreateBindDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.Visibility != api.AppVisibilityInternal || app.RAMMB != 256+api.ManagedValkeyVMOverheadMB || app.MinInstances != 0 {
+	if app.Visibility != api.AppVisibilityInternal || app.RAMMB != api.ManagedValkeyVMRAMMB(256) || app.MinInstances != 0 {
 		t.Fatalf("app = visibility %s ram %d min %d", app.Visibility, app.RAMMB, app.MinInstances)
 	}
 	if !slices.ContainsFunc(app.Manifest.Ports, func(p api.WorkloadPort) bool { return p.Port == 6379 && p.Internal }) {
@@ -198,7 +198,7 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 		t.Fatalf("change = %s", rec.Body.String())
 	}
 	app, _ = e.store.AppBySlug(ctx, "sessions")
-	if app.RAMMB != 512+api.ManagedValkeyVMOverheadMB {
+	if app.RAMMB != api.ManagedValkeyVMRAMMB(512) {
 		t.Fatalf("app RAM = %d", app.RAMMB)
 	}
 	dep, err := e.store.LatestDeployment(ctx, app.ID)

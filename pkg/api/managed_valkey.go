@@ -39,9 +39,17 @@ const (
 	ManagedValkeyMemoryStepMB = 32
 	// ManagedValkeyDefaultMemoryMB is the size when none is requested.
 	ManagedValkeyDefaultMemoryMB = 128
-	// ManagedValkeyVMOverheadMB is added to maxmemory for the VM: guest
-	// kernel, guest-init, Valkey's buffers and fragmentation headroom.
+	// ManagedValkeyVMOverheadMB is the fixed part of the VM's RAM above
+	// maxmemory: guest kernel, guest-init and Valkey's own buffers.
+	// ManagedValkeyVMRAMMB adds fragmentation headroom that grows with the
+	// size.
 	ManagedValkeyVMOverheadMB = 64
+	// ManagedValkeyFragmentationDivisor sizes the headroom for allocator
+	// fragmentation: maxmemory/8. Valkey's RSS runs ~14% above its data
+	// with large values; a 128 MB cache with 1 MB values was OOM-killed in
+	// its 192 MB VM at 138 MB RSS and came back empty (prod hunt
+	// 2026-11-28).
+	ManagedValkeyFragmentationDivisor = 8
 
 	// ManagedValkeyDefaultIdleTimeoutS parks an idle cache after 15 minutes.
 	ManagedValkeyDefaultIdleTimeoutS = 15 * 60
@@ -142,14 +150,17 @@ func ManagedValkeyMaxMemoryFor(plan Plan) int {
 	if !ok {
 		return 0
 	}
-	room := limits.RAMMB - ManagedValkeyVMOverheadMB
-	room -= room % ManagedValkeyMemoryStepMB
-	return min(ManagedValkeyMaxMemoryMB, room)
+	for size := ManagedValkeyMaxMemoryMB; size >= ManagedValkeyMinMemoryMB; size -= ManagedValkeyMemoryStepMB {
+		if ManagedValkeyVMRAMMB(size) <= limits.RAMMB {
+			return size
+		}
+	}
+	return 0
 }
 
 // ManagedValkeyVMRAMMB is the instance RAM for a cache of memoryMB.
 func ManagedValkeyVMRAMMB(memoryMB int) int {
-	return memoryMB + ManagedValkeyVMOverheadMB
+	return memoryMB + ManagedValkeyVMOverheadMB + memoryMB/ManagedValkeyFragmentationDivisor
 }
 
 // ManagedValkeyHost is a cache's private service host name.
