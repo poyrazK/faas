@@ -384,9 +384,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	persistent := claim.Kind == agentstore.SandboxPersistent
 	vcpu := api.AgentRunVCPUMax[plan.PlanIndex()]
-	// A fork restores its source's machine, vCPUs included
-	// (ADR-20261122132055 §3).
-	if (persistent || claim.ForkOf != "") && claim.VCPU > 0 {
+	// A session that asked for vCPUs gets them: a persistent one
+	// (ADR-20261122132055 §5), an ephemeral one under the operator's
+	// ephemeral shape (ADR-20261128180407 §3), and a fork, which restores its
+	// source's machine (ADR-20261122132055 §3).
+	if claim.VCPU > 0 {
 		vcpu = claim.VCPU
 	}
 	claimed := s.now()

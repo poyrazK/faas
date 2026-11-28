@@ -40,6 +40,12 @@ case "${runtime_image}" in
     # guest-init starts on the first code call.
     required=(etc/passwd usr/local/bin/python3 opt/gregale/code-interpreter/driver.py workspace)
     ;;
+  sandbox-ubuntu)
+    # ADR-20261128180407: glibc, the toolchain agents reach for, app's sudo
+    # rule and the workspace.
+    required=(etc/passwd etc/sudoers.d/app usr/bin/sudo usr/local/bin/node usr/bin/python3 usr/bin/git usr/bin/rg
+      usr/bin/gcc home/app workspace)
+    ;;
   agent-base)
     # ADR-20261027090010 §2: the preset harnesses, their catalog, and the tools agents
     # expect in a checkout.
@@ -172,6 +178,21 @@ if [[ "${runtime_image}" == sandbox-code-interpreter ]]; then
   docker run --rm --platform "${expected_platform}" --network none --entrypoint /usr/local/bin/python3 "${image_ref}" -c '
 import importlib.util
 assert importlib.util.find_spec("pip") is None, "pip is left in the image"
+'
+fi
+if [[ "${runtime_image}" == sandbox-ubuntu ]]; then
+  # As the session user with no network (ADR-20261128180407): uid 1000 is app
+  # with home /home/app, sudo needs no password, the workspace is writable,
+  # and pip may install (the PEP 668 marker is gone).
+  docker run --rm --platform "${expected_platform}" --network none --user 1000:1000 \
+    --entrypoint /bin/bash "${image_ref}" -euc '
+test "$(id -un)" = app
+test "$(getent passwd app | cut -d: -f6)" = /home/app
+test "$(sudo -n id -u)" = 0
+touch /workspace/.validate && rm /workspace/.validate
+! ls /usr/lib/python3*/EXTERNALLY-MANAGED 2>/dev/null
+python3 -c "import platform; assert platform.libc_ver()[0] == \"glibc\""
+node --version >/dev/null && npm --version >/dev/null
 '
 fi
 if [[ "${runtime_image}" == agent-base ]]; then
