@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -23,7 +27,7 @@ import (
 // flow on the hosted pages and the Auth URL to the project. It never
 // overwrites a file: one that exists is skipped and reported.
 
-const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--typescript] [--src] [--yes] [--dry-run] [--no-write]"
+const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write]"
 
 // authProject is what init found in the project directory.
 type authProject struct {
@@ -41,9 +45,12 @@ type authProject struct {
 // authFile is one file init adds. Action: create, exists (skipped) or
 // written. Content is reported only with --no-write.
 type authFile struct {
-	Path    string `json:"path"`
-	Action  string `json:"action"`
-	Content string `json:"content,omitempty"`
+	Path   string `json:"path"`
+	Action string `json:"action"`
+	// Existing is the file that already takes Path's place under another
+	// extension or edge name (middleware.js for proxy.ts).
+	Existing string `json:"existing,omitempty"`
+	Content  string `json:"content,omitempty"`
 }
 
 // authEnvChange is the Auth URL in the project's env file. Action: add,
@@ -83,11 +90,15 @@ type authInitResult struct {
 	Dependency authDependency   `json:"dependency"`
 	DryRun     bool             `json:"dry_run,omitempty"`
 	NextSteps  []string         `json:"next_steps"`
+	// redirectStep asks to allow the sign-in return URL on a reused app.
+	redirectStep string
 }
 
 type authInitOptions struct {
 	name, database, framework, dir, siteURL, region string
-	yes, dryRun, noWrite, typescript, src           bool
+	yes, dryRun, noWrite, typescript, src, fastapi  bool
+	esm                                             bool
+	nextMajor                                       int
 }
 
 func cmdAuthInit(args []string) int {
@@ -99,7 +110,7 @@ func cmdAuthInit(args []string) int {
 	if err != nil {
 		return printErr("Could not tell the project's framework", err)
 	}
-	project = overrideAuthProject(project, opts.typescript, opts.src)
+	project = overrideAuthProject(project, opts)
 	if opts.name == "" {
 		opts.name = defaultAuthAppName(opts.dir)
 	}
@@ -146,14 +157,17 @@ func parseAuthInitFlags(args []string) (authInitOptions, bool) {
 	noWrite := fs.Bool("no-write", false, "set up Auth but return the project files instead of writing them")
 	typescript := fs.Bool("typescript", false, "write TypeScript files (default: when tsconfig.json exists)")
 	src := fs.Bool("src", false, "put Next.js or Node files under src/ (default: when the project uses src/)")
+	nextMajor := fs.Int("next-major", 0, "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware")
+	fastapi := fs.Bool("fastapi", false, "add the FastAPI dependency to the Python verifier (default: when FastAPI is a dependency)")
+	esm := fs.Bool("esm", false, "the Node project is an ES module package (default: from package.json)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			PrintUsage(os.Stderr, authInitUsage, "auth")
 		}
 		return authInitOptions{}, false
 	}
-	opts := authInitOptions{name: fs.Arg(0), database: strings.TrimSpace(*database), framework: *framework, dir: *dir, siteURL: *siteURL, region: strings.TrimSpace(*region), yes: *yes, dryRun: *dryRun, noWrite: *noWrite, typescript: *typescript, src: *src}
-	if opts.framework != "" && !authFrameworks[opts.framework] {
+	opts := authInitOptions{name: fs.Arg(0), database: strings.TrimSpace(*database), framework: *framework, dir: *dir, siteURL: *siteURL, region: strings.TrimSpace(*region), yes: *yes, dryRun: *dryRun, noWrite: *noWrite, typescript: *typescript, src: *src, nextMajor: *nextMajor, fastapi: *fastapi, esm: *esm}
+	if (opts.framework != "" && !authFrameworks[opts.framework]) || opts.nextMajor < 0 {
 		PrintUsage(os.Stderr, authInitUsage, "auth")
 		return authInitOptions{}, false
 	}
@@ -222,10 +236,13 @@ func detectAuthProject(dir, framework string) (authProject, error) {
 			framework = "next"
 		case vite && react:
 			framework = "react"
+		case react:
+			return authProject{}, errors.New("found React without Vite (such as Create React App), which init does not wire; pass --framework html or wire @gregale/auth by hand")
+		case python:
+			// A Python app with a package.json for frontend assets is still Python.
+			framework = "python"
 		case hasPackage:
 			framework = "node"
-		case python:
-			framework = "python"
 		case html:
 			framework = "html"
 		default:
@@ -255,16 +272,54 @@ func detectAuthProject(dir, framework string) (authProject, error) {
 	return project, nil
 }
 
-// overrideAuthProject applies --typescript and --src, for a directory that
-// does not hold the project (the MCP setup tool's).
-func overrideAuthProject(project authProject, typescript, src bool) authProject {
-	if typescript && project.Framework != "python" {
+// overrideAuthProject applies --typescript, --src, --next-major, --fastapi
+// and --esm, for a directory that does not hold the project (the MCP setup
+// tool's).
+func overrideAuthProject(project authProject, opts authInitOptions) authProject {
+	if opts.typescript && project.Framework != "python" {
 		project.TypeScript = true
 	}
-	if src && (project.Framework == "next" || project.Framework == "node") {
+	if opts.src && (project.Framework == "next" || project.Framework == "node") {
 		project.Base = "src"
 	}
+	if opts.nextMajor > 0 && project.Framework == "next" {
+		project.NextMajor = opts.nextMajor
+	}
+	if opts.fastapi && project.Framework == "python" {
+		project.FastAPI = true
+	}
+	if opts.esm && project.Framework == "node" {
+		project.ESM = true
+	}
 	return project
+}
+
+var authScriptExtensions = []string{".ts", ".tsx", ".js", ".jsx", ".mjs"}
+
+// authPathTaken returns the existing file that takes name's place: the same
+// path under any script extension, and for Next.js either edge file
+// (middleware or proxy), since Next.js refuses two of either.
+func authPathTaken(dir, name string) (string, bool) {
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	stems := []string{stem}
+	if base := path.Base(stem); base == "middleware" || base == "proxy" {
+		stems = []string{path.Join(path.Dir(stem), "middleware"), path.Join(path.Dir(stem), "proxy")}
+	}
+	exts := []string{ext}
+	for _, script := range authScriptExtensions {
+		if ext == script {
+			exts = authScriptExtensions
+		}
+	}
+	for _, candidate := range stems {
+		for _, e := range exts {
+			if authPathExists(dir, candidate+e) {
+				return candidate + e, true
+			}
+		}
+	}
+	return "", false
 }
 
 // leadingNumber is the major version in a range such as ^16.0.1, or 0.
@@ -297,7 +352,10 @@ func planAuthInit(ctx context.Context, client *api.Client, opts authInitOptions,
 	app, err := client.GetApp(ctx, opts.name)
 	switch {
 	case err == nil:
-		code := reuseAuthApp(ctx, app, &result)
+		if opts.database != "" || opts.region != "" {
+			return result, existing, printErr("Auth app exists", fmt.Errorf("%s already exists with its own database, so --database and --region do not apply; drop them, or choose another NAME", opts.name))
+		}
+		code := reuseAuthApp(ctx, app, &result, authSignInReturn(project, opts.siteURL))
 		if code != 0 {
 			return result, existing, code
 		}
@@ -311,18 +369,32 @@ func planAuthInit(ctx context.Context, client *api.Client, opts authInitOptions,
 	default:
 		return result, existing, printErr("Could not look up the Auth app", err)
 	}
-	result.Files = authProjectFiles(project, "{{AUTH_URL}}")
-	for i := range result.Files {
-		result.Files[i].Content, result.Files[i].Action = "", "create"
-		if authPathExists(opts.dir, result.Files[i].Path) {
-			result.Files[i].Action = "exists"
-		}
+	// What wiring would change, read-only, for the dry run and the question.
+	planned := result
+	if planned.URL == "" {
+		planned.URL = "<Auth app URL>"
 	}
-	return result, existing, 0
+	if err := wireAuthProject(opts.dir, project, &planned, false); err != nil {
+		return result, existing, printErr("Could not read the project", err)
+	}
+	for i := range planned.Files {
+		planned.Files[i].Content = ""
+	}
+	planned.URL = result.URL
+	return planned, existing, 0
+}
+
+// authSignInReturn is the URL the generated code asks the hosted pages to
+// return to: Next.js's /sign-in page, else the site itself.
+func authSignInReturn(project authProject, siteURL string) string {
+	if project.Framework == "next" {
+		return strings.TrimSuffix(siteURL, "/") + "/sign-in"
+	}
+	return siteURL
 }
 
 // reuseAuthApp accepts an existing app only when it answers as an Auth app.
-func reuseAuthApp(ctx context.Context, app api.AppResponse, result *authInitResult) int {
+func reuseAuthApp(ctx context.Context, app api.AppResponse, result *authInitResult, returnURL string) int {
 	settings, err := fetchAuthSettings(ctx, app)
 	if err != nil {
 		return printErr("App exists but is not a running Auth app", fmt.Errorf("%s: %w; choose another NAME, or finish it with gregale auth create %s --database DATABASE --site-url URL --resume", app.Slug, err, app.Slug))
@@ -330,18 +402,34 @@ func reuseAuthApp(ctx context.Context, app api.AppResponse, result *authInitResu
 	external, _ := authExternalOrigin(app)
 	result.App = authInitResource{Name: app.Slug, ID: app.ID, Action: "reuse"}
 	result.URL, result.Issuer = external, external+"/auth/v1"
-	if !authAllowsRedirect(settings, result.SiteURL) {
-		result.NextSteps = append(result.NextSteps, fmt.Sprintf("Allow %s to receive sign-ins: gregale auth config %s --redirect-urls %s", result.SiteURL, app.Slug, strings.Join(append(append([]string{}, settings.RedirectURLs...), result.SiteURL), ",")))
+	if !authAllowsRedirect(settings, returnURL) {
+		result.redirectStep = fmt.Sprintf("Allow %s to receive sign-ins: gregale auth config %s --redirect-urls %s", returnURL, app.Slug, strings.Join(append(append([]string{}, settings.RedirectURLs...), returnURL), ","))
 	}
 	return 0
 }
 
+// authAllowsRedirect mirrors the hosted pages' allowedRedirect: the target
+// is the site URL or an allowed redirect URL, or lies under one's path at a
+// segment boundary on the same origin.
 func authAllowsRedirect(settings authPublicSettings, target string) bool {
-	if strings.TrimSuffix(settings.SiteURL, "/") == strings.TrimSuffix(target, "/") {
-		return true
+	t, err := url.Parse(target)
+	if err != nil {
+		return false
 	}
-	for _, allowed := range settings.RedirectURLs {
-		if strings.TrimSuffix(allowed, "/") == strings.TrimSuffix(target, "/") {
+	targetPath := t.Path
+	if targetPath == "" {
+		targetPath = "/"
+	}
+	for _, base := range append([]string{settings.SiteURL}, settings.RedirectURLs...) {
+		b, err := url.Parse(base)
+		if err != nil || b.Scheme != t.Scheme || b.Host != t.Host {
+			continue
+		}
+		basePath := b.Path
+		if basePath == "" {
+			basePath = "/"
+		}
+		if targetPath == basePath || strings.HasPrefix(targetPath, strings.TrimSuffix(basePath, "/")+"/") {
 			return true
 		}
 	}
@@ -440,7 +528,11 @@ func provisionAuthInit(ctx context.Context, client *api.Client, opts authInitOpt
 	db := existing.database
 	if result.Database.Action == "create" {
 		scaleToZero := true
-		created, err := client.CreateManagedPostgresDatabase(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("auth-init-db", result.Database.Name)), api.CreateManagedPostgresDatabaseRequest{
+		// The key is new for each run (retries inside the run share it), so a
+		// database deleted since an earlier run is never replayed.
+		nonce := make([]byte, 16)
+		_, _ = rand.Read(nonce)
+		created, err := client.CreateManagedPostgresDatabase(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("auth-init-db", result.Database.Name, hex.EncodeToString(nonce))), api.CreateManagedPostgresDatabaseRequest{
 			Name: result.Database.Name, Region: defaultPostgresRegion(ctx, client, opts.region), ServiceClass: "development", ScaleToZero: &scaleToZero,
 		})
 		if err != nil {
@@ -463,6 +555,9 @@ func provisionAuthInit(ctx context.Context, client *api.Client, opts authInitOpt
 	external, code := deployAuthApp(ctx, client, result.App.Name, db.ID, authOpts, false)
 	osStdout = saved
 	if code != 0 {
+		if result.Database.Action == "create" {
+			PrintWarn(osStderr, "Managed PostgreSQL %s was created and is kept: rerun with --database %s, or delete it with gregale postgres delete %s", db.Name, db.Name, db.Name)
+		}
 		return code
 	}
 	result.URL, result.Issuer = external, external+"/auth/v1"
@@ -477,9 +572,13 @@ func wireAuthProject(dir string, project authProject, result *authInitResult, wr
 	for i := range result.Files {
 		file := &result.Files[i]
 		target := filepath.Join(dir, filepath.FromSlash(file.Path))
+		existing, taken := authPathTaken(dir, file.Path)
 		switch {
-		case authPathExists(dir, file.Path):
+		case taken:
 			file.Action, file.Content = "exists", ""
+			if existing != file.Path {
+				file.Existing = existing
+			}
 		case !write:
 			file.Action = "create"
 		default:
@@ -500,7 +599,7 @@ func wireAuthProject(dir string, project authProject, result *authInitResult, wr
 	if result.Dependency, err = authProjectDependency(dir, project, write); err != nil {
 		return err
 	}
-	result.NextSteps = append(result.NextSteps, authNextSteps(project, result)...)
+	result.NextSteps = authNextSteps(project, result)
 	return nil
 }
 
@@ -553,8 +652,8 @@ func authProjectDependency(dir string, project authProject, write bool) (authDep
 		return authPythonDependency(dir, write)
 	}
 	dep := authDependency{File: "package.json", Name: "@gregale/auth", Action: "add"}
-	path := filepath.Join(dir, "package.json")
-	raw, err := os.ReadFile(path)
+	manifest := filepath.Join(dir, "package.json")
+	raw, err := os.ReadFile(manifest)
 	if errors.Is(err, os.ErrNotExist) {
 		dep.Action, dep.Instruction = "manual", "npm install @gregale/auth"
 		return dep, nil
@@ -576,7 +675,7 @@ func authProjectDependency(dir string, project authProject, write bool) (authDep
 		return dep, nil
 	}
 	if write {
-		return dep, os.WriteFile(path, updated, 0o644)
+		return dep, os.WriteFile(manifest, updated, 0o644)
 	}
 	return dep, nil
 }
@@ -627,8 +726,8 @@ func authPythonDependency(dir string, write bool) (authDependency, error) {
 		dep.Action = "present"
 		return dep, nil
 	}
-	path := filepath.Join(dir, "requirements.txt")
-	raw, err := os.ReadFile(path)
+	manifest := filepath.Join(dir, "requirements.txt")
+	raw, err := os.ReadFile(manifest)
 	if errors.Is(err, os.ErrNotExist) {
 		return authDependency{Action: "manual", Instruction: "add " + authPythonRequirement + " to your dependencies (for example: uv add '" + authPythonRequirement + "')"}, nil
 	}
@@ -639,11 +738,14 @@ func authPythonDependency(dir string, write bool) (authDependency, error) {
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	return dep, os.WriteFile(path, []byte(content+authPythonRequirement+"\n"), 0o644)
+	return dep, os.WriteFile(manifest, []byte(content+authPythonRequirement+"\n"), 0o644)
 }
 
 func authNextSteps(project authProject, result *authInitResult) []string {
 	var steps []string
+	if result.redirectStep != "" {
+		steps = append(steps, result.redirectStep)
+	}
 	switch {
 	case result.Dependency.Action == "manual":
 		steps = append(steps, "Install the SDK: "+result.Dependency.Instruction)
@@ -657,7 +759,11 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	}
 	switch project.Framework {
 	case "next":
-		steps = append(steps, "Run the app and open /dashboard: middleware sends you to /sign-in, which uses the hosted pages", "Protect more routes in config.matcher; read the user in server code with currentUser()")
+		if edge := authEdgeFile(result.Files); edge != nil && edge.Action == "exists" {
+			steps = append(steps, fmt.Sprintf("%s already exists, so init did not protect /dashboard: in it, verify the %s cookie with verifier from lib/gregale-auth-server and redirect to /sign-in when it is missing or invalid (see the Quickstart in docs/application-auth.md)", authOr(edge.Existing, edge.Path), authTokenCookie))
+		} else {
+			steps = append(steps, "Run the app and open /dashboard: middleware sends you to /sign-in, which uses the hosted pages", "Protect more routes in config.matcher; read the user in server code with currentUser()")
+		}
 	case "react":
 		steps = append(steps, "Wrap your app in <AuthProvider client={auth}> (from '@gregale/auth/react', auth from './auth'), then put <RequireAuth> around protected routes and <UserBadge /> in the header")
 	case "html":
@@ -672,6 +778,23 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	}
 	steps = append(steps, fmt.Sprintf("Before going live, set the site URL: gregale auth config %s --site-url https://your.app", result.App.Name))
 	return steps
+}
+
+// authEdgeFile is the Next.js middleware or proxy file among files.
+func authEdgeFile(files []authFile) *authFile {
+	for i, file := range files {
+		if stem := strings.TrimSuffix(path.Base(file.Path), path.Ext(file.Path)); stem == "middleware" || stem == "proxy" {
+			return &files[i]
+		}
+	}
+	return nil
+}
+
+func authOr(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
 }
 
 func printAuthInit(result authInitResult) int {
@@ -695,6 +818,10 @@ func printAuthInit(result authInitResult) int {
 		_, _ = fmt.Fprintf(w, "  Auth app: %s (%s)\n  issuer:   %s\n", result.App.Name, result.URL, result.Issuer)
 	}
 	for _, file := range result.Files {
+		if file.Existing != "" {
+			_, _ = fmt.Fprintf(w, "  %-8s %s (as %s)\n", file.Action, file.Path, file.Existing)
+			continue
+		}
 		_, _ = fmt.Fprintf(w, "  %-8s %s\n", file.Action, file.Path)
 	}
 	if result.Env != nil {

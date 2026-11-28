@@ -142,7 +142,7 @@ export async function currentUser()«: Promise<VerifiedClaims | null>» {
 const nextMiddleware = `// Sends visitors without a valid session to /sign-in (written by gregale auth
 // init). List the paths to protect in config.matcher.
 import { NextResponse«, type NextRequest» } from 'next/server'
-import { createVerifier } from '@gregale/auth/server'
+import { AuthError, createVerifier } from '@gregale/auth/server'
 import { authURL, tokenCookie } from './lib/gregale-auth-shared'
 
 const verifier = createVerifier({ url: authURL })
@@ -153,7 +153,12 @@ export async function EDGE_FUNCTION(request«: NextRequest») {
     try {
       await verifier.verify(token)
       return NextResponse.next()
-    } catch {
+    } catch (err) {
+      // The Auth app's keys could not be fetched (it may be waking): sending
+      // a signed-in visitor to /sign-in would only send them back here.
+      if (err instanceof AuthError && err.status === 503) {
+        return new Response('Sign-in is briefly unavailable; try again in a moment.', { status: 503, headers: { 'Retry-After': '5' } })
+      }
       // Expired or invalid: /sign-in refreshes the session or signs in again.
     }
   }
@@ -172,6 +177,7 @@ import { useEffect, useState } from 'react'
 import { auth, syncSession } from '../../lib/gregale-auth'
 
 const nextKey = 'gregale-auth-next'
+const bounceKey = 'gregale-auth-bounce'
 
 export default function SignInPage() {
   const [signInURL, setSignInURL] = useState«<string | null>»(null)
@@ -181,10 +187,17 @@ export default function SignInPage() {
     void (async () => {
       await auth.sessionFromUrl().catch(() => null)
       if (await syncSession()) {
-        const target = sessionStorage.getItem(nextKey) ?? '/dashboard'
-        sessionStorage.removeItem(nextKey)
-        location.replace(target)
-        return
+        // A session the server refused moments ago is not sent back again,
+        // so the two pages cannot redirect each other in a loop.
+        if (Date.now() - Number(sessionStorage.getItem(bounceKey)) < 10_000) {
+          sessionStorage.removeItem(bounceKey)
+        } else {
+          const target = sessionStorage.getItem(nextKey) ?? '/dashboard'
+          sessionStorage.removeItem(nextKey)
+          sessionStorage.setItem(bounceKey, String(Date.now()))
+          location.replace(target)
+          return
+        }
       }
       setSignInURL(auth.hostedSignInUrl({ redirectTo: location.origin + '/sign-in' }))
     })()
@@ -244,7 +257,8 @@ import { auth } from './auth'
 export function RequireAuth({ children }«: { children: ReactNode }») {
   const { status } = useAuth()
   useEffect(() => {
-    if (status === 'signed-out') location.assign(auth.hostedSignInUrl({ redirectTo: location.href.split('#')[0] }))
+    // A second step (an authenticator app or phone) is finished on the hosted pages too.
+    if (status === 'signed-out' || status === 'second-step') location.assign(auth.hostedSignInUrl({ redirectTo: location.href.split('#')[0] }))
   }, [status])
   return status === 'signed-in' ? <>{children}</> : null
 }
@@ -333,6 +347,8 @@ const pythonVerifier = `"""Verifies Gregale Auth access tokens (written by grega
 
 Clients send them as "Authorization: Bearer <token>"; claims.sub is the user ID.
 """
+from __future__ import annotations
+
 import os
 
 from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token

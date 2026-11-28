@@ -43,6 +43,9 @@ type authSetupArgs struct {
 	Framework  string `json:"framework" jsonschema:"The project's framework: next, react (Vite), html, node or python"`
 	TypeScript bool   `json:"typescript,omitempty" jsonschema:"Return TypeScript files (the project has tsconfig.json)"`
 	Src        bool   `json:"src,omitempty" jsonschema:"A Next.js or Node project that keeps its code under src/"`
+	NextMajor  int    `json:"next_major,omitempty" jsonschema:"The project's Next.js major version; 16 and later get proxy instead of middleware"`
+	FastAPI    bool   `json:"fastapi,omitempty" jsonschema:"A Python project that uses FastAPI"`
+	ESM        bool   `json:"esm,omitempty" jsonschema:"A Node project whose package.json has type module"`
 	Database   string `json:"database,omitempty" jsonschema:"Existing managed PostgreSQL name or ID; default reuses or creates <app>-db"`
 	SiteURL    string `json:"site_url,omitempty" jsonschema:"URL users return to after sign-in; default the framework's local dev URL"`
 	Region     string `json:"region,omitempty" jsonschema:"Region for a new database; omit for the platform default"`
@@ -171,6 +174,8 @@ func (m *management) authSetup(ctx context.Context, args authSetupArgs) (any, er
 	if !args.Confirm {
 		return map[string]any{"plan": result, "next": "Show the user what will be created and its cost; after they agree, call gregale_auth_setup again with confirm=true."}, nil
 	}
+	// The CLI may not see the project (a hosted runner never does).
+	result["note"] = "The files were not compared with the project: skip any path the project already has under any extension (and middleware or proxy for Next.js), add the dependency and env variable only if missing."
 	return result, nil
 }
 
@@ -201,6 +206,15 @@ func authSetupCommand(args authSetupArgs) ([]string, error) {
 	}
 	if args.Src {
 		command = append(command, "--src")
+	}
+	if args.NextMajor > 0 {
+		command = append(command, "--next-major", fmt.Sprint(args.NextMajor))
+	}
+	if args.FastAPI {
+		command = append(command, "--fastapi")
+	}
+	if args.ESM {
+		command = append(command, "--esm")
 	}
 	if args.Confirm {
 		return append(command, "--yes"), nil
