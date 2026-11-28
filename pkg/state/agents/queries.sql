@@ -1339,7 +1339,10 @@ UPDATE sandbox_actions a SET state='running', started_at=now()
 -- agentd records a running action's end under its session's lease. A nil
 -- exit code is an action that never ran to its end.
 UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integer, output=sqlc.narg(output)::bytea, finished_at=now(),
-  screenshot_key=sqlc.narg(screenshot_key)::text, screenshot_bytes=sqlc.narg(screenshot_bytes)::bigint
+  screenshot_key=sqlc.narg(screenshot_key)::text, screenshot_bytes=sqlc.narg(screenshot_bytes)::bigint,
+  -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
+  -- caller reads it, so it is settled as it ends.
+  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
  WHERE a.id=sqlc.arg(id)::text::uuid AND a.state='running' AND sb.id=a.session_id
  AND sb.lease_token=sqlc.arg(lease_token)::text;
@@ -1347,15 +1350,17 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
 -- name: EndOpenSandboxActions :execrows
 -- Ends a session's actions that will not run to their end: on a fresh
 -- claim (a running action's VM is gone) and as the session ends.
-UPDATE sandbox_actions a SET state='done', finished_at=now()
+UPDATE sandbox_actions a SET state='done', finished_at=now(),
+  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
  AND sb.lease_token=sqlc.arg(lease_token)::text;
 
 -- name: SandboxActionThread :one
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its
--- first action's), its state, and how many actions it has had.
-SELECT sb.state, a.endpoint_id::text AS endpoint_id, a.thread_id,
+-- first action's), its state, and how many actions it has had. A session
+-- the HTTP API drives answers no thread: its endpoint and thread are ''.
+SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
@@ -1365,15 +1370,45 @@ SELECT sb.state, a.endpoint_id::text AS endpoint_id, a.thread_id,
 -- into their thread. The mark is written after the publish, which is
 -- idempotent, so an interrupted delivery is retried and lands once.
 SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS account_id, a.seq, a.kind, a.args,
-  a.endpoint_id::text AS endpoint_id, a.thread_id, a.tool_call_id, a.issued_at, a.exit_code, a.output,
+  coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
+  coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
   coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
- WHERE a.state = 'done' AND a.delivered_at IS NULL
+ WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: MarkSandboxActionDelivered :exec
 UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::uuid AND delivered_at IS NULL;
+
+-- name: InsertSandboxAPIAction :one
+-- ADR-20261128180713 §3: the HTTP API records an action as the session's
+-- next, once per Idempotency-Key, while the session is live. A session
+-- that ended inserts nothing (no row, like a repeat).
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT sb.id, sb.account_id,
+  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sb.id), 0) + 1,
+  sqlc.arg(kind)::text, sqlc.arg(args)::jsonb, sqlc.arg(idempotency_key)::text
+ FROM sandbox_sessions sb
+ WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+RETURNING id::text AS id, seq;
+
+-- name: SandboxActionByIdempotencyKey :one
+SELECT id::text AS id, seq, kind FROM sandbox_actions
+ WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
+ AND idempotency_key = sqlc.arg(idempotency_key)::text;
+
+-- name: ListSandboxActions :many
+-- ADR-20261128180713 §3: a session's actions, newest first, for GET
+-- /v1/sandboxes/{id}/actions.
+SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+ FROM sandbox_actions a
+ WHERE a.session_id = sqlc.arg(session_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
+ AND a.seq < sqlc.arg(before_seq)::integer
+ ORDER BY a.seq DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: GetSandboxAction :one
 -- One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.

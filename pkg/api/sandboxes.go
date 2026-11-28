@@ -750,18 +750,92 @@ func ErrSandboxPreviewsOff() *Problem {
 // kind and arguments, its state and, once it ended, the page snapshot as
 // result or why it failed as output.
 type SandboxActionResult struct {
-	SandboxID string          `json:"sandbox_id"`
-	Seq       int             `json:"seq"`
-	Kind      string          `json:"kind"`
-	URL       string          `json:"url,omitempty"`
-	Ref       int             `json:"ref,omitempty"`
-	Key       string          `json:"key,omitempty"`
-	Direction string          `json:"direction,omitempty"`
-	State     string          `json:"state"`
-	ExitCode  *int            `json:"exit_code,omitempty"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Output    string          `json:"output,omitempty"`
+	SandboxID string `json:"sandbox_id"`
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	URL       string `json:"url,omitempty"`
+	Ref       int    `json:"ref,omitempty"`
+	Key       string `json:"key,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of
+	// ADR-20261128180713 §3's kinds. Typed text is never shown.
+	Values   []string        `json:"values,omitempty"`
+	WaitFor  string          `json:"wait_for,omitempty"`
+	WaitMS   int64           `json:"wait_ms,omitempty"`
+	Paths    []string        `json:"paths,omitempty"`
+	Tab      int             `json:"tab,omitempty"`
+	State    string          `json:"state"`
+	ExitCode *int            `json:"exit_code,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Output   string          `json:"output,omitempty"`
+	// ScreenshotURL serves the action's kept screenshot.
+	ScreenshotURL string `json:"screenshot_url,omitempty"`
 }
+
+// SandboxActionRequest is POST /v1/sandboxes/{id}/actions
+// (ADR-20261128180713 §3): one browser action on a browser session, with
+// the fields its kind takes.
+type SandboxActionRequest struct {
+	Kind       string   `json:"kind"`
+	URL        string   `json:"url,omitempty"`
+	Ref        int      `json:"ref,omitempty"`
+	Text       *string  `json:"text,omitempty"`
+	Submit     bool     `json:"submit,omitempty"`
+	Key        string   `json:"key,omitempty"`
+	Direction  string   `json:"direction,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	WaitFor    string   `json:"wait_for,omitempty"`
+	WaitMS     int64    `json:"wait_ms,omitempty"`
+	Paths      []string `json:"paths,omitempty"`
+	Tab        int      `json:"tab,omitempty"`
+	MaxChars   int      `json:"max_chars,omitempty"`
+	Screenshot bool     `json:"screenshot,omitempty"`
+}
+
+// SandboxActionAccepted answers POST /v1/sandboxes/{id}/actions: the
+// action's seq, its state and where to read its end.
+type SandboxActionAccepted struct {
+	SandboxID string `json:"sandbox_id"`
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	ResultURL string `json:"result_url"`
+	// Existing is set when the Idempotency-Key already recorded it.
+	Existing bool `json:"existing,omitempty"`
+}
+
+// SandboxActionSummary is one action of GET /v1/sandboxes/{id}/actions.
+type SandboxActionSummary struct {
+	Seq           int        `json:"seq"`
+	Kind          string     `json:"kind"`
+	URL           string     `json:"url,omitempty"`
+	Ref           int        `json:"ref,omitempty"`
+	Tab           int        `json:"tab,omitempty"`
+	State         string     `json:"state"`
+	ExitCode      *int       `json:"exit_code,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	HasScreenshot bool       `json:"has_screenshot,omitempty"`
+}
+
+// SandboxActionList is GET /v1/sandboxes/{id}/actions: newest first;
+// NextBefore pages on.
+type SandboxActionList struct {
+	Actions    []SandboxActionSummary `json:"actions"`
+	NextBefore int                    `json:"next_before,omitempty"`
+}
+
+// SandboxActionWaitMaxSec bounds GET …/actions/{seq}?wait=.
+const SandboxActionWaitMaxSec = 30
+
+// CodeSandboxNotBrowser: a browser action on a session created without
+// browser: true. CodeSandboxAgentBrowser: an HTTP API action on a session
+// gregale_browser opened, which belongs to its agent thread
+// (ADR-20261128180713 §3).
+const (
+	CodeSandboxNotBrowser   = "sandbox_not_browser"
+	CodeSandboxAgentBrowser = "sandbox_agent_browser"
+)
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):
 // a task session's arguments and, once it ended, its result. Result is the

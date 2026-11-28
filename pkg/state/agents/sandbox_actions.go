@@ -10,11 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -37,6 +41,201 @@ type SandboxActionArgs struct {
 	MaxChars  int    `json:"max_chars,omitempty"`
 	// Screenshot asks for the viewport too (ADR-20261117065818 §5).
 	Screenshot bool `json:"screenshot,omitempty"`
+	// ADR-20261128180713 §3: select's Values, wait's WaitFor and WaitMS
+	// (its text in Text, its ref in Ref), upload's Paths, and the tab kinds'
+	// Tab.
+	Values  []string `json:"values,omitempty"`
+	WaitFor string   `json:"wait_for,omitempty"`
+	WaitMS  int64    `json:"wait_ms,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Tab     int      `json:"tab,omitempty"`
+}
+
+// ValidateSandboxAction checks an action's fields for kind with the rules
+// vmmd applies (ADR-20261117065818 §1, ADR-20261128180713 §3), so a caller
+// hears a refusal at once rather than as the action's end. network is the
+// session's mode, which decides the URLs it may load; timeoutSec is the
+// plan's action timeout, which bounds a wait. It returns why the action is
+// refused, or "".
+func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, timeoutSec int) string {
+	value := func(v string) bool {
+		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) && !strings.ContainsRune(v, 0)
+	}
+	if a.MaxChars < 0 || a.MaxChars > api.SandboxBrowseMaxChars {
+		return fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
+	}
+	switch kind {
+	case "navigate", "tab_open":
+		if !api.ValidSandboxActionURL(a.URL, network) {
+			if network == api.SandboxNetworkWeb {
+				return "url must be an http or https URL of a public host on port 80 or 443"
+			}
+			return "url must be an http URL on the session's own localhost (the session has no web access)"
+		}
+	case "click", "hover":
+		if a.Ref < 1 {
+			return kind + " needs the ref of an element from the last snapshot"
+		}
+	case "type":
+		if a.Ref < 1 {
+			return "type needs a ref from the last snapshot and the text to enter"
+		}
+		if utf8.RuneCountInString(a.Text) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) {
+			return fmt.Sprintf("text is longer than %d characters", api.SandboxBrowserTypeMaxChars)
+		}
+	case "press":
+		if !slices.Contains(api.SandboxBrowserKeys, a.Key) {
+			return "key must be one of " + strings.Join(api.SandboxBrowserKeys, ", ")
+		}
+	case "scroll":
+		if a.Direction != "up" && a.Direction != "down" {
+			return "direction must be up or down"
+		}
+	case "back", "snapshot":
+	case "select":
+		if a.Ref < 1 {
+			return "select needs the ref of a select element from the last snapshot"
+		}
+		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
+			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)
+		}
+		for _, v := range a.Values {
+			if !value(v) {
+				return fmt.Sprintf("each select value must be 1-%d characters", api.SandboxBrowserValueMaxChars)
+			}
+		}
+	case "upload":
+		if a.Ref < 1 {
+			return "upload needs the ref of a file input from the last snapshot"
+		}
+		if len(a.Paths) == 0 || len(a.Paths) > api.SandboxBrowserUploadPathsMax {
+			return fmt.Sprintf("upload takes 1-%d paths", api.SandboxBrowserUploadPathsMax)
+		}
+		for _, p := range a.Paths {
+			if !api.ValidSandboxUploadPath(p) {
+				return "each upload path must be a clean path of a file under /workspace"
+			}
+		}
+	case "wait":
+		switch a.WaitFor {
+		case "text", "url_contains":
+			if !value(a.Text) {
+				return fmt.Sprintf("wait for %s needs text of 1-%d characters", a.WaitFor, api.SandboxBrowserValueMaxChars)
+			}
+		case "ref_gone":
+			if a.Ref < 1 {
+				return "wait for ref_gone needs a ref from the last snapshot"
+			}
+		case "ms":
+			if a.WaitMS < 1 || a.WaitMS > int64(timeoutSec)*1000 {
+				return fmt.Sprintf("wait_ms must be 1-%d", timeoutSec*1000)
+			}
+		case "load":
+		default:
+			return "wait_for must be one of " + strings.Join(api.SandboxBrowserWaitFor, ", ")
+		}
+	case "tab_switch", "tab_close":
+		if a.Tab < 1 || a.Tab > api.SandboxBrowserTabsMax {
+			return fmt.Sprintf("%s needs a tab from the last snapshot, 1-%d", kind, api.SandboxBrowserTabsMax)
+		}
+	default:
+		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
+	}
+	return ""
+}
+
+// ErrIdempotencyKeyReused is an Idempotency-Key already used for another
+// kind of action on the session.
+var ErrIdempotencyKeyReused = errors.New("agents: idempotency key already used for another action")
+
+// CreateSandboxAPIAction records an HTTP API action as the session's next
+// (ADR-20261128180713 §3). A key already used on the session returns its
+// action with existing set; a session that is not live is
+// ErrSandboxNotLive, and one that is not the account's ErrNotFound.
+func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
+	idempotencyKey string) (a SandboxAction, existing bool, err error) {
+	if !isUUID(sessionID) {
+		return SandboxAction{}, false, ErrNotFound
+	}
+	if kind == "" || idempotencyKey == "" || len(idempotencyKey) > 255 {
+		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
+	}
+	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw,
+		IdempotencyKey: idempotencyKey, SessionID: sessionID, AccountID: accountID})
+	if err == nil {
+		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return SandboxAction{}, false, fmt.Errorf("insert sandbox action: %w", err)
+	}
+	found, err := s.q.SandboxActionByIdempotencyKey(ctx, s.pool, sqlc.SandboxActionByIdempotencyKeyParams{SessionID: sessionID,
+		AccountID: accountID, IdempotencyKey: idempotencyKey})
+	if err == nil {
+		if found.Kind != kind {
+			return SandboxAction{}, false, ErrIdempotencyKeyReused
+		}
+		return SandboxAction{ID: found.ID, SessionID: sessionID, Seq: int(found.Seq), Kind: kind, Args: args}, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return SandboxAction{}, false, fmt.Errorf("read sandbox action: %w", err)
+	}
+	// Nothing was inserted and no action has the key: the session is not
+	// the account's, or it ended.
+	if _, err := s.Sandbox(ctx, accountID, sessionID); err != nil {
+		return SandboxAction{}, false, err
+	}
+	return SandboxAction{}, false, ErrSandboxNotLive
+}
+
+// SandboxActionSummary is one action as GET /v1/sandboxes/{id}/actions
+// lists it.
+type SandboxActionSummary struct {
+	Seq             int
+	Kind            string
+	Args            SandboxActionArgs
+	State           string
+	ExitCode        *int
+	CreatedAt       time.Time
+	FinishedAt      *time.Time
+	ScreenshotBytes int64
+}
+
+// ListSandboxActions lists up to limit of the account's session's actions
+// with a seq below before (0: from the newest), newest first.
+func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID string, before, limit int) ([]SandboxActionSummary, error) {
+	if !isUUID(sessionID) {
+		return nil, ErrNotFound
+	}
+	if before <= 0 {
+		before = 1 << 30
+	}
+	rows, err := s.q.ListSandboxActions(ctx, s.pool, sqlc.ListSandboxActionsParams{SessionID: sessionID, AccountID: accountID,
+		BeforeSeq: int32(before), MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox actions: %w", err)
+	}
+	out := make([]SandboxActionSummary, 0, len(rows))
+	for _, row := range rows {
+		a := SandboxActionSummary{Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
+			ScreenshotBytes: row.ScreenshotBytes}
+		if err := json.Unmarshal(row.Args, &a.Args); err != nil {
+			return nil, fmt.Errorf("decode sandbox action %d: %w", row.Seq, err)
+		}
+		if row.ExitCode.Valid {
+			code := int(row.ExitCode.Int32)
+			a.ExitCode = &code
+		}
+		if row.FinishedAt.Valid {
+			t := row.FinishedAt.Time.UTC()
+			a.FinishedAt = &t
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 // SandboxScreenshot is an action's kept screenshot: its artifact key and

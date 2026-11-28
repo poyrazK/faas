@@ -67,6 +67,10 @@ type Handler struct {
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
+	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
+	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
+	// carry the new kinds. Off, they are sandbox_unsupported.
+	BrowserActions bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool

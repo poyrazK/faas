@@ -720,7 +720,8 @@ func (q *Queries) EndAgentDeliveryAttempt(ctx context.Context, db DBTX, arg EndA
 }
 
 const endOpenSandboxActions = `-- name: EndOpenSandboxActions :execrows
-UPDATE sandbox_actions a SET state='done', finished_at=now()
+UPDATE sandbox_actions a SET state='done', finished_at=now(),
+  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
  WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
  AND sb.lease_token=$3::text
@@ -1079,7 +1080,10 @@ func (q *Queries) FinishDeliveringAgentRun(ctx context.Context, db DBTX, arg Fin
 
 const finishSandboxAction = `-- name: FinishSandboxAction :execrows
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
-  screenshot_key=$3::text, screenshot_bytes=$4::bigint
+  screenshot_key=$3::text, screenshot_bytes=$4::bigint,
+  -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
+  -- caller reads it, so it is settled as it ends.
+  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
  WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
  AND sb.lease_token=$6::text
@@ -2461,6 +2465,47 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 	return i, err
 }
 
+const insertSandboxAPIAction = `-- name: InsertSandboxAPIAction :one
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT sb.id, sb.account_id,
+  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sb.id), 0) + 1,
+  $1::text, $2::jsonb, $3::text
+ FROM sandbox_sessions sb
+ WHERE sb.id = $4::text::uuid AND sb.account_id = $5::text::uuid
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+RETURNING id::text AS id, seq
+`
+
+type InsertSandboxAPIActionParams struct {
+	Kind           string
+	Args           []byte
+	IdempotencyKey string
+	SessionID      string
+	AccountID      string
+}
+
+type InsertSandboxAPIActionRow struct {
+	ID  string
+	Seq int32
+}
+
+// ADR-20261128180713 §3: the HTTP API records an action as the session's
+// next, once per Idempotency-Key, while the session is live. A session
+// that ended inserts nothing (no row, like a repeat).
+func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg InsertSandboxAPIActionParams) (InsertSandboxAPIActionRow, error) {
+	row := db.QueryRow(ctx, insertSandboxAPIAction,
+		arg.Kind,
+		arg.Args,
+		arg.IdempotencyKey,
+		arg.SessionID,
+		arg.AccountID,
+	)
+	var i InsertSandboxAPIActionRow
+	err := row.Scan(&i.ID, &i.Seq)
+	return i, err
+}
+
 const insertSandboxAction = `-- name: InsertSandboxAction :one
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, endpoint_id, thread_id, tool_call_id, issued_at)
 SELECT $1::text::uuid, $2::text::uuid,
@@ -3320,6 +3365,69 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 	return items, nil
 }
 
+const listSandboxActions = `-- name: ListSandboxActions :many
+SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+ FROM sandbox_actions a
+ WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
+ AND a.seq < $3::integer
+ ORDER BY a.seq DESC LIMIT $4::integer
+`
+
+type ListSandboxActionsParams struct {
+	SessionID string
+	AccountID string
+	BeforeSeq int32
+	MaxRows   int32
+}
+
+type ListSandboxActionsRow struct {
+	Seq             int32
+	Kind            string
+	Args            []byte
+	State           string
+	ExitCode        pgtype.Int4
+	CreatedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	ScreenshotBytes int64
+}
+
+// ADR-20261128180713 §3: a session's actions, newest first, for GET
+// /v1/sandboxes/{id}/actions.
+func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandboxActionsParams) ([]ListSandboxActionsRow, error) {
+	rows, err := db.Query(ctx, listSandboxActions,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxActionsRow{}
+	for rows.Next() {
+		var i ListSandboxActionsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Args,
+			&i.State,
+			&i.ExitCode,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.ScreenshotBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxPorts = `-- name: ListSandboxPorts :many
 SELECT p.port, p.visibility, p.created_at FROM sandbox_ports p
  WHERE p.sandbox_id=$1::text::uuid AND p.account_id=$2::text::uuid ORDER BY p.port
@@ -3864,11 +3972,12 @@ func (q *Queries) ListUndeliveredAgentRunCallbacks(ctx context.Context, db DBTX,
 
 const listUndeliveredSandboxActions = `-- name: ListUndeliveredSandboxActions :many
 SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS account_id, a.seq, a.kind, a.args,
-  a.endpoint_id::text AS endpoint_id, a.thread_id, a.tool_call_id, a.issued_at, a.exit_code, a.output,
+  coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
+  coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
   coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
- WHERE a.state = 'done' AND a.delivered_at IS NULL
+ WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT $1::integer
 `
 
@@ -5386,8 +5495,33 @@ func (q *Queries) SandboxActionByCall(ctx context.Context, db DBTX, arg SandboxA
 	return i, err
 }
 
+const sandboxActionByIdempotencyKey = `-- name: SandboxActionByIdempotencyKey :one
+SELECT id::text AS id, seq, kind FROM sandbox_actions
+ WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
+ AND idempotency_key = $3::text
+`
+
+type SandboxActionByIdempotencyKeyParams struct {
+	SessionID      string
+	AccountID      string
+	IdempotencyKey string
+}
+
+type SandboxActionByIdempotencyKeyRow struct {
+	ID   string
+	Seq  int32
+	Kind string
+}
+
+func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, arg SandboxActionByIdempotencyKeyParams) (SandboxActionByIdempotencyKeyRow, error) {
+	row := db.QueryRow(ctx, sandboxActionByIdempotencyKey, arg.SessionID, arg.AccountID, arg.IdempotencyKey)
+	var i SandboxActionByIdempotencyKeyRow
+	err := row.Scan(&i.ID, &i.Seq, &i.Kind)
+	return i, err
+}
+
 const sandboxActionThread = `-- name: SandboxActionThread :one
-SELECT sb.state, a.endpoint_id::text AS endpoint_id, a.thread_id,
+SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $1::text::uuid AND sb.account_id = $2::text::uuid
@@ -5406,7 +5540,8 @@ type SandboxActionThreadRow struct {
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
-// first action's), its state, and how many actions it has had.
+// first action's), its state, and how many actions it has had. A session
+// the HTTP API drives answers no thread: its endpoint and thread are ”.
 func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxActionThreadParams) (SandboxActionThreadRow, error) {
 	row := db.QueryRow(ctx, sandboxActionThread, arg.SessionID, arg.AccountID)
 	var i SandboxActionThreadRow
