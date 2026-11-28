@@ -46,7 +46,7 @@ func TestMemProjectEnvironmentBranchWithManagedPostgresStartsPending(t *testing.
 	}
 	limits := api.MustLimitsFor(acct.Plan)
 	_, branch, _, err := s.CreateProjectEnvironmentBranch(ctx, state.ProjectEnvironmentBranchCreate{
-		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: "production", Slug: "pr-1",
+		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: "production", Slug: "pr-1", BranchPointLag: 2 * time.Second,
 		ExpiresAt: time.Now().Add(time.Hour), EgressMode: state.EnvironmentBranchEgressLive, MaxDepth: 2,
 	}, limits)
 	if err != nil {
@@ -54,6 +54,10 @@ func TestMemProjectEnvironmentBranchWithManagedPostgresStartsPending(t *testing.
 	}
 	if branch.DataState != state.EnvironmentBranchDataPending {
 		t.Fatalf("branch data = %q; want pending", branch.DataState)
+	}
+	// The point is the lag before the branch's creation, on the store's clock.
+	if lag := branch.CreatedAt.Sub(branch.BranchPoint); lag < 2*time.Second-time.Microsecond || lag > 2*time.Second+time.Microsecond {
+		t.Fatalf("branch point %v is %s before its creation %v; want 2s", branch.BranchPoint, lag, branch.CreatedAt)
 	}
 	if _, err := s.GetAppSecretInScope(ctx, acct.ID, app.ID, "pr-1", "DATABASE_URL"); err == nil {
 		t.Fatal("the parent's managed credential was copied into the branch")

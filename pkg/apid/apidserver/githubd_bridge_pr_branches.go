@@ -311,9 +311,7 @@ func (s *server) pullRequestBranchMissesBinding(ctx context.Context, acct state.
 	for _, database := range databases {
 		switch database.Previews {
 		case managedpostgres.PreviewsCopy:
-			// Copied as of the branch point, or as of a creation inside the
-			// restore lag before the branch (environmentBranchCopyPoint).
-			previewed[database.Name] = !database.CreatedAt.After(branch.BranchPoint.Add(managedpostgres.LatestRestoreLag))
+			_, previewed[database.Name] = environmentBranchCopyPoint(branch, database)
 		case managedpostgres.PreviewsEmpty:
 			previewed[database.Name] = empties
 		}

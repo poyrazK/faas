@@ -61,8 +61,16 @@ arrive with the slices that use them.
     (`managedpostgres.LatestRestoreLag`), not the moment of creation. The provider cannot
     restore to a moment it has not archived yet, so a point at creation made every branch
     with a database copy wait 2 s before its copy could start. Database copies and `as_of`
-    bucket views show the parent 2 s before the create; configuration and secrets are
-    still copied in the creating transaction. A copy branched from the database's head
+    bucket views show the parent 2 s before the create, one point for every data layer;
+    configuration and secrets are still copied in the creating transaction. The store
+    takes the 2 s off its own clock, the one the branch's and the databases' creation
+    times come from. A database made between the branch point and the branch's creation
+    is copied as of its own creation, the earliest point it can be restored to; one
+    bound to the parent after the branch was made is not copied (a restore before its
+    creation would fail the branch's data for good). A branch made earlier has its point
+    at its creation and copies as before. While an older apid runs beside a newer one,
+    the older reconciler copies a database made in those 2 s at the branch point and
+    fails that branch's data; reset the branch. A copy branched from the database's head
     would have needed a new restore lineage proof (ADR-1259).
 - `--ttl` defaults to 7 days, with a range of 1 hour to 30 days. Previews use the same
   range.
