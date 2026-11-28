@@ -6868,10 +6868,12 @@
     "columns": [
       "account_id",
       "app_id",
+      "blocked",
       "id",
       "instance_id",
       "node_name",
       "observed_at",
+      "protocol",
       "remote_ip",
       "remote_port"
     ],
@@ -19067,6 +19069,18 @@
       "size_bytes",
       "state",
       "uploaded_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_hours",
+    "columns": [
+      "account_id",
+      "capture_bytes",
+      "created_at",
+      "hour",
+      "paused_sessions",
+      "volume_bytes"
     ],
     "kind": "operational"
   },

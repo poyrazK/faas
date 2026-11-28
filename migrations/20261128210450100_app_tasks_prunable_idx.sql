@@ -1,4 +1,4 @@
--- filename: 20261128172515058_app_tasks_prunable_idx.sql
+-- filename: 20261128210450100_app_tasks_prunable_idx.sql
 -- migration-compat: expand
 -- schedd deletes finished manual and cron app tasks past their plan's
 -- retention (Limits.AppTaskRetentionDays), oldest first. Without an index on
