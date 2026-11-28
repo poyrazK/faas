@@ -15,7 +15,9 @@ gregale redis create sessions --memory 128
 ```
 
 - `--memory` is the data size in MB: a multiple of 32, from 32 up to 512
-  (448 on Hobby). Default 128.
+  (384 on Hobby). Default 128. The cache's VM, which is what you are billed
+  for, is the size plus 64 MB plus an eighth of the size (a 128 MB cache
+  runs in a 208 MB VM), so memory fragmentation never takes the cache down.
 - `--eviction-policy` decides what happens when the cache is full. Default
   `allkeys-lru` (evict the least recently used key). `noeviction` refuses
   writes with an `OOM` error instead. Also `allkeys-lfu`, `allkeys-random`,
