@@ -67317,8 +67317,7 @@ paths:
             `403 Forbidden` — caller lacks `org.invite_members`, OR
             the resulting pending-invitation count would exceed the
             plan cap (`OrgPendingInvitationsMax`), OR the members and
-            pending invitations already fill the plan's member seats
-            (ADR-20261128120000).
+            pending invitations already fill the plan's member seats.
             Stable codes `org_role_forbidden` | `org_invitation_cap_exceeded`.
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
@@ -74955,7 +74954,7 @@ paths:
         A plan whose seats the active members exceed (the owner always keeps
         one), or whose pending-invitation limit the pending invitations
         exceed, answers 409 `conflict` naming how many to remove or revoke
-        first (ADR-20261128120000).
+        first.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -141942,7 +141941,7 @@ components:
         project_id: { type: string, format: uuid, description: Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. }
         status: { type: string }
         created_at: { type: string, format: date-time }
-        url: { type: string, description: The app's public address (ADR-20261128120000). }
+        url: { type: string, description: The app's public address. }
 
     CreateApplicationStandardLogDestinationRequest:
       type: object
