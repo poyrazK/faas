@@ -330,6 +330,10 @@ type CreateSandboxRequest struct {
 	// its DevTools protocol exposed privately on SandboxBrowserCDPPort
 	// (ADR-20261116182615 §1). It needs SandboxBrowserRAMMBMin.
 	Browser bool `json:"browser,omitempty"`
+	// BrowserProfile starts the browser with a saved browser profile
+	// (ADR-20261128180713 §2): created on first use, saved back on close
+	// when its mode is read_write (the default). It needs Browser.
+	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -800,6 +804,43 @@ type SandboxActionRequest struct {
 	Screenshot bool     `json:"screenshot,omitempty"`
 }
 
+// SandboxBrowserProfileRef names a browser profile and how a session holds
+// it: read_write (one live session at a time) or read_only.
+type SandboxBrowserProfileRef struct {
+	Name string `json:"name"`
+	Mode string `json:"mode,omitempty"`
+}
+
+// Browser profile modes.
+const (
+	SandboxBrowserProfileReadWrite = "read_write"
+	SandboxBrowserProfileReadOnly  = "read_only"
+)
+
+// SandboxBrowserProfile is one saved browser profile. InUseBy is the live
+// session writing it.
+type SandboxBrowserProfile struct {
+	Name       string    `json:"name"`
+	Bytes      int64     `json:"bytes"`
+	Generation int       `json:"generation"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
+	InUseBy    string    `json:"in_use_by,omitempty"`
+}
+
+// SandboxBrowserProfileList is an account's browser profiles, by name.
+type SandboxBrowserProfileList struct {
+	Items []SandboxBrowserProfile `json:"items"`
+}
+
+// SaveSandboxBrowserProfileResponse answers browser-profile:save: the
+// saved profile's archive, which is now the profile's current one.
+type SaveSandboxBrowserProfileResponse struct {
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
 // SandboxLiveRequest opens a browser session's live view
 // (ADR-20261128180713 §1): control lets the person take over the browser;
 // without it they only watch.
@@ -858,6 +899,13 @@ const SandboxActionWaitMaxSec = 30
 const (
 	CodeSandboxNotBrowser   = "sandbox_not_browser"
 	CodeSandboxAgentBrowser = "sandbox_agent_browser"
+	// CodeBrowserProfileInUse: another live session writes the profile, or
+	// a delete found it held. CodeBrowserProfileNotFound: no such profile.
+	// CodeBrowserProfileUnavailable: the session's node could not load or
+	// save the profile.
+	CodeBrowserProfileInUse       = "browser_profile_in_use"
+	CodeBrowserProfileNotFound    = "browser_profile_not_found"
+	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
 )
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):

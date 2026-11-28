@@ -47,6 +47,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_LIVE")) == "1",
+		// ADR-20261128180713 rollout: browser profiles are on once vmmd
+		// loads and saves them and agentd reserves their saves.
+		BrowserProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_PROFILES")) == "1",
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",

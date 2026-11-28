@@ -83,7 +83,7 @@ type SessionBrowserProfile struct {
 
 // BrowserProfileSaveKey is where a profile save's sealed archive lives.
 func BrowserProfileSaveKey(accountID, profileID, saveID string) string {
-	return "agents/browser-profiles/" + accountID + "/" + profileID + "/" + saveID + ".tar.gz.age"
+	return "agents/browser-profiles/" + accountID + "/" + profileID + "/" + saveID + ".tar.gz"
 }
 
 // holdBrowserProfile makes session hold the claimed profile, creating it

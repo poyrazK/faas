@@ -56,6 +56,8 @@ type fakeStore struct {
 	actionResults map[string]agentstore.SandboxActionResult
 	// domains are sessions' domain logs by session.
 	domains map[string][]agentstore.SandboxDomain
+	// profiles are the account's browser profiles, by name.
+	profiles []agentstore.BrowserProfile
 	// threads are browser sessions' threads by session, and apiActions the
 	// HTTP API actions recorded (ADR-20261128180713 §3).
 	threads    map[string]agentstore.SandboxThread

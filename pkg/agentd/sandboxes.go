@@ -275,7 +275,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx))
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -312,6 +312,10 @@ type session struct {
 	// persists maps each workspace persist's request to the snapshot
 	// reserved for it, so a report names only this session's reservations.
 	persists map[string]string
+	// profile is the browser profile the session holds, and profileSaves
+	// its saves' requests to their reservations (ADR-20261128180713 §2).
+	profile      *agentstore.SessionBrowserProfile
+	profileSaves map[string]string
 	// usage is the last usage record counted in the metrics; records are
 	// cumulative, so each adds its growth.
 	usage agentstore.SandboxUsage
@@ -411,6 +415,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent,
 	}
+	profile, profileStart := s.sessionBrowserProfile(ctx, claim)
+	start.BrowserProfile = profileStart
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -454,7 +460,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]string{}, pauseAsked: claimed,
-		frozen: claim.Frozen}
+		frozen: claim.Frozen, profile: profile, profileSaves: map[string]string{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -641,9 +647,17 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.frozen, ss.lastActivity = false, s.now()
 			ss.mu.Unlock()
 		case ev.GetPersistRequested() != nil:
-			go s.grantPersist(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			if ev.GetPersistRequested().GetKind() == persistKindBrowserProfile {
+				go s.grantProfileSave(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			} else {
+				go s.grantPersist(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			}
 		case ev.GetPersistDone() != nil:
-			go s.recordPersist(ctx, ss, ev.GetPersistDone(), send)
+			go func(done *scheddpb.SandboxRunPersistDone) {
+				if !s.recordProfileSave(ctx, ss, done, send) {
+					s.recordPersist(ctx, ss, done, send)
+				}
+			}(ev.GetPersistDone())
 		case ev.GetUsage() != nil:
 			s.recordUsage(ctx, ss, ev.GetUsage())
 		case ev.GetTaskDone() != nil:

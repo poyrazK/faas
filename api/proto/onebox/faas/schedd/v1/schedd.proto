@@ -1457,6 +1457,8 @@ message SandboxRunStart {
   // books the VM there again and vmmd hands its stream to this one. The
   // machine fields above must match the session's.
   SandboxRunReattach reattach = 26;
+  // browser_profile is the session's browser profile (ADR-20261128180713 §2).
+  SandboxBrowserProfile browser_profile = 27;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1659,8 +1661,24 @@ message SandboxRunThawed {}
 
 // The workspace persist exchange (ADR-20261027090013 step 7), relayed
 // between vmmd and agentd: see vmmd's RunSandboxPersist* messages.
+// The browser profile a browser session starts from and saves to
+// (ADR-20261128180713 §2). An empty storage_key is a profile never saved:
+// the session starts with an empty one. sealed_key opens the archive's
+// crashcrypt key; mode is read_write (the session saves it) or read_only;
+// max_bytes bounds what is unpacked.
+message SandboxBrowserProfile {
+  string profile_id = 1;
+  string mode = 2;
+  string storage_key = 3;
+  bytes sealed_key = 4;
+  int64 max_bytes = 5;
+}
+
 message SandboxRunPersistRequested {
   string request_id = 1;
+  // kind is what the persist writes: empty is a workspace, browser_profile
+  // a browser profile save (ADR-20261128180713 §2).
+  string kind = 2;
 }
 
 message SandboxRunPersistGrant {
@@ -1679,6 +1697,8 @@ message SandboxRunPersistDone {
   int64 bytes = 3;
   string sha256 = 4;
   bool failed = 5;
+  // sealed_key is a browser profile save's crashcrypt key, sealed.
+  bytes sealed_key = 6;
 }
 
 message SandboxRunPersistRecorded {

@@ -90,6 +90,9 @@ type sandboxActivity struct {
 	// for a session that takes none; actionMu runs them one at a time.
 	runAction func(ctx context.Context, a *vmmdpb.RunSandboxAction)
 	actionMu  sync.Mutex
+	// saveProfile saves the session's browser profile (ADR-20261128180713
+	// §2), or is nil for a session holding none read_write.
+	saveProfile func(ctx context.Context) (sandboxproto.ArchiveResult, error)
 	// volume: the session has a workspace volume (ADR-20261122132055 §4),
 	// backed up every volumeBackupEvery while it runs (zero: only at a
 	// pause); volumeBackingUp runs one backup at a time.
@@ -216,6 +219,16 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	profile := first.GetStart().GetBrowserProfile()
+	if err := validBrowserProfile(profile, wake.AccountID); err != nil || profile != nil && (!wake.Browser || task != nil) {
+		detail := "browser_profile goes with a browser session that runs no task"
+		if err != nil {
+			detail = err.Error()
+		}
+		problem := api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid sandbox session", detail)
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	runner, _ := s.vmm.(sandboxTaskRunner)
 	if task != nil && runner == nil {
 		problem := api.NewProblem(int(codes.Unimplemented), api.CodeNotImplemented, "Sandbox tasks unavailable", "this vmm cannot run sandbox tasks")
@@ -255,6 +268,14 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return grpcerr.ToStatus(problem)
 		}
 	}
+	// A session holding a saved profile is booted only once the browser
+	// runs on it (ADR-20261128180713 §2).
+	if profile.GetStorageKey() != "" {
+		if problem := s.loadBrowserProfile(ctx, runner, wake, profile); problem != nil {
+			opErr = problem
+			return grpcerr.ToStatus(problem)
+		}
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
@@ -271,6 +292,16 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// others on the pages they serve themselves (ADR-20261128180713 §3).
 	if runner != nil && wake.Browser && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
+	}
+	if runner != nil && profile.GetMode() == "read_write" {
+		act.saveProfile = func(ctx context.Context) (sandboxproto.ArchiveResult, error) {
+			return s.saveBrowserProfile(ctx, runner, wake, act)
+		}
+		// Only a live view hands control back; the watcher outlives a
+		// detached stream and ends with the session.
+		if api.SandboxLiveViewersMax[wake.Plan.PlanIndex()] > 0 {
+			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act)
+		}
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
@@ -289,6 +320,17 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		detached = s.detachSandbox(wake, act, sandboxVMM, wakeMethodFrom(inst.Method))
 	}
 	return opErr
+}
+
+// saveProfileOnClose saves a closing session's browser profile, then
+// closes saved.
+func (s *Server) saveProfileOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
+	defer close(saved)
+	ctx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
+	defer cancel()
+	if _, err := act.saveProfile(ctx); err != nil {
+		s.log.Warn("sandbox: browser profile save at close failed", "instance", instance, "err", err)
+	}
 }
 
 // endSandboxActivity takes a session's final usage and forgets it.
@@ -335,6 +377,25 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	// finishClose sends the last records before the stream ends, so a
+	// closed session's domains and usage are complete.
+	finishClose := func() error {
+		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
+			return err
+		}
+		if act.usage != nil {
+			act.usageStopped = true
+			u := act.usage.Stop()
+			ev := sandboxUsageEvent(&u)
+			ev.GetUsage().Final = true
+			return stream.Send(ev)
+		}
+		return nil
+	}
+	// closeSaved fires once the profile save a close waits for has ended;
+	// the loop keeps serving meanwhile, since the save's reservation and
+	// record travel on this stream.
+	var closeSaved chan struct{}
 	for {
 		var ev *vmmdpb.RunSandboxEvent
 		select {
@@ -345,23 +406,20 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return nil
 			}
 			return err
+		case <-closeSaved:
+			return finishClose()
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
+				if closeSaved != nil {
+					break
+				}
 				act.closing.Store(true)
-				// The last records go out before the stream ends, so a
-				// closed session's domains and usage are complete.
-				if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
-					return err
+				if act.saveProfile == nil {
+					return finishClose()
 				}
-				if act.usage != nil {
-					act.usageStopped = true
-					u := act.usage.Stop()
-					ev := sandboxUsageEvent(&u)
-					ev.GetUsage().Final = true
-					return stream.Send(ev)
-				}
-				return nil
+				closeSaved = make(chan struct{})
+				go s.saveProfileOnClose(ctx, instance, act, closeSaved)
 			case msg.GetFreeze() != nil:
 				ev = s.freezeSandbox(ctx, instance)
 			case msg.GetPause() != nil:
@@ -850,7 +908,7 @@ func sandboxTaskFromProto(start *vmmdpb.RunSandboxStart, wake fcvm.SandboxWakeRe
 	case t.GetMaxOutputBytes() < 1 || t.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
 		return nil, invalid("max_output_bytes is out of range")
 	}
-	argv := []string{"gregale-browser", "fetch", "--max-chars", strconv.Itoa(int(t.GetMaxChars())), "--timeout", strconv.Itoa(int(timeout.Seconds())),
+	argv := []string{sandboxBrowserCmd, "fetch", "--max-chars", strconv.Itoa(int(t.GetMaxChars())), "--timeout", strconv.Itoa(int(timeout.Seconds())),
 		"--", t.GetUrl()}
 	return &sandboxTask{argv: argv, timeout: timeout, maxOutput: t.GetMaxOutputBytes()}, nil
 }
@@ -889,7 +947,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	case a.GetMaxChars() < 1 || int(a.GetMaxChars()) > api.SandboxBrowseMaxChars:
 		return nil, 0, 0, "max_chars is out of range"
 	}
-	argv = []string{"gregale-browser", "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
+	argv = []string{sandboxBrowserCmd, "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {
 		path, ok := sandboxScreenshotPath(a.GetActionId())
@@ -1110,7 +1168,7 @@ func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeReque
 	if storeErr != nil {
 		s.log.Warn("sandbox: screenshot store failed", "instance", wake.Instance, "err", storeErr)
 	}
-	s.deleteWorkspaceArchive(ctx, key)
+	s.deleteArchive(ctx, s.sandboxStorage, key)
 	return 0
 }
 

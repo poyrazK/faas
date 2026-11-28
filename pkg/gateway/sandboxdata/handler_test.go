@@ -41,6 +41,10 @@ type fakeVmmd struct {
 	// persists are the persist requests seen; persistErr fails them.
 	persists   []*vmmdpb.PersistSandboxWorkspaceRequest
 	persistErr error
+	// profileSaves are the browser profile saves seen; profileErr fails
+	// them.
+	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
+	profileErr   error
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
