@@ -1614,9 +1614,8 @@ let padding hide a URL attack. Measured p95 by field cap at 100 / 250 /
 With 6 fields W1 passes with no check skipped; gatewayd-internal CPU per
 request rises from about 2.3 to 3.5 ms at 100 req/s. An attack past the
 sixth field (or past 2 KiB) passes the in-path check and is still scored
-and reported by the sampled check. Caching Coraza's argument lists per
-phase would cut about 30% of a body check's CPU and could raise the cap
-later.
+and reported by the sampled check. Amendment 23 raises the cap to 12 with
+a patched Coraza.
 
 Tests: `TestCheckInline` (XSS and SQLi in a JSON body, a benign body, body
 headers without bytes), `TestCheckInlineBoundsBody`,
@@ -1630,3 +1629,52 @@ scored), `TestApplyEdgeRuleWAFInlineBodyBlocks`,
 `TestApplyEdgeRuleWAFInlineBodyNotReadWithoutChecker`,
 `TestApplyEdgeRuleWAFWarnDetectionWithBodyIsSampled` and
 `TestApplyEdgeRuleWAFInlineBodyDoesNotWaitOnStreams`.
+
+## Amendment 23 (2026-11-28): a patched Coraza checks 12 body fields in-path
+
+**Context.** Amendment 22 caps the in-path body check at 6 fields because
+Coraza 3.8.1 rebuilds every argument's match for every CRS rule
+(`collections.Map.FindAll` and the `ARGS`/`ARGS_NAMES` concatenations): a
+check costs rules × fields allocations. An attacker can put a payload in the
+seventh field and pass the in-path check. The code is in Coraza's
+`internal/collections` package, so it cannot be changed from outside the
+module.
+
+**Decision.** Gregale builds against a vendored Coraza v3.8.1 in
+`third_party/coraza`, through a `replace` in `go.mod`, with one patch:
+collections count their writes and `FindAll` reuses the matches it built
+for the current count, handing each caller its own slice of pointers
+(`Transaction.GetField` filters it in place). `ConcatKeyed` caches while
+its parts report counts, and `replaceVariable` copies matches instead of
+renaming them in place, so a part's cached matches keep their own variable.
+`third_party/coraza/PATCHES.md` lists every local change and how to
+upgrade. The same patch is offered upstream; when a Coraza release includes
+it, the `replace` and the directory go.
+
+`api.EdgeWAFMaxInlineBodyFields` rises from 6 to 12.
+
+**Evidence.** `BenchmarkInlineBody` (M3, interleaved, median of 5): 12
+fields 2.76 → 1.65 ms, 16 fields 4.33 → 1.91 ms, 32 fields 7.86 → 4.27 ms,
+with 23-25% fewer allocations. Criterion W1 on the 4-vCPU EC2 test host
+(same harness as amendment 22, two clean interleaved passes), in-path p95 at
+100 / 250 / 500 req/s:
+
+| Build | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| Stock Coraza, 6 fields (control) | 1.48 ms | 1.47-1.48 ms | 1.82-1.93 ms |
+| Patched, 12 fields | 1.63 ms | 1.58 ms | 1.90-1.91 ms |
+| Patched, 16 fields | 1.88-1.90 ms | 1.92-1.94 ms | 1.99-2.19 ms |
+
+12 fields passes with no check skipped and the same gatewayd-internal CPU
+per request as the control (2.4-3.4 ms); 16 fields does not hold 2 ms at
+500 req/s. Coraza's own unit tests and its CRS regression suite
+(`testing/coreruleset`, go-ftw) pass with the patch.
+
+**Consequences.** We carry a fork until upstream ships the change: a
+Coraza upgrade means replacing the directory and re-applying
+`PATCHES.md`. An attack past the twelfth field (or past 2 KiB) still passes
+the in-path check and is scored and reported by the sampled check.
+
+Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
+(cache follows every write, caller-owned slices, concatenation does not
+rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
