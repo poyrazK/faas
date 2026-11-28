@@ -58,9 +58,14 @@ const environmentBranchPointLag = managedpostgres.LatestRestoreLag
 // (Database.RestoreRange); any other as of the branch point. A branch made
 // before 2026-11-28 has its point at its creation, so nothing falls between.
 func environmentBranchCopyPoint(branch state.ProjectEnvironmentBranch, source managedpostgres.Database) (time.Time, bool) {
-	created := source.CreatedAt.UTC().Truncate(time.Microsecond)
+	// Restore points are microseconds; round the creation up, because a
+	// point before it is refused.
+	created := source.CreatedAt.UTC()
+	if t := created.Truncate(time.Microsecond); t.Before(created) {
+		created = t.Add(time.Microsecond)
+	}
 	switch {
-	case !branch.CreatedAt.IsZero() && created.After(branch.CreatedAt):
+	case !branch.CreatedAt.IsZero() && source.CreatedAt.After(branch.CreatedAt):
 		return time.Time{}, false
 	case created.After(branch.BranchPoint):
 		return created, true

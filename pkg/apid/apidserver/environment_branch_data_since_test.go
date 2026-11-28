@@ -82,6 +82,7 @@ func TestEnvironmentBranchCopyPoint(t *testing.T) {
 	}{
 		{"made before the branch point", branch, point.Add(-time.Hour), point, true},
 		{"made inside the lag", branch, point.Add(time.Second), point.Add(time.Second), true},
+		{"made inside the lag, rounded up to a microsecond", branch, point.Add(time.Second + 1500), point.Add(time.Second + 2*time.Microsecond), true},
 		{"made with the branch", branch, created, created, true},
 		{"made after the branch", branch, created.Add(time.Millisecond), time.Time{}, false},
 		{"older branch, made before it", older, created.Add(-time.Second), created, true},
