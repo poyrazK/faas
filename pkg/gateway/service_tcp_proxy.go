@@ -182,7 +182,13 @@ func (p *ServiceTCPProxy) ServeConn(ctx context.Context, conn net.Conn) {
 		session.Finish("canceled")
 	default:
 		session.Finish(outcome)
-		if err != nil {
+		switch {
+		case errors.Is(err, errRESPProtocol):
+			// A protocol error means the session lost its place in the
+			// stream (the respReadBulk desync reset pipelines on prod for
+			// days at Debug, hunt 2026-11-28); it is never routine.
+			p.cfg.Log.Warn("gateway: redis session protocol error", "remote", conn.RemoteAddr().String(), "err", err)
+		case err != nil:
 			p.cfg.Log.Debug("gateway: service TCP session ended with error", "err", err)
 		}
 	}
