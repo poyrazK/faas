@@ -42,6 +42,10 @@ const (
 	sandboxManifestVersionCommands = 2
 
 	sandboxWorkspace = "/workspace"
+	// sandboxBrowserProfileArea is the browser profile's staging area
+	// (sandboxproto.AreaBrowserProfile): root-owned /run/faas holds it, so
+	// the session's user can fill it but never point it elsewhere.
+	sandboxBrowserProfileArea = "/run/faas/browser-profile"
 	sandboxHome      = "/home/app"
 	// sandboxUID is the guest runtime user (spec §4.8), who owns the
 	// workspace and what the files API writes.
@@ -95,6 +99,8 @@ func parseSandboxManifest(data []byte) (sandboxManifest, error) {
 type sandboxServer struct {
 	workspace string
 	home      string
+	// profileArea is sandboxBrowserProfileArea; tests move it.
+	profileArea string
 	// owner owns the files and directories the files API and archive
 	// extraction create; -1 leaves them as guest-init made them (tests that
 	// do not run as root).
@@ -123,7 +129,7 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &sandboxServer{workspace: workspace, home: home, owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
+	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
 		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)

@@ -4,9 +4,12 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, TABS_MAX, actArgs, fetchArgs, heldControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -216,4 +219,22 @@ test('act takes a screenshot path only where vmmd puts it', () => {
   for (const bad of ['/etc/passwd', '/workspace/.gregale-screenshot-x.jpg', '/tmp/../etc/gregale-screenshot-0b6f8c1e-4d2a-4c3b-9f00-1234567890ab.jpg', '']) {
     assert.throws(() => actArgs(['snapshot', '--screenshot', bad]), /--screenshot must be/, bad);
   }
+});
+
+test('a saved profile leaves out caches, locks and links', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-profile-'));
+  const from = join(dir, 'from');
+  mkdirSync(join(from, 'Default', 'Cache'), { recursive: true });
+  mkdirSync(join(from, 'Default', 'Local Storage'), { recursive: true });
+  writeFileSync(join(from, 'Default', 'Cookies'), 'cookies');
+  writeFileSync(join(from, 'Default', 'Cache', 'data_0'), 'x'.repeat(100));
+  writeFileSync(join(from, 'Default', 'Local Storage', 'leveldb'), 'ls');
+  writeFileSync(join(from, 'Local State'), '{}');
+  symlinkSync('/etc/passwd', join(from, 'SingletonLock'));
+  symlinkSync('/etc/passwd', join(from, 'Default', 'evil'));
+  const got = copyProfile(from, join(dir, 'to'));
+  assert.deepEqual(got, { bytes: 'cookies'.length + 'ls'.length + 2, files: 3 });
+  assert.deepEqual(readdirSync(join(dir, 'to', 'Default')).sort(), ['Cookies', 'Local Storage']);
+  assert.deepEqual(readdirSync(join(dir, 'to')).sort(), ['Default', 'Local State']);
+  assert.ok(PROFILE_SKIP.has('Code Cache'));
 });

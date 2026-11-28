@@ -17,6 +17,14 @@
 //                                            port (ADR-20261128180713 §1)
 //                                            unless --live-viewers is 0
 //   gregale-browser --wait [seconds]         exit 0 once CDP answers
+//   gregale-browser profile-save             copy the profile, without its
+//                                            caches and with its cookies,
+//                                            to the profile area's save/
+//                                            (ADR-20261128180713 §2)
+//   gregale-browser profile-load             restart Chromium on the profile
+//                                            in the profile area's load/
+//   gregale-browser profile-handback         print and clear whether a person
+//                                            handed back control since
 //   gregale-browser --prewarm                start Chromium, wait for it,
 //                                            stop it and delete its profile
 //                                            (a warm snapshot's capture,
@@ -43,7 +51,7 @@
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -202,8 +210,20 @@ async function prewarm() {
 }
 
 async function start(extra, live = { viewers: 5, fps: 10 }) {
-  const chromium = launch(profileDir(), extra);
-  chromium.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+  // A profile load restarts Chromium in place (SIGUSR2): its exit then is
+  // not the browser's end.
+  let chromium;
+  let reloading = false;
+  const run = () => {
+    chromium = launch(profileDir(), extra);
+    chromium.on('exit', (code, signal) => {
+      if (!reloading) {
+        process.exit(code ?? (signal ? 1 : 0));
+      }
+    });
+    return chromium;
+  };
+  run();
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.on(sig, () => chromium.kill(sig));
   }
@@ -212,6 +232,18 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
     console.error('gregale-browser: Chromium did not answer on its DevTools port within 30 s');
     process.exit(1);
   }
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(stateDir(), 'browser.pid'), String(process.pid), { mode: 0o600 });
+  process.on('SIGUSR2', () => {
+    if (reloading) {
+      return;
+    }
+    reloading = true;
+    reloadProfile(chromium, run).then((status) => {
+      reloading = false;
+      writeFileSync(join(stateDir(), 'reloaded'), JSON.stringify(status), { mode: 0o600 });
+    });
+  });
   relay();
   if (live.viewers > 0) {
     liveServer(LIVE_PORT, live);
@@ -1526,6 +1558,136 @@ async function actMain(argv) {
   process.exit(code);
 }
 
+// PROFILE_SKIP are what a saved profile leaves out (ADR-20261128180713 §2):
+// caches anywhere in it, and Chromium's locks.
+export const PROFILE_SKIP = new Set(['Cache', 'Code Cache', 'GPUCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache', 'DawnCache',
+  'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad', 'component_crx_cache', 'SingletonLock', 'SingletonSocket', 'SingletonCookie',
+  'BrowserMetrics', 'Crash Reports']);
+export const PROFILE_COOKIES = 'gregale-cookies.json';
+
+// profileArea is the staging area vmmd archives a profile from and unpacks
+// one into (sandboxproto.AreaBrowserProfile).
+function profileArea() {
+  return process.env.GREGALE_BROWSER_PROFILE_AREA || '/run/faas/browser-profile';
+}
+
+// copyProfile copies a profile directory without PROFILE_SKIP and without
+// anything but files and directories.
+export function copyProfile(from, to) {
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  let bytes = 0;
+  let files = 0;
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (PROFILE_SKIP.has(entry.name)) {
+      continue;
+    }
+    const src = join(from, entry.name);
+    const dst = join(to, entry.name);
+    if (entry.isDirectory()) {
+      const sub = copyProfile(src, dst);
+      bytes += sub.bytes;
+      files += sub.files;
+    } else if (entry.isFile()) {
+      cpSync(src, dst);
+      bytes += statSync(dst).size;
+      files++;
+    }
+  }
+  return { bytes, files };
+}
+
+// browserCDP runs fn on a CDP session with the browser target.
+async function browserCDP(fn) {
+  const version = await cdpJSON(CDP_PORT, 'GET', '/json/version');
+  const ws = await connect(version);
+  try {
+    return await fn(cdpSession(ws));
+  } finally {
+    ws.close();
+  }
+}
+
+// profileSave writes the profile to the area's save/: its files, which
+// Chromium keeps writing, and its cookies as CDP reads them, session
+// cookies too, so a login is in the copy whatever Chromium flushed.
+async function profileSave() {
+  const out = join(profileArea(), 'save');
+  rmSync(out, { recursive: true, force: true });
+  const cookies = await browserCDP(async (cdp) => (await cdp.send('Storage.getCookies', {})).cookies || []);
+  const copied = copyProfile(profileDir(), out);
+  writeFileSync(join(out, PROFILE_COOKIES), JSON.stringify(cookies), { mode: 0o600 });
+  process.stdout.write(JSON.stringify({ bytes: copied.bytes, files: copied.files + 1, cookies: cookies.length }) + '\n');
+}
+
+// reloadProfile stops Chromium, replaces its profile with the area's load/,
+// starts it again and sets the saved cookies. It answers the status
+// profile-load prints.
+async function reloadProfile(chromium, run) {
+  const load = join(profileArea(), 'load');
+  const exited = new Promise((r) => chromium.on('exit', r));
+  chromium.kill('SIGTERM');
+  const killer = setTimeout(() => chromium.kill('SIGKILL'), 10_000);
+  await exited;
+  clearTimeout(killer);
+  rmSync(profileDir(), { recursive: true, force: true });
+  rmSync(join(stateDir(), 'tabs.json'), { force: true });
+  let cookies = [];
+  if (existsSync(load)) {
+    copyProfile(load, profileDir());
+    try {
+      cookies = JSON.parse(readFileSync(join(load, PROFILE_COOKIES), 'utf8'));
+    } catch {
+      cookies = [];
+    }
+    rmSync(join(profileDir(), PROFILE_COOKIES), { force: true });
+    rmSync(load, { recursive: true, force: true });
+  }
+  run();
+  if (!(await waitFor(CDP_PORT, 30))) {
+    return { ok: false, error: 'Chromium did not answer on its DevTools port within 30 s of the profile load' };
+  }
+  if (Array.isArray(cookies) && cookies.length > 0) {
+    try {
+      await browserCDP((cdp) => cdp.send('Storage.setCookies', { cookies }));
+    } catch (err) {
+      return { ok: false, error: `the saved cookies were not set: ${err.message}` };
+    }
+  }
+  return { ok: true, cookies: Array.isArray(cookies) ? cookies.length : 0 };
+}
+
+// profileLoad asks the running browser to restart on the area's load/ and
+// waits for it.
+async function profileLoad() {
+  const dir = stateDir();
+  const done = join(dir, 'reloaded');
+  rmSync(done, { force: true });
+  const pid = Number(readFileSync(join(dir, 'browser.pid'), 'utf8'));
+  process.kill(pid, 'SIGUSR2');
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (existsSync(done)) {
+      const status = JSON.parse(readFileSync(done, 'utf8'));
+      rmSync(done, { force: true });
+      process.stdout.write(JSON.stringify(status) + '\n');
+      process.exit(status.ok ? 0 : 1);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  console.log('gregale-browser: the profile load did not finish within 60 s');
+  process.exit(1);
+}
+
+// profileHandback prints whether a person handed back control in the live
+// view since the last call, and clears it: vmmd then saves the profile (a
+// login likely just happened).
+function profileHandback() {
+  const marker = join(stateDir(), 'handback');
+  const handed = existsSync(marker);
+  rmSync(marker, { force: true });
+  process.stdout.write(JSON.stringify({ handback: handed }) + '\n');
+}
+
 async function main(argv) {
   if (argv[0] === 'act') {
     await actMain(argv.slice(1));
@@ -1541,6 +1703,18 @@ async function main(argv) {
   }
   if (argv[0] === '--prewarm') {
     await prewarm();
+    return;
+  }
+  if (argv[0] === 'profile-save') {
+    await profileSave();
+    return;
+  }
+  if (argv[0] === 'profile-load') {
+    await profileLoad();
+    return;
+  }
+  if (argv[0] === 'profile-handback') {
+    profileHandback();
     return;
   }
   const dash = argv.indexOf('--');
