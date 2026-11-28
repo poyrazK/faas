@@ -174,6 +174,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox run", "run"},
 	{"sandbox template publish", "sandbox-templates build"},
 	{"sandbox template", "sandbox-templates"},
+	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser", "sandbox-browser"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},

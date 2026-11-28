@@ -32,6 +32,83 @@ import { gzipped, tar, type TarEntry } from './tar.js';
 /** The workspace every Gregale session has. */
 export const WORKSPACE_ROOT = '/workspace';
 
+/**
+ * One browser action (ADR-20261128180713 §3): `kind` and the fields it
+ * takes. `text` is typed and never shown back.
+ */
+export type GregaleBrowserAction = {
+  kind:
+    | 'navigate'
+    | 'click'
+    | 'type'
+    | 'press'
+    | 'scroll'
+    | 'back'
+    | 'snapshot'
+    | 'select'
+    | 'hover'
+    | 'wait'
+    | 'upload'
+    | 'tab_open'
+    | 'tab_switch'
+    | 'tab_close';
+  url?: string;
+  ref?: number;
+  text?: string;
+  submit?: boolean;
+  key?: string;
+  direction?: 'up' | 'down';
+  values?: string[];
+  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms';
+  waitMs?: number;
+  paths?: string[];
+  tab?: number;
+  maxChars?: number;
+  screenshot?: boolean;
+};
+
+/** A browser action's end: the page snapshot as `result`, or why it failed. */
+export type GregaleBrowserActionResult = {
+  seq: number;
+  kind: string;
+  exitCode?: number;
+  result?: unknown;
+  output?: string;
+  screenshotUrl?: string;
+};
+
+/** A live view link for a person, valid until `expiresAt`. */
+export type GregaleLiveView = { url: string; mode: 'view' | 'control'; expiresAt: string };
+
+type ActionResultView = {
+  seq: number;
+  kind: string;
+  state: string;
+  exit_code?: number;
+  result?: unknown;
+  output?: string;
+  screenshot_url?: string;
+};
+
+function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
+  return {
+    kind: a.kind,
+    url: a.url,
+    ref: a.ref,
+    text: a.text,
+    submit: a.submit,
+    key: a.key,
+    direction: a.direction,
+    values: a.values,
+    wait_for: a.waitFor,
+    wait_ms: a.waitMs,
+    paths: a.paths,
+    tab: a.tab,
+    max_chars: a.maxChars,
+    screenshot: a.screenshot,
+  };
+}
+
 /** The guest port the sandbox browser serves its DevTools protocol on. */
 export const BROWSER_CDP_PORT = 9222;
 
@@ -593,6 +670,63 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       { json: path ? { path } : {} },
     );
     return { snapshotId: res.snapshot_id, bytes: res.bytes, sha256: res.sha256, entries: res.entries, expiresAt: res.expires_at };
+  }
+
+  // ---- browser ---------------------------------------------------------
+
+  /**
+   * Runs one action on a browser session's page (ADR-20261128180713 §3) and
+   * waits for its end. The result carries the page snapshot, or why the
+   * action failed in `output`. Refused while a person holds control in the
+   * live view, and on a session whose browser an agent's gregale_browser
+   * drives.
+   */
+  async browserAction(action: GregaleBrowserAction, options: { timeoutMs?: number } = {}): Promise<GregaleBrowserActionResult> {
+    const base = `/v1/sandboxes/${this.sandboxId}/actions`;
+    const accepted = await this.#api.control<{ seq: number }>('POST', base, { json: browserActionBody(action) });
+    const deadline = Date.now() + (options.timeoutMs ?? 120_000);
+    for (;;) {
+      const wait = Math.max(0, Math.min(30, Math.ceil((deadline - Date.now()) / 1000)));
+      const res = await this.#api.control<ActionResultView>('GET', `${base}/${accepted.seq}`, { query: { wait } });
+      if (res.state === 'done') {
+        return {
+          seq: res.seq,
+          kind: res.kind,
+          ...(res.exit_code !== undefined ? { exitCode: res.exit_code } : {}),
+          ...(res.result !== undefined ? { result: res.result } : {}),
+          ...(res.output ? { output: res.output } : {}),
+          ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+        };
+      }
+      if (Date.now() >= deadline) {
+        throw new SandboxError(`browser action ${accepted.seq} did not end within ${options.timeoutMs ?? 120_000} ms`, 'runtime_error', {
+          seq: accepted.seq,
+        });
+      }
+    }
+  }
+
+  /**
+   * Opens a live view of the session's browser for a person (ADR-20261128180713
+   * §1). With `control` they can take over; agent actions wait while they
+   * hold it. The URL carries a short-lived token: hand it to the person, not
+   * to a model.
+   */
+  async openLiveView(options: { control?: boolean } = {}): Promise<GregaleLiveView> {
+    const view = await this.#api.control<{ url: string; mode: 'view' | 'control'; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/live`,
+      { json: options.control ? { control: true } : {} },
+    );
+    return { url: view.url, mode: view.mode, expiresAt: view.expires_at };
+  }
+
+  /**
+   * Saves the browser profile this session holds read_write now, rather
+   * than at close or hand-back. The save becomes the profile's current one.
+   */
+  async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
   }
 
   // ---- ports -----------------------------------------------------------

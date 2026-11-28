@@ -5166,6 +5166,22 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261128180713: live view and saved browser profiles.
+		Name:    "sandbox-browser",
+		DocSlug: "sandbox-browser",
+		Short:   "Watch or take over a sandbox browser, and manage saved browser profiles",
+		Subcommands: []cliSub{
+			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
+				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
+				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions wait while they hold it", Bool: true}},
+				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
+			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved browser profiles and the session holding each"},
+				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+		},
+	},
+	{
 		// ADR-20261027090016 amendment 2. The internal agents capability
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
