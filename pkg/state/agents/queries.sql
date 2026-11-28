@@ -1486,3 +1486,117 @@ SELECT a.id, a.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.
  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid
    AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.expires_at > now()
 ON CONFLICT (approval_id) DO NOTHING;
+
+-- name: CountSandboxBrowserProfiles :one
+-- ADR-20261128180713 §2: an account's profiles, against SandboxBrowserProfilesMax.
+SELECT count(*)::integer FROM sandbox_browser_profiles
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;
+
+-- name: LockSandboxBrowserProfile :one
+-- A profile by name, held for the transaction.
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting FROM sandbox_browser_profiles
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
+
+-- name: InsertSandboxBrowserProfile :one
+INSERT INTO sandbox_browser_profiles (account_id, name) VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text)
+RETURNING id::text AS id;
+
+-- name: SandboxBrowserProfileHolders :many
+-- The live sessions holding a profile and how.
+SELECT id::text AS session_id, coalesce(browser_profile_mode, '')::text AS mode FROM sandbox_sessions
+ WHERE browser_profile_id=sqlc.arg(profile_id)::text::uuid AND state NOT IN ('closed', 'expired', 'failed')
+ ORDER BY created_at, id;
+
+-- name: HoldSandboxBrowserProfile :exec
+-- A session takes a profile: read_write makes it the writer.
+UPDATE sandbox_browser_profiles SET last_used_at=now(), updated_at=now(),
+  writer_session_id=CASE WHEN sqlc.arg(mode)::text='read_write' THEN sqlc.arg(session_id)::text::uuid ELSE writer_session_id END
+ WHERE id=sqlc.arg(profile_id)::text::uuid;
+
+-- name: SetSandboxSessionBrowserProfile :exec
+UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid, browser_profile_mode=sqlc.arg(mode)::text
+ WHERE id=sqlc.arg(session_id)::text::uuid;
+
+-- name: ListSandboxBrowserProfiles :many
+-- An account's profiles by name, with the live session writing each.
+SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
+  coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
+    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
+ FROM sandbox_browser_profiles p
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.delete_requested_at IS NULL
+ ORDER BY p.name LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: RequestSandboxBrowserProfileDelete :execrows
+-- apid's delete is a request; agentd's sweep deletes the archives and the row.
+UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requested_at, now()), updated_at=now()
+ WHERE id=sqlc.arg(profile_id)::text::uuid;
+
+-- name: SandboxSessionBrowserProfile :one
+-- What agentd boots a session's profile from.
+SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
+  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes
+ FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid;
+
+-- name: SandboxBrowserProfileBytesUsed :one
+-- Profiles count toward SandboxSnapshotBytesPerAccount with workspaces:
+-- their current generation and every save not yet deleted.
+SELECT (coalesce((SELECT sum(bytes) FROM sandbox_browser_profiles WHERE account_id=sqlc.arg(account_id)::text::uuid), 0)
+  + coalesce((SELECT sum(reserved_bytes) FROM sandbox_browser_profile_saves WHERE account_id=sqlc.arg(account_id)::text::uuid), 0))::bigint;
+
+-- name: InsertSandboxBrowserProfileSave :exec
+INSERT INTO sandbox_browser_profile_saves (id, profile_id, account_id, sandbox_id, storage_key, reserved_bytes)
+VALUES (sqlc.arg(save_id)::text::uuid, sqlc.arg(profile_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(storage_key)::text, sqlc.arg(reserved_bytes)::bigint);
+
+-- name: LockPendingSandboxBrowserProfileSave :one
+SELECT sv.profile_id::text AS profile_id, sv.storage_key, sv.reserved_bytes FROM sandbox_browser_profile_saves sv
+ WHERE sv.id=sqlc.arg(save_id)::text::uuid AND sv.state='pending' FOR UPDATE;
+
+-- name: RetireSandboxBrowserProfileGeneration :exec
+-- The generation a save replaces becomes an old save the sweep deletes.
+INSERT INTO sandbox_browser_profile_saves (id, profile_id, account_id, sandbox_id, state, storage_key, reserved_bytes)
+SELECT gen_random_uuid(), p.id, p.account_id, sqlc.arg(sandbox_id)::text::uuid, 'old', p.storage_key, greatest(p.bytes, 1)
+ FROM sandbox_browser_profiles p WHERE p.id=sqlc.arg(profile_id)::text::uuid AND p.storage_key IS NOT NULL;
+
+-- name: SetSandboxBrowserProfileGeneration :execrows
+UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=sqlc.arg(storage_key)::text,
+  sealed_key=sqlc.arg(sealed_key)::bytea, bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
+  updated_at=now(), last_used_at=now()
+ WHERE id=sqlc.arg(profile_id)::text::uuid AND delete_requested_at IS NULL;
+
+-- name: DeleteSandboxBrowserProfileSave :execrows
+DELETE FROM sandbox_browser_profile_saves WHERE id=sqlc.arg(save_id)::text::uuid;
+
+-- name: ListSweepableSandboxBrowserProfileSaves :many
+-- Old generations, and reservations never completed within pending_ttl.
+SELECT id::text AS id, storage_key FROM sandbox_browser_profile_saves
+ WHERE state='old' OR created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
+ ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: MarkIdleSandboxBrowserProfiles :execrows
+-- Profiles unused past their plan's SandboxBrowserProfileIdleDays are
+-- deleted like ones apid was asked to delete.
+UPDATE sandbox_browser_profiles p SET delete_requested_at=now(), updated_at=now()
+ FROM accounts a
+ WHERE a.id=p.account_id AND p.delete_requested_at IS NULL
+ AND p.last_used_at < now() - make_interval(days=>(CASE a.plan
+   WHEN 'hobby' THEN sqlc.arg(idle_days_hobby)::integer WHEN 'pro' THEN sqlc.arg(idle_days_pro)::integer
+   WHEN 'scale' THEN sqlc.arg(idle_days_scale)::integer ELSE sqlc.arg(idle_days_free)::integer END))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'));
+
+-- name: ListSweepableSandboxBrowserProfiles :many
+-- Profiles asked to be deleted that no live session holds.
+SELECT p.id::text AS id, coalesce(p.storage_key, '')::text AS storage_key FROM sandbox_browser_profiles p
+ WHERE p.delete_requested_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
+ ORDER BY p.delete_requested_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSandboxBrowserProfile :execrows
+DELETE FROM sandbox_browser_profiles p WHERE p.id=sqlc.arg(profile_id)::text::uuid AND p.delete_requested_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'));
+
+-- name: SandboxBrowserProfileStoredBytes :many
+-- ADR-20261128180713 §2 metering: each account's stored profile bytes.
+SELECT account_id::text AS account_id, sum(bytes)::bigint AS bytes FROM sandbox_browser_profiles
+ WHERE bytes > 0 GROUP BY account_id ORDER BY account_id;

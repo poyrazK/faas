@@ -63346,6 +63346,67 @@ COMMENT ON COLUMN public.sandbox_actions.idempotency_key IS 'ADR-20261128180713 
 
 
 --
+-- Name: sandbox_browser_profile_saves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_profile_saves (
+    id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    storage_key text NOT NULL,
+    reserved_bytes bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_profile_saves_reserved_bytes_check CHECK ((reserved_bytes > 0)),
+    CONSTRAINT sandbox_browser_profile_saves_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'old'::text]))),
+    CONSTRAINT sandbox_browser_profile_saves_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_profile_saves; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_profile_saves IS 'ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.';
+
+
+--
+-- Name: sandbox_browser_profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_profiles (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    generation integer DEFAULT 0 NOT NULL,
+    storage_key text,
+    sealed_key bytea,
+    bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text,
+    writer_session_id uuid,
+    delete_requested_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_browser_profiles_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_browser_profiles_saved_check CHECK ((((generation = 0) = (storage_key IS NULL)) AND ((storage_key IS NULL) = (sealed_key IS NULL)) AND ((storage_key IS NULL) = (sha256 IS NULL)))),
+    CONSTRAINT sandbox_browser_profiles_sealed_key_check CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))),
+    CONSTRAINT sandbox_browser_profiles_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_browser_profiles_storage_key_check CHECK (((storage_key IS NULL) OR ((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512))))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_profiles; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_profiles IS 'ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.';
+
+
+--
 -- Name: sandbox_egress_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63547,6 +63608,9 @@ CREATE TABLE public.sandbox_sessions (
     fork_capture_id uuid,
     fork_requested_at timestamp with time zone,
     fork_local_refused_at timestamp with time zone,
+    browser_profile_id uuid,
+    browser_profile_mode text,
+    CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
@@ -80762,6 +80826,38 @@ ALTER TABLE ONLY public.sandbox_actions
 
 
 --
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_storage_key_key UNIQUE (storage_key);
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -93510,6 +93606,34 @@ CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btr
 
 
 --
+-- Name: sandbox_browser_profile_saves_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profile_saves_account_idx ON public.sandbox_browser_profile_saves USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_profile_saves_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profile_saves_sweep_idx ON public.sandbox_browser_profile_saves USING btree (state, created_at);
+
+
+--
+-- Name: sandbox_browser_profiles_delete_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profiles_delete_idx ON public.sandbox_browser_profiles USING btree (delete_requested_at) WHERE (delete_requested_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_profiles_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_profiles_used_idx ON public.sandbox_browser_profiles USING btree (last_used_at);
+
+
+--
 -- Name: sandbox_session_captures_consumed; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93535,6 +93659,13 @@ CREATE INDEX sandbox_session_usage_account_idx ON public.sandbox_session_usage U
 --
 
 CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: sandbox_sessions_browser_profile_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
 
 
 --
@@ -119627,6 +119758,22 @@ ALTER TABLE ONLY public.sandbox_actions
 
 ALTER TABLE ONLY public.sandbox_actions
     ADD CONSTRAINT sandbox_actions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_profile_saves sandbox_browser_profile_saves_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profile_saves
+    ADD CONSTRAINT sandbox_browser_profile_saves_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_profiles sandbox_browser_profiles_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_profiles
+    ADD CONSTRAINT sandbox_browser_profiles_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

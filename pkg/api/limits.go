@@ -12286,6 +12286,14 @@ var (
 	SandboxLiveViewersMax      = [4]int{0, 2, 5, 10}
 	SandboxLiveViewFPS         = [4]int{0, 5, 10, 10}
 	SandboxLiveControlGraceSec = 60
+	// ADR-20261128180713 §2: an account keeps at most
+	// SandboxBrowserProfilesMax browser profiles, each saved at most
+	// SandboxBrowserProfileMaxMB (a save over it fails and keeps the last
+	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted.
+	// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces.
+	SandboxBrowserProfilesMax     = [4]int{0, 5, 50, 200}
+	SandboxBrowserProfileMaxMB    = [4]int{0, 100, 250, 500}
+	SandboxBrowserProfileIdleDays = [4]int{0, 30, 90, 90}
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
