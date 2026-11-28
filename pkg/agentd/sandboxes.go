@@ -54,6 +54,7 @@ type SandboxStore interface {
 	CompleteSandboxSnapshot(ctx context.Context, id string, bytes int64, sha256 string) error
 	DeleteSandboxSnapshot(ctx context.Context, id string) error
 	SweepableSandboxSnapshots(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableSandboxSnapshot, error)
+	DeleteEndedSandboxWebhooks(ctx context.Context, retentionDays, batch int) (int64, error)
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
@@ -277,7 +278,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx), s.sweepWebhooks(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -825,6 +826,20 @@ func (s *Sandboxes) pauseDue(ss *session, now time.Time, idle time.Duration) str
 		return "idle"
 	}
 	return ""
+}
+
+// sandboxWebhookSweepBatch bounds the session webhooks one sweep deletes.
+const sandboxWebhookSweepBatch = 500
+
+// sweepWebhooks deletes the webhooks of sessions that ended
+// SandboxWebhookRetentionDays ago with nothing left to deliver
+// (ADR-20261129090000).
+func (s *Sandboxes) sweepWebhooks(ctx context.Context) error {
+	n, err := s.store.DeleteEndedSandboxWebhooks(ctx, api.SandboxWebhookRetentionDays, sandboxWebhookSweepBatch)
+	if n > 0 {
+		s.log.Info("agentd: deleted ended sessions' webhooks", "count", n)
+	}
+	return err
 }
 
 // sandboxPauseReason is the row's pause_reason for pauseDue's why: an

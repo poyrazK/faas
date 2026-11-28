@@ -38,10 +38,17 @@ func open(t *testing.T) *pgxpool.Pool {
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
-		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+		-- app_webhooks_scope_chk stands in for the receiver constraint in the
+		-- shape ADR-20261129090000's migration widens.
+		CREATE TABLE app_webhooks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid, account_id uuid NOT NULL,
+			scope text NOT NULL DEFAULT 'app', target_url text NOT NULL DEFAULT '', secret_sealed bytea NOT NULL DEFAULT '\x',
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', created_by_account_id uuid,
+			platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (scope = 'app' OR (scope = 'account' AND cardinality(event_filter) <= 12
+				AND event_filter <@ ARRAY['deployment.live', 'agent_run.finished', 'agent.approval.denied'])));
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
-			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
+			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, status text NOT NULL DEFAULT 'pending',
+			source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
@@ -67,7 +74,9 @@ func open(t *testing.T) *pgxpool.Pool {
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
 	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
-		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql"} {
+		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
+		"20261129100000100_sandbox_lifecycle_webhooks.sql", "20261129100000200_validate_sandbox_lifecycle_webhooks.sql",
+		"20261129100000300_retire_old_receiver_scope_constraint.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

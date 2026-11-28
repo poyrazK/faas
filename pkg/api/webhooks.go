@@ -268,7 +268,7 @@ type SandboxWebhookUsageView struct {
 // headers, so a receiver could not tell it from Gregale's own event
 // (event-driven hunt #16).
 func ReservedAppWebhookEvent(typ string) bool {
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedSandboxWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}

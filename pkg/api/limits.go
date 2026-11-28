@@ -12345,6 +12345,10 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxWebhookRetentionDays is how long a session's own webhook
+	// (ADR-20261129090000) outlives the session, for its last deliveries'
+	// retries and redrives; agentd's sweep deletes it then.
+	SandboxWebhookRetentionDays = 7
 	// SandboxReattachGraceSec is how long vmmd keeps a persistent session's VM
 	// running after its stream ended without a close or a pause, for agentd
 	// to take it over again (§7: schedd and agentd restarts).

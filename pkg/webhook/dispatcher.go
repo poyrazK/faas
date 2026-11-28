@@ -727,6 +727,15 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 	} else if hook.Scope == state.AppWebhookScopeAccount && row.AppID == "" {
 		source = "urn:gregale:account:" + row.AccountID
 		subject = "accounts/" + row.AccountID
+	} else if hook.Scope == state.AppWebhookScopeSandboxSession {
+		// ADR-20261129090000: a session's own webhook; the payload names
+		// the session.
+		var p struct {
+			SandboxID string `json:"sandbox_id"`
+		}
+		_ = json.Unmarshal(row.Payload, &p)
+		source = "urn:gregale:sandbox:" + p.SandboxID
+		subject = "sandboxes/" + p.SandboxID
 	}
 	evt := webhookout.Event{
 		ID:         row.ID,

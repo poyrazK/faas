@@ -86,6 +86,9 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// Webhooks checks and seals a session's own webhook
+	// (ADR-20261129090000); nil makes webhook sandbox_unsupported.
+	Webhooks *Webhooks
 }
 
 // codeInterpreter turns preset code-interpreter into an image session of
@@ -128,6 +131,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if prob == nil && body.Template != "" {
 		prob = h.template(r.Context(), acct, body.Template, &admission)
 	}
+	var hook *api.SandboxWebhookView
+	if prob == nil {
+		hook, prob = h.webhook(r.Context(), body.Webhook, &admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -138,7 +145,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
-	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
+	view := h.view(acct, sb, true)
+	view.Webhook = hook
+	httpkit.WriteJSON(w, http.StatusCreated, view)
 }
 
 // image caches a seller image for the session after every other check
@@ -217,7 +226,9 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+	view := h.view(acct, sb, true)
+	view.Webhook = h.webhookView(r.Context(), acct.ID, sb.ID)
+	httpkit.WriteJSON(w, http.StatusOK, view)
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout

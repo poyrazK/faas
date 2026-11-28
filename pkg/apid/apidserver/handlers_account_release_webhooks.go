@@ -17,15 +17,16 @@ import (
 )
 
 // validateAccountReleaseWebhookFilter accepts release events, and agent run
-// events for an account in the agent_runs rollout (ADR-20261027090010 §8). Outside
-// it the agent events are rejected like any unknown event.
+// and sandbox events for an account in the agent_runs rollout
+// (ADR-20261027090010 §8, ADR-20261129090000). Outside it the agent and
+// sandbox events are rejected like any unknown event.
 func validateAccountReleaseWebhookFilter(events []string, agentEvents bool, runEvents ...bool) *api.Problem {
 	vocabulary := append([]string{}, api.AllowedAccountReleaseWebhookEvents...)
 	if len(runEvents) > 0 && runEvents[0] {
 		vocabulary = append(vocabulary, api.AllowedAccountRunWebhookEvents...)
 	}
 	if agentEvents {
-		vocabulary = append(append([]string{}, vocabulary...), api.AllowedAccountAgentWebhookEvents...)
+		vocabulary = append(append(append([]string{}, vocabulary...), api.AllowedAccountAgentWebhookEvents...), api.AllowedSandboxWebhookEvents...)
 	}
 	if len(events) == 0 || len(events) > len(vocabulary) {
 		return api.ErrAppWebhookInvalid(fmt.Sprintf("event_filter must contain 1–%d account events", len(vocabulary)))

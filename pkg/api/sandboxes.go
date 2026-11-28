@@ -293,6 +293,9 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Webhook posts the session's lifecycle events to its own URL
+	// (ADR-20261129090000).
+	Webhook *SandboxWebhookRequest `json:"webhook,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -503,6 +506,27 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
+	// Webhook is the session's own webhook (ADR-20261129090000). Its secret
+	// is shown once, in the create response, when Gregale generated it.
+	Webhook *SandboxWebhookView `json:"webhook,omitempty"`
+}
+
+// SandboxWebhookRequest gives a session its own webhook
+// (ADR-20261129090000): sandbox events (all of AllowedSandboxWebhookEvents
+// when Events is empty) are posted to URL, signed with Secret as account
+// webhooks are. An empty Secret is generated and returned once.
+type SandboxWebhookRequest struct {
+	URL    string   `json:"url"`
+	Events []string `json:"events,omitempty"`
+	Secret string   `json:"secret,omitempty"`
+}
+
+// SandboxWebhookView is a session's own webhook. Secret is set only in the
+// create response, and only for a secret Gregale generated.
+type SandboxWebhookView struct {
+	URL    string   `json:"url"`
+	Events []string `json:"events"`
+	Secret string   `json:"secret,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

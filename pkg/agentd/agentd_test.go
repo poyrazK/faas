@@ -44,10 +44,13 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
-		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+		CREATE TABLE app_webhooks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid, account_id uuid NOT NULL,
+			scope text NOT NULL DEFAULT 'app', target_url text NOT NULL DEFAULT '', secret_sealed bytea NOT NULL DEFAULT '\x',
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', sandbox_session_id uuid,
+			created_by_account_id uuid);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
-			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
+			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, status text NOT NULL DEFAULT 'pending',
+			source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
@@ -93,6 +96,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
 			t.Fatalf("apply %s: %v", name, err)
 		}
+	}
+	// ADR-20261129090000's pause reason; its migration also rewrites the
+	// receiver constraint, which these projected tables do not carry.
+	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_sessions ADD COLUMN pause_reason text`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
 		t.Fatal(err)

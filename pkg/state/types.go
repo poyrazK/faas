@@ -4673,6 +4673,9 @@ const (
 	AppWebhookScopeApp            AppWebhookScope = "app"
 	AppWebhookScopeAccount        AppWebhookScope = "account"
 	AppWebhookScopePlatformTenant AppWebhookScope = "platform_tenant"
+	// AppWebhookScopeSandboxSession is a sandbox session's own webhook
+	// (ADR-20261129090000), written by the agents store with the session.
+	AppWebhookScopeSandboxSession AppWebhookScope = "sandbox_session"
 )
 
 // ErrInvalidAppWebhookScope prevents the app-only creation path from silently

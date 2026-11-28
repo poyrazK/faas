@@ -52,6 +52,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	h.EnsureImage = s.ensureSessionImage
 	h.TemplateApps = s.sandboxTemplateApps()
+	// ADR-20261129090000: session webhooks are on once a full release has
+	// applied the receiver constraint that admits the sandbox_session scope.
+	if strings.TrimSpace(getenv("FAAS_SANDBOX_WEBHOOKS")) == "1" {
+		h.Webhooks = &sandboxes.Webhooks{CheckTarget: sandboxWebhookTarget, SealSecret: sealAccountReleaseWebhookSecret}
+	}
 	if s.sessions != nil {
 		// Ed25519, derived from apid's session key: gateways verify with
 		// the public key from Auth.SandboxTokenKeys and cannot mint.
@@ -83,4 +88,14 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}
+}
+
+// sandboxWebhookTarget checks a session webhook's URL as an account
+// webhook's: scheme, length and credentials, then the egress guard
+// (ADR-20261129090000).
+func sandboxWebhookTarget(ctx context.Context, rawURL string) *api.Problem {
+	if prob := validateWebhookURL(rawURL); prob != nil {
+		return prob
+	}
+	return webhookTargetProblem(resolveAndCheckEgress(ctx, rawURL))
 }
