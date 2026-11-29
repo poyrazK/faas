@@ -316,6 +316,7 @@ func TestPg_AlertPresetCatalog_AllEnabledAfterFlip(t *testing.T) {
 		"ai_budget_alerts":                   true,
 		"boot_failing":                       true,
 		"job_failures":                       true,
+		"cron_missed":                        true,
 		"mcp_readiness_unhealthy":            true,
 		"mcp_oauth_issuance_unknown":         true,
 		"mcp_oauth_reauthorization_required": true,

@@ -1203,6 +1203,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeOOMKills(ctx, rule)
 	case state.AlertMetricBootFailures, state.AlertMetricJobFailures:
 		return e.observeFailureCount(ctx, rule)
+	case state.AlertMetricCronMissedRuns:
+		return e.observeCronMissedRuns(ctx, rule)
 	case state.AlertMetricFailedDeployments:
 		// Postgres-backed. Issue #1233 / ADR-123.
 		// Walks the deployments table per migration 00349.
