@@ -116,7 +116,8 @@ type createBranchRequest struct {
 	Branch    struct {
 		Name            string `json:"name"`
 		ParentID        string `json:"parent_id"`
-		ParentTimestamp string `json:"parent_timestamp"`
+		ParentTimestamp string `json:"parent_timestamp,omitempty"`
+		ParentLSN       string `json:"parent_lsn,omitempty"`
 		InitSource      string `json:"init_source"`
 	} `json:"branch"`
 }
@@ -302,8 +303,28 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	payload := createBranchRequest{}
 	payload.Branch.Name = branchName
 	payload.Branch.ParentID = parentID
-	payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
 	payload.Branch.InitSource = "parent-data"
+	// An exact source's target forks at the LSN an independent historical
+	// connection maps the requested point to (ADR-1259 amendment 2026-11-29).
+	// That mapping is ADR-677's proof, taken before the fork: Neon maps a
+	// timestamp to the WAL head of the moment, so a mapping taken after a
+	// timestamp fork can drift past the fork's LSN, and on an idle source
+	// the proof then never matches.
+	resolvedLSN := ""
+	if p.historicalPoints != nil && source.branchID != "" {
+		mapped, err := p.historicalPointLSN(ctx, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		if err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		lsn, err := parseLSN(mapped)
+		if err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		resolvedLSN = formatLSN(lsn)
+		payload.Branch.ParentLSN = resolvedLSN
+	} else {
+		payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
+	}
 	// Branch endpoints otherwise inherit today's project defaults. Those can
 	// differ from the immutable configuration selected for an environment clone.
 	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: p.endpointSettingsForSpec(request.Spec)}}
@@ -316,12 +337,12 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 				return managedpostgres.ObservedDatabase{}, recoveryErr
 			}
 			if recovered.ID != "" {
-				return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, recovered, request)
+				return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, recovered, request, nil, resolvedLSN)
 			}
 		}
 		return managedpostgres.ObservedDatabase{}, err
 	}
-	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record)
+	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record, resolvedLSN)
 }
 
 func (p *Provider) Inspect(ctx context.Context, providerResourceID string) (managedpostgres.ObservedDatabase, error) {
