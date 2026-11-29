@@ -21,4 +21,6 @@
   ansible.builtin.command: systemctl try-restart faas-cloudflared.service  # noqa: command-instead-of-module (systemd module has no try-restart)
   changed_when: true
   listen: restart faas-cloudflared
-  when: not (faas_join_defer_service_handlers | default(false) | bool)
+  when:
+    - faas_edge_tunnel | bool
+    - not (faas_join_defer_service_handlers | default(false) | bool)

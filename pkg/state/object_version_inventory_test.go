@@ -19,6 +19,12 @@ func versionRecord(id string, size int64) state.ObjectVersionInventoryRecord {
 	return state.ObjectVersionInventoryRecord{Identity: hex.EncodeToString(h[:]), Bytes: size}
 }
 
+func classifiedVersionRecord(id string, size int64, kind string) state.ObjectVersionInventoryRecord {
+	record := versionRecord(id, size)
+	record.Kind = kind
+	return record
+}
+
 func versionCandidate(b state.ObjectBucket, size int64) state.ObjectUploadCompletion {
 	return state.ObjectUploadCompletion{ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, SubjectID: "credential", Key: "same-key", Bytes: size, Status: "pending"}
 }
@@ -60,6 +66,7 @@ func objectVersionInventorySuite(t *testing.T, st accountingStore, checkCleanup 
 	writes := st.(state.ObjectTrackedGatewayUploadStore)
 	capacity := st.(state.ObjectCapacityStore)
 	versions := st.(state.ObjectVersionInventoryStore)
+	capacityRead := st.(state.ObjectBucketUploadCapacityStore)
 	c, err := writes.BeginTrackedGatewayUpload(ctx, versionCandidate(b, 10), p)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +89,7 @@ func objectVersionInventorySuite(t *testing.T, st accountingStore, checkCleanup 
 	if _, err = versions.StageObjectVersionInventoryPage(ctx, j.ID, "stale", "private-next", []state.ObjectVersionInventoryRecord{versionRecord("a", 10)}); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("stale page", err)
 	}
-	j, err = versions.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "private-next", []state.ObjectVersionInventoryRecord{versionRecord("a", 10)})
+	j, err = versions.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "private-next", []state.ObjectVersionInventoryRecord{classifiedVersionRecord("a", 10, state.InventoryVersionCurrent)})
 	if err != nil || j.State != "waiting" || j.ScannedPages != 1 || j.ScannedBytes != 10 {
 		t.Fatal(j, err)
 	}
@@ -92,6 +99,9 @@ func objectVersionInventorySuite(t *testing.T, st accountingStore, checkCleanup 
 	snap, _ := st.ObjectUsage(ctx, b.AccountID, time.Now())
 	if snap.Buckets[0].BaselineBytes != 0 || snap.Buckets[0].GrantedBytes != 10 {
 		t.Fatal("partial scan changed quota", snap)
+	}
+	if view, readErr := capacityRead.ObjectBucketUploadCapacity(ctx, b.AccountID, b.ID, p, time.Now().UTC()); readErr != nil || view.VersionInventory != nil {
+		t.Fatal("partial inventory exposed a version breakdown", view, readErr)
 	}
 	for _, e := range []error{st.AdmitObjectURL(ctx, b.AccountID, b.ID, "same-key", 1, true, p), capacity.BeginObjectWrite(ctx, b.AccountID, b.ID, uuid.NewString(), "same-key", 1, p)} {
 		if !errors.Is(e, state.ErrConflict) {
@@ -116,12 +126,20 @@ func objectVersionInventorySuite(t *testing.T, st accountingStore, checkCleanup 
 			t.Fatal("invalid page accepted", err)
 		}
 	}
-	j, err = versions.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "", []state.ObjectVersionInventoryRecord{versionRecord("b", 11), versionRecord("marker", 9)})
+	j, err = versions.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "", []state.ObjectVersionInventoryRecord{
+		classifiedVersionRecord("b", 11, state.InventoryVersionRetained),
+		classifiedVersionRecord("marker", 9, state.InventoryVersionMarker),
+	})
 	if err != nil || j.State != "completed" || j.AfterBytes != 30 || j.AfterKeys != 3 || j.ScannedPages != 2 {
 		t.Fatal(j, err)
 	}
 	if checkCleanup != nil {
 		checkCleanup()
+	}
+	view, err := capacityRead.ObjectBucketUploadCapacity(ctx, b.AccountID, b.ID, p, time.Now().UTC())
+	want := api.ObjectVersionInventoryBreakdown{CurrentBytes: 10, RetainedVersionBytes: 11, DeleteMarkerBytes: 9}
+	if err != nil || view.InventoryBytes == nil || *view.InventoryBytes != 30 || view.InventoryObservedAt == nil || view.VersionInventory == nil || *view.VersionInventory != want {
+		t.Fatal("completed inventory lost the version breakdown", view, err)
 	}
 	raw, _ := json.Marshal(j)
 	if strings.Contains(string(raw), "private-next") || strings.Contains(string(raw), "Identity") {
@@ -260,9 +278,12 @@ func TestObjectVersionInventoryRestartAndDatabaseFencesPG(t *testing.T) {
 	if _, err = pool.Exec(ctx, `UPDATE object_storage_bucket_usage SET baseline_bytes=0,granted_bytes=0 WHERE bucket_id=$1`, b.ID); err == nil {
 		t.Fatal("legacy rebase bypassed fence")
 	}
-	j, err = st.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "", []state.ObjectVersionInventoryRecord{versionRecord("two", 20)})
+	j, err = st.StageObjectVersionInventoryPage(ctx, j.ID, j.Token, "", []state.ObjectVersionInventoryRecord{classifiedVersionRecord("two", 20, state.InventoryVersionCurrent)})
 	if err != nil || j.AfterBytes != 30 {
 		t.Fatal(j, err)
+	}
+	if view, readErr := st.ObjectBucketUploadCapacity(ctx, b.AccountID, b.ID, p, time.Now().UTC()); readErr != nil || view.InventoryBytes == nil || *view.InventoryBytes != 30 || view.VersionInventory != nil {
+		t.Fatal("an unclassified page changed quota or exposed a partial breakdown", view, readErr)
 	}
 	for _, q := range []string{
 		`UPDATE object_storage_bucket_usage SET inventory_scope='current' WHERE bucket_id=$1`,

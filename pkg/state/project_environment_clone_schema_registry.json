@@ -13959,6 +13959,16 @@
     "kind": "operational"
   },
   {
+    "table": "object_lifecycle_multipart_releases",
+    "columns": ["released_part_bytes", "upload_id"],
+    "kind": "operational"
+  },
+  {
+    "table": "object_lifecycle_protection_deferrals",
+    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "kind": "operational"
+  },
+  {
     "table": "object_lifecycle_scans",
     "columns": [
       "bucket_id",
@@ -14156,6 +14166,8 @@
       "baseline_bytes",
       "baseline_keys",
       "bucket_id",
+      "current_version_bytes",
+      "delete_marker_bytes",
       "granted_bytes",
       "granted_keys",
       "inventory_scope",
@@ -14163,7 +14175,9 @@
       "observed_at",
       "observed_bytes",
       "observed_keys",
-      "token"
+      "retained_version_bytes",
+      "token",
+      "version_breakdown_observed_at"
     ],
     "kind": "operational"
   },
@@ -14473,6 +14487,7 @@
     "columns": [
       "bytes",
       "identity_hash",
+      "inventory_kind",
       "job_id"
     ],
     "kind": "operational"
@@ -14501,6 +14516,8 @@
       "app_id",
       "bucket_id",
       "bytes",
+      "checksum_sha256",
+      "checksum_verified",
       "content_type",
       "created_at",
       "encryption_default_revision",
@@ -16468,6 +16485,7 @@
     "table": "pr_preview_sets",
     "columns": [
       "account_id",
+      "branch_fallback",
       "closed_at",
       "commit_sha",
       "installation_id",

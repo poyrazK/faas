@@ -128,7 +128,7 @@ func (m *MemStore) DispatchTrackedObjectUpload(ctx context.Context, account, buc
 	return cloneObjectUploadCompletion(c), nil
 }
 func (m *MemStore) finishTrackedObjectUploadLocked(old, c ObjectUploadCompletion) (ObjectUploadCompletion, error) {
-	if !validTrackedEncryptionResult(old, c) {
+	if !validTrackedEncryptionResult(old, c) || !validTrackedUploadChecksumResult(old, c) {
 		return cloneObjectUploadCompletion(old), ErrConflict
 	}
 	if old.WritePhase == ObjectUploadSettled {
@@ -153,6 +153,7 @@ func (m *MemStore) finishTrackedObjectUploadLocked(old, c ObjectUploadCompletion
 	old.RecoveryVersionsObserved = old.RecoveryVersionsObserved || c.RecoveryVersionsObserved || c.ProviderVersionID != "" && c.ProviderVersionID != "null"
 	old.ETag = c.ETag
 	old.Status = c.Status
+	old.ChecksumVerified = c.Status == "completed" && old.ChecksumSHA256 != ""
 	old.ErrorCode = c.ErrorCode
 	dispatched := old.WritePhase == ObjectUploadDispatched
 	old.WritePhase = ObjectUploadSettled
@@ -301,7 +302,7 @@ func (m *MemStore) GetObjectUploadReceipt(ctx context.Context, account, app, rou
 var _ ObjectTrackedGatewayUploadStore = (*MemStore)(nil)
 
 func (m *MemStore) BeginTrackedGatewayUpload(_ context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
-	if c.EncryptionDefaultRevision != 0 || !validTrackedGatewayUpload(c) {
+	if c.EncryptionDefaultRevision != 0 || c.ChecksumSHA256 != "" || !validTrackedGatewayUpload(c) {
 		return cloneObjectUploadCompletion(c), ErrConflict
 	}
 	c.Origin = "gateway"

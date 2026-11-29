@@ -35,6 +35,8 @@ type ObjectBucketUsage struct {
 	ObservedBytes, ObservedKeys                            int64
 	MultipartBytes                                         int64
 	ObservedAt, AttemptAt, LeaseUntil                      time.Time
+	VersionBreakdownObservedAt                             time.Time
+	VersionBreakdown                                       api.ObjectVersionInventoryBreakdown
 	Token                                                  string
 	InventoryScope                                         string
 	RequestCount, EgressBytes                              int64
