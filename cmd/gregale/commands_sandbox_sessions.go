@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <list|get|pause|resume|fork|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <list|get|pause|resume|fork|port-forward|rm> [args]"
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -45,6 +45,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionPauseResume(args[1:], false)
 	case "fork":
 		return cmdSandboxSessionFork(args[1:])
+	case "port-forward":
+		return cmdSandboxSessionPortForward(args[1:])
 	case subRm:
 		return cmdSandboxSessionRm(args[1:])
 	}

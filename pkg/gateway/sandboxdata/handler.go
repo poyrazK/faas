@@ -53,6 +53,8 @@ type Handler struct {
 	Resumer Resumer
 	Log     *slog.Logger
 	Now     func() time.Time
+
+	tcp tcpConns
 }
 
 const (
@@ -96,6 +98,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", withCallState(h.workspaceHydrate))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", withCallState(h.workspacePersist))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/tcp/{port}", withCallState(h.tcpTunnel))
 }
 
 // claims verifies the call's session token for the session in its path.

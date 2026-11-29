@@ -592,11 +592,24 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace":
+	case "exec", "files", "stdin", "env", "code", "workspace", "tcp":
 		return true
 	}
 	return false
 }
+
+// SandboxTCPSubprotocol is the WebSocket subprotocol of a session's TCP
+// tunnel, GET /v1/sandboxes/{id}/tcp/{port} on the data plane
+// (ADR-20261027090013 item 17), authorized by the session token. Each
+// binary message carries bytes of the TCP stream, in order, each way. An
+// empty binary message from the client half-closes its side (the guest port
+// reads EOF); the server closes the WebSocket once the guest port closes,
+// with SandboxTCPClosePortClosed when nothing listens there.
+const SandboxTCPSubprotocol = "gregale.sandbox-tcp.v1"
+
+// SandboxTCPClosePortClosed is the WebSocket close code of a tunnel to a
+// guest port nothing listens on.
+const SandboxTCPClosePortClosed = 4404
 
 // File links (ADR-20261027090013 amendment "file links"): a short-lived
 // signed URL that reads or writes one workspace path without the session

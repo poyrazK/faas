@@ -5201,6 +5201,12 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
+				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
+				Flags: []cliFlag{
+					{Name: "local-port", Short: "local port to listen on (default: the session port, or any free one)", Value: "N"},
+					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
+				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
 		},
 	},

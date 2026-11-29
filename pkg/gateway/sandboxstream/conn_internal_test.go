@@ -1,6 +1,6 @@
 // adr: 20261027090013 §11 — a port nothing listens on answers as a closed
 // port even when the request write loses the race to the guest's error frame.
-package sandboxpreview
+package sandboxstream
 
 import (
 	"encoding/json"
@@ -38,16 +38,16 @@ func TestWriteAfterTheGuestEndedTheCallReportsItsResult(t *testing.T) {
 	call := &endedCall{frames: make(chan *vmmdpb.SandboxCallEvent, 1)}
 	call.frames <- &vmmdpb.SandboxCallEvent{Frame: &vmmdpb.SandboxFrame{Type: sandboxproto.FrameError, Body: body}}
 	close(call.frames)
-	c := &streamConn{stream: call, cancel: func() {}, ended: make(chan struct{})}
+	c := &Conn{stream: call, cancel: func() {}, ended: make(chan struct{})}
 	read := make(chan error, 1)
 	go func() {
 		_, err := c.Read(make([]byte, 1))
 		read <- err
 	}()
-	if _, err := c.Write([]byte("GET / HTTP/1.1\r\n\r\n")); !errors.Is(err, errPortClosed) {
+	if _, err := c.Write([]byte("GET / HTTP/1.1\r\n\r\n")); !errors.Is(err, ErrPortClosed) {
 		t.Fatalf("write = %v, want the closed port", err)
 	}
-	if err := <-read; !errors.Is(err, errPortClosed) {
+	if err := <-read; !errors.Is(err, ErrPortClosed) {
 		t.Fatalf("read = %v", err)
 	}
 }

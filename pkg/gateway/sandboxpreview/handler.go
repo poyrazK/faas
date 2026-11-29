@@ -16,7 +16,6 @@ package sandboxpreview
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -33,7 +32,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 )
 
@@ -288,30 +287,13 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		return nil, errNodeUnreachable
 	}
 	// The call outlives the dial: it ends when the connection closes.
-	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	fail := func(err error) (net.Conn, error) {
-		cancel()
+	conn, err := sandboxstream.Dial(ctx, client, t.instanceID, t.sandboxID, t.port, func() { _ = closer.Close(); release() })
+	if err != nil {
 		_ = closer.Close()
 		release()
 		return nil, err
 	}
-	stream, err := client.SandboxCall(callCtx)
-	if err != nil {
-		return fail(err)
-	}
-	req := sandboxproto.Request{Op: sandboxproto.OpPortConnect, Port: t.port}
-	if err := req.Validate(); err != nil {
-		return fail(err)
-	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return fail(err)
-	}
-	start := &vmmdpb.SandboxCallStart{Instance: t.instanceID, SandboxId: t.sandboxID, Request: body}
-	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return fail(err)
-	}
-	return &streamConn{stream: stream, cancel: cancel, ended: make(chan struct{}), onClose: func() { _ = closer.Close(); release() }}, nil
+	return conn, nil
 }
 
 var (
@@ -321,7 +303,7 @@ var (
 
 func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, errPortClosed):
+	case errors.Is(err, sandboxstream.ErrPortClosed):
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeSandboxPortClosed, "Nothing listens on the port",
 			"the sandbox session exposes this port, but nothing in it listens there; start the server on 0.0.0.0 or 127.0.0.1"))
 	case errors.Is(err, errConnCap):

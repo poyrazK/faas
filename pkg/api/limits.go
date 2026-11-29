@@ -12375,6 +12375,11 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxTCPConnsPerSession bounds a session's open TCP tunnels per
+	// gateway, and SandboxTCPMaxMessageBytes one tunnel message
+	// (ADR-20261027090013 item 17).
+	SandboxTCPConnsPerSession = 32
+	SandboxTCPMaxMessageBytes = 1 << 20
 	// SandboxFileLinkDefaultSec is a sandbox file link's lifetime when none
 	// is asked for, and SandboxFileLinkMaxSec the longest one may ask for
 	// (ADR-20261027090013 amendment "file links"); a link also stops working

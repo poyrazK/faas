@@ -1,7 +1,12 @@
-package sandboxpreview
+// Package sandboxstream carries one TCP connection to a sandbox session's
+// guest port over a SandboxCall port_connect stream (ADR-20261027090013
+// §11). Previews proxy HTTP over it, and the data plane's TCP tunnel
+// splices a WebSocket to it.
+package sandboxstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -12,17 +17,46 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
-// errPortClosed is a guest port nothing listens on.
-var errPortClosed = errors.New("sandboxpreview: nothing listens on the guest port")
+// ErrPortClosed is a guest port nothing listens on.
+var ErrPortClosed = errors.New("sandboxstream: nothing listens on the guest port")
 
-// errGuest is any other guest refusal of port_connect.
-var errGuest = errors.New("sandboxpreview: the guest refused the connection")
+// ErrGuest is any other guest refusal of port_connect.
+var ErrGuest = errors.New("sandboxstream: the guest refused the connection")
 
-// streamConn is one TCP connection to a guest port, carried by a SandboxCall
+// Dial starts a port_connect call to port on the session's VM. The call
+// outlives ctx's cancellation and ends when the connection closes; onClose,
+// when set, runs once then. A refusal by the guest (a closed port) comes
+// from the first Read or Write, not from Dial.
+func Dial(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (*Conn, error) {
+	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stream, err := client.SandboxCall(callCtx)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpPortConnect, Port: port}
+	if err := req.Validate(); err != nil {
+		cancel()
+		return nil, err
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	start := &vmmdpb.SandboxCallStart{Instance: instance, SandboxId: sandboxID, Request: body}
+	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
+		cancel()
+		return nil, err
+	}
+	return &Conn{stream: stream, cancel: cancel, ended: make(chan struct{}), onClose: onClose}, nil
+}
+
+// Conn is one TCP connection to a guest port, carried by a SandboxCall
 // port_connect stream: what is written goes as data frames, what the guest
 // port sends comes back as data frames, and the call's result is the end of
 // the connection.
-type streamConn struct {
+type Conn struct {
 	stream  vmmdpb.Vmmd_SandboxCallClient
 	cancel  context.CancelFunc
 	onClose func()
@@ -41,7 +75,7 @@ type streamConn struct {
 	closeOnce sync.Once
 }
 
-func (c *streamConn) Read(p []byte) (int, error) {
+func (c *Conn) Read(p []byte) (int, error) {
 	for len(c.rbuf) == 0 {
 		if c.rerr != nil {
 			c.end(c.rerr)
@@ -63,9 +97,9 @@ func (c *streamConn) Read(p []byte) (int, error) {
 			c.rerr = io.EOF
 		case sandboxproto.FrameError:
 			var e sandboxproto.ErrorFrame
-			c.rerr = errGuest
+			c.rerr = ErrGuest
 			if sandboxproto.DecodeStrict(f.GetBody(), &e) == nil && e.Code == sandboxproto.CodePortClosed {
-				c.rerr = errPortClosed
+				c.rerr = ErrPortClosed
 			}
 		}
 	}
@@ -74,7 +108,7 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (c *streamConn) Write(p []byte) (int, error) {
+func (c *Conn) Write(p []byte) (int, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.wclosed {
@@ -99,7 +133,7 @@ func (c *streamConn) Write(p []byte) (int, error) {
 const callEndWait = 5 * time.Second
 
 // end records how the call ended, once.
-func (c *streamConn) end(err error) {
+func (c *Conn) end(err error) {
 	c.endOnce.Do(func() {
 		c.endErr = err
 		if c.ended != nil {
@@ -111,7 +145,7 @@ func (c *streamConn) end(err error) {
 // sendErr turns a Send that found the call over (io.EOF) into the call's
 // result: a guest that refuses port_connect ends the call at once, and the
 // request write can lose that race to the guest's error frame.
-func (c *streamConn) sendErr(err error) error {
+func (c *Conn) sendErr(err error) error {
 	if !errors.Is(err, io.EOF) || c.ended == nil {
 		return err
 	}
@@ -119,7 +153,7 @@ func (c *streamConn) sendErr(err error) error {
 	defer timer.Stop()
 	select {
 	case <-c.ended:
-		if errors.Is(c.endErr, errPortClosed) || errors.Is(c.endErr, errGuest) {
+		if errors.Is(c.endErr, ErrPortClosed) || errors.Is(c.endErr, ErrGuest) {
 			return c.endErr
 		}
 	case <-timer.C:
@@ -129,7 +163,7 @@ func (c *streamConn) sendErr(err error) error {
 
 // CloseWrite ends what is sent to the guest port; the guest half-closes its
 // side of the TCP connection.
-func (c *streamConn) CloseWrite() error {
+func (c *Conn) CloseWrite() error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.wclosed {
@@ -143,7 +177,7 @@ func (c *streamConn) CloseWrite() error {
 }
 
 // Close ends the call, which closes the guest's TCP connection.
-func (c *streamConn) Close() error {
+func (c *Conn) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
 		if c.onClose != nil {
@@ -153,16 +187,16 @@ func (c *streamConn) Close() error {
 	return nil
 }
 
-func (c *streamConn) LocalAddr() net.Addr  { return previewAddr{} }
-func (c *streamConn) RemoteAddr() net.Addr { return previewAddr{} }
+func (c *Conn) LocalAddr() net.Addr  { return portAddr{} }
+func (c *Conn) RemoteAddr() net.Addr { return portAddr{} }
 
 // Deadlines are not supported: the request's context and the call's
 // cancellation bound the connection instead.
-func (c *streamConn) SetDeadline(time.Time) error      { return nil }
-func (c *streamConn) SetReadDeadline(time.Time) error  { return nil }
-func (c *streamConn) SetWriteDeadline(time.Time) error { return nil }
+func (c *Conn) SetDeadline(time.Time) error      { return nil }
+func (c *Conn) SetReadDeadline(time.Time) error  { return nil }
+func (c *Conn) SetWriteDeadline(time.Time) error { return nil }
 
-type previewAddr struct{}
+type portAddr struct{}
 
-func (previewAddr) Network() string { return "sandbox-port" }
-func (previewAddr) String() string  { return "sandbox-port" }
+func (portAddr) Network() string { return "sandbox-port" }
+func (portAddr) String() string  { return "sandbox-port" }
