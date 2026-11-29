@@ -19,6 +19,52 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
+Selling an MCP server (API monetization, dark behind the `api_monetization`
+flag) is not a GA row either. `TestMCPSeller` (full tier) skips while the
+account lacks the flag. It deploys its own OAuth issuer (a static app serving
+discovery and the JWKS of a key the journey generates) and a Node starter
+private to that issuer, then covers: a free plan with a monthly cap on one
+tool (`plan_created`), free-only sign-up with `--oauth-consumers
+--account-tools` (`signup_opened`), the listing (`listing_published`;
+`listing_public`: the JSON, the page with its CSP, `server.json`;
+`listing_republish_keeps_fields`), a customer's first sign-in becoming a
+consumer linked to the issuer and subject (`sign_in_becomes_customer`), the
+account tools in `tools/list` (`account_tools_listed`), the cap refused in MCP
+terms with `consumer_plan_limit_exceeded` while other tools still answer
+(`tool_cap_refuses`), seller stats showing the OAuth sign-up and the tool's
+units (`seller_stats`), a revoked customer refused (`revoked_customer_refused`)
+and unpublishing (`listing_unpublished`). Not covered: paid plans, card
+checkout and upgrades (need a connected Stripe test account), the URL
+elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
+the management MCP tool for seller stats.
+
+Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
+flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
+skips unless the account is on Scale, has the flag and has an address an
+operator assigned with `gregalectl static-egress-ips set`. It deploys the probe,
+checks the unpinned app does not already leave from the address
+(`shared_egress_first`), pins it (`pin`: `show` reads it back active), restarts
+the app onto the address's node (`restart_onto_the_address_node`), checks the
+probe's `/source-ip` reports the address (`leaves_from_the_pinned_address`), and
+clears the pin (`clear`: outbound traffic stops leaving from it). Not covered:
+the inactive pin after a downgrade, a wake refused while the address's node is
+down (`static_egress_node`), and operator inventory changes (both need an
+operator session).
+
+Route resource peaks and route splits (ADR-20261121170000, dark behind the
+`route_resource_peaks` flag) are not a GA row. `TestRouteSplit` (full tier,
+about 25 minutes) skips when the account records no resource minutes. Over 12
+minutes the probe's `/grow` retains 256 MB in three of them while `/` is
+called in every one (`heavy_route_traffic`); then `app scale --suggest` names
+`/grow` (`suggests_the_heavy_route`), `--apply-split` reaches `done`
+(`apply_split`), `/grow` on the app's URL is served by the route's app, as its
+logs show (`route_served_by_the_route_app`), `/` stays (`other_paths_stay`),
+the route's app refuses requests on its own URL (`route_app_not_served_directly`),
+and `--undo-split` brings `/grow` back (`undo_split`, `route_back_on_the_app`)
+and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
+apps with bindings, the main app's resize, custom domains on the route's app,
+and the post-split rule guard.
+
 Flags, experiments and product analytics are not GA rows either: no
 capability registry entry lists them. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
@@ -39,6 +85,34 @@ one-service project built from the repository's source: the SDK's variant
 matches `flag inspect`, `track()` accepts a verified customer's conversion
 and drops nothing, and a kill serves the fallback until it is unset.
 Experiment counting is server-side and stays with the Node journey.
+`TestFlagNotifications` (ADR-20261125085913) runs when neither
+`flag-notifications` nor `notification-channels` is hidden for the account
+(the `flag_notifications` platform flag). In a one-service flags project it
+sets a Slack channel no workspace owns as the environment's notification
+channel and reads it back, creates a flag that expired yesterday, waits up to
+70 minutes for the hourly lifecycle check to send the expiry (the channel
+records the refused send), and clears the setting. Experiment decisions,
+rollback alerts, the weekly digest's text and retries stay with the
+apidserver and `pkg/flagnotify` tests.
+
+Sandbox sessions (ADR-20261027090013) are switched off in production, so they
+are not a GA row either. `TestSandboxes` (full tier) skips when the sandbox
+routes answer 404, `capacity_unavailable` or the plan's zero session limit.
+Through the public API with a `deploy:write` key and the session token, it
+creates a `codex` preset session, then checks commands as the guest user and
+as root (and `sudo`), exit status and streams, a background command's handle
+and output, workspace file write/read/list with paths and symlinks outside
+`/workspace` refused, `registries` egress (npm reachable, the open web not),
+an idle freeze and the thaw on the next command (logged, not yet budgeted),
+workspace persist and a second session started from it, a private preview
+port reachable with its token and 404 without it, and close revoking the data
+plane. On its own persistent session (ADR-20261122132055) it pauses, resumes
+with a file and a running process kept (not `resumed_cold`), and forks one
+ephemeral session that holds both. Persist, previews and persistent sessions
+skip when their switches are off (`sandbox_unsupported`,
+`sandbox_previews_off`) or the plan has none (`SandboxPersistentMax`,
+`SandboxForkMax`). The OpenAI Agents SDK client
+and the E2B shim are not driven here yet.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
@@ -73,7 +147,7 @@ pushes and PR previews stay with the package tests.
 | # | GA capability | Journeys and steps | Not covered |
 |---|---|---|---|
 | 1 | Apps: create, update, rename, delete, restore | `TestAppSettingsAndRename` (update, rename), `TestDeleteAndRestore`, every `deployProbe`; `TestAppNameTakenByAnotherAccount` (a deploy under another account's name gets the same `<name>-<suffix>` app twice with a notice; rename onto it answers `app_rename_failed`; needs `GREGALE_E2E_OTHER_TOKEN`), `TestAppNameBlocked` (a blocklisted name: suffixed app, "not available" notice, rename answers `app_name_unavailable`; needs `GREGALE_E2E_BLOCKED_NAME`) | suffixed names for dashboard, MCP and project deploys (only the CLI deploy suffixes) |
-| 2 | Source deploys: local tree, tarball, Dockerfile, resumable uploads | `deployProbe` (local tree), `TestDeploySourceFiles` (offline payload JSON/text, ignore reasons and no API calls), `TestDockerfileTarballAndSecretReload` (tarball + Dockerfile), `TestPythonSourceDeploys` (Python requirements.txt and `uv run` apps on the shared Python runner base), `TestJSFrameworkSourceDeploys` (ADR-20261124160000: a Next.js 16 app (standalone tree when its full `/app` is over the plan's app layer cap) with `/_next/static` and `public` files, and a Bun app on mise's Bun on the shared Node runtime; each parks and wakes) | resumable upload resume after an interrupted upload |
+| 2 | Source deploys: local tree, tarball, Dockerfile, resumable uploads | `deployProbe` (local tree), `TestDeploySourceFiles` (offline payload JSON/text, ignore reasons and no API calls), `TestDockerfileTarballAndSecretReload` (tarball + Dockerfile), `TestPythonSourceDeploys` (Python requirements.txt and `uv run` apps on the shared Python runner base), `TestJSFrameworkSourceDeploys` (ADR-20261124160000: a Next.js 16 app (standalone tree when its full `/app` is over the plan's app layer cap) with `/_next/static` and `public` files, a Bun app on mise's Bun on the shared Node runtime, and pnpm and yarn apps whose start script runs on the runner base's Node (ADR-20261125170000); each parks and wakes) | resumable upload resume after an interrupted upload |
 | 3 | Builds in builder microVMs, build logs, cache | every source deploy (cache hits reported), `TestBuildsAndProvenance` (list, status, provenance, SBOM, build log) | — |
 | 4 | Container image deploys, image preflight | `TestImageRegistryAndDeployTokens/image_deploy`, `TestImagePreflight` | image-published deployments (`registry published`) need a project workload (preview) |
 | 5 | GitHub: install, push-to-deploy, Checks status | `TestGitHubDeploys` (bind, push_to_deploy, checks_status) | App installation itself (done once for the fixture); push-to-deploy is a known failure (no deployment on push, 2026-10-27; an app bind had no project for the push to find, fixed by ADR-20261101160300 and known until released) |
@@ -201,6 +275,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 109, 110 | Managed Postgres and the Data API (preview) | `TestDataAPI`: `data_api_enabled`, `create_database` (followed to `ready`), `create_single_app_api` (`data-api create --migrations`: the release task applies an RLS table and a row), `health_reports_ready` (and, from ADR-20261031095954, the current runtime), `anonymous_read_of_public_relation` (`--public-read`), `other_relations_need_a_token` (unlisted relation, write), `exact_numeric_types` (matching ExactNumber types and fingerprint, followed by --check), `app_delete_refused_while_bound` (`app_has_postgres_bindings`), `data_api_delete` (bindings revoked, app deleted); cleanup purges the database | signed-in requests with a real application JWT; server keys, storage, live reads, usage caps and change hooks; point-in-time restore, resize and overage. Until both capabilities are released to the test account, `data_api_enabled` is a known failure and the rest report blocked; `app_delete_refused_while_bound` and `data_api_delete` need a CLI and control plane release carrying this change |
 | 27, 109 | PR preview databases (preview; ADR-20261102123523) | `TestPreviewDatabases` (full tier, needs `--github-repo`; skips while `preview-databases` or `release-commands` is hidden): `postgres_available`, `create_database`, `deploy_app`, `attach_database`, `migrate_production` (a `migration` binding kept, a release command creates the table, a production row), `previews_empty` (`postgres previews set empty`), `open_pull_request` (a fixture branch whose tree is `testdata/postgres-probe` with a release command), `preview_database_ready` (`POST /v1/apps/{slug}/previews`; the preview's development database and its copies of both bindings ready), `preview_deploy` (`preview create --repo --ref --pr-number`), `preview_reads_its_own_database` (the release command migrated it; it starts empty, takes a write, production keeps its row), `preview_delete_purges_database` | `copy` previews, the GitHub App's automatic preview with its build waiting for the database, the 80% compute hold, the sweep of databases whose preview closed, organization databases |
 | 112 | Realtime channels: resume, tickets, access, occupancy (preview) | `TestRealtime`, the app as its own OIDC issuer (ES256 tokens the journey signs; the probe serves the JWKS and answers callbacks with the callback token): `realtime_enabled`, `deploy_issuer_app`, `jwks_served`, `create_endpoint` (`realtime create`, callback token on stdin), `v1_connect`, `unsigned_handshake_refused` (no token, another key's token), `connection_listed` (`realtime connections --principal`), `server_subscribe`, `live_publish_delivered`, `direct_send_delivered`, `close_connection`; on the resumable protocol `resumable_protocol_offered`, `subscribe_with_presence`, `retained_publish_delivered` (API, `delivery=retained`), `retained_replayed_to_late_subscriber` (`after: 0`), `presence_seen_both_ways` (snapshot, joined, updated), `occupancy_counts_both` (API and live counts), `authorize_callback_refusal`, `subscriptions_per_connection_limit` (ninth refused), `presence_left_on_close`, `ticket_read_only_and_revoked`, `usage_reports_connections`, `delete_endpoint` (sockets close, handshake refused) | SSE subscriptions, consumer groups and workers, inbox, push, schedules, snapshots and reducers, principal access controls, realtime function triggers, static bearer rotation, drains, channel rules and `gregale.yaml` endpoints, Gregale Auth sign-in, the account and per-node connection limits (they need hundreds of sockets). Like `TestObjectStorage`, it does not skip while realtime is unavailable: `realtime_enabled` and `resumable_protocol_offered` are known failures (`known_failures.json`) until the e2e account is released, and the steps after them report blocked |
+| 114 | AI gateway (preview): calls, caps and usage | `TestAIGateway`, the run's shared probe as an OpenAI-compatible provider and a second probe app as the caller: `ai_gateway_enabled`, `deploy_caller`, `add_ai` (CLI: `add ai --provider openai --origin`, key from `OPENAI_API_KEY`, never printed), `price_and_cap` (`ai prices set`, `ai policy --daily-cost 0.05`), `redeploy_caller`, `call_settles_at_price` (the SDK's `OPENAI_BASE_URL`; the provider sees the app's `max_tokens` and the stored key, reported only as its SHA-256), `output_capped_to_budget` (no `max_tokens`: answered with `X-Gregale-AI-Output-Capped`, the ceiling the provider saw), `named_ceiling_over_budget_refused` (429 `outbound_ai_reservation_exceeds_budget`, no `Retry-After`), `usage_reported` (`ai usage`: 72 millicents a call), `remove_integration` | streaming, other providers, caching, guardrails, access tokens and routes (settlement per provider format is `pkg/outbound` `TestProviderResponsesSettleAtTheProvidersBill`). `ai_gateway_enabled` is a known failure until the e2e account is released |
 | 114 | AI gateway (preview): managed prompts | `TestAIManagedPrompts`: `prompts_enabled`, `create_ai_integration` (API: an OpenAI AI integration, no key), `push_first_version` (CLI, YAML file, live v1), `identical_push_unchanged`, `push_second_version` (not live without `--live`), `diff_versions`, `render_locally` (variables and defaults; a missing variable fails), `promote_and_roll_back`, `delete_prompt` | prompt calls through `/p/{name}`, canaries, stats and evaluations (they need a provider key); the rest of the AI gateway. Like `TestOutboundIntegrations`, `prompts_enabled` is a known failure until the e2e account is released |
 | 115 | Outbound integrations and bindings (preview) | `TestOutboundIntegrations`, the run's shared probe as the provider and a second probe app as the caller: `outbound_enabled`, `deploy_caller`, `create_integration` (API: HTTPS origin, `GET` on `/outbound-echo`), `set_credential` (sealed `Authorization`), `credential_never_returned`, `bind_app`, `call_through_relay` (the caller's `GREGALE_OUTBOUND_URL`; the provider sees the sealed credential, reported only as its SHA-256), `route_policy_refused` (403 `outbound_route_not_allowed`), `usage_counted` (integration and binding), `binding_cannot_widen` (400), `unbind_app`, `unbound_app_refused` (403 `outbound_app_not_attached`), `delete_integration` | AI integrations and the AI gateway, credential key pools, request policy and daily budgets being enforced, Runs grants, probe policies and `binding verify --outbound`. Like `TestObjectStorage`, it does not skip while outbound integrations are unavailable: `outbound_enabled` is a known failure (`known_failures.json`) until the e2e account is released, and the steps after it report blocked |
 | 134, 135 | Debug and the production debugger (beta/preview; ADR-127, developer debugger ADR-741) | `TestDebugger` (full tier), a traced probe (`testdata/probe-debugger` wraps the probe: OTLP spans with planted secrets, `GET /` delay per release): `spans_arrive` (`debug coverage` span evidence), `status` (5xx reported, recent failures), `find_request`, `request_get`, `span_tree` (`debug trace`), `evidence_and_explain`, `dependencies` (query pattern scrubbed to `?`), `issues`, `export` (metadata-only NDJSON), `bundle` (schema v2), `no_planted_values` (no planted secret in any output); then a slower release: `regression_detected` (latency regression of `GET /` within ~2 detector passes), `compare`, `acknowledge`. `TestDevDebugger`: `gregale dev --debug` on a local port, `inspector_up` (target discovery), `cdp_evaluate` (DevTools protocol `Runtime.evaluate` in the remote process, `FAAS_DEVELOPER_ENVIRONMENT=1`), `discovery_polls`, `attached_audited`, `audit_not_flooded` (one session per gateway, not per tunnel), `detached_audited` (tunnel count), `refuses_non_developer_app` (409) | safe replay (needs a mirror rule), `debug requests watch`, `debug running`, regression rollback and webhooks, on-demand profiles (row 168, `TestProfileCaptures`), breakpoints held across requests, function-shape `--debug`, Bun/Deno refusal. `TestDebugger/regression_detected` is a known failure until the 2026-11-14 detector fix (ADR-127 amendment) is released |

@@ -535,6 +535,7 @@ var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
+var SandboxSessionPoll = &sandboxSessionPoll
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -598,6 +599,10 @@ var ApplyDeployLifecycleToCreateRequest = applyDeployLifecycleToCreateRequest
 var ApplyDevManifestDefaults = applyDevManifestDefaults
 var ApplyJSONFlag = applyJSONFlag
 var ApplyMCPGatewayPolicy = applyMCPGatewayPolicy
+var SyncExternalOAuthGatewayPolicy = syncExternalOAuthGatewayPolicy
+
+type MCPAccessAuditOptions = mcpAccessAuditOptions
+
 var ApplyMCPTasksStatusChecks = applyMCPTasksStatusChecks
 var ApplyRolloutFlag = applyRolloutFlag
 var SafeFlagName = safeFlagName
@@ -2206,6 +2211,7 @@ var WaitMCPAccessConvergence = waitMCPAccessConvergence
 var WakeRecommendationTier = wakeRecommendationTier
 var WarnClientScopedProtectiveRule = warnClientScopedProtectiveRule
 var WarnRootOnlyProtectiveRule = warnRootOnlyProtectiveRule
+var DefaultEdgeRuleMatchPath = defaultEdgeRuleMatchPath
 var WarnSingleHostProtectiveRule = warnSingleHostProtectiveRule
 var WarnTemplatedEdgeRulePaths = warnTemplatedEdgeRulePaths
 var WatchDevPatch = watchDevPatch
@@ -3076,12 +3082,36 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// MonetizationInView is monetizationInView for the tier defaults (tier) or
+// for an account view that hides hidden.
+func MonetizationInView(tier bool, hidden ...string) bool {
+	if tier {
+		return monetizationInView(capabilityView{tier: true})
+	}
+	return monetizationInView(accountCapabilityView(hidden))
+}
+
+// VerbsDiscoveredBy lists the verbs of command that discovery shows to an
+// account whose view hides hidden.
+func VerbsDiscoveredBy(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	var names []string
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+		if c.Name == command {
+			for _, sub := range c.Subcommands {
+				names = append(names, sub.Name)
+			}
+		}
+	}
+	return names
+}
+
 // RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
 // account whose view hides hidden.
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3136,6 +3166,13 @@ func RunMCPReplayGateForTest(ctx context.Context, endpoint, candidate, serving s
 var SaveAnonymousSession = saveAnonymousSession
 
 func LoadStoredToken() string { return loadStoredToken(io.Discard) }
+
+// UseAnonymousDeploySession makes this invocation's deploy run without an
+// account for accountID until the test ends.
+func UseAnonymousDeploySession(t interface{ Cleanup(func()) }, accountID string) {
+	anonymousDeploySession = &api.AnonymousSessionResponse{AccountID: accountID}
+	t.Cleanup(func() { anonymousDeploySession = nil })
+}
 
 // LoadAnonymousSessionToken exposes the saved anonymous deploy key.
 var LoadAnonymousSessionToken = loadAnonymousSessionToken
@@ -3211,3 +3248,105 @@ var ErrDeployStreamIdle = errDeployStreamIdle
 func StreamDeployLogsWait(ctx context.Context, c *Client, dep api.DeploymentResponse, slug string, wait, idle time.Duration) int {
 	return streamDeployLogsContextWithOptions(ctx, c, dep, slug, streamDeployOptions{waitTimeout: wait, streamIdleTimeout: idle})
 }
+
+// LinkedAppAsArgument exposes linkedAppAsArgument.
+var LinkedAppAsArgument = linkedAppAsArgument
+
+// JobReplayCommandNote exposes jobReplayCommandNote.
+var JobReplayCommandNote = jobReplayCommandNote
+
+// PublicCommandPath exposes publicCommandPath (prod hunt r59).
+var PublicCommandPath = publicCommandPath
+
+var WarnShellLineCommand = warnShellLineCommand
+
+// MCPListingKeep exposes mcpListingKeep.
+var MCPListingKeep = mcpListingKeep
+
+// MCPListingContractCheckable exposes mcpListingContractCheckable.
+var MCPListingContractCheckable = mcpListingContractCheckable
+
+// SetDoctorBootTimings shortens `doctor --boot` waits for the test.
+func SetDoctorBootTimings(cleanup func(func()), startup, stayUp, poll time.Duration) {
+	oldStartup, oldStay, oldPoll := doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll
+	doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = startup, stayUp, poll
+	cleanup(func() { doctorBootStartupTimeout, doctorBootStayUp, doctorBootPoll = oldStartup, oldStay, oldPoll })
+}
+
+// ProcNetListeners renders parseProcNetListeners' result as host:port strings.
+func ProcNetListeners(text string) []string {
+	var out []string
+	for _, l := range parseProcNetListeners(text) {
+		out = append(out, l.String())
+	}
+	return out
+}
+
+// RunDoctorImageChecksWithLocal runs the image checks with a stand-in for the
+// local Docker store: images maps a reference to its `docker image inspect`
+// JSON.
+func RunDoctorImageChecksWithLocal(ctx context.Context, ref string, inspector doctorImageInspector, images map[string]string) doctorReport {
+	return runDoctorImageChecksWithLocal(ctx, ref, nil, inspector, func(_ context.Context, ref string) (doctorLocalImage, bool) {
+		raw, ok := images[ref]
+		if !ok {
+			return doctorLocalImage{}, false
+		}
+		img, err := parseDockerImageInspect([]byte(raw))
+		return img, err == nil
+	})
+}
+
+// SetDoctorBootMemorySources stubs where `doctor --boot` reads the plan, and
+// the --app app's RAM and public host.
+func SetDoctorBootMemorySources(cleanup func(func()), plan func(context.Context) (api.Limits, bool), appInfo func(context.Context, string) (int, string, error)) {
+	oldPlan, oldApp := doctorImagePlanLimits, doctorBootAppInfo
+	doctorImagePlanLimits, doctorBootAppInfo = plan, nil
+	if appInfo != nil {
+		doctorBootAppInfo = func(ctx context.Context, slug string) (doctorBootAppFacts, error) {
+			ram, host, err := appInfo(ctx, slug)
+			return doctorBootAppFacts{ramMB: ram, host: host}, err
+		}
+	}
+	cleanup(func() { doctorImagePlanLimits, doctorBootAppInfo = oldPlan, oldApp })
+}
+
+// SetDoctorBootAppClass stubs the existing app `--boot` reads as one with
+// this workload class.
+func SetDoctorBootAppClass(cleanup func(func()), class string) {
+	old := doctorBootAppInfo
+	doctorBootAppInfo = func(context.Context, string) (doctorBootAppFacts, error) {
+		return doctorBootAppFacts{ramMB: 256, workloadClass: class}, nil
+	}
+	cleanup(func() { doctorBootAppInfo = old })
+}
+
+// RunDeployBootCheck runs `deploy --local-image IMAGE --boot`'s check alone.
+func RunDeployBootCheck(ctx context.Context, image string) int {
+	return runDeployBootCheck(ctx, deployBootFlags{image: image, app: "demo"})
+}
+
+// RetainedLineMatches applies `logs --grep` to an archived log frame.
+var RetainedLineMatches = retainedLineMatches
+
+var CmdAppTasks = cmdAppTasks
+
+// gregale auth init (ADR-1190 amendment "Quickstart").
+type AuthProject = authProject
+type AuthFile = authFile
+type AuthInitResult = authInitResult
+
+var (
+	DetectAuthProject     = detectAuthProject
+	AuthProjectFiles      = authProjectFiles
+	AddPackageDependency  = addPackageDependency
+	AuthDatabaseCost      = authDatabaseCost
+	WireAuthProject       = wireAuthProject
+	DefaultAuthAppName    = defaultAuthAppName
+	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
+	}
+	AuthPathTaken         = authPathTaken
+	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
+		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
+	}
+)

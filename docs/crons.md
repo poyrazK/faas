@@ -159,6 +159,20 @@ schedule. The next successful deploy lifts the suspension; a cron you disabled
 yourself stays disabled. Deleting an app suspends its crons with
 `app_deleted`, and restoring the app brings them back.
 
+### Automatic pause after repeated failures
+
+Gregale stops an HTTP schedule that keeps failing, so it stops running billed
+failures, and sets `suspended_reason: failing`. That happens once it has
+failed at least 10 times in a row (every run since its last success) and the
+first of those failures is more than a day old. One success in that time
+starts the count again. Your account gets an email, and `gregale cron get
+CRON_ID` shows the reason.
+
+While paused it does not run or bill. To resume, fix the cause and then edit
+it (its schedule, path or `gregale cron update CRON_ID --enable`) or deploy
+the app. Only failures after it resumed count toward the next pause. Command
+schedules are not paused this way yet.
+
 ## Run a cron now
 
 ```bash

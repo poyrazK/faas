@@ -135,6 +135,40 @@ func TestPrimeEnvironmentBranchWaitsForData(t *testing.T) {
 	}
 }
 
+// A pull request's build into a branch whose data is pending stays dark like
+// the branch's own deployments (prod 2026-11-28: a PR build went live with no
+// DATABASE_URL while its empty database was still being set up). Workers wait
+// too.
+func TestPrimeBuildIntoPendingBranchWaitsForData(t *testing.T) {
+	for _, mode := range []string{api.ExecutionModeRequest, api.ExecutionModeWorker} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			store := state.NewMemStore()
+			app, _ := seedEnvironmentBranch(t, store, mode, true)
+			build, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "pr-1", Kind: state.DeploymentKindPreview, ImageDigest: "sha256:pr"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetDeploymentRootfs(ctx, build.ID, "/pr.ext4", "layers/pr.ext4", 4096); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.UpdateDeploymentStatus(ctx, build.ID, state.DeploySnapshotting, ""); err != nil {
+				t.Fatal(err)
+			}
+			vmm := &sched.FakeVMM{}
+			notifier := &sched.FakeNotifier{}
+			engine := sched.XNewEngine(t, store, vmm, notifier, "1.10.0")
+
+			if err := engine.Prime(ctx, app.ID, build.ID); err != nil {
+				t.Fatalf("Prime(build into pending branch): %v", err)
+			}
+			if *vmm.ColdBoots() != 0 || notifier.Count(db.NotifyDeploymentReady) != 0 {
+				t.Fatalf("pending data activated the PR build: cold=%d ready=%d", *vmm.ColdBoots(), notifier.Count(db.NotifyDeploymentReady))
+			}
+		})
+	}
+}
+
 // A worker runs continuously, so its branch deployment keeps the normal
 // prime: one cold boot that stays running.
 func TestPrimeEnvironmentBranchWorkerStillBoots(t *testing.T) {
@@ -149,5 +183,67 @@ func TestPrimeEnvironmentBranchWorkerStillBoots(t *testing.T) {
 	}
 	if *vmm.ColdBoots() != 1 {
 		t.Fatalf("branch worker cold boots = %d; want 1", *vmm.ColdBoots())
+	}
+}
+
+// A branch deployment that goes live boots one instance at once, so the
+// branch's first request is not a cold boot (ADR-20261031193635 amendment
+// 2026-11-29). A repeated notification does not boot a second one.
+func TestWarmEnvironmentBranchDeploymentBootsOnce(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	app, dep := seedEnvironmentBranch(t, store, api.ExecutionModeRequest, false)
+	if err := store.MarkDeploymentLive(ctx, dep.ID); err != nil {
+		t.Fatal(err)
+	}
+	vmm := &sched.FakeVMM{}
+	engine := sched.XNewEngine(t, store, vmm, &sched.FakeNotifier{}, "1.10.0")
+
+	engine.WarmEnvironmentBranchDeployment(ctx, dep.ID)
+	engine.WarmEnvironmentBranchDeployment(ctx, dep.ID)
+	if *vmm.ColdBoots() != 1 {
+		t.Fatalf("warm start cold boots = %d; want 1", *vmm.ColdBoots())
+	}
+	instances, err := store.ListInstancesForApp(ctx, app.ID)
+	if err != nil || len(instances) != 1 || instances[0].DeploymentID != dep.ID || instances[0].State != string(state.StateRunning) {
+		t.Fatalf("warm start instances = %+v, %v; want one running instance of the branch deployment", instances, err)
+	}
+}
+
+// Only a live deployment a branch made, of a request or service workload,
+// is warm-started: not production, not one still dark, not a worker (its
+// prime already boots it).
+func TestWarmEnvironmentBranchDeploymentSkips(t *testing.T) {
+	for name, seed := range map[string]func(*testing.T, *state.MemStore) string{
+		"production": func(t *testing.T, store *state.MemStore) string {
+			app, _ := seedEnvironmentBranch(t, store, api.ExecutionModeRequest, false)
+			live, err := store.LiveDeploymentForScope(context.Background(), app.ID, "production")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return live.ID
+		},
+		"not live": func(t *testing.T, store *state.MemStore) string {
+			_, dep := seedEnvironmentBranch(t, store, api.ExecutionModeRequest, false)
+			return dep.ID
+		},
+		"worker": func(t *testing.T, store *state.MemStore) string {
+			_, dep := seedEnvironmentBranch(t, store, api.ExecutionModeWorker, false)
+			if err := store.MarkDeploymentLive(context.Background(), dep.ID); err != nil {
+				t.Fatal(err)
+			}
+			return dep.ID
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := state.NewMemStore()
+			id := seed(t, store)
+			vmm := &sched.FakeVMM{}
+			engine := sched.XNewEngine(t, store, vmm, &sched.FakeNotifier{}, "1.10.0")
+			engine.WarmEnvironmentBranchDeployment(context.Background(), id)
+			if *vmm.ColdBoots() != 0 || *vmm.Restores() != 0 {
+				t.Fatalf("warm start of %s booted: cold=%d restore=%d", name, *vmm.ColdBoots(), *vmm.Restores())
+			}
+		})
 	}
 }

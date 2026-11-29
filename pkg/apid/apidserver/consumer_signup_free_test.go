@@ -7,12 +7,76 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/billing/stripeinvoice"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// seedMCPOAuthGatewayRule stores the jwt rule `gregale mcp server deploy`
+// adds for an external-oauth server, which OAuth consumers need.
+func seedMCPOAuthGatewayRule(t *testing.T, e apidserver.TestEnv, appID string) string {
+	return seedMCPOAuthGatewayRuleExpiring(t, e, appID, nil)
+}
+
+func seedMCPOAuthGatewayRuleExpiring(t *testing.T, e apidserver.TestEnv, appID string, expires *time.Time) string {
+	t.Helper()
+	rule, err := (*e.Store()).CreateEdgeRuleIfUnderQuota(t.Context(), state.CreateEdgeRuleParams{
+		AccountID: e.Acct().ID, AppID: appID, MatchHost: "search.gregale.app", MatchPath: "/**", Enabled: true, Kind: state.EdgeRuleKindJWT,
+		Action: state.EdgeRuleAction{Kind: state.EdgeRuleKindJWT, JWT: &state.EdgeRuleJWTAction{Issuer: "https://login.example",
+			JWKSURL: "https://login.example/jwks", MCP: &api.MCPResourcePolicy{Resource: "https://search.gregale.app/mcp"}}},
+		ExpiresAt: expires,
+	}, api.MustLimitsFor(api.PlanScale))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rule.ID
+}
+
+// adr: 20261124094745 — turning OAuth consumers on needs a live MCP OAuth
+// gateway rule; settings already on stay editable without one.
+func TestConsumerSignupOAuthConsumersNeedGatewayRule(t *testing.T) {
+	withBillingKeys(t)
+	e := apidserver.Setup(t, api.PlanHobby)
+	appID := apidserver.MustSeedApp(t, e, "search")
+	var free api.APIConsumerPlanResponse
+	if res := e.Do(t, http.MethodPost, "/v1/apps/search/consumer-plans", api.CreateAPIConsumerPlanRequest{Name: "free", MaxUnitsPerMonth: 100}, nil); res.Code != http.StatusCreated ||
+		json.Unmarshal(res.Body.Bytes(), &free) != nil {
+		t.Fatalf("plan: %d %s", res.Code, res.Body)
+	}
+	if res := e.Do(t, http.MethodPost, "/v1/apps/search/rate-cards", api.CreateAPIConsumerRateCardRequest{Currency: "USD", PlanID: free.ID}, nil); res.Code != http.StatusCreated {
+		t.Fatalf("rate card: %d %s", res.Code, res.Body)
+	}
+	put := func(enabled bool, name string) *httptest.ResponseRecorder {
+		return e.Do(t, http.MethodPut, "/v1/apps/search/consumer-signup", api.PutConsumerSignupRequest{Enabled: &enabled, DisplayName: name,
+			PlanIDs: []string{free.ID}, FreePlanID: free.ID, OAuthConsumers: true}, nil)
+	}
+	past := time.Now().Add(-time.Hour)
+	expired := seedMCPOAuthGatewayRuleExpiring(t, e, appID, &past)
+	if res := put(true, "Search"); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), api.CodeMCPGatewayPolicyMissing) {
+		t.Fatalf("expired rule only: %d %s", res.Code, res.Body)
+	}
+	// Paused settings call no one, so they need no rule.
+	if res := put(false, "Search"); res.Code != http.StatusOK {
+		t.Fatalf("paused: %d %s", res.Code, res.Body)
+	}
+	live := seedMCPOAuthGatewayRule(t, e, appID)
+	if res := put(true, "Search"); res.Code != http.StatusOK {
+		t.Fatalf("live rule: %d %s", res.Code, res.Body)
+	}
+	// Once on, the settings stay editable if the rule goes away.
+	for _, id := range []string{live, expired} {
+		if err := (*e.Store()).DeleteEdgeRule(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res := put(true, "Search tools"); res.Code != http.StatusOK {
+		t.Fatalf("editing settings already on: %d %s", res.Code, res.Body)
+	}
+}
 
 // adr: 20261124094745 — a free plan whose rate cards charge nothing is
 // joined without a card, and with OAuth consumers on, a verified OAuth caller
@@ -70,6 +134,13 @@ func TestConsumerSignupFreePlanAndOAuthConsumers(t *testing.T) {
 		}
 	}
 	settings.FreePlanID, settings.OAuthConsumers = free, true
+	// Until the gateway checks the server's OAuth tokens, nobody could
+	// become a customer: refused.
+	if res := e.Do(t, http.MethodPut, "/v1/apps/search/consumer-signup", settings, nil); res.Code != http.StatusConflict ||
+		!strings.Contains(res.Body.String(), "gregale mcp policy") {
+		t.Fatalf("oauth consumers without a gateway rule: %d %s", res.Code, res.Body)
+	}
+	seedMCPOAuthGatewayRule(t, e, appID)
 	var set api.ConsumerSignupSettingsResponse
 	decode(t, e.Do(t, http.MethodPut, "/v1/apps/search/consumer-signup", settings, nil), http.StatusOK, &set)
 	if set.FreePlanID != free || !set.OAuthConsumers {
@@ -152,14 +223,27 @@ func TestConsumerSignupFreePlanAndOAuthConsumers(t *testing.T) {
 		t.Fatalf("foreign account link = %v; want not found", err)
 	}
 
-	// The owner sees which sign-in bills to which consumer and can unlink.
-	var ids api.ConsumerIdentityListResponse
-	decode(t, e.Do(t, http.MethodGet, "/v1/apps/search/consumer-identities", nil, nil), http.StatusOK, &ids)
-	if len(ids.Identities) != 1 || ids.Identities[0].ConsumerID != done.ConsumerID || ids.Identities[0].Subject != "u1" {
-		t.Fatalf("identities = %+v", ids)
-	}
-	decode(t, e.Do(t, http.MethodDelete, "/v1/apps/search/consumer-identities/"+ids.Identities[0].ID, nil, nil), http.StatusNoContent, nil)
-	decode(t, e.Do(t, http.MethodDelete, "/v1/apps/search/consumer-identities/"+ids.Identities[0].ID, nil, nil), http.StatusNotFound, nil)
+	t.Run("manage identities with MCP hosting disabled", func(t *testing.T) {
+		server := *e.S()
+		if err := server.InstallCapabilityGate(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { server.WithCapabilityGate(nil) })
+		server.SeedPlatformFlag(capabilityFlag(t, "mcp-hosting"), platformflags.Definition{Enabled: false})
+
+		const path = "/v1/apps/search/consumer-identities"
+		decode(t, e.Do(t, http.MethodGet, path, nil, public), http.StatusUnauthorized, nil)
+		var ids api.ConsumerIdentityListResponse
+		decode(t, e.Do(t, http.MethodGet, path, nil, nil), http.StatusOK, &ids)
+		if len(ids.Identities) != 1 || ids.Identities[0].ConsumerID != done.ConsumerID || ids.Identities[0].Subject != "u1" {
+			t.Fatalf("identities = %+v", ids)
+		}
+
+		unlink := path + "/" + ids.Identities[0].ID
+		decode(t, e.Do(t, http.MethodDelete, unlink, nil, public), http.StatusUnauthorized, nil)
+		decode(t, e.Do(t, http.MethodDelete, unlink, nil, nil), http.StatusNoContent, nil)
+		decode(t, e.Do(t, http.MethodDelete, unlink, nil, nil), http.StatusNotFound, nil)
+	})
 	if fresh, created, err := enroll("u1"); err != nil || !created || fresh.ID == done.ConsumerID {
 		t.Fatalf("enroll after unlink = %+v %v %v; want a new consumer", fresh, created, err)
 	}
@@ -177,5 +261,55 @@ func TestConsumerSignupFreePlanAndOAuthConsumers(t *testing.T) {
 		PriceMillicentsPerUnit: 10, PlanID: free}, nil); res.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(res.Body.String(), "joined without a card") {
 		t.Fatalf("charging card on a plan with card-less consumers: %d %s", res.Code, res.Body)
+	}
+}
+
+// A seller can sell an MCP server on the free plan alone before connecting
+// Stripe: no sign-up reaches Checkout. Offering a paid plan still needs it.
+func TestConsumerSignupFreePlanOnlyNeedsNoStripe(t *testing.T) {
+	withBillingKeys(t)
+	e := apidserver.Setup(t, api.PlanHobby)
+	appID := apidserver.MustSeedApp(t, e, "search")
+	plan := func(name string, price int64) string {
+		var p api.APIConsumerPlanResponse
+		res := e.Do(t, http.MethodPost, "/v1/apps/search/consumer-plans", api.CreateAPIConsumerPlanRequest{Name: name, MaxUnitsPerMonth: 1000}, nil)
+		if res.Code != http.StatusCreated || json.Unmarshal(res.Body.Bytes(), &p) != nil {
+			t.Fatalf("plan %s: %d %s", name, res.Code, res.Body)
+		}
+		if res := e.Do(t, http.MethodPost, "/v1/apps/search/rate-cards", api.CreateAPIConsumerRateCardRequest{Currency: "USD",
+			PriceMillicentsPerUnit: price, PlanID: p.ID}, nil); res.Code != http.StatusCreated {
+			t.Fatalf("rate card %s: %d %s", name, res.Code, res.Body)
+		}
+		return p.ID
+	}
+	free, pro := plan("free", 0), plan("pro", 50)
+	seedMCPOAuthGatewayRule(t, e, appID)
+	put := func(plans ...string) *httptest.ResponseRecorder {
+		return e.Do(t, http.MethodPut, "/v1/apps/search/consumer-signup", api.PutConsumerSignupRequest{DisplayName: "Search tools",
+			PlanIDs: plans, FreePlanID: free, OAuthConsumers: true, AccountTools: true}, nil)
+	}
+	if res := put(free, pro); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "Stripe is not connected") {
+		t.Fatalf("paid plan offered without Stripe: %d %s", res.Code, res.Body)
+	}
+	if res := put(free); res.Code != http.StatusOK {
+		t.Fatalf("free plan only without Stripe: %d %s", res.Code, res.Body)
+	}
+	// Without a connection nothing is a test: the page shows no test-mode
+	// notice, so sign-ups count as real customers.
+	var form api.ConsumerSignupFormResponse
+	res := e.Do(t, http.MethodGet, "/v1/consumer-signup/search", nil, map[string]string{"Authorization": ""})
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &form) != nil {
+		t.Fatalf("sign-up form: %d %s", res.Code, res.Body)
+	}
+	if !form.Livemode {
+		t.Fatalf("free-only sign-up without Stripe is shown as test mode: %+v", form)
+	}
+	if _, created, err := (*e.S()).ConsumerSignup().EnrollOAuthConsumer(t.Context(), state.APIConsumerEnrollment{AccountID: e.Acct().ID, AppID: appID,
+		Issuer: "https://login.example", Subject: "u1", Email: "u1@example.com"}); err != nil || !created {
+		t.Fatalf("enroll without Stripe: created=%v err=%v", created, err)
+	}
+	// Adding a paid plan later still asks for Stripe.
+	if res := put(free, pro); res.Code != http.StatusConflict {
+		t.Fatalf("adding a paid plan without Stripe: %d %s", res.Code, res.Body)
 	}
 }

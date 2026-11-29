@@ -2626,7 +2626,7 @@ paths:
         '200':
           description: Bounded credential-free planning and explicit unknown coverage
           headers:
-            Cache-Control: {schema: {type: string}, description: Always no-store}
+            Cache-Control: {schema: {type: string}, description: Connection budget metadata is served with Cache-Control no-store.}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ManagedPostgresConnectionBudget'}
@@ -2797,6 +2797,7 @@ paths:
                 region: {type: string, description: 'Gregale region, not upstream signing region. Omit to use the configured default.'}
                 public: {type: boolean, default: false, description: 'Serve objects anonymously on the app hostname.'}
                 serve_at: {type: string, pattern: '^/[A-Za-z0-9][A-Za-z0-9._~/-]*$', description: 'Immutable app path mounted when public is true.'}
+                object_lock: {type: boolean, default: false, description: 'Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.'}
       responses:
         '201':
           description: Bucket created
@@ -6730,6 +6731,30 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/release-review:
+    get:
+      operationId: getAppReleaseReview
+      summary: Read an atomic app configuration and release review
+      tags: [apps]
+      parameters:
+        - name: slug
+          description: Application slug for release review.
+          in: path
+          required: true
+          schema: {type: string}
+        - name: environment
+          in: query
+          required: false
+          description: Registered named environment in the app's project; omit for default.
+          schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,32}$'}
+      responses:
+        '200':
+          description: Configuration and selected-scope release identities for reviewed staging
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppReleaseReview'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/health:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -8838,8 +8863,8 @@ paths:
     get:
       tags: [deployments]
       operationId: getDatabaseSwitch
-      summary: Read a rollback that restores the database.
-      description: The switch's phase, restore point, databases, drain counts and outcome.
+      summary: Read a managed PostgreSQL binding switch.
+      description: The switch's phase, databases, drain counts and outcome.
       responses:
         '200':
           description: The switch.
@@ -12817,6 +12842,7 @@ paths:
   /v1/apps/{slug}/workflows/stored:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
     get:
       tags:
         - workflows
@@ -12936,6 +12962,7 @@ paths:
   /v1/apps/{slug}/workflows/stored/{name}:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
       - name: name
         in: path
         required: true
@@ -13006,6 +13033,8 @@ paths:
           $ref: '#/components/responses/StoredWorkflowInvalid'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
         '503':
           $ref: '#/components/responses/ServerError'
       requestBody:
@@ -13040,6 +13069,8 @@ paths:
           $ref: '#/components/responses/StoredWorkflowInvalid'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
         '503':
           $ref: '#/components/responses/ServerError'
       parameters:
@@ -13193,6 +13224,7 @@ paths:
   /v1/apps/{slug}/workflows/stored/{name}/revisions:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
       - name: name
         in: path
         required: true
@@ -13228,6 +13260,7 @@ paths:
   /v1/apps/{slug}/workflows/stored/{name}/revisions/{version}:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
       - name: name
         in: path
         required: true
@@ -13513,6 +13546,7 @@ paths:
   /v1/apps/{slug}/workflows/stored/{name}/publish:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
       - name: name
         in: path
         required: true
@@ -13551,6 +13585,8 @@ paths:
           $ref: '#/components/responses/StoredWorkflowInvalid'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
         '503':
           $ref: '#/components/responses/ServerError'
       requestBody:
@@ -13565,6 +13601,7 @@ paths:
   /v1/apps/{slug}/workflows/stored/{name}/enabled:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/StoredWorkflowEnvironment'
       - name: name
         in: path
         required: true
@@ -13603,6 +13640,8 @@ paths:
           $ref: '#/components/responses/StoredWorkflowInvalid'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
         '503':
           $ref: '#/components/responses/ServerError'
       requestBody:
@@ -13762,6 +13801,12 @@ paths:
   /v1/apps/{slug}/workflows/{name}/runs:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - name: environment
+        in: query
+        required: false
+        description: Project environment slug. Starts the run on that stage's live deployment with the stage's own stored workflows; omitted or production is production.
+        schema:
+          type: string
       - name: name
         in: path
         required: true
@@ -16262,7 +16307,14 @@ paths:
       description: |
         Returns both app-scoped rules (app_id == <slug>) and
         account-wide rules (app_id == ""). Account-wide rules
-        apply to every app on the account.
+        apply to every app on the account. With `environment` set to a
+        stage, returns that stage's rules instead.
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: Project environment slug. Omitted or production lists production's rules; a stage's rules are its own.
+          schema: {type: string}
       responses:
         '200':
           description: Alert rules on the account, filtered to those visible at this app.
@@ -16287,6 +16339,11 @@ paths:
         via the host age recipient, and never appears in a
         response. webhook_url is SSRF-guarded at write time
         (loopback + metadata ranges denied).
+
+        With `environment` set to a stage, the rule watches that stage's own
+        requests, errors, latency, cold starts or failed invocations, with
+        gt, gte, lt or lte and a webhook action. Other rules stay in
+        production. Stage rules answer 501 until the platform enables them.
       requestBody:
         required: true
         description: 'Alert rule payload. See CreateAlertRuleRequest.'
@@ -16304,6 +16361,11 @@ paths:
               cooldown_minutes: 15
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - name: environment
+          in: query
+          required: false
+          description: Project environment slug the rule belongs to. Omitted or production creates a production rule.
+          schema: {type: string}
       responses:
         '201':
           description: The new alert rule (carries the masked secret).
@@ -16317,6 +16379,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/AlertRuleInvalid'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
   /v1/apps/{slug}/alerts/{id}:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -16359,6 +16422,7 @@ paths:
         '402': {$ref: '#/components/responses/AlertRuleInvalid'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
     delete:
       tags: [alert_rules]
       operationId: deleteAlertRule
@@ -19017,6 +19081,630 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: listAPISandboxComparisons
+      summary: List recent sandbox release comparisons and previous eligible baselines.
+      description: The candidate comes from the deployment path. Baselines are retained releases of the same application, most recent first.
+      responses:
+        '200':
+          description: Comparison data.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxComparisonsResponse'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-comparisons/{comparison}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/SandboxComparisonID'
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxComparison
+      summary: Read the current comparison verdict and its two run receipts.
+      description: Poll until verdict is passed, regression, or inconclusive. Both receipts use the same saved scenario revision.
+      responses:
+        '200':
+          description: The selected comparison and its two run receipts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+    put:
+      tags: [deployments]
+      operationId: createAPISandboxComparison
+      summary: Run the same saved sandbox scenario on two retained releases.
+      description: The candidate comes from the deployment path. Choose a different retained baseline from the same application and use a current app library or candidate scenario revision. Reuse the comparison UUID with the same inputs to retry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxComparisonRequest'}
+      responses:
+        '202':
+          description: Comparison is queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+        '200':
+          description: An identical comparison request already exists.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: listAPISandboxRuns
+      summary: List the 25 most recent scenario runs for a release.
+      responses:
+        '200':
+          description: Scenario runs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxRun
+      summary: Read progress or the report for a scenario run.
+      responses:
+        '200':
+          description: Scenario run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunReport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [deployments]
+      operationId: createAPISandboxRun
+      summary: Start a scenario run in a fresh copy of the selected release.
+      description: >
+        Repeat with the same run UUID, scenario revision, and mode to recover the existing run. A partner run waits for the partner's ordered HTTP requests, then runs the final GET with its JSON assertions.
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxRunRequest'}
+      responses:
+        '200':
+          description: Existing scenario run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunReport'}
+        '202':
+          description: Queued for sandbox setup.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunReport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/invite:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    post:
+      tags: [deployments]
+      operationId: issueAPISandboxRunInvite
+      summary: Issue a one-time invitation for a partner scenario run.
+      description: An unused link can be replaced. The recipient can redeem it once the pinned sandbox is ready.
+      responses:
+        '201':
+          description: Partner invitation token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxPartnerInviteResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410':
+          description: Sandbox has ended.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/report-link:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    post:
+      tags: [deployments]
+      operationId: shareAPISandboxRun
+      summary: Issue a read-only token for a finished scenario run report.
+      description: A new link replaces the previous link for this run. The token expires after 24 hours.
+      responses:
+        '201':
+          description: Shareable report token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunShareResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-runs/{run}/receiver-invite:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    post:
+      tags: [deployments]
+      operationId: createAPISandboxReceiverInvite
+      summary: Invite a partner to verify a webhook receiver.
+      description: Reserves a one-time invite for a new run ID and an outbound scenario revision. No sandbox is provisioned until the owner starts the run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxReceiverInviteRequest'}
+      responses:
+        '201':
+          description: Setup status and one-time token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxReceiverInvite'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxReceiverInvite
+      summary: Read the receiver setup status.
+      description: Read readiness for this release without returning any credentials.
+      responses:
+        '200':
+          description: Receiver setup status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxReceiverInvite'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/api-sandbox-runs/{run}/receiver-invite:
+    parameters:
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxReceiverProof
+      summary: Read the endpoint ownership proof.
+      description: Use the one-time receiver invite as the bearer token. Configure the exact HTTPS callback URL to return the proof as the GET response body.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Ownership proof.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxReceiverProof'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+    post:
+      tags: [deployments]
+      operationId: verifyAPISandboxReceiver
+      summary: Verify the partner receiver and redeem the invitation.
+      description: Use the one-time invite as the bearer token. The platform makes a redirect-free HTTPS GET to the submitted URL. Successful verification consumes the invite and returns the run-scoped signing secret and outcome token once.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxReceiverURL'}
+      responses:
+        '200':
+          description: Run-scoped receiver credentials.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxReceiverCredentials'}
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/api-sandbox-runs/{run}/receiver-ready:
+    parameters:
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    post:
+      tags: [deployments]
+      operationId: readyAPISandboxReceiver
+      summary: Confirm the partner is ready to receive the callback.
+      description: Use the outcome token as the bearer token after installing the run signing secret in the test receiver.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The owner can start the run.
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/api-sandbox-runs/{run}/receiver-outcome:
+    parameters:
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    post:
+      tags: [deployments]
+      operationId: recordAPISandboxReceiverOutcome
+      summary: Submit the processor outcome for the retried delivery.
+      description: Use the outcome token as the bearer token. Submit the count of committed business effects for the stable delivery ID after the second attempt. A 409 can indicate the retry has yet to be recorded or the outcome window has closed. A repeat of the same accepted outcome is idempotent while the token is active.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxReceiverOutcome'}
+      responses:
+        '204':
+          description: The outcome was recorded.
+        default: {$ref: '#/components/responses/APISandboxProblem'}
+  /v1/api-sandbox-runs/{run}/report:
+    parameters:
+      - $ref: '#/components/parameters/SandboxScenarioRunID'
+    get:
+      tags: [deployments]
+      operationId: readSharedAPISandboxRun
+      summary: Read a finished run using its report token.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Redacted scenario run report.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxRunReport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: Too many invalid requests.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/api-sandbox-suite:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps, deployments]
+      operationId: getAPISandboxSuite
+      summary: Read the app's saved API regression suite.
+      responses:
+        '200':
+          description: Saved suite configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [apps, deployments]
+      operationId: putAPISandboxSuite
+      summary: Save the app's API regression suite.
+      description: Choose up to five scenarios from this app's library. Their order controls the run order. An empty list clears the selection.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxSuiteSaveRequest'}
+      responses:
+        '200':
+          description: Updated suite configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxSuiteResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/apps/{slug}/api-sandbox-scenarios:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps, deployments]
+      operationId: listAPISandboxLibraryScenarios
+      summary: List reusable sandbox scenarios for this app.
+      responses:
+        '200':
+          description: Names and current revisions of app library scenarios.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxScenarioLibraryResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/api-sandbox-scenarios/{scenario}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: scenario
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+        description: Stable, app-scoped scenario UUID.
+    get:
+      tags: [apps, deployments]
+      operationId: getAPISandboxLibraryScenario
+      summary: Read a reusable sandbox scenario and its private provenance.
+      responses:
+        '200':
+          description: Current scenario definition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxLibraryScenario'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps, deployments]
+      operationId: putAPISandboxLibraryScenario
+      summary: Save a reusable sandbox scenario.
+      description: Use a new UUID and an empty expected_revision to create, or the existing UUID and current revision to edit. A Debugger source request can be supplied when creating. Names are unique within the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxLibraryScenarioSaveRequest'}
+      responses:
+        '200':
+          description: Saved scenario and its current revision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxLibraryScenario'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [apps, deployments]
+      operationId: deleteAPISandboxLibraryScenario
+      summary: Remove a scenario from the app's library.
+      parameters:
+        - $ref: '#/components/parameters/SandboxScenarioExpectedRevision'
+      responses:
+        '204':
+          description: Scenario removed. Existing sandbox runs retain their pinned definition.
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandbox-scenario:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: getReleaseAPISandboxScenario
+      summary: Read the saved API sandbox scenario for a release.
+      responses:
+        '200':
+          description: Saved scenario or null when the release has none.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxScenarioResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [deployments]
+      operationId: putReleaseAPISandboxScenario
+      summary: Save the API sandbox scenario for a release.
+      description: Changes the scenario used for future copies. Existing sandboxes keep their original scenario.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxScenarioSaveRequest'}
+      responses:
+        '200':
+          description: Saved scenario and its revision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxScenarioResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandboxes:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+    get:
+      tags: [deployments]
+      operationId: listReleaseAPISandboxes
+      summary: List shareable API sandboxes for a release.
+      description: Returns owner-visible receipts without invitation credentials.
+      responses:
+        '200':
+          description: API sandbox receipts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxListResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/ReleaseSandboxID'
+    put:
+      tags: [deployments]
+      operationId: ensureReleaseAPISandbox
+      summary: Queue or retrieve an API sandbox.
+      description: Starts background provisioning of the selected artifact and an isolated PostgreSQL database. Reuse the sandbox UUID to get the existing sandbox after an interrupted response.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/APISandboxCreateRequest'}
+      responses:
+        '200':
+          description: Existing sandbox provisioning receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxResponse'}
+        '202':
+          description: Sandbox provisioning accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxResponse'}
+        '410':
+          description: Sandbox lease has ended.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [deployments]
+      operationId: endReleaseAPISandbox
+      summary: End an API sandbox.
+      description: Revokes sandbox access and removes its workload and fixtures.
+      responses:
+        '204':
+          description: Sandbox ended.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/invites:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/ReleaseSandboxID'
+    post:
+      tags: [deployments]
+      operationId: createReleaseAPISandboxInvite
+      summary: Issue an API sandbox invitation.
+      description: Returns a sandbox-only consumer credential after public verification of the pinned release. The key expires with the sandbox.
+      responses:
+        '201':
+          description: Sandbox invitation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxInviteResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner/invite:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/ReleaseSandboxID'
+    post:
+      tags: [deployments]
+      operationId: issueReleaseAPISandboxPartnerInvite
+      summary: Issue a one-time invite for a private partner copy.
+      description: The owner can issue a link during provisioning. A new link invalidates any unredeemed link for the copy.
+      responses:
+        '201':
+          description: One-time invite credential.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxPartnerInviteResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410':
+          description: The sandbox lease has ended.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}/partner:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SandboxSourceDeploymentID'
+      - $ref: '#/components/parameters/ReleaseSandboxID'
+    delete:
+      tags: [deployments]
+      operationId: revokeReleaseAPISandboxPartner
+      summary: Revoke this partner copy's invite and redeemed key.
+      responses:
+        '204':
+          description: Partner access revoked.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/api-sandboxes/{sandbox}/redeem:
+    parameters:
+      - $ref: '#/components/parameters/ReleaseSandboxID'
+    post:
+      tags: [deployments]
+      operationId: redeemAPISandboxPartnerInvite
+      summary: Exchange a one-time partner invite for a sandbox key.
+      description: Supply the invite token in the Authorization bearer header. The key and recipient guide are returned once after sandbox verification.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Redeemed sandbox key and scenario guide.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxInviteResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          description: Too many invalid redemption attempts.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/api-sandboxes/{sandbox}/invite:
+    get:
+      tags: [deployments]
+      operationId: getAPISandboxInvite
+      summary: Read an API sandbox invitation.
+      description: Authenticates with the invitation credential and returns the exact sandbox URL and matching OpenAPI URL.
+      security:
+        - apiSandboxInvite: []
+      parameters:
+        - $ref: '#/components/parameters/ReleaseSandboxID'
+      responses:
+        '200':
+          description: Sandbox access and release receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /v1/apps/{slug}/invoke/async:
     post:
       tags: [invocations]
@@ -27183,6 +27871,10 @@ paths:
                   type: string
                   pattern: ^/[A-Za-z0-9][A-Za-z0-9._~/-]*$
                   description: Create a bucket for an organization application. Immutable app path mounted when public is true.
+                object_lock:
+                  type: boolean
+                  default: false
+                  description: Create a bucket for an organization application. Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
       responses:
         '201':
           description: Create a bucket for an organization application. Bucket created
@@ -27613,6 +28305,11 @@ paths:
           type: string
 components:
   securitySchemes:
+    apiSandboxInvite:
+      type: http
+      scheme: bearer
+      bearerFormat: ck_<prefix>_<secret>
+      description: An invitation credential scoped to one shareable API sandbox.
     consumerKey:
       type: http
       scheme: bearer
@@ -27707,6 +28404,42 @@ components:
         type: string
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
   parameters:
+    StoredWorkflowEnvironment:
+      name: environment
+      in: query
+      required: false
+      schema: {type: string}
+      description: Project environment slug. Omitted or production is production. A stage's stored workflows are its own; it runs its manual and schedule workflows on its own deployment. A workflow is reached only through its own environment.
+    ReleaseSandboxID:
+      name: sandbox
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: UUID of the isolated copy of the release.
+    SandboxComparisonID:
+      name: comparison
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: UUID of the retained sandbox comparison.
+    SandboxScenarioExpectedRevision:
+      name: expected_revision
+      in: query
+      required: true
+      schema: {type: string, format: uuid}
+      description: Latest scenario revision required to delete the saved scenario.
+    SandboxScenarioRunID:
+      name: run
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: UUID of the scenario run this request addresses.
+    SandboxSourceDeploymentID:
+      name: deployment
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+      description: UUID of the release selected as the sandbox source.
     AgentActivityBefore:
       name: before
       in: query
@@ -27945,6 +28678,454 @@ components:
         compatibility with the dashboard's existing
         /members/:user_id routes.
   schemas:
+    APISandboxJSONAssertion:
+      description: Expected scalar at a JSON Pointer in a sandbox response.
+      type: object
+      required: [pointer, equals]
+      properties:
+        pointer:
+          type: string
+          maxLength: 512
+          description: JSON Pointer into the response. An empty string selects the response root.
+        equals:
+          description: Expected JSON scalar value, including null.
+          type: [string, number, boolean, 'null']
+    APISandboxReceiverInviteRequest:
+      description: Saved scenario revision to use for a partner receiver invitation.
+      type: object
+      required: [scenario_revision]
+      properties:
+        scenario_revision: {type: string, format: uuid}
+    APISandboxReceiverInvite:
+      description: Lifecycle state of a partner invitation to verify a webhook receiver.
+      type: object
+      required: [run_id, scenario_revision, expires_at, status]
+      properties:
+        run_id: {type: string, format: uuid}
+        scenario_revision: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+        status: {type: string, enum: [pending, verified, ready, expired]}
+        token: {type: string, description: Returned once when creating the invite.}
+    APISandboxReceiverProof:
+      description: String the invited receiver serves to prove ownership of the callback endpoint.
+      type: object
+      required: [proof, expires_at]
+      properties:
+        proof: {type: string}
+        expires_at: {type: string, format: date-time}
+    APISandboxReceiverURL:
+      description: Callback endpoint submitted by the partner for an ownership check.
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri, maxLength: 2048, description: Exact public HTTPS endpoint on port 443.}
+    APISandboxReceiverCredentials:
+      description: Signing secret and outcome credential issued after receiver verification.
+      type: object
+      required: [signing_secret, outcome_token, expires_at]
+      properties:
+        signing_secret: {type: string}
+        outcome_token: {type: string}
+        expires_at: {type: string, format: date-time}
+    APISandboxReceiverOutcome:
+      description: Partner-reported result of processing the retried sandbox callback.
+      type: object
+      required: [delivery_id, applied_count]
+      properties:
+        delivery_id: {type: string, format: uuid}
+        applied_count: {type: integer, minimum: 0, maximum: 1000, description: Number of committed business effects reported by the partner.}
+    APISandboxSuite:
+      description: Ordered set of saved scenarios used to check releases of an app.
+      type: object
+      required: [revision, scenario_ids]
+      properties:
+        revision: {type: string, format: uuid}
+        run_before_approval:
+          type: boolean
+          description: Automatically queue an advisory suite when an eligible build reaches approval.
+        scenario_ids:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    APISandboxSuiteResponse:
+      description: The app's saved suite, or null when the app has no suite.
+      type: object
+      required: [suite]
+      properties:
+        suite:
+          oneOf:
+            - $ref: '#/components/schemas/APISandboxSuite'
+            - type: 'null'
+    APISandboxSuiteSaveRequest:
+      description: Ordered scenario selection and revision precondition for saving a suite.
+      type: object
+      required: [expected_revision, scenario_ids]
+      properties:
+        expected_revision:
+          type: string
+          description: Use the current suite revision or the empty string to create the suite.
+        run_before_approval:
+          type: boolean
+          description: Enable or disable automatic advisory suites. An omitted value keeps the existing setting and an empty scenario list disables it.
+        scenario_ids:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    APISandboxComparisonRequest:
+      description: Baseline release and scenario revision used for a two-release comparison.
+      type: object
+      required: [baseline_deployment_id, scenario_revision]
+      properties:
+        baseline_deployment_id: {type: string, format: uuid}
+        scenario_revision: {type: string, format: uuid}
+    APISandboxComparisonBaseline:
+      description: A retained release eligible to serve as a comparison baseline.
+      type: object
+      required: [deployment_id, created_at]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        commit_sha: {type: string}
+        created_at: {type: string, format: date-time}
+    APISandboxComparisonReport:
+      description: Paired scenario results and the verdict for a sandbox comparison.
+      type: object
+      required: [id, baseline_deployment_id, candidate_deployment_id, scenario_revision, scenario_name, verdict, baseline, candidate, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        baseline_deployment_id: {type: string, format: uuid}
+        candidate_deployment_id: {type: string, format: uuid}
+        scenario_revision: {type: string, format: uuid}
+        scenario_name: {type: string}
+        verdict: {type: string, enum: [running, passed, regression, inconclusive]}
+        reason: {type: string, enum: [candidate_check_failed, baseline_check_failed, baseline_unavailable, candidate_unavailable]}
+        failure_side: {type: string, enum: [baseline, candidate]}
+        failure_code: {type: string}
+        first_failing_step: {$ref: '#/components/schemas/APISandboxRunStep'}
+        baseline: {$ref: '#/components/schemas/APISandboxRunReport'}
+        candidate: {$ref: '#/components/schemas/APISandboxRunReport'}
+        created_at: {type: string, format: date-time}
+    APISandboxComparisonsResponse:
+      description: Eligible baselines and recent comparisons for the selected release.
+      type: object
+      required: [comparisons, baselines]
+      properties:
+        comparisons:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxComparisonReport'}
+        baselines:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxComparisonBaseline'}
+    APISandboxRunRequest:
+      description: Saved scenario revision and execution mode for a fresh sandbox run.
+      type: object
+      required: [scenario_revision]
+      properties:
+        scenario_revision: {type: string, format: uuid}
+        mode: {type: string, enum: [automated, partner], default: automated}
+        partner_webhook: {type: boolean, description: Use the receiver registered for this outbound run.}
+    APISandboxRunStep:
+      description: Redacted evidence for one request or webhook step in a scenario.
+      type: object
+      required: [index, title, method, duration_ms]
+      properties:
+        index: {type: integer, minimum: 1}
+        title: {type: string}
+        method: {type: string}
+        path: {type: string, description: Saved request path without its query string.}
+        partner_request: {type: boolean}
+        acknowledgement_dropped: {type: boolean, description: Gregale intentionally ignored the first successful HTTP response.}
+        partner_applied_count: {type: integer, minimum: 0, maximum: 1000, description: Business effects reported by the partner.}
+        kind: {type: string, enum: [stripe_webhook, webhook_duplicate, webhook_processing, outbound_job, outbound_webhook_queued, outbound_webhook_attempt, outbound_webhook_payload, partner_webhook_outcome]}
+        event_type: {type: string}
+        invocation_id: {type: string, format: uuid}
+        invocation_state: {type: string, enum: [pending, dispatching, completed, failed, cancelled, superseded, expired, dead_letter]}
+        delivery_attempts: {type: integer, minimum: 1}
+        delivery_id: {type: string, format: uuid}
+        attempt_number: {type: integer, minimum: 1}
+        observed_at: {type: string, format: date-time}
+        expected_status: {type: integer, minimum: 200, maximum: 599}
+        http_status: {type: integer, minimum: 100, maximum: 599}
+        duration_ms: {type: integer, minimum: 0}
+        request_id: {type: string}
+        failure_code: {type: string}
+        failed_assertion: {type: integer, minimum: 1}
+        failed_pointer: {type: string}
+    APISandboxRunReport:
+      description: Run outcome and recorded steps with their request or delivery identifiers.
+      type: object
+      required: [id, source_deployment_id, scenario_revision, scenario_name, mode, status, steps, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        source_deployment_id: {type: string, format: uuid}
+        sandbox_deployment_id: {type: string, format: uuid}
+        scenario_revision: {type: string, format: uuid}
+        scenario_name: {type: string}
+        mode: {type: string, enum: [automated, partner]}
+        partner_step_count: {type: integer, minimum: 1, maximum: 7}
+        partner_webhook: {type: boolean}
+        partner_outcome_until: {type: string, format: date-time}
+        status: {type: string, enum: [queued, running, awaiting_partner, awaiting_partner_outcome, checking_state, passed, failed, interrupted]}
+        steps:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxRunStep'}
+        failure_code: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    APISandboxRunsResponse:
+      description: Recent scenario run reports for one release.
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxRunReport'}
+        receiver_invites:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxReceiverInvite'}
+    APISandboxRunShareResponse:
+      description: Read-only credential and expiry for sharing a completed run report.
+      type: object
+      required: [token, expires_at]
+      properties:
+        token: {type: string}
+        expires_at: {type: string, format: date-time}
+    APISandboxExampleRequest:
+      description: Synthetic request and response expectations saved in a scenario.
+      type: object
+      required: [title, method, path, expected_status]
+      properties:
+        title: {type: string, maxLength: 100}
+        method: {type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE]}
+        path: {type: string, maxLength: 512, description: Same-host path and optional query.}
+        body:
+          description: Optional JSON value for a request body. Limit of 2 KiB.
+        expected_status: {type: integer, minimum: 200, maximum: 599}
+        assertions:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/APISandboxJSONAssertion'}
+    APISandboxScenarioGuide:
+      description: Instructions and example requests that can be shown to a partner.
+      type: object
+      required: [name, requests]
+      properties:
+        name: {type: string, maxLength: 100}
+        seeded_ids:
+          type: object
+          maxProperties: 8
+          additionalProperties: {type: string, maxLength: 256}
+          description: Synthetic IDs shown to invite recipients.
+        requests:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: {$ref: '#/components/schemas/APISandboxExampleRequest'}
+    APISandboxStripeWebhook:
+      type: object
+      description: Owner-only synthetic Stripe event fixture for an automated run.
+      required: [delivery_path, event_type, data_object]
+      properties:
+        delivery_path: {type: string, maxLength: 256, description: Sandbox app route without a query or fragment.}
+        event_type: {type: string, maxLength: 256, example: invoice.paid}
+        data_object:
+          type: object
+          additionalProperties: true
+          description: Fixture for Stripe data.object, up to 8 KiB as JSON.
+    APISandboxOutboundWebhook:
+      type: object
+      description: Check a managed async job completion callback to a sandbox-owned receiver.
+      properties:
+        retry_once: {type: boolean, description: Return HTTP 503 on the first verified delivery and HTTP 204 on the retry.}
+        assertions:
+          type: array
+          maxItems: 5
+          description: Assertions on the job result carried by the callback.
+          items: {$ref: '#/components/schemas/APISandboxJSONAssertion'}
+    APISandboxScenarioInput:
+      description: Editable scenario content, including fixtures and request expectations.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxScenarioGuide'
+        - type: object
+          required: [seed]
+          properties:
+            seed:
+              type: object
+              additionalProperties: true
+              description: Synthetic fixture data of up to 8 KiB. Passed to the sandbox release as GREGALE_API_SANDBOX_SEED.
+            stripe_webhook:
+              $ref: '#/components/schemas/APISandboxStripeWebhook'
+            outbound_webhook:
+              $ref: '#/components/schemas/APISandboxOutboundWebhook'
+    APISandboxScenarioSaveRequest:
+      description: Definition and optional revision precondition for saving a release scenario.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxScenarioInput'
+        - type: object
+          properties:
+            source_request_id:
+              type: string
+              description: Private retained request provenance from a draft for this release.
+            expected_revision:
+              type: string
+              description: Required with source_request_id. Use the draft revision, or the empty string if the release had no scenario. A changed revision returns 409.
+    APISandboxLibraryScenarioSummary:
+      description: Name and current revision of a scenario in the app library.
+      type: object
+      required: [id, name, revision]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, maxLength: 100}
+        revision: {type: string, format: uuid}
+    APISandboxLibraryScenario:
+      description: Saved library scenario with its private provenance, when available.
+      type: object
+      required: [id, scenario]
+      properties:
+        id: {type: string, format: uuid}
+        scenario: {$ref: '#/components/schemas/APISandboxScenario'}
+        source_request_id:
+          type: string
+          format: uuid
+          description: Private Debugger provenance of this scenario.
+    APISandboxScenarioLibraryResponse:
+      description: Reusable scenario summaries for a single app.
+      type: object
+      required: [scenarios]
+      properties:
+        scenarios:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/APISandboxLibraryScenarioSummary'}
+    APISandboxLibraryScenarioSaveRequest:
+      description: Reusable scenario definition and required revision precondition.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxScenarioInput'
+        - type: object
+          required: [expected_revision]
+          properties:
+            expected_revision:
+              type: string
+              description: Current revision for an edit, or the empty string for a new scenario.
+            source_request_id:
+              type: string
+              description: Private retained request identifier from a Debugger draft for this app. Accepted on creation.
+    APISandboxScenario:
+      description: Saved scenario definition and revision metadata.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxScenarioInput'
+        - type: object
+          required: [revision]
+          properties:
+            revision: {type: string, format: uuid}
+    APISandboxScenarioReceipt:
+      description: Shareable scenario guide and revision without its database seed.
+      allOf:
+        - $ref: '#/components/schemas/APISandboxScenarioGuide'
+        - type: object
+          required: [revision]
+          properties:
+            revision: {type: string, format: uuid}
+    APISandboxScenarioResponse:
+      description: A release's current scenario and optional source request identifier.
+      type: object
+      required: [scenario]
+      properties:
+        scenario:
+          oneOf:
+            - $ref: '#/components/schemas/APISandboxScenario'
+            - type: 'null'
+        source_request_id:
+          type: string
+          format: uuid
+          description: Private Debugger provenance, present when the saved scenario originated from a retained request.
+    APISandboxPartnerResponse:
+      type: object
+      description: Owner-only partner progress.
+      required: [label]
+      properties:
+        label: {type: string, maxLength: 100}
+        invited_at: {type: string, format: date-time}
+        redeemed_at: {type: string, format: date-time}
+        revoked_at: {type: string, format: date-time}
+        first_success_at: {type: string, format: date-time}
+    APISandboxPartnerInviteResponse:
+      description: One-time credential used to exchange an invitation for a partner key.
+      type: object
+      required: [partner, token]
+      properties:
+        partner: {$ref: '#/components/schemas/APISandboxPartnerResponse'}
+        token: {type: string, description: One-time invite token exchanged through the sandbox redemption endpoint.}
+    APISandboxCreateRequest:
+      description: Configuration for a fresh copy of an API release.
+      type: object
+      properties:
+        smoke_path:
+          type: string
+          maxLength: 512
+          description: Optional absolute path on the sandbox host to check with GET. Use the same value when retrying with this sandbox UUID.
+        scenario_revision:
+          type: string
+          format: uuid
+          description: Copy the selected app library or release scenario revision into the sandbox. Reuse this value when retrying the same sandbox UUID.
+        partner_label:
+          type: string
+          maxLength: 100
+          description: Optional recipient label. Requires scenario_revision and creates a private copy. Raw partner progress is available to the owner.
+    APISandboxVerification:
+      description: Readiness evidence from probing the sandbox API and its OpenAPI document.
+      type: object
+      required: [deployment_id, checked_at, openapi_status]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        checked_at: {type: string, format: date-time}
+        openapi_status: {type: integer, minimum: 200, maximum: 299}
+        smoke_status: {type: integer, minimum: 200, maximum: 299}
+    APISandboxFailure:
+      description: Setup failure code and guidance for recovering with a new sandbox.
+      type: object
+      required: [code, detail]
+      properties:
+        code: {type: string}
+        detail: {type: string}
+        http_status: {type: integer, minimum: 100, maximum: 599}
+    APISandboxResponse:
+      description: Status and access details for a retained release's isolated API copy.
+      type: object
+      required: [id, source_deployment_id, status, url, openapi_url, expires_at]
+      properties:
+        partner_step_count: {type: integer, minimum: 1, maximum: 7, description: The leading requests executed by the partner before the platform checks final state.}
+        id: {type: string, format: uuid}
+        source_deployment_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        status:
+          type: string
+          enum: [preparing_database, running_migrations, starting_release, verifying_api, live, failed, tearing_down, ended]
+        url: {type: string, format: uri}
+        openapi_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+        smoke_path: {type: string}
+        failure: {$ref: '#/components/schemas/APISandboxFailure'}
+        verification: {$ref: '#/components/schemas/APISandboxVerification'}
+        scenario: {$ref: '#/components/schemas/APISandboxScenarioReceipt'}
+        partner: {$ref: '#/components/schemas/APISandboxPartnerResponse'}
+    APISandboxListResponse:
+      description: API copies provisioned from the selected release.
+      type: object
+      required: [sandboxes]
+      properties:
+        sandboxes:
+          type: array
+          items: {$ref: '#/components/schemas/APISandboxResponse'}
+    APISandboxInviteResponse:
+      description: Sandbox-specific bearer key and guide for using the isolated API.
+      type: object
+      required: [sandbox, token]
+      properties:
+        sandbox: {$ref: '#/components/schemas/APISandboxResponse'}
+        token: {type: string, description: Sandbox-only bearer credential.}
     RunBudgetRefusal:
       description: "Budget limit that prevented admission and the current usage against it."
       type: object
@@ -33117,7 +34298,11 @@ components:
         cause: {type: string}
         app_slug: {type: string}
         message: {type: string}
-        command: {type: string, description: "The CLI command that acts on the hint, when there is one."}
+        command: {type: string, description: "The CLI command that looks into the cause, when there is one."}
+        fix_commands:
+          type: array
+          description: "Ready-to-run CLI commands that change the setting the hint names, in order, with every value filled in. Absent when the fix is a code change."
+          items: {type: string}
     ManagedPostgresDatabaseUsage:
       description: One database's share of the month's compute, with its recorded starts and awake time this month.
       type: object
@@ -33428,11 +34613,11 @@ components:
       description: Customer request to reserve a managed PostgreSQL database.
       type: object
       additionalProperties: false
-      required: [name, region]
+      required: [name]
       properties:
         request_id: {type: string, format: uuid, description: "Optional reserved database identity for durable workflows. Identical retries recover the same resource independently of the HTTP response cache. A different reservation cannot adopt an existing name."}
         name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
-        region: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        region: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: "Optional. Omit it to use the platform's default placement, which GET /v1/postgres/capabilities reports."}
         postgres_major: {type: integer, minimum: 12, maximum: 99, default: 17}
         service_class: {type: string, enum: [development, burstable, production], default: development}
         availability: {type: string, enum: [single_zone, high_availability], default: single_zone}
@@ -33449,7 +34634,7 @@ components:
         point_in_time:
           type: string
           format: date-time
-          description: A time inside the source's restore_range. Omit it to restore from the latest point, a couple of seconds before the request.
+          description: A time inside the source's restore_range. Omit it to use the latest point.
         ttl_seconds:
           type: integer
           format: int64
@@ -33577,7 +34762,7 @@ components:
         app_id: {type: string, minLength: 1, maxLength: 128}
         scope: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'}
         environment_key: {type: string, pattern: '^[A-Z][A-Z0-9_]*$'}
-        access: {type: string, enum: [read_write, read_only, migration, data_api, auth, session], description: Portable credential mode. Unsupported modes are rejected before a binding is reserved.}
+        access: {type: string, enum: [read_write, read_only, migration, data_api, auth, session], description: Credential mode. Unsupported modes are rejected before a binding is reserved.}
     ObjectBucket:
       description: Logical bucket metadata without upstream credentials or placement details.
       type: object
@@ -37978,6 +39163,14 @@ components:
         handler: {type: string}
         dockerfile: {type: boolean}
         source_root: {type: string, description: "Build directory saved for this resumable upload. Empty or omitted inherits the app's configured root; '.' selects the archive root."}
+        source_format:
+          type: string
+          enum: [oci_image_archive]
+          description: "What the uploaded bytes are. Omitted means a source tarball. oci_image_archive is a single-image linux/amd64 OCI image layout tar that deploys without a build; it is capped at the plan's app layer size and refused for function apps and apps that require signed images."
+        image_name:
+          type: string
+          maxLength: 256
+          description: "Informational name of the uploaded image, such as its local tag. Only valid with source_format oci_image_archive."
         scope: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$', description: "Named environment scope applied when the upload is committed; omitted uses default."}
         source_url: {type: string, maxLength: 1024, description: "Informational repository provenance URL; never fetched by the API."}
         commit_sha: {type: string, minLength: 7, maxLength: 64, pattern: '^[0-9a-f]+$', description: "Lowercase hexadecimal Git commit identifier."}
@@ -47493,11 +48686,65 @@ components:
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
         error: {type: string, description: "Staging or enqueue error message; partial-failure rows carry this in lieu of IDs."}
-    # ─── Alert rules (issue #396 / ADR-045 PR 3) ──────────────────────────
-    # Wire shape mirrors pkg/api/alerts.go. Plaintext webhook_secret is
-    # only present on the create/update request bodies; every response
-    # carries the masked constant in webhook_secret_sealed_masked. The
-    # sealed ciphertext never leaves the server.
+    AlertObservedIncident:
+      description: An incident observed in live traffic or reconstructed during replay.
+      type: object
+      required: [opened_at, eligible_notifications, last_eligible_at]
+      properties:
+        opening_evidence:
+          $ref: '#/components/schemas/AlertObservedIncidentOpeningEvidence'
+        environment_scope: {type: string, description: Environment of this observation when scoped.}
+        opened_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
+        outcome: {type: string, enum: [recovered, observation_ended]}
+        eligible_notifications: {type: integer, minimum: 1, description: Notification opportunities for this incident under the rule's cooldown.}
+        last_eligible_at: {type: string, format: date-time}
+    AlertObservedIncidentOpeningEvidence:
+      description: Values captured at the first breach of a live observed incident.
+      type: object
+      required: [metric, window, comparison, observed, baseline, trigger_value]
+      properties:
+        metric: {type: string, description: Metric the rule evaluated when the incident opened.}
+        window: {type: string, description: Rolling metric window in use when the incident opened.}
+        comparison: {type: string, enum: [above_baseline, below_baseline]}
+        observed: {type: number, format: double, description: Observed value in the metric's units.}
+        baseline: {type: number, format: double, description: Historical median in the metric's units.}
+        trigger_value: {type: number, format: double, description: Trigger derived from the baseline and rule threshold at opening.}
+        baseline_days: {type: integer, minimum: 1, maximum: 7, description: Number of days that qualified for the baseline.}
+    AlertObservationCoverage:
+      description: Recorded live Observe only checks during the 24 hours before this response.
+      type: object
+      required: [attempted, completed]
+      properties:
+        attempted: {type: integer, minimum: 0, description: Recorded checks including skipped checks.}
+        completed: {type: integer, minimum: 0, description: Checks that evaluated the condition.}
+        skipped:
+          type: array
+          description: Recorded skips grouped by reason.
+          items: {$ref: '#/components/schemas/AlertObservationSkipCount'}
+        last_checked_at: {type: string, format: date-time, description: Most recent recorded check for this observation even if older than 24 hours.}
+    AlertObservationSkipCount:
+      description: Count of observation checks skipped for a single reason.
+      type: object
+      required: [reason, count]
+      properties:
+        reason: {type: string, enum: [insufficient_traffic, insufficient_history, telemetry_missing_or_stale, telemetry_unavailable]}
+        count: {type: integer, minimum: 1}
+    AlertAnomalyEvaluation:
+      description: Why the latest anomaly evaluation did not trigger a fire.
+      type: object
+      required: [reason, evaluated_at, count]
+      properties:
+        baseline_days: {type: integer, minimum: 0, maximum: 7, description: Number of days that qualified for the baseline when history was evaluated.}
+        reason: {type: string, enum: [insufficient_traffic, insufficient_history, telemetry_missing_or_stale, telemetry_unavailable, threshold_not_reached, minimum_impact_not_reached, zero_baseline, notification_cooldown, observed_breach, recovery_confirmation_pending, recovery_confirmed]}
+        evaluated_at: {type: string, format: date-time}
+        count: {type: integer, format: int64, minimum: 0, description: "Eligible requests, qualifying historical windows, or consecutive healthy checks depending on the reason."}
+        required_count: {type: integer, format: int64, minimum: 1, description: "Required requests, historical windows, or healthy checks when the reason includes a count."}
+        observed: {type: number, format: double, description: Observed value in the rule metric's units for a completed check.}
+        baseline: {type: number, format: double, description: Historical median in the rule metric's units for a completed check.}
+        trigger_value: {type: number, format: double, description: Baseline multiplied by the rule threshold when a positive baseline is available.}
+        minimum_value: {type: number, format: double, description: "Minimum required observation for an above-baseline rule, or minimum required baseline for a below-baseline rule. Present when that minimum was not reached."}
+        next_notification_eligible_at: {type: string, format: date-time, description: End of the current incident's notification cooldown when the evaluation suppressed a repeat fire.}
     AlertRuleResponse:
       description: |
         A customer-configurable alert rule. Carries the masked webhook
@@ -47520,6 +48767,16 @@ components:
         - created_at
         - updated_at
       properties:
+        observe_only: {type: boolean, description: The rule records observations on the normal evaluation schedule.}
+        recovery_confirmation_checks: {type: integer, minimum: 1, maximum: 2, description: Consecutive healthy checks required to recover.}
+        environment_scope: {type: string, description: Environment observed by this rule when scoped.}
+        observed_incidents:
+          type: array
+          maxItems: 20
+          description: Latest observation-only incidents, most recent first. Included in the individual rule response.
+          items: {$ref: '#/components/schemas/AlertObservedIncident'}
+        observation_coverage:
+          $ref: '#/components/schemas/AlertObservationCoverage'
         mcp_readiness_scope:
           type: string
           maxLength: 40
@@ -47547,7 +48804,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct evidence, a gt or gte comparison, and recorded predecessor lineage.
+          description: Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct or boot_failures evidence, a gt or gte comparison, and recorded predecessor lineage.
         notify_resolved:
           type: boolean
           description: "The webhook also receives a signed alert.resolved event when the rule recovers. Omitted when false."
@@ -47557,6 +48814,10 @@ components:
           pattern: '^[a-f0-9]{32}$'
           description: 'Pinned app id. Empty string = account-wide rule.'
           example: "0123456789abcdef0123456789abcdef"
+        environment_id:
+          type: string
+          format: uuid
+          description: The stage the rule belongs to. Omitted for production.
         name: {type: string, example: "p99 > 500ms"}
         enabled: {type: boolean, example: true}
         metric:
@@ -47651,6 +48912,8 @@ components:
             - route_health_holds
             - ai_budget_alerts
             - oom_kills
+            - boot_failures
+            - job_failures
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -47676,6 +48939,13 @@ components:
           type: string
           description: 'The canonical log search filters a log_search_matches rule counts. Present only when metric is log_search_matches.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          description: 'The job a job_failures rule counts; absent when it counts every job of the account.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the app.'
         slo_id:
           type: string
           format: uuid
@@ -47713,6 +48983,8 @@ components:
           description: "Evaluation state. degraded means the rule's own metric source is unavailable; unknown means insufficient samples, compacted event history, or a paused event consumer."
         last_fired_at: {type: string, format: date-time}
         last_evaluated_at: {type: string, format: date-time}
+        anomaly_evaluation:
+          $ref: '#/components/schemas/AlertAnomalyEvaluation'
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     CreateAlertRuleRequest:
@@ -47720,6 +48992,9 @@ components:
       type: object
       required: [name, metric, comparison, threshold, window_spec]
       properties:
+        observe_only: {type: boolean, description: Record baseline breaches as observations. Defaults to false.}
+        recovery_confirmation_checks: {type: integer, minimum: 1, maximum: 2, default: 1, description: Consecutive healthy checks required to recover. Two checks require an app-scoped baseline comparison.}
+        environment_scope: {type: string, maxLength: 33, description: "Scope a request-count, error-rate, or p95 latency baseline rule to default or a named project environment. Scoped Notify supports channels and webhooks. Omitted or empty uses app-wide telemetry."}
         mcp_readiness_scope:
           type: string
           maxLength: 40
@@ -47747,7 +49022,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires action=rollback. Only deployment-specific error_rate_pct breaches with gt or gte comparisons can qualify.
+          description: Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires action=rollback. Only deployment-specific error_rate_pct or boot_failures breaches with gt or gte comparisons can qualify. A boot_failures rule with action=rollback needs a positive window.
         notify_resolved:
           type: boolean
           description: "Also send the webhook a signed alert.resolved event when the rule recovers. Requires webhook_url; notification channels always receive resolves. Defaults to false, because receivers that predate it count every delivery as a fire."
@@ -47756,7 +49031,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -47782,6 +49057,15 @@ components:
           maxLength: 2048
           description: 'Required when metric is log_search_matches; omit otherwise. URL query string of log search filters (source, level, status, route, deployment_id, request_id, trace_id, q); the rule counts matching log events in its window. Webhook action only, windows up to 24h.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'job_failures rules only. Count only the failed runs of the account''s job with this name; omitted counts every job. The job must exist.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'failed_invocations rules with failure_source cron only. Count only this cron''s failed invocations; omitted counts every cron of the app. The cron must belong to the app.'
         slo_id:
           type: string
           format: uuid
@@ -47820,6 +49104,9 @@ components:
       description: 'Partial update — every field is optional. Omitted means leave alone.'
       type: object
       properties:
+        observe_only: {type: boolean, description: Switch an app-scoped baseline rule between observing and notifying.}
+        recovery_confirmation_checks: {type: integer, minimum: 1, maximum: 2, description: Change the number of consecutive healthy checks required to recover. Two checks require an app-scoped baseline comparison.}
+        environment_scope: {type: string, maxLength: 33, description: Change the environment of an anomaly rule in Observe only mode. Set to the empty string to clear the scope. Omit to keep the saved scope when enabling notifications.}
         mcp_readiness_scope:
           type: string
           maxLength: 40
@@ -47839,16 +49126,23 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct with gt or gte and sufficient exact deployment telemetry qualifies.
+          description: Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct or boot_failures with gt or gte and sufficient exact deployment evidence qualifies. A boot_failures rule with action=rollback needs a positive window.
         notify_resolved:
           type: boolean
           description: "Turn the webhook's alert.resolved events on or off. Turning them on requires the rule to have a webhook_url."
+        job_name:
+          type: string
+          maxLength: 128
+          description: 'Change a job_failures rule''s job filter. Omission preserves it and an empty string clears it.'
+        cron_id:
+          type: string
+          description: 'Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.'
         name: {type: string}
         enabled: {type: boolean}
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures]
         comparison: {type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline]}
         threshold: {type: number, format: double}
         window_spec: {type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d']}
@@ -47884,6 +49178,18 @@ components:
           minLength: 1
           maxLength: 256
           writeOnly: true
+    AlertDeliveryAnomalyEvidence:
+      description: Baseline comparison captured at the time of an anomaly alert fire.
+      type: object
+      required: [metric, comparison, threshold, window, baseline, baseline_days, ratio]
+      properties:
+        metric: {type: string, enum: [error_rate_pct, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count]}
+        comparison: {type: string, enum: [above_baseline, below_baseline]}
+        threshold: {type: number, format: double, description: Configured multiplier when the alert fired.}
+        window: {type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d']}
+        baseline: {type: number, format: double, description: Median value in the metric's units.}
+        baseline_days: {type: integer, minimum: 1, description: Historical windows used in the baseline.}
+        ratio: {type: number, format: double, minimum: 0, description: Observed value divided by baseline.}
     AlertDeliveryResponse:
       description: |
         One alert_deliveries row as surfaced by
@@ -47895,6 +49201,8 @@ components:
       type: object
       required: [id, rule_id, account_id, idempotency_key, status, attempt_count, observed_value, fired_at, is_test]
       properties:
+        anomaly:
+          $ref: '#/components/schemas/AlertDeliveryAnomalyEvidence'
         readiness_event_id: {type: string, format: uuid, description: Stable readiness logical event associated with this physical delivery.}
         readiness_destination: {type: string, enum: [primary, fallback], description: Selected receiver role for this physical readiness dispatch.}
         readiness_failover_reason: {type: string, enum: [primary_failure_threshold, incident_sticky_fallback, recovery_to_primary, primary_queue_blocked], description: Destination selection reason recorded on this physical readiness delivery.}
@@ -50971,6 +52279,8 @@ components:
       type: object
       required: [deployment_id, app, state, approvals, decisions]
       properties:
+        before_release_command: {type: boolean, description: The release approval applies before its release command.}
+        require_passing_sandbox_suite: {type: boolean, description: The release requires current passing sandbox evidence in addition to human approval.}
         deployment_id: {type: string, format: uuid}
         app: {type: string}
         state: {type: string, enum: [not_required, waiting, approved, rejected, expired]}
@@ -52506,6 +53816,18 @@ components:
           items: {$ref: '#/components/schemas/RouteCustomerObservation'}
         customers_truncated: {type: boolean, description: "More identity pairs matched than the customer detail limit."}
         other_customer_requests: {type: integer, format: int64, minimum: 0, description: "Identified requests belonging to identity pairs omitted by the detail cap."}
+    MCPToolScanFinding:
+      description: "One rule match of a tool safety scan."
+      type: object
+      required: [rule, severity, kind, name, path]
+      properties:
+        rule: {type: string, description: "Such as instruction_override, concealment, sensitive_file or exfiltration."}
+        severity: {type: string, enum: [high, medium, low]}
+        kind: {type: string, enum: [tool, prompt, resource, resource_template]}
+        name: {type: string}
+        path: {type: string, description: "JSON pointer to the matched text within the item."}
+        excerpt: {type: string, description: "The matched text, escaped and at most 120 characters."}
+        text_sha256: {type: string, description: "SHA-256 of the whole field; a review covers exactly this text."}
     RouteCustomerUsageResponse:
       type: object
       description: "Bounded observed customer usage for one app, deployment and half-open retained telemetry window."
@@ -54089,6 +55411,12 @@ components:
             programmatic consumer can render the same UI for both
             rejection paths. Optional + omitempty.
           items: {$ref: '#/components/schemas/SecretFinding'}
+        tool_scan_findings:
+          type: array
+          description: |
+            High-severity tool safety scan findings. Populated by 422
+            `code: mcp_tool_scan_blocked`.
+          items: {$ref: '#/components/schemas/MCPToolScanFinding'}
         secret_hint:
           type: string
           description: |
@@ -63830,6 +65158,11 @@ components:
         grant_token: {type: string, writeOnly: true}
         path: {type: string, minLength: 1, maxLength: 256}
   responses:
+    APISandboxProblem:
+      description: The sandbox operation returned an HTTP problem.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
     EdgeRulesVersionMismatch:
       description: If-Match no longer names the app's latest edge-rule set version (edge_rules_version_mismatch). The response ETag carries the current version.
       content:

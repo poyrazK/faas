@@ -98,6 +98,9 @@ type JailerVMM struct {
 	// clockRealtime advances the guest's kvm-clock by the time a capture
 	// spent parked (ADR-20261109120000).
 	clockRealtime restoreClockRealtime
+	// sandboxDiff takes persistent sandbox sessions' captures as merged
+	// diffs (ADR-20261122132055).
+	sandboxDiff sandboxDiffSnapshots
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
 	// client (ADR-20261024105607).
 	restoreReseedThread bool
@@ -1316,7 +1319,7 @@ func (v *JailerVMM) resolveDriveImage(instance string) (string, error) {
 	}
 	var found string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName {
 			continue
 		}
 		if found != "" {
@@ -2352,6 +2355,13 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 			return fmt.Errorf("vmm: stage input: %w", err)
 		}
 	}
+	if spec.SandboxVolume != "" {
+		// The capture refers to the volume by its jail name; the same file
+		// is bound in again (ADR-20261122132055 §4).
+		if _, err := v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, spec.SandboxVolume, sandboxVolumeImageName, l.UID, l.GID, l.Instance); err != nil {
+			return fmt.Errorf("vmm: stage sandbox volume: %w", err)
+		}
+	}
 	// PR-B: stage each sidecar drive as read-only (the upper/writable
 	// overlay is shared with main; sidecars never get their own rw
 	// path, which is the load-bearing invariant — a runaway sidecar
@@ -2494,9 +2504,16 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 	}
 	tBindTun := time.Now()
 	body := v.snapshotLoadBody(stateName, memName, !spec.KeepPaused)
+	dirtyTracking := v.sandboxDiff.loadKeyFor(spec, v.nativeRecovery != nil)
+	if dirtyTracking != "" {
+		body[dirtyTracking] = true
+	}
 	if err = v.loadRestoredSnapshot(ctx, l, root, spec, body); err != nil {
 		v.noteSnapshotLoadError(err)
 		return fmt.Errorf("vmm: load snapshot: %w", err)
+	}
+	if dirtyTracking != "" {
+		v.sandboxDiff.loaded(l.Instance)
 	}
 	if err = v.checkRestoredVCPUs(l, spec.VCPUs); err != nil {
 		return fmt.Errorf("vmm: %w", err)
@@ -3865,8 +3882,30 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			}
 		}()
 	}
+	// A sandbox session loaded with dirty tracking captures a Diff merged
+	// over its parent image (ADR-20261122132055). Any capture resets the
+	// dirty bitmap, so the image this one produces becomes the next parent;
+	// a capture that fails after /snapshot/create leaves no valid parent.
+	diffParent, parentErr := v.sandboxDiffParent(l.Instance, root, capture != nil)
+	if parentErr != nil {
+		slog.Default().Warn("vmm: diff capture parent unavailable; taking a full capture", "instance", l.Instance, "err", parentErr)
+	}
+	parentRecorded := false
+	defer func() {
+		if diffParent != nil {
+			_ = diffParent.Close()
+		}
+		if !parentRecorded {
+			v.sandboxDiff.captured(l.Instance, nil)
+		}
+	}()
+	memSrc := filepath.Join(root, memName)
+	snapshotType := "Full"
+	if diffParent != nil {
+		snapshotType = "Diff"
+	}
 	create := map[string]any{
-		"snapshot_type": "Full",
+		"snapshot_type": snapshotType,
 		"snapshot_path": stateName,
 		"mem_file_path": memName,
 	}
@@ -3875,10 +3914,29 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		// boundary intentionally reduces this to an Internal problem, but
 		// the response body is the only useful explanation for a snapshot
 		// rejection on a bare-metal node.
-		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "err", err)
+		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", snapshotType, "err", err)
 		return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot: %w", err)
 	}
 	timer.mark("create")
+	if diffParent != nil {
+		merged, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
+		if mergeErr != nil {
+			// The guest is still paused: a Full capture of it matches the
+			// drive frozen below exactly, whatever the bitmap holds.
+			slog.Default().Warn("vmm: diff capture merge failed; taking a full capture", "instance", l.Instance, "err", mergeErr)
+			create["snapshot_type"] = "Full"
+			_ = os.Remove(memSrc)
+			_ = os.Remove(filepath.Join(root, stateName))
+			if err := v.apiPut(ctx, l.Instance, "/snapshot/create", create); err != nil {
+				slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", "Full", "err", err)
+				return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot after failed diff merge: %w", err)
+			}
+		} else {
+			memSrc = merged
+			defer func() { _ = os.Remove(merged) }()
+		}
+		timer.mark("merge_diff")
+	}
 	// Firecracker memory and vmstate reference the exact block contents of
 	// drive1 at this pause boundary. Freeze that private writable ext4 before
 	// the guest resumes; restoring against the deployment's pristine layer can
@@ -3919,6 +3977,13 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		return v.publishNativeSnapshot(l, spec, root, frozenDrivePath, capture)
 	}
 	timer.mark("freeze_drive")
+	if spec.whilePaused != nil {
+		// The guest is still paused: what the hook copies matches the
+		// snapshot's memory exactly (a fork's volume, ADR-20261122132055 §3).
+		if err := spec.whilePaused(); err != nil {
+			return SnapshotInfo{}, fmt.Errorf("vmm: while paused: %w", err)
+		}
+	}
 	if spec.ResumeBeforePublish {
 		// The snapshot files are complete once Firecracker returns from
 		// /snapshot/create. Shared OCI publication may take seconds and
@@ -3968,7 +4033,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 					return SnapshotInfo{}, fmt.Errorf("vmm: prepare local snapshot path: %w", prepErr)
 				}
 				var moveErr error
-				memBytes, memContent, moveErr = publishLocalSnapshotMemory(ctx, filepath.Join(root, memName), localPath, syncLocalSnapshotMemory)
+				memBytes, memContent, moveErr = publishLocalSnapshotMemory(ctx, memSrc, localPath, syncLocalSnapshotMemory)
 				if moveErr != nil {
 					return SnapshotInfo{}, fmt.Errorf("vmm: publish local snapshot mem: %w", moveErr)
 				}
@@ -3987,12 +4052,20 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		_ = memTmp.Close()
 		defer func() { _ = os.Remove(memTmpPath) }()
 
-		memBytes, memContent, err = moveOutSparse(ctx, filepath.Join(root, memName), memTmpPath)
+		memBytes, memContent, err = moveOutSparse(ctx, memSrc, memTmpPath)
 		if err != nil {
 			return SnapshotInfo{}, fmt.Errorf("vmm: export mem: %w", err)
 		}
 	}
 	timer.mark("export_mem")
+	if v.sandboxDiff.tracking(l.Instance) {
+		exported := memTmpPath
+		if memPublishedLocally {
+			exported = memPublishedPath
+		}
+		v.sandboxDiff.captured(l.Instance, openDiffParent(exported))
+		parentRecorded = true
+	}
 	// Vmstate publication branches on VMStateStorageKey exactly like mem
 	// does on StorageKey. Same predicate shape (key + non-nil storage);
 	// the value selector is the new field's emptiness, not storage nil,
@@ -4121,6 +4194,15 @@ func (v *JailerVMM) freezeSnapshotDrive(root, instance string) (path string, siz
 	// Firecracker has stopped issuing writes at this point. Flush the host's
 	// dirty pages before reflinking so the clone is also durable if the node
 	// fails while the snapshot is being published.
+	start := time.Now()
+	var syncMS, exclusiveMS int64
+	var reflinked bool
+	defer func() {
+		if err == nil {
+			slog.Default().Info("vmm: freeze drive timing", "instance", instance, "sync_ms", syncMS,
+				"exclusive_ms", exclusiveMS, "clone_ms", time.Since(start).Milliseconds()-syncMS-exclusiveMS, "reflink", reflinked)
+		}
+	}()
 	sourceFile, err := os.Open(source)
 	if err != nil {
 		return "", 0, -1, err
@@ -4132,15 +4214,18 @@ func (v *JailerVMM) freezeSnapshotDrive(root, instance string) (path string, siz
 	if err := sourceFile.Close(); err != nil {
 		return "", 0, -1, err
 	}
+	syncMS = time.Since(start).Milliseconds()
 
 	written = -1
 	if exclusive, ok := storage.ExclusiveBytes(source); ok {
 		written = exclusive
 	}
+	exclusiveMS = time.Since(start).Milliseconds() - syncMS
 	clone, cloned, err := reflinkCloneTemp(source, instance)
 	if err != nil {
 		return "", 0, -1, err
 	}
+	reflinked = cloned
 	if cloned {
 		path = clone
 	} else {
@@ -4353,6 +4438,7 @@ func (v *JailerVMM) Kill(ctx context.Context, l Lease) (err error) {
 	v.retireRing(l.Instance, !l.IsBuilder)
 	v.closeGuestVsockListeners(l.Instance)
 	v.preBoot.forget(l.Instance)
+	v.sandboxDiff.forget(l.Instance)
 	v.closeClient(l.Instance)
 	if err := v.checkOwnedJail(l.Instance); err != nil {
 		return err
@@ -4367,6 +4453,7 @@ func (v *JailerVMM) Kill(ctx context.Context, l Lease) (err error) {
 	if err := v.unmountBindMounts(l.Instance); err != nil {
 		return err
 	}
+	v.setDriveBaseKey(l.Instance, "")
 	v.handBackBuildKitSeed(l.Instance)
 	if err := v.removeOwnedJail(l.Instance); err != nil {
 		return fmt.Errorf("vmm: remove chroot: %w", err)
@@ -5755,6 +5842,8 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 	execFile = v.residentExecutable(FirecrackerBin, execFile)
 	argv := append(JailerCommand(JailerSpec{
 		Instance: l.Instance, UID: l.UID, GID: l.GID, Netns: l.Netns, ExecFile: execFile,
+		// The jailer builds the chroot where this VMM looks for it.
+		ChrootBase:   v.chrootBase,
 		Plan:         l.Plan,
 		ParentCgroup: l.cgroupParent,
 		Networkless:  l.Networkless,
@@ -6015,6 +6104,10 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		var err error
 		if d.DriveID == DriveAgentInput {
 			name, err = v.stageAgentInputForOwner(ctx, owner, root, d.PathOnHost, agentInputStagingDir(cfg.Drives), instanceID)
+		} else if d.DriveID == DriveSandboxVolume {
+			// A session's volume is its own and outlives the VM: bound in,
+			// never copied (ADR-20261122132055 §4).
+			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, sandboxVolumeImageName, uid, gid, instanceID)
 		} else if d.IsReadOnly {
 			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, coldBootReadOnlyDriveName(i, d), instanceID)
 		} else if cfg.EphemeralWritable {
@@ -6808,7 +6901,8 @@ func (v *JailerVMM) unmountBindMounts(instance string) error {
 	}
 	v.mu.Lock()
 	delete(v.bindMounts, instance)
-	delete(v.driveBaseKeys, instance)
+	// The drive's layer key is not a bind: cold boot records it before the
+	// jail is made, and making the jail unmounts stale binds. Kill clears it.
 	v.mu.Unlock()
 	return nil
 }

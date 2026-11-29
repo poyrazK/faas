@@ -78,7 +78,10 @@ cause dominates (owner, 2026-11-26).
   time names itself and its lever (several causes can each get a hint): a cron names its schedule and suggests running it less
   often or a 1 minute suspend timeout; a running app suggests that a pool
   keeping connections open holds the compute; `external` names direct
-  connections.
+  connections. When a setting is the fix (a shorter suspend timeout for a
+  cron or external cause, wake-with-app off), the hint carries it as
+  `fix_commands`, ready to run with every value filled in; MCP returns them
+  for an agent with a shell, and applies none itself (amendment 2026-11-26).
 - **CLI.** `gregale postgres activity DATABASE [--since 24h|7d]` prints the
   summary, the starts table (started, awake, likely cause) and the hints.
   `gregale postgres usage` adds the per-database table.
@@ -120,6 +123,6 @@ with no suspend and no later start counts no time in a notice.
 - Nothing new is billed and no plan changes. The table is operational data
   (not cloned into environments).
 - Rollout: the migration, then apid. An older apid ignores the table. The
-  email adds `20261126141506100_platform_mail_managed_postgres_awake.sql`
+  email adds `20261129121554100_platform_mail_managed_postgres_awake.sql`
   (widens the outbox template CHECKs; marked contract, so a full release
   applies it); deploy maild with apid, then turn the gate on for both.

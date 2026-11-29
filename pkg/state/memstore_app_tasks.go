@@ -45,6 +45,17 @@ func (m *MemStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if capsAppTaskConcurrency(resolved) {
+		active := 0
+		for _, task := range m.appTasks {
+			if task.AccountID == resolved.AccountID && countsTowardAppTaskConcurrency(task) {
+				active++
+			}
+		}
+		if active >= resolved.MaxActiveTasks {
+			return AppTask{}, &AppTaskConcurrencyError{Limit: resolved.MaxActiveTasks, Active: active}
+		}
+	}
 	return m.createAppTaskLocked(resolved)
 }
 
@@ -83,10 +94,22 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 			return AppTask{}, ErrNotFound
 		}
 	}
+	var suiteRunID string
 	if resolved.Kind == AppTaskKindRelease {
 		for _, task := range m.appTasks {
 			if task.DeploymentID == resolved.DeploymentID && task.Kind == AppTaskKindRelease {
 				return AppTask{}, ErrConflict
+			}
+		}
+		if revision := resolved.ReleaseApprovalPolicyUpdatedAt; revision != nil {
+			if policy, ok := m.releaseApprovalPolicies[app.ID]; !ok || !policy.UpdatedAt.Equal(*revision) {
+				return AppTask{}, ErrReleaseApprovalPolicyChanged
+			}
+			if gate := m.sandboxReleaseGateLocked(resolved.AppID, resolved.DeploymentID); gate != nil {
+				if gate.Status != "passed" {
+					return AppTask{}, ErrPassingSandboxSuiteRequired
+				}
+				suiteRunID = gate.SuiteRunID
 			}
 		}
 	}
@@ -120,6 +143,12 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 		UpdatedAt:            now,
 	}
 	m.appTasks[task.ID] = task
+	if suiteRunID != "" {
+		if m.apiSandboxReleaseAdmissions == nil {
+			m.apiSandboxReleaseAdmissions = make(map[string]string)
+		}
+		m.apiSandboxReleaseAdmissions[task.DeploymentID] = suiteRunID
+	}
 	if resolved.Interactive != nil {
 		if m.appTaskAttach == nil {
 			m.appTaskAttach = make(map[string]AppTaskAttach)

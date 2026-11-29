@@ -863,7 +863,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261109172421: memory is the only capacity limit; count what the
 	// vCPU and CPU budgets would have refused.
 	engine.WithCPUAdmissionMetrics(ops.Registry())
-	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags(append(append([]string{runtimeconfig.KeyDataPlacement, runtimeconfig.KeyFullEnvironmentClones}, runtimeconfig.RequestConcurrencyKeys...), snapshotRefreshKeys...),
+	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags(append(append([]string{runtimeconfig.KeyDataPlacement, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyDevPrimeServes}, runtimeconfig.RequestConcurrencyKeys...), snapshotRefreshKeys...),
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
 			if handled, err := requestConcurrency.Apply(key, value); handled {
 				if err == nil {
@@ -883,6 +883,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			if key == runtimeconfig.KeyFullEnvironmentClones {
 				fullEnvironmentClones.Store(enabled)
+			}
+			if key == runtimeconfig.KeyDevPrimeServes {
+				engine.SetDevPrimeServes(enabled)
+				log.Info("schedd: applied developer prime setting (ADR-20261122200000)", "enabled", enabled)
 			}
 			if key == runtimeconfig.KeyDataPlacement {
 				upstreamAffinityEnabled.Store(enabled)
@@ -1768,6 +1772,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if cfg.Role == role.RoleControlPlane && store != nil {
 		go runOwnerAuthorityMetrics(ctx, ops.Registry(), store, time.Minute, log)
+	}
+	// A snapshot whose storage object is gone is retired so its app's next
+	// wake cold-boots instead of failing a restore first, and the hourly
+	// fan-out requeue stops (prod hunt r72). Marking stale is idempotent, so
+	// every schedd may run it.
+	if store != nil {
+		go sched.RunSnapshotOriginMissingSweep(ctx, store, log)
 	}
 	// ADR-20261118160000: the control plane moves parked, long-idle apps back
 	// toward the least owned node, which nothing did after a drain. Every

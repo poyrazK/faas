@@ -124,6 +124,14 @@ const (
 	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
 	// hosted MCP servers (ADR-20261122194324).
 	MCPToolInsights = "mcp_tool_insights"
+	// PublicSourceDeploys lets source-ref deploys and scans read a public
+	// GitHub repository no installation of the account sees
+	// (ADR-20261126164847).
+	PublicSourceDeploys = "public_source_deploys"
+
+	// LocalImageDeploys releases uploaded image archives
+	// (`deploy --local-image`, ADR-20261127120000).
+	LocalImageDeploys = "local_image_deploys"
 
 	// Edge rule features released by platform flags (ADR-20261023113721).
 	EdgeWAFBlocking = "edge_waf_blocking"
@@ -135,6 +143,13 @@ const (
 	// changes: a URI past the inspection bound is a detection, and warn and
 	// block rules check the wider CRS rule set.
 	EdgeWAFStrictInspection = "edge_waf_strict_inspection"
+	// EdgeWAFInlineBody releases ADR-831 amendment 22: under strict
+	// inspection, warn and block rules also score the body's first 12 fields
+	// (within 2 KiB) in-path.
+	EdgeWAFInlineBody = "edge_waf_inline_body"
+	// EdgeWAFSampledPenalty releases ADR-831 amendment 24: a block rule's
+	// off-path detections count toward its penalty box like its refusals.
+	EdgeWAFSampledPenalty = "edge_waf_sampled_penalty"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -550,6 +565,28 @@ var catalog = []Spec{
 		RetireBy:   "2027-03-31",
 	},
 	{
+		Key:   EdgeWAFInlineBody,
+		Label: "Edge WAF in-path body checks",
+		Description: "Release ADR-831 amendment 22 to accounts that also have edge_waf_strict_inspection: warn and block rules score the first 12 JSON values or form fields (within 2 KiB) of an uncompressed request body in-path, " +
+			"so block refuses a body attack with 403 before the app wakes. Off by default because rules already in block then start refusing bodies observe only reported " +
+			"(GraphQL bodies 932235/942290, prose with SQL 942350). While it is off, bodies are sampled and reported only.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFSampledPenalty,
+		Label: "Edge WAF penalties from sampled detections",
+		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking, edge_penalty_box, edge_waf_strict_inspection and edge_waf_inline_body: when a block-mode waf rule with a penalty lets a request through " +
+			"(an attack past the in-path body bound, in a compressed body, or a skipped check) and the off-path check then detects it, the detection counts toward the rule's penalty box " +
+			"like a refusal, so the client's next requests are refused. Cookie-only and oversized detections never count. Off by default because existing penalties start boxing clients they did not box before.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
 		Key:        EdgeChallenge,
 		Capability: "edge-browser-challenge",
 		Label:      "Edge challenge rules",
@@ -643,6 +680,28 @@ var catalog = []Spec{
 		Description: "Serve each hosted MCP tool's estimated compute cost and argument mismatches beside its calls, errors and latency. " +
 			"Off, the reads leave those fields out.",
 		ADR:        "ADR-20261122194324",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   PublicSourceDeploys,
+		Label: "Public repository deploys",
+		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
+			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
+			"Off, apid answers such a repository with the installation refusal it always gave.",
+		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   LocalImageDeploys,
+		Label: "Local image deploys",
+		Description: "Accept resumable uploads with source_format oci_image_archive (`gregale deploy --local-image` and --image-archive), " +
+			"which builderd places without a builder VM. Turn it on only once every builderd runs a release that knows uploaded images: " +
+			"an older builderd would treat the archive as source. Decided by account and plan. Off, apid refuses the upload before any bytes move.",
+		ADR:        "ADR-20261127120000",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

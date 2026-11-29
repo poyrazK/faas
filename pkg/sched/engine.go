@@ -202,9 +202,10 @@ const (
 )
 
 // SnapshotBudgetFor returns the wall-clock budget for one instance's
-// snapshot capture. ramMB <= 0 (unknown row) falls back to the flat
+// snapshot memory capture. ramMB <= 0 (unknown row) falls back to the flat
 // SnapshotTimeout so a missing value never yields a zero deadline,
-// which would cancel the RPC instantly.
+// which would cancel the RPC instantly. A capture that also publishes the
+// instance's private drive gets SnapshotCaptureBudget instead.
 func SnapshotBudgetFor(ramMB int) time.Duration {
 	if ramMB <= 0 {
 		return SnapshotTimeout
@@ -374,11 +375,13 @@ func staticEgressIPString(ip *netip.Addr) string {
 // deploymentStaticEgressIP pins the app's static egress IP (ADR-119) only for
 // a production-lane deployment. A stage leaves through the shared egress pool,
 // so a partner allowlist for production's address never accepts stage traffic.
-func deploymentStaticEgressIP(app state.App, dep state.Deployment) string {
+// A pin kept after the account left a plan that allows static egress is
+// inactive (ADR-20261128090000); vmmd's intent read applies the same rule.
+func deploymentStaticEgressIP(app state.App, dep state.Deployment, plan api.Plan) string {
 	if !state.ProductionDeploymentScope(dep.Scope) {
 		return ""
 	}
-	return staticEgressIPString(app.StaticEgressIP)
+	return staticEgressIPString(state.EffectiveStaticEgressIP(app, plan))
 }
 
 // startupDeadlineForApp resolves the readiness budget at the scheduler
@@ -724,6 +727,10 @@ type Engine struct {
 	// VM from the ticket recorded when it froze; thawTickets holds them.
 	frozenFastPath atomic.Bool
 	thawTickets    frozenTickets
+	// devPrimeServes (ADR-20261122200000, runtime config
+	// dev_prime_serves_enabled) lets a `gregale dev` deployment go live from
+	// its healthy prime instead of capturing, publishing and parking it.
+	devPrimeServes atomic.Bool
 	// leavingNodes holds the IDs of nodes that no longer admit work
 	// (draining, maintenance, ...), from the recovery runner's node list
 	// (ADR-20261024085817). Thaw, warm-pool resume and freeze consult it
@@ -3822,6 +3829,10 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		SpreadReplicas:             spreadsReplicas(ctx, trigger),
 		ownerApp:                   &app,
 	}
+	placementRequest, err = e.withStaticEgressPlacement(ctx, placementRequest, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
+	if err != nil {
+		return WakeResult{}, err
+	}
 	var placement Placement
 	var ins state.Instance
 	// ADR-1741: the boot's reads of the app and deployment alone run while
@@ -4183,6 +4194,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		release()
 		return WakeResult{}, fmt.Errorf("sched: wake: %w", err)
 	}
+	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
 		BaseKey: pinnedBase, LayerKey: layerKey(dep.RootfsKey, dep.ID),
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), CPUMillicores: int32(appCPUMillicores(app)),
@@ -4234,7 +4246,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		// their old netns — the app_changed pg_notify path
 		// fires UpdateStaticEgressIP gRPC to patch them
 		// (pkg/sched/egress_drift.go).
-		StaticEgressIP:       deploymentStaticEgressIP(app, dep),
+		StaticEgressIP:       deploymentStaticEgressIP(app, dep, acct.Plan),
 		StaticEgressExcluded: !state.ProductionDeploymentScope(dep.Scope),
 		// Issue #460 / ADR-053 (PR-C): per-deployment runtime port
 		// resolved from the explicit override or persisted source
@@ -4596,14 +4608,16 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		// without joining the legacy state_transition rows.
 		if e.events != nil {
 			e.events.Emit(ctx, events.BootFailed{
-				EmitAt:     time.Now().UTC(),
-				WakeID:     bootInput.wakeID,
-				AppID:      bootInput.appID,
-				InstanceID: bootInput.insID,
-				NodeID:     bootInput.nodeID,
-				Method:     method,
-				Reason:     "vmm_boot_failed",
-				FailedAt:   time.Now().UTC(),
+				EmitAt:       time.Now().UTC(),
+				WakeID:       bootInput.wakeID,
+				AppID:        bootInput.appID,
+				InstanceID:   bootInput.insID,
+				NodeID:       bootInput.nodeID,
+				Method:       method,
+				Reason:       "vmm_boot_failed",
+				FailedAt:     time.Now().UTC(),
+				Mirror:       mode == string(state.InstanceModeMirror),
+				DeploymentID: bootInput.depID,
 			})
 		}
 		// issue #1059 / ADR-127 §3.6 — schedd-side parity
@@ -4763,14 +4777,16 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		// the same wake_id (the prior emit at the Phase 3 entry).
 		if e.events != nil {
 			e.events.Emit(ctx, events.BootFailed{
-				EmitAt:     time.Now().UTC(),
-				WakeID:     bootInput.wakeID,
-				AppID:      bootInput.appID,
-				InstanceID: bootInput.insID,
-				NodeID:     bootInput.nodeID,
-				Method:     method,
-				Reason:     "record_runtime_failed",
-				FailedAt:   time.Now().UTC(),
+				EmitAt:       time.Now().UTC(),
+				WakeID:       bootInput.wakeID,
+				AppID:        bootInput.appID,
+				InstanceID:   bootInput.insID,
+				NodeID:       bootInput.nodeID,
+				Method:       method,
+				Reason:       "record_runtime_failed",
+				FailedAt:     time.Now().UTC(),
+				Mirror:       mode == string(state.InstanceModeMirror),
+				DeploymentID: bootInput.depID,
 			})
 		}
 		// issue #1059 / ADR-127 §3.6 — schedd-side parity
@@ -4887,6 +4903,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 			InstanceID:            bootInput.insID,
 			NodeID:                bootInput.nodeID,
 			Method:                completedMethod,
+			DeploymentID:          bootInput.depID,
 			Tier:                  bootInput.chosenTier,
 			RestoreFallbackReason: restoreFallbackReason,
 			StartedAt:             bootInput.startedAt,
@@ -6366,6 +6383,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 	if err != nil {
 		return AppSpec{}, state.RuntimeAppValuesSnapshot{}, fmt.Errorf("sched: build app spec: %w", err)
 	}
+	app = app.WithAPISandboxEgress()
 	return AppSpec{
 		migrationRuntime:   migrationInputs,
 		WakeID:             ins.WakeID,
@@ -6415,7 +6433,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 		// ADR-119: customer-supplied static egress IPv4
 		// (BYOIP, Scale-only). Same threading as the Wake
 		// path above.
-		StaticEgressIP:       deploymentStaticEgressIP(app, dep),
+		StaticEgressIP:       deploymentStaticEgressIP(app, dep, acct.Plan),
 		StaticEgressExcluded: !state.ProductionDeploymentScope(dep.Scope),
 		// Issue #460 / ADR-053 (PR-C): effective deployment runtime
 		// port. 0 = legacy 8080 (vmmd wire default).
@@ -7081,6 +7099,13 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	if allowed, err := e.releaseAllowsPrime(ctx, dep); err != nil || !allowed {
 		return err
 	}
+	// A branch's workloads stay dark until its data is ready: they read
+	// their binding URLs at boot. That holds for the deployments the branch
+	// made and for a pull request's build into its scope (ADR-20261113121342).
+	// The branch data reconciler primes them once the data is ready.
+	if ready, err := e.environmentBranchDataReady(ctx, dep.ID); err != nil || !ready {
+		return err
+	}
 	app, err = state.ResolveAppForDeployment(ctx, e.store, app, dep)
 	if err != nil {
 		return fmt.Errorf("sched: prime: load workload settings: %w", err)
@@ -7124,13 +7149,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 			return err
 		}
 		if lazy {
-			// The branch's database copies must exist first: the workload reads
-			// its binding URLs at boot. The branch data reconciler primes the
-			// deployment again once they do.
-			ready, err := e.environmentBranchDataReady(ctx, dep.ID)
-			if err != nil || !ready {
-				return err
-			}
+			// Its branch's data is ready (checked above).
 			if err := e.verifyPrimeLayer(ctx, appID, primeLayer); err != nil {
 				return err
 			}
@@ -7164,6 +7183,10 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		RAMMB: app.RAMMB, VCPU: appVCPUs(app), CPUMillicores: primeStartupCPU, MaxConcurrency: app.MaxConcurrency,
 		BookedCPUMillicores: appCPUBookingMillicores(app),
 		PreferredNodeID:     app.NodeID,
+	}
+	primePlacementRequest, err = e.withStaticEgressPlacement(ctx, primePlacementRequest, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
+	if err != nil {
+		return err
 	}
 	// Prime is a wake-shape event (gaps analysis 2026-07-23): the
 	// instance is being created for the first time as part of a fresh
@@ -7385,6 +7408,13 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		return nil
 	}
 
+	// ADR-20261122200000: a developer environment's prime keeps running and
+	// serves; its first capture happens at its first idle park.
+	if upgradeTarget == nil && e.serveDeveloperPrime(ctx, app, limits, dep, ins) {
+		primeCompleted = true
+		return nil
+	}
+
 	// Request/service boot succeeded; capture the reusable init snapshot and
 	// park the prime. Non-snapshot modes returned above.
 	err = e.snapshotAndParkPrime(ctx, ins)
@@ -7548,12 +7578,23 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	problem := api.ErrDeployFailed(cause.Error())
 	code := api.CodeDeployFailed
 	var upstream *api.Problem
+	var captureTimeout *snapshotCaptureTimeoutError
+	var observed any
 	capacity := customerCapacityProblem(cause)
 	if capacity != nil {
 		problem, code = capacity, capacity.Code
 	} else if errors.As(cause, &upstream) && upstream != nil && upstream.Code != "" {
 		problem = upstream
 		code = upstream.Code
+	} else if errors.As(cause, &captureTimeout) {
+		// The app booted and passed its health check; the capture after it
+		// ran out of its own budget. Naming the cold-boot budget here sent
+		// customers to raise startup_deadline_s (production-us 2026-11-27).
+		problem = api.NewProblem(422, api.CodeStageSnapshotPrepareTimeout,
+			"snapshot capture exceeded its budget",
+			fmt.Sprintf("startup_phase=snapshot_capture: the app passed its health check; capturing its first snapshot exceeded the %s capture budget", captureTimeout.budget))
+		code = problem.Code
+		observed = whycopy.SnapshotCaptureTimeout{Budget: captureTimeout.budget}
 	} else if errors.Is(cause, context.DeadlineExceeded) || status.Code(cause) == codes.DeadlineExceeded {
 		// The outer scheduler RPC budget can expire before vmmd has time to
 		// return its more specific guest-startup or handler-readiness Problem.
@@ -7574,7 +7615,6 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 			fmt.Sprintf("startup_phase=scheduler_timeout: snapshot prime exceeded the %s cold-boot RPC budget", e.primeColdBootBudget(startupDeadlineS)))
 		code = problem.Code
 	}
-	var observed any
 	serviceConflict, isServiceConflict := e.projectServiceModeConflict(markCtx, dep.AppID, code, cause)
 	if isServiceConflict {
 		observed = serviceConflict
@@ -9214,7 +9254,9 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 		})
 	}
 
-	snapBudget := SnapshotBudgetFor(ins.RAMMB)
+	// The capture publishes the guest's memory and its private drive, a
+	// clone of the app layer (SnapshotCaptureBudget).
+	snapBudget := SnapshotCaptureBudget(ins.RAMMB, dep.RootfsBytes)
 	snapCtx, snapCancel := context.WithTimeout(ctx, snapBudget)
 	snapStart := time.Now()
 	var b SnapshotBytes
@@ -9231,6 +9273,9 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	}
 	if reused != nil {
 		storageKey = reused.StorageKey
+	}
+	if captureBudgetExpired(ctx, snapCtx, err) {
+		err = &snapshotCaptureTimeoutError{budget: snapBudget, err: err}
 	}
 	snapCancel()
 	snapDuration := time.Since(snapStart)
@@ -9258,15 +9303,20 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	// from a stalled vmmd call during triage.
 	if snapMS := snapDuration.Milliseconds(); err != nil || snapMS > snapBudget.Milliseconds()/2 {
 		e.log.Warn("sched: snapshot capture timing",
-			"instance", ins.ID, "ram_mb", ins.RAMMB,
+			"instance", ins.ID, "ram_mb", ins.RAMMB, "layer_bytes", dep.RootfsBytes,
 			"snapshot_ms", snapMS, "budget_ms", snapBudget.Milliseconds(),
 			"err", err)
 	}
-	// A transient capture error keeps the prime's retry (dispatchPrime);
-	// any other platform capture failure activates without a snapshot,
+	// A transient capture error keeps the prime's retry (dispatchPrime)
+	// until its last attempt; any other platform capture failure, and a
+	// transient one on the last attempt, activates without a snapshot,
 	// except a managed cache's handoff, which fails so the running cache
-	// keeps serving (isManagedCacheHandoff).
-	if err != nil && outcome == wire.InitSnapshotOutcomeSnapshotFailed && !retryableSnapshotPrimeError(err) &&
+	// keeps serving (isManagedCacheHandoff). On the last attempt a transient
+	// error activates too: uc1127-umami booted healthy twice on 2026-11-27,
+	// both captures hit the 45 s budget, and the release failed as
+	// "exceeded the cold-boot RPC budget" with a fix to raise
+	// startup_deadline_s (prod hunt r71). Snapshots are a cache (ADR-005).
+	if err != nil && outcome == wire.InitSnapshotOutcomeSnapshotFailed && (!retryableSnapshotPrimeError(err) || finalPrimeAttempt(ctx)) &&
 		!allowReuse && state.HasSnapshotPrimeAttempt(ctx) {
 		if !e.isManagedCacheHandoff(ctx, ins.DeploymentID) {
 			return e.activatePrimeWithoutSnapshot(ctx, ins, app, now, err)

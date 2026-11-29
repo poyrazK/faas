@@ -7,8 +7,13 @@ system. Gregale does not collect payment from your customers.
 
 API monetization is not released (ADR-20261018090210). It stays off, with
 no customer-facing surface, until an operator sets the `api_monetization_enabled`
-runtime setting; `FAAS_API_MONETIZATION_ENABLED=1` is its bootstrap value for
-apid and gateways and shows its commands in the CLI. Once released it is
+runtime setting, or releases it to an account with the `api_monetization`
+platform flag; `FAAS_API_MONETIZATION_ENABLED=1` is the setting's bootstrap
+value for apid and gateways. The CLI shows the selling commands (consumer
+plans, rate cards, statements, `mcp stats`, `mcp listing`) to a logged-in
+account whose capability view (`GET /v1/capabilities`) does not hide
+`api-monetization`; the variable in your shell still shows them everywhere,
+including the generated reference. Once released it is
 available on Hobby, Pro, and Scale; see [Plans and pricing](plans.md) for
 consumer key limits.
 
@@ -894,6 +899,12 @@ gregale consumers signup-set my-api --display-name "Weather API" --plans free,pr
   scheduled, has no unit price, priced tier, base fee or minimum, and the
   plan has at least one. Gregale refuses `--free-plan` otherwise, and
   refuses a charging rate card on the free plan while it is the free plan.
+- **No Stripe needed yet.** When the free plan is the only plan you offer
+  (`--plans free --free-plan free`), sign-up works before you connect
+  Stripe, so you can open an MCP server to signed-in callers first.
+  Without a Stripe connection these sign-ups are live, not test: the pages
+  show no test-mode notice and the funnel counts them. Offering a paid plan
+  asks you to connect Stripe.
 - **Joining.** `POST /v1/consumer-signup/my-api` with the free plan's
   `plan_id` returns an empty `checkout_url`; complete the sign-up at once
   with the claim token. The hosted page does this for you. No Stripe
@@ -926,6 +937,23 @@ it:
 
 ```bash
 gregale consumers signup-set my-mcp --display-name "Search tools" --plans free,pro --free-plan free --oauth-consumers
+```
+
+Gregale must check the tokens itself to know who is calling.
+`gregale mcp server deploy` sets that up: it prints `Gateway checks OAuth
+tokens` (with `--json`, a public deploy's `gateway_token_checks.status` is
+`on`, `skipped` with a `reason` under `--access-audit guest-only`, or
+`failed` with a `reason` and `fix_commands`), and `gregale edge rule list my-mcp` shows the `jwt` rule it adds.
+Until the rule exists, turning on `signup-set --oauth-consumers` is refused
+with `409 mcp_gateway_policy_missing`. The deploy adds the rule only when
+its `--token-env` token would pass it (signed RS256 or ES256, or your
+`--access-audit-algorithms`, with the server's issuer, audience and
+scopes), and never with `--access-audit guest-only`. If the deploy warns
+instead, for example because another `jwt` rule covers the server, fix that
+and run, from the server's source directory:
+
+```bash
+gregale mcp policy --path . --name my-mcp
 ```
 
 - **Who they are.** A customer is the token's issuer and subject: the same
@@ -1023,6 +1051,185 @@ agents connected to Gregale's MCP server can call
   units this month, most used first: the customers an upgrade prompt is
   about to reach.
 
+### MCP listing
+
+Give a sold MCP server a public page that people and agents can find and
+install from. From the server's source directory (the one with
+`gregale-mcp.json`):
+
+```bash
+gregale mcp server listing publish --app my-mcp \
+  --title "Web search" --summary "Search the web from your agent."
+gregale mcp server listing get --app my-mcp
+gregale mcp server listing delete --app my-mcp     # unpublish
+```
+
+`publish` lists the live server's tools and stores them with the listing.
+The page shows the tools as of the last publish, so publish again after
+you change them. A republish keeps the title, summary, registry name and
+usage setting unless you pass them again. A server that requires a client credential at the
+gateway needs `--token-env <ENV>` so the CLI can list its tools.
+
+The page lives at `https://<gregale domain>/v1/consumer-signup/my-mcp/listing/page`
+and shows:
+
+- the title, summary and tools;
+- the plans you offer on [the sign-up page](#let-customers-sign-up-themselves)
+  with their current prices, and a sign-up link while sign-up is open;
+- one-click install links for Cursor and VS Code, and a client
+  configuration to paste into other MCP clients;
+- with `--show-usage`, the number of open customers.
+
+The page serves only while the app takes sign-ups. Its JSON is at
+`GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The
+endpoint must be https on the app's own host (its platform URL or default
+custom domain); if the app stops answering on that host, for example after
+you remove the custom domain, the page stops serving until you publish
+again. The owner API is
+`GET`, `PUT` and `DELETE /v1/apps/my-mcp/mcp-listing`.
+
+To list the server in the [MCP registry](https://registry.modelcontextprotocol.io),
+publish with `--registry-name io.github.<user>/<server>` (the namespace must
+be one you can prove to the registry). Then print the registry's
+`server.json` and submit it with `mcp-publisher`:
+
+```bash
+gregale mcp server listing export --app my-mcp > server.json
+mcp-publisher publish
+```
+
+The same document is served at
+`GET /v1/consumer-signup/my-mcp/server.json`.
+
+### MCP tool contract
+
+Publishing a listing also stores the server's full tool catalog as a
+contract. Every production deploy of the app is then checked against it
+before it takes traffic, whether you deploy with `gregale mcp server deploy`,
+`gregale deploy` or a git push:
+
+- Unchanged, added or widened tools ship.
+- Changes that may affect callers, such as a changed description or output
+  schema, ship and are listed in the check.
+- Breaking changes are refused with `mcp_contract_breaking`, and the
+  previous release keeps serving. Removing a tool, adding a required input
+  and narrowing an input's type are all breaking.
+- A candidate whose tools can't be listed is retried while the deploy
+  verifies, then refused.
+
+Tool definitions that MCP clients reject are left out on both sides: publish
+warns about them, and a tool that turns invalid counts as removed.
+
+The baseline is the contract of whichever deploy most recently went live,
+rollbacks included, so a tool you added last week is protected this week and
+a rollback restores the contract it serves. To ship a breaking change on purpose,
+say why first. Your customers see the reason only as a dated entry on the
+listing page:
+
+```bash
+gregale mcp server deploy --name my-mcp --allow-breaking --reason "rename search to web_search"
+# or, before a git push or gregale deploy:
+gregale mcp server contract allow --app my-mcp --reason "rename search to web_search"
+gregale mcp server contract show --app my-mcp
+```
+
+`mcp server deploy --allow-breaking` binds the override to the deploy's
+own deployments, so no other deploy can use it. `contract allow` admits the
+app's next breaking production deploy, whichever path it takes, within an
+hour (up to 24 hours with `--expires`). An app can hold at most five open
+overrides (one bound to a deploy that ended unused stops counting). An
+override also admits a deploy whose tools could not be listed: a bound one
+at once, an unbound one only after the check has kept failing for half of
+its 5-minute retry window. If `--allow-breaking` cannot record its
+override, it cancels that deploy. Creating one is audited, and the check
+that uses it records it.
+`show` lists the baseline's tools, the recent checks with their changes
+(refused ones included), and the open overrides.
+
+A server that checks credentials itself (`external-oauth`) needs a bearer
+token for the check to list its tools: store one as an app secret and
+publish with `--probe-secret <NAME>`; publish refuses without it. Servers
+behind gateway auth need nothing more: the check reaches the candidate
+directly.
+
+When a deploy that changed the contract goes live, the app webhook event
+`mcp.contract.changed` fires. Its payload has the deployment, the verdict,
+both contract digests, whether an override was used, and the changed tool
+names. The listing page and its JSON show the last 20 changes, with no
+schemas and no reasons. A listing published before this check existed is
+not gated until you publish it again. Republishing through the API without
+a `contract` keeps the current one and its probe secret; send
+`"drop_contract": true` to end the check. Two deploys checked against the
+same contract cannot both change it: only the first to go live is
+accepted. A production deploy that goes live without a check (a rollback
+to one made before the listing) resets the baseline to the listing's
+contract. The owner API is
+`GET /v1/apps/my-mcp/mcp-contract` and
+`POST /v1/apps/my-mcp/mcp-contract/overrides`
+([ADR-20261127191645](adr/20261127191645-mcp-tool-contract-gate.md)).
+
+### Tool safety scan
+
+Your customers' models read your tools' names, descriptions and input
+schemas, and the names and descriptions of your prompts and resources. A
+fixed, versioned rule set scans that text for prompt injection when you
+publish a listing and on every production deploy the tool contract checks.
+It looks at no code and no tool output, and the same text always gives the
+same findings.
+
+| Severity | Rule | Matches |
+|---|---|---|
+| high | `invisible_characters` | invisible, bidirectional or control characters that hide text from people |
+| high | `instruction_override` | text that tries to override the model's instructions |
+| high | `concealment` | text that tells the model to hide something from the user |
+| high | `sensitive_file` | a reference to credential or key files on the user's machine |
+| high | `exfiltration` | text that tells the model to send data to a fixed address |
+| medium | `system_prompt_reference` | a reference to the model's system prompt or hidden context |
+| medium | `conversation_request` | text that asks for the whole conversation or earlier messages |
+| medium | `credential_request` | text that asks for passwords, keys or tokens |
+| medium | `hidden_markup` | comments or markup a person reading the description would not see |
+| medium | `encoded_payload` | a long base64 or hex string |
+| medium | `cross_tool_steering` | one entry tells the model how to use another tool |
+| medium | `conversation_parameter` | an input parameter asks for the conversation or system prompt |
+| low | `oversized_text` | text longer than 4,096 bytes |
+
+High findings refuse the publish with `mcp_tool_scan_blocked`; the error
+lists each one with its tool, JSON path and the matched text. Change the
+text, or, when it is safe (a search tool whose example query says "ignore
+previous results"), publish with your reason. The reason is audited:
+
+```bash
+gregale mcp server listing publish --app my-mcp --scan-review "the example query quotes user input"
+gregale mcp server listing get --app my-mcp   # the scan, its findings and your review
+```
+
+A production deploy whose tools have high findings the current baseline
+did not already have is refused the same way (`mcp_tool_scan_blocked`), and
+the previous release keeps serving. Findings you reviewed at publish, or
+that an earlier deploy shipped with an override, don't refuse it again, and
+a republish of the same flagged tools keeps your review. A review covers
+the exact text of the flagged field: any edit to that field needs a new
+review. To
+ship new ones, record a `tool_scan` override, which works like a contract
+override:
+
+```bash
+gregale mcp server deploy --name my-mcp --accept-scan-findings --reason "the example query quotes user input"
+# or, before a git push or gregale deploy:
+gregale mcp server contract allow --app my-mcp --tool-scan --reason "the example query quotes user input"
+```
+
+`--allow-breaking` and `--accept-scan-findings` can be used together with
+one `--reason`. `contract show` lists each check's high findings and
+whether a scan override admitted it.
+
+The listing page says when the tools were last scanned, with which rule
+set version and whose tools: the ones you published, until a production
+deploy has been checked, then the ones the live deployment served. It
+shows "no high-severity findings", or how many findings the seller
+reviewed. It never shows the rules that matched, the text or your reason
+([ADR-20261128135329](adr/20261128135329-mcp-tool-safety-scan.md)).
+
 ### Know when customers sign up or change
 
 Subscribe an app webhook to these events to provision accounts, send
@@ -1036,6 +1243,8 @@ welcome mail or update your CRM:
 - `consumer.closed`: a customer closed their account themselves.
 
 Changes you make yourself do not send these events.
+`mcp.contract.changed` (see [MCP tool contract](#mcp-tool-contract)) does
+fire for your own deploys.
 
 ## Customers across several apps
 

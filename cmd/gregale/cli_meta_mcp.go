@@ -37,7 +37,18 @@ func mcpCLICommand() cliCommand {
 		cliFlag{Name: "context-file", Short: "read previous arguments from a JSON file", Value: "PATH"},
 		cliFlag{Name: "timeout", Short: "total completion request timeout (default 30s)", Value: "DURATION"},
 	)
-	taskRemote := append(append([]cliFlag{}, remote...), cliFlag{Name: "task-id", Short: "opaque task ID (task-get, task-wait or task-cancel)", Value: "ID"})
+	taskInboxFlags := append(append([]cliFlag{}, remote[:4]...),
+		cliFlag{Name: "status", Short: "filter by retained Task status", Value: "STATUS", ClosedSet: []string{"working", "input_required", "completed", "failed", "cancelled"}},
+		cliFlag{Name: "limit", Short: "maximum entries on this page (1–50, default 20)", Value: "N"},
+		cliFlag{Name: "cursor", Short: "nextCursor from the previous page (single-page reads)", Value: "CURSOR"},
+		cliFlag{Name: "watch", Short: "follow new and changed inbox entries as JSON lines"},
+		cliFlag{Name: "once", Short: "exit after printing one inbox event (requires --watch)"},
+		cliFlag{Name: "wait-timeout", Short: "total time to wait for the first event (requires --watch --once)", Value: "DURATION"},
+		cliFlag{Name: "checkpoint-file", Short: "save inbox watch progress to a private file (requires --watch)", Value: "FILE"},
+		cliFlag{Name: "interval", Short: "time between watch scans (1s–1h, default 30s)", Value: "DURATION"},
+		cliFlag{Name: "timeout", Short: "deadline for one inbox read or watch scan (default 30s)", Value: "DURATION"},
+	)
+	taskRemote := append(append([]cliFlag{}, remote...), cliFlag{Name: "task-id", Short: "opaque task ID (task-get, task-wait, task-respond or task-cancel)", Value: "ID"})
 	taskStatusFlags := append(append([]cliFlag{}, taskRemote...),
 		cliFlag{Name: "metadata-only", Short: "show Task metadata and next action"},
 		cliFlag{Name: "read-result", Short: "read a completed Task result from a private receipt"},
@@ -55,7 +66,8 @@ func mcpCLICommand() cliCommand {
 		cliFlag{Name: "task-receipt", Short: "cancel a retained Task from a private receipt instead of supplying the Task ID", Value: "FILE"},
 	)
 	taskRespondFlags := append(append([]cliFlag{}, remote[:4]...),
-		cliFlag{Name: "task-receipt", Short: "private receipt for the retained Task", Value: "FILE", Req: true},
+		cliFlag{Name: "task-receipt", Short: "private receipt for the retained Task", Value: "FILE"},
+		cliFlag{Name: "task-id", Short: "Task ID from the inbox or a Task submission", Value: "ID"},
 		cliFlag{Name: "reviewed-input-file", Short: "answer forms from a reviewed private Task input template", Value: "FILE", Req: true},
 		cliFlag{Name: "timeout", Short: "total request timeout (default 30s)", Value: "DURATION"},
 	)
@@ -233,7 +245,8 @@ func mcpCLICommand() cliCommand {
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 		}, Examples: []string{"gregale mcp server insights --app my-mcp", "gregale mcp server insights --app my-mcp --json"}},
-		{Name: "stats", Short: "Show a sold server's customers, revenue, tools and customers near their limit", Notes: []string{
+		{Name: "stats", Short: "Show a sold server's customers, revenue and tools", Notes: []string{
+			"Lists the customers near their limit too.",
 			"Months are UTC calendar months; the current month is to date and its revenue is an estimate. Billed revenue is finalized statements before credits; a closed month not yet finalized shows its draft statements as an estimate.",
 			"Needs API monetization on the account.",
 		}, Flags: []cliFlag{
@@ -264,6 +277,39 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
+		{Name: "listing", Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
+			{Name: "publish", Short: "List the live server's tools and publish or refresh the page", Notes: []string{
+				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name and usage setting unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
+				"The app needs sign-up set up (gregale api consumer signup set) and API monetization on the account.",
+				"Publishing also stores the tools as a contract: a production deploy that removes a tool or narrows its input is refused until gregale mcp server contract allow records why. A server that checks credentials itself needs --probe-secret naming an app secret with a bearer token.",
+				"Publishing scans the tools for prompt injection; high-severity findings refuse the publish unless --scan-review says why they are safe. The page shows the scan result.",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "title", Short: "page title (default the app slug)", Value: "TEXT"},
+				{Name: "summary", Short: "one or two sentences on what the server does", Value: "TEXT"},
+				{Name: "registry-name", Short: "MCP registry name, such as io.github.<user>/<server>; serves server.json", Value: "NAME"},
+				{Name: "show-usage", Short: "show the open customer count on the page"},
+				{Name: "probe-secret", Short: "app secret with a bearer token the deploy gate sends to list a candidate's tools", Value: "NAME"},
+				{Name: "scan-review", Short: "why high-severity tool scan findings are safe (audited)", Value: "TEXT"},
+				{Name: "token-env", Short: "environment variable holding a client credential for a gateway-auth server", Value: "ENV"},
+				{Name: "path", Short: "MCP source directory (default .)", Value: "DIR"},
+			}, Examples: []string{"gregale mcp server listing publish --app my-mcp --title \"Web search\" --summary \"Search the web from your agent.\"", "gregale mcp server listing publish --app my-mcp --registry-name io.github.acme/search --token-env MCP_TOKEN"}},
+			{Name: "get", Short: "Show the published listing", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+			{Name: "delete", Short: "Unpublish: take the page down", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+			{Name: "export", Short: "Print the MCP registry server.json to submit with mcp-publisher", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+		}},
+		{Name: "contract", Short: "Show a listed server's tool contract and allow breaking deploys", Subcommands: []cliSub{
+			{Name: "show", Short: "Show the contract, recent deploy checks and open overrides", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+			{Name: "allow", Short: "Let the next breaking or scan-flagged production deploy ship", Notes: []string{
+				"Customers get the mcp.contract.changed webhook and see the change on the listing page once it is live.",
+				"Use it before a git push or gregale deploy; gregale mcp server deploy --allow-breaking --reason does both.",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "reason", Short: "why tools may break or flagged tool text is safe (audited)", Value: "TEXT", Req: true},
+				{Name: "expires", Short: "how long the override stays usable (default 1h, at most 24h)", Value: "DURATION"},
+				{Name: "tool-scan", Short: "admit new high tool scan findings instead of a breaking change", Bool: true},
+			}, Examples: []string{"gregale mcp server contract allow --app my-mcp --reason \"rename search to web_search\"", "gregale mcp server contract allow --app my-mcp --tool-scan --reason \"'ignore previous' quotes a user query\""}},
+		}},
 		{Name: "access", Short: "Audit MCP access-policy drift and admission evidence", Subcommands: []cliSub{{Name: "audit", Short: "Compare source and role policy with stored account gateway rules", Flags: []cliFlag{
 			{Name: "app", Short: "MCP application slug", Value: "SLUG", Req: true},
 			{Name: "path", Short: "reviewed source directory (default .)", Value: "DIR"},
@@ -281,7 +327,7 @@ func mcpCLICommand() cliCommand {
 			{Name: "retry", Short: "Retry provider retirement", Flags: []cliFlag{{Name: "id", Short: "retirement UUID", Value: "ID", Req: true}, {Name: "allow-active-grant-revocation", Short: "allow active grant revocation", Bool: true}, {Name: "timeout", Short: "API deadline", Value: "DURATION"}}},
 			{Name: "acknowledge-manual", Short: "Acknowledge manual provider cleanup", Flags: []cliFlag{{Name: "id", Short: "retirement UUID", Value: "ID", Req: true}, {Name: "timeout", Short: "API deadline", Value: "DURATION"}}},
 		}},
-		{Name: "deploy", Short: "Pin the candidate catalog, verify MCP discovery and promote", Flags: []cliFlag{{Name: "path", Short: "source directory (default .)", Value: "DIR"}, {Name: "name", Short: "app slug", Value: "SLUG", Req: true}, {Name: "size", Short: "app RAM/CPU resource size", Value: "SIZE", ClosedSet: []string{"micro", "small", "medium", "large", "xlarge"}}, {Name: "profile", Short: "deprecated: use --size", Value: "SIZE"}, {Name: "token-env", Short: "client token for external OAuth verification", Value: "ENV"}, {Name: "secrets-file", Short: "sealed app secrets", Value: "PATH"}, {Name: "release-policy", Short: "role-specific catalog baselines to verify before promotion", Value: "PATH"}, {Name: "validate-url", Short: "pre-upload compatibility gate endpoint", Value: "URL"}, {Name: "fixtures", Short: "candidate smoke fixtures", Value: "PATH"}, {Name: "allow-tool-execution", Short: "execute reviewed tool fixtures once", Bool: true}, {Name: "access-audit", Short: "optional stored-policy gate with gateway or guest-only placement", Value: "PLACEMENT", ClosedSet: []string{"gateway", "guest-only"}}, {Name: "access-audit-algorithms", Short: "reviewed gateway algorithms for --access-audit (default RS256,ES256)", Value: "LIST"}, {Name: "idempotency-key", Short: "retry identity printed by a failed submission", Value: "KEY"}, {Name: "expected-serving-deployment", Short: "reviewed serving deployment; empty requires no serving release", Value: "ID"}, {Name: "expected-app-id", Short: "reviewed immutable app identity", Value: "ID"}, {Name: "require-catalog-pin", Short: "require candidate catalog integrity support", Bool: true}, {Name: "publication-id", Short: "native private publication requiring owner-approved platform tests", Value: "SHA256"}, {Name: "require-reviewed-tools", Short: "require runtime tools to match configured tool_scopes before fixtures and promotion", Bool: true}, {Name: "mcp-task-migration-override", Short: "allow this deployment to replace incompatible MCP task workers once", Bool: true}, {Name: "timeout", Short: "deployment and verification wait timeout in seconds (default 1200)", Value: "SECONDS"}, {Name: "replay", Short: "compare the candidate with the serving deployment (discovery, static resources, prompt fixtures) and refuse promotion on a breaking change or a new error", Bool: true}}, Examples: []string{"gregale mcp server deploy --path ./my-mcp --name my-mcp --size small"}},
+		{Name: "deploy", Short: "Pin the candidate catalog, verify MCP discovery and promote", Flags: []cliFlag{{Name: "path", Short: "source directory (default .)", Value: "DIR"}, {Name: "name", Short: "app slug", Value: "SLUG", Req: true}, {Name: "size", Short: "app RAM/CPU resource size", Value: "SIZE", ClosedSet: []string{"micro", "small", "medium", "large", "xlarge"}}, {Name: "profile", Short: "deprecated: use --size", Value: "SIZE"}, {Name: "token-env", Short: "client token for external OAuth verification", Value: "ENV"}, {Name: "secrets-file", Short: "sealed app secrets", Value: "PATH"}, {Name: "release-policy", Short: "role-specific catalog baselines to verify before promotion", Value: "PATH"}, {Name: "validate-url", Short: "pre-upload compatibility gate endpoint", Value: "URL"}, {Name: "fixtures", Short: "candidate smoke fixtures", Value: "PATH"}, {Name: "allow-tool-execution", Short: "execute reviewed tool fixtures once", Bool: true}, {Name: "access-audit", Short: "optional stored-policy gate with gateway or guest-only placement", Value: "PLACEMENT", ClosedSet: []string{"gateway", "guest-only"}}, {Name: "access-audit-algorithms", Short: "reviewed gateway algorithms for --access-audit (default RS256,ES256)", Value: "LIST"}, {Name: "idempotency-key", Short: "retry identity printed by a failed submission", Value: "KEY"}, {Name: "expected-serving-deployment", Short: "reviewed serving deployment; empty requires no serving release", Value: "ID"}, {Name: "expected-app-id", Short: "reviewed immutable app identity", Value: "ID"}, {Name: "require-catalog-pin", Short: "require candidate catalog integrity support", Bool: true}, {Name: "publication-id", Short: "native private publication requiring owner-approved platform tests", Value: "SHA256"}, {Name: "require-reviewed-tools", Short: "require runtime tools to match configured tool_scopes before fixtures and promotion", Bool: true}, {Name: "mcp-task-migration-override", Short: "allow this deployment to replace incompatible MCP task workers once", Bool: true}, {Name: "allow-breaking", Short: "let this deploy break the listing's tool contract (audited; needs --reason)", Bool: true}, {Name: "accept-scan-findings", Short: "ship despite new high tool scan findings (audited; needs --reason)", Bool: true}, {Name: "reason", Short: "why tools may break or flagged tool text is safe", Value: "TEXT"}, {Name: "timeout", Short: "deployment and verification wait timeout in seconds (default 1200)", Value: "SECONDS"}, {Name: "replay", Short: "compare the candidate with the serving deployment (discovery, static resources, prompt fixtures) and refuse promotion on a breaking change or a new error", Bool: true}}, Examples: []string{"gregale mcp server deploy --path ./my-mcp --name my-mcp --size small"}},
 		{Name: "overview", Short: "Inspect replicas, Task workers, observers and promotion holds", Flags: []cliFlag{
 			{Name: "app", Short: "serving HTTP MCP application", Value: "SLUG", Req: true},
 			{Name: "worker-app", Short: "optional separate durable Task worker application", Value: "SLUG"},
@@ -324,9 +370,57 @@ func mcpCLICommand() cliCommand {
 		{Name: "prompt-get", Short: "Render one explicitly selected prompt", Positionals: []string{"[<slug>]"}, Flags: remote, Examples: []string{`gregale mcp client render --app my-mcp --prompt summarize --arguments '{"text":"weekly report"}'`}},
 		{Name: "complete", Short: "Request bounded suggestions for a prompt or resource-template argument", Flags: completionFlags, Examples: []string{"gregale mcp client complete --app my-mcp --prompt summarize --argument style --value exec", "gregale mcp client complete --app my-mcp --resource-template 'customer://records/{recordId}' --argument recordId --value example-"}},
 		{Name: "call", Short: "Execute one discovered tool; opt in to input requests or durable tasks", Positionals: []string{"[<slug>]"}, Flags: callFlags, Examples: []string{`gregale mcp client call --app my-mcp --tool add --arguments '{"a":7,"b":5}'`, `gregale mcp client call --app my-mcp --tool report_preview --wait`, `gregale mcp client call --app my-mcp --tool report_preview --tasks`}},
+		{Name: "task-group-status", Short: "Read the current status of a saved Node SDK Task group", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL used to save the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private group directory saved by the Node SDK", Value: "DIR", Req: true},
+			{Name: "include-results", Short: "include retained results and execution errors", Bool: true},
+			{Name: "timeout", Short: "total Task read deadline (default 30s)", Value: "DURATION"},
+		}, Examples: []string{"gregale mcp client group status --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports"}},
+		{Name: "task-group-stop", Short: "Stop a saved Node SDK Task group and request cancellation", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL used to save the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private group directory saved by the Node SDK", Value: "DIR", Req: true},
+			{Name: "timeout", Short: "total group stop deadline (default 30s)", Value: "DURATION"},
+		}, Examples: []string{"gregale mcp client group stop --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports"}},
+		{Name: "task-group-watch", Short: "Stream status changes of a saved Node SDK Task group", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL used to save the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private group directory saved by the Node SDK", Value: "DIR", Req: true},
+			{Name: "interval", Short: "polling interval when a stream is unavailable (default 2s)", Value: "DURATION"},
+			{Name: "timeout", Short: "total group watch deadline (default 2m)", Value: "DURATION"},
+			{Name: "resume", Short: "skip updates acknowledged from the CLI or Node SDK", Bool: true},
+		}, Examples: []string{"gregale mcp client group watch --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports"}},
+		{Name: "task-group-ack", Short: "Acknowledge a handled update in a saved Task group", Flags: []cliFlag{
+			{Name: "group", Short: "private group directory saved by the Node SDK", Value: "DIR", Req: true},
+			{Name: "update-id", Short: "updateId from a Task group watch event", Value: "ID", Req: true},
+		}, Examples: []string{"gregale mcp client group ack --group ./reports --update-id UPDATE_ID"}},
+		{Name: "task-group-submit", Short: "Submit or continue a recoverable group of owner-bound Tasks", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL for the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private interoperable Task group directory", Value: "DIR", Req: true},
+			{Name: "plan", Short: "JSON file with the original tool calls in order", Value: "FILE", Req: true},
+			{Name: "retry-unconfirmed", Short: "retry recorded submissions after a Task-not-found lookup", Bool: true},
+			{Name: "timeout", Short: "total group submission deadline (default 30s)", Value: "DURATION"},
+		}, Examples: []string{"gregale mcp client group submit --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --plan ./calls.json"}},
+		{Name: "task-group-review", Short: "Export private reviewed-input templates for paused Task group members", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL used to save the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private interoperable Task group directory", Value: "DIR", Req: true},
+			{Name: "out-dir", Short: "private directory for new reviewed-input templates", Value: "DIR", Req: true},
+			{Name: "timeout", Short: "total group review deadline (default 30s)", Value: "DURATION"},
+		}, Examples: []string{"gregale mcp client group review --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --out-dir ./reviews"}},
+		{Name: "task-group-respond", Short: "Apply selected reviewed inputs to Tasks in a saved group", Flags: []cliFlag{
+			{Name: "url", Short: "MCP endpoint URL used to save the group", Value: "URL", Req: true},
+			{Name: "token-env", Short: "environment variable containing a current MCP client token", Value: "ENV", Req: true},
+			{Name: "group", Short: "private interoperable Task group directory", Value: "DIR", Req: true},
+			{Name: "reviewed-input-file", Short: "private completed review file (repeatable)", Value: "FILE", Req: true, Repeatable: true},
+			{Name: "timeout", Short: "total group response deadline (default 30s)", Value: "DURATION"},
+		}, Examples: []string{"gregale mcp client group respond --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --reviewed-input-file ./reviews/member-0-input.json --reviewed-input-file ./reviews/member-2-input.json"}},
+		{Name: "task-inbox", Short: "List your retained Task metadata on a server", Flags: taskInboxFlags, Examples: []string{"gregale mcp client inbox --app my-mcp --token-env MCP_TOKEN --status input_required", "gregale mcp client inbox --app my-mcp --token-env MCP_TOKEN --status input_required --watch"}},
 		{Name: "task-get", Short: "Read the status or result of a previously returned task handle", Positionals: []string{"[<slug>]"}, Flags: taskStatusFlags, Examples: []string{"gregale mcp client status --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe840"}},
 		{Name: "task-wait", Short: "Resume waiting for a task to finish", Positionals: []string{"[<slug>]"}, Flags: taskWaitFlags, Examples: []string{"gregale mcp client wait --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe840", "gregale mcp client wait --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe840 --interactive"}},
-		{Name: "task-respond", Short: "Submit reviewed Task input and return a status snapshot", Positionals: []string{"[<slug>]"}, Flags: taskRespondFlags, Examples: []string{"gregale mcp client respond --app my-mcp --token-env MCP_TOKEN --task-receipt ./task.json --reviewed-input-file ./reviewed-input.json"}},
+		{Name: "task-respond", Short: "Submit reviewed Task input and return a status snapshot", Positionals: []string{"[<slug>]"}, Flags: taskRespondFlags, Examples: []string{"gregale mcp client respond --app my-mcp --token-env MCP_TOKEN --task-receipt ./task.json --reviewed-input-file ./reviewed-input.json", "gregale mcp client respond --app my-mcp --token-env MCP_TOKEN --task-id 786512e2-9e0d-44bd-8f29-789f320fe840 --reviewed-input-file ./reviewed-input.json"}},
 		{Name: "task-cancel", Short: "Request cooperative cancellation of a previously returned task", Positionals: []string{"[<slug>]"}, Flags: taskCancelFlags, Examples: []string{"gregale mcp client cancel --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe840", "gregale mcp client cancel --app my-mcp --task-receipt ./task.json --token-env MCP_TOKEN"}},
 		{Name: "tasks", Short: "Configure, release and inspect durable task workers", Subcommands: []cliSub{
 
