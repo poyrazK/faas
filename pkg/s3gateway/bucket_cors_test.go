@@ -76,7 +76,7 @@ func TestGatewayBucketCORS(t *testing.T) {
 	if w := preflight(app, http.MethodPut, "", signed); w.Code != http.StatusForbidden {
 		t.Fatalf("preflight without rules = %d", w.Code)
 	}
-	if w := preflight("https://console.example.test", http.MethodPut, "", "https://s3.gregale.dev/assets/folder/a.txt"); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "https://console.example.test" {
+	if w := preflight("https://console.example.test", http.MethodPut, "", "https://s3.gregale.dev/assets/folder/a.txt"); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "https://console.example.test" || !strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "Retry-After") {
 		t.Fatalf("operator origin preflight = %d %v", w.Code, w.Header())
 	}
 }

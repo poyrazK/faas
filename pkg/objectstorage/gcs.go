@@ -668,7 +668,7 @@ func (p *GCS) Presign(ctx context.Context, bucket string, r SignRequest) (Signed
 }
 
 func (p *GCS) presignGCS(ctx context.Context, bucket string, r SignRequest, private http.Header) (SignedRequest, error) {
-	if r.Encryption != nil || r.Protection != nil {
+	if r.Encryption != nil || r.Protection != nil || r.ChecksumSHA256 != "" || r.ChecksumMode != "" {
 		return SignedRequest{}, ErrUnsupported
 	}
 	if err := r.Validate(api.MaxObjectSinglePutBytes); err != nil {

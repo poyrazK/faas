@@ -6,6 +6,10 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..models.object_sign_request_checksum_mode import (
+    ObjectSignRequestChecksumMode,
+    check_object_sign_request_checksum_mode,
+)
 from ..models.object_sign_request_if_none_match import (
     ObjectSignRequestIfNoneMatch,
     check_object_sign_request_if_none_match,
@@ -14,6 +18,7 @@ from ..models.object_sign_request_method import ObjectSignRequestMethod, check_o
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.object_download_resume_range import ObjectDownloadResumeRange
     from ..models.object_encryption import ObjectEncryption
     from ..models.object_sign_request_metadata import ObjectSignRequestMetadata
     from ..models.object_sign_request_tags import ObjectSignRequestTags
@@ -36,14 +41,26 @@ class ObjectSignRequest:
     """GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are
     rejected. Omit for the current object."""
     if_match: str | Unset = UNSET
-    """PUT only. Mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the
-    observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are
-    fixed in the signed capability."""
+    """For GET with checksum_mode, one strong quoted ETag pins the current object. For PUT, mutually exclusive with
+    if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a
+    concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.
+   """
     if_none_match: ObjectSignRequestIfNoneMatch | Unset = UNSET
     """PUT only. Create only if no live object exists. Mutually exclusive with if_match."""
     expires_in: int | Unset = 300
     size_bytes: int | Unset = UNSET
     """Required for PUT; forbidden for GET."""
+    checksum_sha256: str | Unset = UNSET
+    """Base64 SHA-256 of the entire body for an enrolled signed PUT. The returned request signs x-amz-checksum-
+    sha256."""
+    checksum_mode: ObjectSignRequestChecksumMode | Unset = UNSET
+    """GET only. Requires either an exact If-Match ETag for the current object or a public version ID."""
+    verify_multipart: bool | Unset = UNSET
+    """Requires checksum_mode ENABLED and a backend with multipart verification. Return the part manifest when the
+    object has composite SHA-256."""
+    resume_range: ObjectDownloadResumeRange | Unset = UNSET
+    """Retry the remaining bytes of a verified multipart GET. Requires checksum_mode ENABLED and verify_multipart
+    true. Use the same exact ETag or immutable version as the original request."""
     content_type: str | Unset = UNSET
     """PUT only."""
     cache_control: str | Unset = UNSET
@@ -86,6 +103,18 @@ class ObjectSignRequest:
         expires_in = self.expires_in
 
         size_bytes = self.size_bytes
+
+        checksum_sha256 = self.checksum_sha256
+
+        checksum_mode: str | Unset = UNSET
+        if not isinstance(self.checksum_mode, Unset):
+            checksum_mode = self.checksum_mode
+
+        verify_multipart = self.verify_multipart
+
+        resume_range: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.resume_range, Unset):
+            resume_range = self.resume_range.to_dict()
 
         content_type = self.content_type
 
@@ -131,6 +160,14 @@ class ObjectSignRequest:
             field_dict["expires_in"] = expires_in
         if size_bytes is not UNSET:
             field_dict["size_bytes"] = size_bytes
+        if checksum_sha256 is not UNSET:
+            field_dict["checksum_sha256"] = checksum_sha256
+        if checksum_mode is not UNSET:
+            field_dict["checksum_mode"] = checksum_mode
+        if verify_multipart is not UNSET:
+            field_dict["verify_multipart"] = verify_multipart
+        if resume_range is not UNSET:
+            field_dict["resume_range"] = resume_range
         if content_type is not UNSET:
             field_dict["content_type"] = content_type
         if cache_control is not UNSET:
@@ -154,6 +191,7 @@ class ObjectSignRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.object_download_resume_range import ObjectDownloadResumeRange
         from ..models.object_encryption import ObjectEncryption
         from ..models.object_sign_request_metadata import ObjectSignRequestMetadata
         from ..models.object_sign_request_tags import ObjectSignRequestTags
@@ -183,6 +221,24 @@ class ObjectSignRequest:
         expires_in = d.pop("expires_in", UNSET)
 
         size_bytes = d.pop("size_bytes", UNSET)
+
+        checksum_sha256 = d.pop("checksum_sha256", UNSET)
+
+        _checksum_mode = d.pop("checksum_mode", UNSET)
+        checksum_mode: ObjectSignRequestChecksumMode | Unset
+        if isinstance(_checksum_mode, Unset):
+            checksum_mode = UNSET
+        else:
+            checksum_mode = check_object_sign_request_checksum_mode(_checksum_mode)
+
+        verify_multipart = d.pop("verify_multipart", UNSET)
+
+        _resume_range = d.pop("resume_range", UNSET)
+        resume_range: ObjectDownloadResumeRange | Unset
+        if isinstance(_resume_range, Unset):
+            resume_range = UNSET
+        else:
+            resume_range = ObjectDownloadResumeRange.from_dict(_resume_range)
 
         content_type = d.pop("content_type", UNSET)
 
@@ -230,6 +286,10 @@ class ObjectSignRequest:
             if_none_match=if_none_match,
             expires_in=expires_in,
             size_bytes=size_bytes,
+            checksum_sha256=checksum_sha256,
+            checksum_mode=checksum_mode,
+            verify_multipart=verify_multipart,
+            resume_range=resume_range,
             content_type=content_type,
             cache_control=cache_control,
             content_disposition=content_disposition,

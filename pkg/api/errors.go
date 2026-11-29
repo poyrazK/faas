@@ -133,6 +133,8 @@ type Problem struct {
 	// Limit and Observed are set on quota/limit errors (spec §Conventions).
 	Limit    *int64 `json:"limit,omitempty"`
 	Observed *int64 `json:"observed,omitempty"`
+	// LimitKind identifies the quota whose limit and observed values are reported.
+	LimitKind string `json:"limit_kind,omitempty"`
 	// LimitBytes and ObservedBytes are explicit byte-oriented aliases used by
 	// request-body cap errors. The generic fields remain populated for older
 	// clients that only understand limit/observed.

@@ -10,5 +10,9 @@ export type ObjectMultipartPart = {
   etag: string;
   size_bytes: number;
   last_modified: string;
+  /**
+   * Provider-confirmed base64 SHA-256 of the part
+   */
+  checksum_sha256?: string;
 };
 

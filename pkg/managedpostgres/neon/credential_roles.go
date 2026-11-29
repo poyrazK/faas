@@ -114,9 +114,26 @@ func credentialSQLError(err error) error {
 // session's own temporary objects are not searched first either.
 const ownerSearchPath = "pg_catalog,pg_temp"
 
+// ownerQueryExecMode is pgx.QueryExecModeExec as a connection string value.
+const ownerQueryExecMode = "exec"
+
+// execStatements runs statements that take no parameters in one round trip
+// (the simple protocol accepts several). Inside the caller's transaction the
+// first failure aborts the rest, as running them one by one did.
+func execStatements(ctx context.Context, tx pgx.Tx, statements ...string) error {
+	if len(statements) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, strings.Join(statements, ";\n"))
+	return err
+}
+
 // ownerDSN is probeDSN for an owner session, with search_path pinned to
 // ownerSearchPath as a startup parameter (owner material always carries the
-// direct endpoint, which accepts it).
+// direct endpoint, which accepts it). The session runs each statement in one
+// round trip, without a prepare: an owner session is short and runs every
+// statement about once, and on the platform's path to Neon each round trip
+// costs ~19 ms (2026-11-29, bhs-1 to us-east-2).
 func ownerDSN(material managedpostgres.CredentialMaterial) (string, error) {
 	dsn, err := probeDSN(material)
 	if err != nil {
@@ -128,6 +145,7 @@ func ownerDSN(material managedpostgres.CredentialMaterial) (string, error) {
 	}
 	query := u.Query()
 	query.Set("search_path", ownerSearchPath)
+	query.Set("default_query_exec_mode", ownerQueryExecMode)
 	u.RawQuery = query.Encode()
 	return u.String(), nil
 }
@@ -178,10 +196,9 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		if role.connectionLimit > 0 {
 			limit = role.connectionLimit
 		}
-		if _, err := tx.Exec(ctx, "CREATE ROLE "+roleIdentifier(role.name)+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT "+strconv.FormatInt(limit, 10)+" PASSWORD '"+password+"'"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+roleIdentifier(role.name)+" IS '"+role.marker+"'"); err != nil {
+		if err := execStatements(ctx, tx,
+			"CREATE ROLE "+roleIdentifier(role.name)+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT "+strconv.FormatInt(limit, 10)+" PASSWORD '"+password+"'",
+			"COMMENT ON ROLE "+roleIdentifier(role.name)+" IS '"+role.marker+"'"); err != nil {
 			return err
 		}
 		if role.access == managedpostgres.CredentialMigration {
@@ -271,10 +288,8 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 				return err
 			}
 		}
-		for _, query := range queries {
-			if _, err := tx.Exec(ctx, query); err != nil {
-				return err
-			}
+		if err := execStatements(ctx, tx, queries...); err != nil {
+			return err
 		}
 		if err := revokeCaptureTables(ctx, tx, role.name); err != nil {
 			return err
@@ -449,10 +464,9 @@ func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialR
 		return err
 	}
 	if !exists {
-		if _, err := tx.Exec(ctx, "CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+owner+" IS 'gregale:schema-owner:v1'"); err != nil {
+		if err := execStatements(ctx, tx,
+			"CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+			"COMMENT ON ROLE "+owner+" IS 'gregale:schema-owner:v1'"); err != nil {
 			return err
 		}
 	}
@@ -476,10 +490,8 @@ func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialR
 		"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
 		"ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
 	}
-	for _, query := range queries {
-		if _, err := tx.Exec(ctx, query); err != nil {
-			return err
-		}
+	if err := execStatements(ctx, tx, queries...); err != nil {
+		return err
 	}
 	// A pre-existing SECURITY DEFINER function exposed to PUBLIC would bypass
 	// the intended runtime boundary. Reject it rather than modify customer code.

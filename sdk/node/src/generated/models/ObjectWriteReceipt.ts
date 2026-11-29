@@ -17,6 +17,10 @@ export type ObjectWriteReceipt = {
    * Confirmed ETag; empty until completion.
    */
   etag: string;
+  /**
+   * Provider-verified SHA-256 for the completed signed PUT.
+   */
+  checksum_sha256?: string;
   status: 'pending' | 'completed' | 'failed';
   error_code?: 'preparation_expired' | 'usage_unavailable' | 'dispatch_failed' | 'provider_write_rejected' | 'provider_write_uncertain' | 'configuration';
   created_at: string;
