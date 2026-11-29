@@ -153,6 +153,11 @@ func (s *Service) validateRestoreDrillPoint(ctx context.Context, source Database
 		return fmt.Errorf("%w: %s", ErrInvalid, readiness.Detail)
 	}
 	earliest, latest, ok = restoreReadinessBounds(readiness)
+	if !ok && readiness.Code == "restore_history_bounds_unverified" {
+		// An explicit drill can verify a point within the provider's policy.
+		// The policy alone provides no evidence of historical availability.
+		earliest, latest, ok = restorePolicyBounds(source, readiness, s.now())
+	}
 	if !ok {
 		return ErrUnavailable
 	}

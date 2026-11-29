@@ -102,17 +102,18 @@ func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, envir
 	}}
 	view.Context = newCLIPreview("remote comparison", slug, environment, "app settings", "", "Permissions, plan limits, and current configuration are rechecked when applying settings.")
 	account, accountErr := client.Whoami(context.Background())
-	if accountErr == nil {
-		view.AccountPlan = account.Plan
-		if limits, ok := api.LimitsFor(api.Plan(account.Plan)); ok {
-			view.PlanLimits = &appScalePlanLimits{MaxMemoryMB: limits.RAMMB, MaxConcurrentVMs: limits.MaxConcurrency, MinInstancesAllowed: limits.MinInstancesAllowed, MaxMinInstances: limits.MaxMinInstances}
-			view.Warnings = appScalePlanWarnings(app, request, api.Plan(account.Plan), limits)
-			view.ResidentUsage = buildAppScaleResidentUsage(app, request, api.Plan(account.Plan), limits)
-		} else {
-			view.Notes = append(view.Notes, "The account plan is unknown; plan compatibility and resident usage cannot be estimated.")
-		}
+	ownerPlan := app.ResourcePlan
+	if ownerPlan == "" && client.ProjectOrganization() == "" && accountErr == nil {
+		// Keep the general preview usable against servers that predate the app plan header.
+		ownerPlan = api.Plan(account.Plan)
+	}
+	view.AccountPlan = string(ownerPlan)
+	if limits, ok := api.LimitsFor(ownerPlan); ok {
+		view.PlanLimits = &appScalePlanLimits{MaxMemoryMB: limits.RAMMB, MaxConcurrentVMs: limits.MaxConcurrency, MinInstancesAllowed: limits.MinInstancesAllowed, MaxMinInstances: limits.MaxMinInstances}
+		view.Warnings = appScalePlanWarnings(app, request, ownerPlan, limits)
+		view.ResidentUsage = buildAppScaleResidentUsage(app, request, ownerPlan, limits)
 	} else {
-		view.Notes = append(view.Notes, "The account plan could not be read; plan compatibility and resident usage cannot be estimated.")
+		view.Notes = append(view.Notes, "The app owner's plan could not be confirmed. Plan compatibility and resident usage are unknown.")
 	}
 	if environment == "" && accountErr == nil && slices.Contains(account.KeyScopes, api.ScopeAgent) {
 		// An agent key's price; a person's key is never charged, so it
@@ -122,7 +123,7 @@ func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, envir
 		}
 	}
 	if request.MaxConcurrency != nil && *request.MaxConcurrency > app.MaxConcurrency {
-		view.PostgresCapacity = readAppScalePostgresCapacity(client, app, slug, environment, appClient.revision, api.Plan(account.Plan), *request.MaxConcurrency, postgresPoolMax)
+		view.PostgresCapacity = readAppScalePostgresCapacity(client, app, slug, environment, appClient.revision, app.ResourcePlan, *request.MaxConcurrency, postgresPoolMax)
 	}
 	var saved appScaleSavedPlan
 	if outputPath != "" {

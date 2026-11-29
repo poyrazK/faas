@@ -1271,6 +1271,9 @@ func TestGetApp_SurfacesEffectiveLimits(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d: %s", rec.Code, rec.Body)
 			}
+			if got := rec.Header().Get(api.AppResourcePlanHeader); got != string(plan) {
+				t.Errorf("resource plan header = %q, want %q", got, plan)
+			}
 			var out api.AppResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 				t.Fatalf("unmarshal: %v", err)
@@ -1302,6 +1305,36 @@ func TestGetApp_SurfacesEffectiveLimits(t *testing.T) {
 			}
 			if !bytes.Contains(rec.Body.Bytes(), []byte(`"effective_limits":`)) {
 				t.Errorf("raw JSON missing effective_limits key:\n%s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestGetApp_ReportsEffectiveResourcePlanForSharedApp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		adopted bool
+		plan    api.Plan
+	}{
+		{"legacy", false, api.PlanPro},
+		{"adopted", true, api.PlanHobby},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, api.PlanPro)
+			org, err := e.store.CreateOrg(t.Context(), state.Org{Slug: "test-org", Name: "Test Org", Plan: api.PlanHobby, ResourceOwnershipEnabled: tc.adopted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.AddOrgMember(t.Context(), org.ID, e.acct.ID, state.OrgRoleOwner, nil); err != nil {
+				t.Fatal(err)
+			}
+			app, err := e.store.CreateApp(t.Context(), state.App{AccountID: e.acct.ID, OrgID: org.ID, Slug: "shared-limits"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := e.do(t, http.MethodGet, "/v1/apps/"+app.Slug, nil, nil)
+			if got := rec.Header().Get(api.AppResourcePlanHeader); rec.Code != http.StatusOK || got != string(tc.plan) {
+				t.Fatalf("status=%d resource plan=%q, want %q: %s", rec.Code, got, tc.plan, rec.Body)
 			}
 		})
 	}

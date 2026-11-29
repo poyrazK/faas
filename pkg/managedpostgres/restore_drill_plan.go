@@ -39,9 +39,17 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 	readiness := s.ReadRestoreReadiness(ctx, source)
 	plan.RestoreReadiness = &readiness
 	plan.EvaluatedAt = s.now().UTC()
+	point := req.PointInTime.UTC().Truncate(time.Microsecond)
 	if readiness.Range == nil {
 		if readiness.Status == "unavailable" {
 			return result("blocked", readiness.Code, readiness.Detail, "review_restore_readiness")
+		}
+		if readiness.Code == "restore_history_bounds_unverified" {
+			earliest, latest, ok := restorePolicyBounds(source, readiness, plan.EvaluatedAt)
+			if ok && !point.IsZero() && (point.Before(earliest) || !point.Before(latest)) {
+				return result("blocked", "restore_drill_point_outside_window", "Choose a point within the provider's retention policy.", "choose_restore_point")
+			}
+			return result("unknown", readiness.Code, readiness.Detail, "verify_restore_point")
 		}
 		return result("unknown", readiness.Code, readiness.Detail, "retry_plan")
 	}
@@ -49,8 +57,7 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 	if !ok {
 		return result("unknown", "restore_window_unknown", "Gregale could not confirm usable restore bounds.", "retry_plan")
 	}
-	point := req.PointInTime.UTC().Truncate(time.Microsecond)
-	if req.PointInTime.IsZero() {
+	if point.IsZero() {
 		point = latest.Add(-LatestRestoreLag).Truncate(time.Microsecond)
 		if point.Before(earliest) {
 			return result("unknown", "restore_drill_point_not_ready", "Wait for the database to have a restore point at least two seconds old.", "retry_plan")

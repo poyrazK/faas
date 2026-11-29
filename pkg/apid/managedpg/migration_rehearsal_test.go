@@ -105,7 +105,7 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 		return result
 	}
 	first := start(plan)
-	if first.ExpiresAt.Sub(first.CreatedAt) != migrationRehearsalQueueTTL {
+	if first.ExpiresAt.Sub(first.CreatedAt) != api.PostgresMigrationRehearsalQueueTTL {
 		t.Fatalf("queued expiry: %+v", first)
 	}
 	noReadmission := func() error { return errors.New("replay must not recheck the binding") }
@@ -130,7 +130,7 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := read(first.RunID)
-	if remaining := failed.ExpiresAt.Sub(claimedAfter); remaining < migrationRehearsalExecutionTTL-time.Second || remaining > migrationRehearsalExecutionTTL+time.Minute {
+	if remaining := failed.ExpiresAt.Sub(claimedAfter); remaining < api.PostgresMigrationRehearsalExecutionTTL-time.Second || remaining > api.PostgresMigrationRehearsalExecutionTTL+time.Minute {
 		t.Fatalf("claim did not set a fresh execution deadline: %v", remaining)
 	}
 	if failed.Status != "failed" || failed.Step != "base_smoke" || failed.BaseSmoke == nil || failed.BaseSmoke.SQLState != "42703" || failed.HeadSmoke == nil || failed.HeadSmoke.Status != "passed" {
@@ -140,7 +140,7 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 		t.Fatalf("failed run cleanup did not finish: %v", err)
 	}
 	changed.AttemptID = uuid.NewString()
-	changed.HeadMigrations = []string{"ALTER TABLE orders ADD COLUMN shipping_note text; UPDATE orders SET shipping_note = fulfillment_note;"}
+	changed.HeadMigrations = []string{"BEGIN; ALTER TABLE orders ADD COLUMN shipping_note text; UPDATE orders SET shipping_note = fulfillment_note; COMMIT;"}
 	second := start(changed)
 	if second.DatabaseID == first.DatabaseID {
 		t.Fatal("new attempt reused the database")
@@ -172,6 +172,31 @@ $$;`)
 	}
 	if err := worker.cleanup(ctx); err != nil {
 		t.Fatal(err)
+	}
+	mixed := transient
+	mixed.AttemptID = uuid.NewString()
+	mixed.BaseSmokeSQL = "SELECT false"
+	unfinished := changed
+	unfinished.AttemptID = uuid.NewString()
+	unfinished.HeadMigrations = []string{"BEGIN; CREATE TABLE candidate_marker(id int);"}
+	unfinished.HeadSmokeSQL = "SELECT id = 1 FROM orders WHERE id = 1"
+	for _, tc := range []struct {
+		name, code, step string
+		request          api.PostgresMigrationRehearsalRequest
+	}{
+		{"definitive smoke failure", "runtime_incompatible", "base_smoke", mixed},
+		{"unfinished migration transaction", "migration_transaction_open", "candidate_migrations", unfinished},
+	} {
+		run := start(tc.request)
+		if err := worker.executeNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if result := read(run.RunID); result.Status != "failed" || result.Code != tc.code || result.Step != tc.step || retryableMigrationExecution(result) {
+			t.Fatalf("%s: %+v", tc.name, result)
+		}
+		if err := worker.cleanup(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	changed.AttemptID = uuid.NewString()
 	interrupted := start(changed)

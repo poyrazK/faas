@@ -20,8 +20,9 @@ import (
 
 type restoreDrillAPIProvider struct {
 	branchAPIProvider
-	retentionErr     error
-	retentionSeconds int64
+	retentionErr      error
+	retentionSeconds  int64
+	oldestRecoverable time.Time
 }
 
 func (*restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
@@ -39,7 +40,7 @@ func (*restoreDrillAPIProvider) Delete(_ context.Context, req managedpostgres.De
 }
 
 func (p *restoreDrillAPIProvider) ObserveHistoryRetention(context.Context, string) (managedpostgres.HistoryRetentionObservation, error) {
-	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_SCOPE", Seconds: p.retentionSeconds}, p.retentionErr
+	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_SCOPE", Seconds: p.retentionSeconds, OldestRecoverableAt: p.oldestRecoverable}, p.retentionErr
 }
 
 func (*restoreDrillAPIProvider) SetHistoryRetention(context.Context, string, int64) error {
@@ -71,6 +72,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	clock := now.Add(-time.Minute)
+	provider.oldestRecoverable = clock
 	service, err := managedpostgres.NewService(registry, store, managedpostgres.ServiceOptions{
 		ProvisioningEnabled: func() bool { return true }, Now: func() time.Time { return clock },
 		MaxBranchesPerAccount: func(context.Context, string) (int, error) { return 1, nil },
@@ -142,13 +144,20 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		empty.Header().Get("Cache-Control") != "no-store" || page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("empty list = %d %s (%v)", empty.Code, empty.Body, err)
 	}
-	provider.retentionSeconds = 10
+	provider.oldestRecoverable = now.Add(-10 * time.Second)
 	planDrill("?point_in_time="+explicitPoint, "blocked", "restore_drill_point_outside_window")
 	outsideHistory := request
 	outsideHistory.RunID = uuid.NewString()
 	outsideHistory.PointInTime = now.Add(-30 * time.Second)
 	if rec := e.Do(t, http.MethodPost, collection, outsideHistory, nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("point outside effective retention = %d %s", rec.Code, rec.Body)
+		t.Fatalf("point outside confirmed history = %d %s", rec.Code, rec.Body)
+	}
+	provider.oldestRecoverable = time.Time{}
+	planDrill("?point_in_time="+explicitPoint, "unknown", "restore_history_bounds_unverified")
+	provider.retentionSeconds = 10
+	planDrill("?point_in_time="+explicitPoint, "blocked", "restore_drill_point_outside_window")
+	if rec := e.Do(t, http.MethodPost, collection, outsideHistory, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("point outside the provider policy = %d %s", rec.Code, rec.Body)
 	}
 	provider.retentionSeconds = 60 * 60
 	for _, expected := range []int{http.StatusAccepted, http.StatusOK} {
@@ -161,6 +170,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		}
 	}
 	provider.retentionErr = nil
+	provider.oldestRecoverable = now.Add(-time.Minute)
 	planDrill("", "blocked", "restore_drill_queue_full")
 	additional := request
 	additional.RunID = uuid.NewString()

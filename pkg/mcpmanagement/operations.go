@@ -128,7 +128,7 @@ func (m *management) operationBase(ctx context.Context, a operationArgs, kind st
 	// Agent keys and hosted sign-ins (mcp-login keys) pay from an agent
 	// budget (ADR-20261111114059); a person's own key never does.
 	p.budgeted = m.budgeted(account)
-	p.accountPlan = api.Plan(account.Plan)
+	p.resourcePlan = app.ResourcePlan
 	if a.Environment != "" {
 		_, p.WorkloadRevision, err = m.client.GetAppInEnvironmentRevision(ctx, a.App, a.Environment)
 	}
@@ -203,7 +203,7 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	var postgresCapacity *postgresdiagnosis.ScaleCapacityPreview
 	if a.MaxConcurrency != nil && m.hasCapability(api.ScopeManagedPostgresRead) && m.appIDAllowed(p.AppID) {
 		target := postgresdiagnosis.IncidentTarget{App: p.App, AppID: p.AppID, Scope: p.Scope, ProjectID: p.ProjectID, EnvironmentID: p.EnvironmentID, Organization: m.client.ProjectOrganization()}
-		postgresCapacity = postgresdiagnosis.ReadScaleCapacity(ctx, m.client, target, p.accountPlan, before.Settings.MaxConcurrency, *a.MaxConcurrency, poolMax)
+		postgresCapacity = postgresdiagnosis.ReadScaleCapacity(ctx, m.client, target, p.resourcePlan, before.Settings.MaxConcurrency, *a.MaxConcurrency, poolMax)
 	}
 	p.AgentBudget = m.previewScaling(ctx, p, a, before.Revision)
 	p.TrafficEffect = "Change selected app resource settings. Warm instances and increased resource sizes can increase usage charges; native quotas and residency rules remain enforced."

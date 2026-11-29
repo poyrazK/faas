@@ -440,18 +440,22 @@ gregale postgres attach orders-before-import my-api --env RESTORED_DATABASE_URL
 
 `gregale postgres get` and `gregale postgres doctor` show restore readiness.
 For automation, read the `restore_readiness` object in JSON. It shows the
-configured window, the effective window observed from provider metadata,
-and the time bounds, with the earliest clamped to database creation. A
-`restore_history_limited` result means the provider reports a 24-hour
-window shorter than configured. If the provider cannot confirm retention,
-the result is `restore_window_unknown` and the effective range is omitted.
-The legacy `restore_range` field still reports configured bounds in that case.
-Use `restore_readiness.range` for observed bounds.
+configured window, the provider's effective retention policy, and
+confirmed bounds when the provider reports the oldest recoverable point.
+The earliest bound is clamped to database creation and the current
+retention window. A `restore_history_limited` result means a shorter,
+24-hour policy applies. `restore_history_shorter_than_policy` means
+the provider's recoverable history starts later than the policy permits.
 
-The observation leaves sleeping databases idle. The bounds reflect the
-current retention settings and the age of the database. History already
-dropped stays unavailable after the retention window increases. A restore
-verifies that data can be recovered at a specific point.
+If the provider reports the policy alone, readiness is `unknown` with
+`restore_history_bounds_unverified` and no range. This can happen on Neon,
+where increasing retention does not recover history already dropped.
+If reading the policy fails, readiness uses `restore_window_unknown`.
+The legacy `restore_range` field can still show configured bounds in the
+latter case. Use `restore_readiness.range` for confirmed bounds.
+
+The observation leaves sleeping databases idle. A restore verifies that
+data can be recovered at a specific point.
 
 Both commands also show `latest_restore_verification`. A `verified` result
 gives the restore point, when Gregale recorded the provider lineage check,
@@ -475,6 +479,8 @@ bounds. `--expect-table` selects the table the drill will try to read.
 A `ready` plan includes `command_args` with the database ID, restore
 point and a run ID to reuse if the start request needs a retry. A
 `blocked` or `unknown` plan includes a stable `code` and `next_action`.
+When the provider reports a policy without the actual history bounds, an
+explicit drill within that policy can verify the chosen point.
 In scripts, read `status` to decide whether to proceed. The command exits
 0 when it retrieves a plan.
 

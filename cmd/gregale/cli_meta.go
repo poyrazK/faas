@@ -6705,6 +6705,7 @@ var cliCommands = []cliCommand{
 					{Name: "app", Short: "app that owns the migration binding", Value: "SLUG", Req: true},
 					{Name: "plan", Short: "SQL rehearsal plan with an explicit attempt ID", Value: "FILE", Req: true},
 					{Name: "wait", Short: "wait for the verdict and exit 1 if the rehearsal fails"},
+					{Name: "wait-timeout", Short: "maximum wait with --wait (default 76m)", Value: "DURATION"},
 				}, Examples: []string{"gregale postgres migration run --app checkout --plan rehearsal.json --wait --json"}},
 				{Name: subStatus, Short: "Read PostgreSQL migration rehearsal status", Positionals: []string{"[run-id]"}, Flags: []cliFlag{
 					{Name: "app", Short: "app that owns the managed rehearsal", Value: "SLUG"},

@@ -73,10 +73,10 @@ type releasePlan struct {
 	promoted           *api.DeploymentResponse
 	promotionAttempted bool
 	review             *api.AppReleaseReview
+	resourcePlan       api.Plan
 	// budgeted: the credential pays from an agent budget, so a priced
 	// change is previewed. Not persisted.
-	budgeted    bool
-	accountPlan api.Plan
+	budgeted bool
 }
 
 type planDeployArgs struct {

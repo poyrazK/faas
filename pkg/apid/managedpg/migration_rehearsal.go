@@ -31,6 +31,8 @@ func ValidateMigrationRehearsal(p api.PostgresMigrationRehearsalRequest) error {
 	return postgresrehearsal.ValidatePlan(p)
 }
 
+var errMigrationTransactionOpen = errors.New("migration left a transaction open")
+
 type migrationRehearsalDatabases interface {
 	CreateMigrationRehearsalDatabase(context.Context, string, string, string, int64) (managedpostgres.Database, error)
 	WithMigrationRehearsalCredential(context.Context, string, string, managedpostgres.CredentialAccess, func(managedpostgres.CredentialMaterial) error) error
@@ -88,12 +90,14 @@ func (w *MigrationRehearsalWorker) executeNext(ctx context.Context) error {
 	} else if r.BaseSmoke.Status == "failed" || r.HeadSmoke.Status == "failed" {
 		r.Status, r.Code = "failed", "runtime_incompatible"
 		switch {
-		case r.BaseSmoke.Code == "rehearsal_unavailable":
-			r.Step, r.Code = "base_smoke", r.BaseSmoke.Code
-		case r.HeadSmoke.Code == "rehearsal_unavailable":
-			r.Code = r.HeadSmoke.Code
-		case r.BaseSmoke.Status == "failed":
+		case r.BaseSmoke.Status == "failed" && r.BaseSmoke.Code != "rehearsal_unavailable":
 			r.Step = "base_smoke"
+		case r.HeadSmoke.Status == "failed" && r.HeadSmoke.Code != "rehearsal_unavailable":
+			r.Step = "candidate_smoke"
+		case r.BaseSmoke.Status == "failed":
+			r.Step, r.Code = "base_smoke", r.BaseSmoke.Code
+		default:
+			r.Code = r.HeadSmoke.Code
 		}
 	} else {
 		r.Status, r.Step = "passed", "complete"
@@ -127,6 +131,11 @@ func (w *MigrationRehearsalWorker) execute(ctx context.Context, r *rehearsalRun)
 					return err
 				}
 			}
+		}
+		// The smoke checks use a separate session. Disconnecting with an
+		// unfinished transaction would roll back changes before they run.
+		if conn.PgConn().TxStatus() != 'I' {
+			return errMigrationTransactionOpen
 		}
 		return nil
 	}); err != nil {
@@ -248,6 +257,8 @@ func rehearsalSQLState(err error) string {
 func rehearsalFailureCode(err error) string {
 	sqlState := rehearsalSQLState(err)
 	switch {
+	case errors.Is(err, errMigrationTransactionOpen):
+		return "migration_transaction_open"
 	case errors.Is(err, context.DeadlineExceeded) || sqlState == pgerrcode.QueryCanceled:
 		return "statement_timed_out"
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):

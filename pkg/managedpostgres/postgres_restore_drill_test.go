@@ -22,7 +22,7 @@ func (p *restoreDrillTestProvider) QueryReadOnly(_ context.Context, query ReadOn
 }
 
 func (*restoreDrillTestProvider) ObserveHistoryRetention(context.Context, string) (HistoryRetentionObservation, error) {
-	return HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds}, nil
+	return HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds, OldestRecoverableAt: time.Unix(1, 0)}, nil
 }
 
 func (*restoreDrillTestProvider) SetHistoryRetention(context.Context, string, int64) error {

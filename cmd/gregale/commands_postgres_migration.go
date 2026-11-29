@@ -135,11 +135,13 @@ func cmdPostgresMigrationRun(args []string) int {
 	app := fs.String("app", "", "app that owns the migration binding")
 	plan := fs.String("plan", "", "JSON rehearsal plan containing SQL and an attempt ID")
 	wait := fs.Bool("wait", false, "wait for the rehearsal verdict")
+	defaultWait := api.PostgresMigrationRehearsalQueueTTL + api.PostgresMigrationRehearsalExecutionTTL + time.Minute
+	waitTimeout := fs.Duration("wait-timeout", defaultWait, "maximum time to wait for the rehearsal verdict")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if !api.ValidAppSlug(*app) || *plan == "" || fs.NArg() != 0 {
-		PrintUsage(osStderr, "usage: gregale postgres migration run --app SLUG --plan FILE [--wait]", "postgres")
+	if !api.ValidAppSlug(*app) || *plan == "" || fs.NArg() != 0 || *waitTimeout <= 0 {
+		PrintUsage(osStderr, "usage: gregale postgres migration run --app SLUG --plan FILE [--wait] [--wait-timeout DURATION]", "postgres")
 		return 1
 	}
 	file, err := os.Open(*plan)
@@ -173,7 +175,7 @@ func cmdPostgresMigrationRun(args []string) int {
 		return renderManagedMigrationRehearsal(run)
 	}
 	PrintProgress(osStderr, "Waiting for rehearsal %s", run.RunID)
-	ctx, cancel := context.WithTimeout(ctx, 16*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, *waitTimeout)
 	defer cancel()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -182,13 +184,17 @@ func cmdPostgresMigrationRun(args []string) int {
 		case <-ctx.Done():
 			return printErr("Stopped waiting", fmt.Errorf("read run %s with `gregale postgres migration status %s --app %s`", run.RunID, run.RunID, *app))
 		case <-ticker.C:
-			run, err = client.GetPostgresMigrationRehearsal(ctx, *app, run.RunID)
+			observed, err := client.GetPostgresMigrationRehearsal(ctx, *app, run.RunID)
+			if ctx.Err() != nil {
+				return printErr("Stopped waiting", fmt.Errorf("read run %s with `gregale postgres migration status %s --app %s`", run.RunID, run.RunID, *app))
+			}
 			if err != nil {
 				return printErr("Could not read the managed migration rehearsal", err)
 			}
-			if !matches(run) {
+			if !matches(observed) {
 				return printErr("Could not confirm rehearsal result", errors.New("the response does not match the submitted plan"))
 			}
+			run = observed
 		}
 	}
 	if code := renderManagedMigrationRehearsal(run); code != 0 {

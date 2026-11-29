@@ -1101,7 +1101,11 @@ func renderPostgresRestoreReadiness(w io.Writer, readiness api.ManagedPostgresRe
 	_, _ = fmt.Fprintf(w, "    %s\n", readiness.Detail)
 	_, _ = fmt.Fprintf(w, "    Configured window: %s\n", formatPostgresDuration(readiness.ConfiguredWindowSeconds))
 	if readiness.EffectiveWindowSeconds != nil {
-		_, _ = fmt.Fprintf(w, "    Effective window: %s\n", formatPostgresDuration(*readiness.EffectiveWindowSeconds))
+		label := "Effective window"
+		if readiness.Status == "unknown" {
+			label = "Provider retention policy"
+		}
+		_, _ = fmt.Fprintf(w, "    %s: %s\n", label, formatPostgresDuration(*readiness.EffectiveWindowSeconds))
 	}
 	if readiness.Range != nil {
 		_, _ = fmt.Fprintf(w, "    Restore bounds: %s to %s\n", readiness.Range.Earliest, readiness.Range.Latest)

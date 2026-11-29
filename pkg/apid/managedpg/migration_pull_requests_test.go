@@ -321,6 +321,33 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	if run, err := store.get(ctx, app.AccountID, app.ID, upgraded.Run.RunID); err != nil || run.testedMajor != 17 {
 		t.Fatalf("the upgraded rehearsal did not record its major version: %+v, %v", run, err)
 	}
+
+	apps.app.RootDir = "apps/checkout"
+	poll()
+	poll()
+	execute()
+	poll()
+	failed := read()
+	if failed.Status != "failed" || failed.Code != "runtime_incompatible" || failed.Run == nil {
+		t.Fatalf("expected final smoke failure: %+v", failed)
+	}
+	databases.major = 18
+	if readiness := postgresrehearsal.AssessPullRequest(read(), firstBase, live.HeadSHA).Readiness; readiness.Status != "pending" ||
+		readiness.Code != rehearsalPostgresVersionChanged {
+		t.Fatalf("the previous version's failure still blocks the current source: %+v", readiness)
+	}
+	poll()
+	poll()
+	execute()
+	poll()
+	retested := read()
+	if retested.Status != "failed" || retested.Code != "runtime_incompatible" || retested.Run == nil ||
+		retested.Run.RunID == failed.Run.RunID || retested.BaseSHA != failed.BaseSHA || retested.HeadSHA != failed.HeadSHA {
+		t.Fatalf("the same commits did not get a new verdict on the upgraded version: %+v", retested)
+	}
+	if run, err := store.get(ctx, app.AccountID, app.ID, retested.Run.RunID); err != nil || run.testedMajor != 18 {
+		t.Fatalf("the replacement verdict did not record the new version: %+v, %v", run, err)
+	}
 }
 
 func TestPostgresMigrationPullRequestDistinguishesCapacity(t *testing.T) {

@@ -73,7 +73,7 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 		} else {
 			out.Run = &run.PostgresMigrationRehearsal
 			out.Status, out.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
-			if code := p.passingRunSourceCode(ctx, run); code != "" {
+			if code := p.rehearsalSourceVersionCode(ctx, run); code != "" {
 				out.Status, out.Code = "waiting", code
 			} else if retryableMigrationExecution(run.PostgresMigrationRehearsal) {
 				out.Status = "waiting"
@@ -383,13 +383,16 @@ func migrationSourceFailure(err error) (string, string) {
 
 const rehearsalPostgresVersionChanged = "rehearsal_postgres_version_changed"
 
-func (p *MigrationPullRequests) passingRunSourceCode(ctx context.Context, run rehearsalRun) string {
-	if run.Status != "passed" {
+func (p *MigrationPullRequests) rehearsalSourceVersionCode(ctx context.Context, run rehearsalRun) string {
+	if run.Status != "passed" && (run.Status != "failed" || run.testedMajor == 0) {
 		return ""
 	}
 	major, err := p.SourceMajor(ctx, run.account, run.SourceDatabaseID)
 	if err != nil || major <= 0 {
-		return "rehearsal_database_unavailable"
+		if run.Status == "passed" {
+			return "rehearsal_database_unavailable"
+		}
+		return ""
 	}
 	if int(run.testedMajor) != major {
 		return rehearsalPostgresVersionChanged
@@ -399,7 +402,7 @@ func (p *MigrationPullRequests) passingRunSourceCode(ctx context.Context, run re
 
 func (p *MigrationPullRequests) refreshMigrationAttempt(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string, run rehearsalRun) {
 	row.Status, row.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
-	code := p.passingRunSourceCode(ctx, run)
+	code := p.rehearsalSourceVersionCode(ctx, run)
 	if code != "" {
 		row.Status, row.Code = "waiting", code
 		if code != rehearsalPostgresVersionChanged || run.CleanedAt == nil {

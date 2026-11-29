@@ -205,8 +205,8 @@ type ManagedPostgresRestoreRange struct {
 	Latest   string `json:"latest"`
 }
 
-// ManagedPostgresRestoreReadiness describes the time bounds inferred from
-// retention settings. Recovering data at a specific point is verified by a restore.
+// ManagedPostgresRestoreReadiness describes provider retention policy and
+// confirmed history bounds when available. A restore verifies the data itself.
 type ManagedPostgresRestoreReadiness struct {
 	Status                  string                       `json:"status"`
 	Code                    string                       `json:"code"`

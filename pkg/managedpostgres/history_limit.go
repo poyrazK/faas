@@ -60,6 +60,9 @@ type HistoryRetentionObservation struct {
 	// logged.
 	Scope   string
 	Seconds int64
+	// OldestRecoverableAt is the provider's confirmed history boundary for
+	// this resource. Leave it zero when only the retention policy is known.
+	OldestRecoverableAt time.Time
 }
 
 // historyLimitedSeconds is api.ManagedPostgresHistoryLimitedRestoreWindow in

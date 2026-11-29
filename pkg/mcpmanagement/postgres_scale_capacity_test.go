@@ -30,7 +30,10 @@ func TestScalePlanPostgresCapacityRequiresPostgresConsent(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/account":
-			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-one", Plan: string(api.PlanScale)})
+			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-one", Plan: string(api.PlanFree)})
+		case "/v1/apps/alpha":
+			w.Header().Set(api.AppResourcePlanHeader, string(api.PlanScale))
+			fixture.serveHTTP(w, r)
 		case "/v1/apps/alpha/resource-inventory":
 			inventoryReads.Add(1)
 			appID := base.app.ID

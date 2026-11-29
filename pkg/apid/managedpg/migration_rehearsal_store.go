@@ -19,11 +19,6 @@ import (
 
 var ErrMigrationRehearsalConflict = errors.New("migration rehearsal request conflicts with an existing run")
 
-const (
-	migrationRehearsalQueueTTL     = time.Hour
-	migrationRehearsalExecutionTTL = 15 * time.Minute
-)
-
 type MigrationRehearsalStore struct {
 	pool *pgxpool.Pool
 	q    *sqlc.Queries
@@ -90,7 +85,7 @@ func (s *MigrationRehearsalStore) Start(ctx context.Context, account, app string
 		AccountID: rehearsalUUID(account), AppID: rehearsalUUID(app), RunID: rehearsalUUID(request.AttemptID),
 		DatabaseID: rehearsalUUID(databaseID), SourceDatabaseID: rehearsalUUID(request.SourceDatabaseID),
 		BaseSha: request.BaseSHA, HeadSha: request.HeadSHA, RequestSha256: digest, Plan: plan,
-		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: now.Add(migrationRehearsalQueueTTL), Valid: true},
+		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: now.Add(api.PostgresMigrationRehearsalQueueTTL), Valid: true},
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -145,7 +140,7 @@ func (s *MigrationRehearsalStore) claim(ctx context.Context) (rehearsalRun, erro
 		return rehearsalRun{}, err
 	}
 	expires, err := s.q.StartPostgresMigrationRehearsal(ctx, tx, sqlc.StartPostgresMigrationRehearsalParams{
-		AppID: row.AppID, RunID: row.RunID, ExecutionSeconds: int32(migrationRehearsalExecutionTTL / time.Second),
+		AppID: row.AppID, RunID: row.RunID, ExecutionSeconds: int32(api.PostgresMigrationRehearsalExecutionTTL / time.Second),
 	})
 	if err != nil {
 		return rehearsalRun{}, err

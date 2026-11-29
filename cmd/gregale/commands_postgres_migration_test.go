@@ -59,6 +59,7 @@ func TestManagedPostgresMigrationCommands(t *testing.T) {
 	request := api.PostgresMigrationRehearsalRequest{AttemptID: runID, BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40)}
 	const collection = "/v1/apps/orders/postgres/rehearsals"
 	var writes, reads atomic.Int32
+	var queued atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == collection:
@@ -74,7 +75,11 @@ func TestManagedPostgresMigrationCommands(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(api.PostgresMigrationRehearsal{RunID: runID, Status: "passed", Step: "complete", BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA})
+		result := api.PostgresMigrationRehearsal{RunID: runID, Status: "passed", Step: "complete", BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA}
+		if queued.Load() {
+			result.Status, result.Step = "queued", "queued"
+		}
+		_ = json.NewEncoder(w).Encode(result)
 	}))
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
@@ -87,10 +92,10 @@ func TestManagedPostgresMigrationCommands(t *testing.T) {
 	if err := os.WriteFile(path, plan, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	oldOut := osStdout
-	osStdout = &out
-	t.Cleanup(func() { osStdout = oldOut })
+	var out, stderr bytes.Buffer
+	oldOut, oldErr := osStdout, osStderr
+	osStdout, osStderr = &out, &stderr
+	t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
 	for _, args := range [][]string{
 		{"postgres", "migration", "run", "--app", "orders", "--plan", path, "--wait", "--json"},
 		{"postgres", "migration", "status", runID, "--app", "orders", "--base-sha", request.BaseSHA, "--head-sha", request.HeadSHA, "--json"},
@@ -106,6 +111,13 @@ func TestManagedPostgresMigrationCommands(t *testing.T) {
 	}
 	if writes.Load() != 1 || reads.Load() != 1 {
 		t.Fatalf("managed commands sent %d writes and %d reads", writes.Load(), reads.Load())
+	}
+	queued.Store(true)
+	stderr.Reset()
+	if exit := run([]string{"postgres", "migration", "run", "--app", "orders", "--plan", path, "--wait", "--wait-timeout", "1ms"}); exit != 1 ||
+		!strings.Contains(stderr.String(), "Stopped waiting") || !strings.Contains(stderr.String(), "migration status "+runID) ||
+		writes.Load() != 2 || reads.Load() != 1 {
+		t.Fatalf("wait timeout did not preserve the queued receipt. Exit %d, writes %d, reads %d: %s", exit, writes.Load(), reads.Load(), &stderr)
 	}
 }
 

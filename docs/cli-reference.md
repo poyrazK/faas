@@ -5130,13 +5130,14 @@ Reads the two local commits without executing SQL or contacting Gregale. Exits 0
 
 Start a managed PostgreSQL migration rehearsal (preview)
 
-`gregale postgres migration run --app <SLUG> --plan <FILE> [--wait]`
+`gregale postgres migration run --app <SLUG> --plan <FILE> [--wait] [--wait-timeout <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app that owns the migration binding | required |
 | `--plan <FILE>` | SQL rehearsal plan with an explicit attempt ID | required |
 | `--wait` | wait for the verdict and exit 1 if the rehearsal fails |  |
+| `--wait-timeout <DURATION>` | maximum wait with --wait (default 76m) |  |
 
 Examples:
 

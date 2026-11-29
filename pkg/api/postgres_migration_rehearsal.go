@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+// A rehearsal can wait for a worker before its execution deadline starts.
+const (
+	PostgresMigrationRehearsalQueueTTL     = time.Hour
+	PostgresMigrationRehearsalExecutionTTL = 15 * time.Minute
+)
+
 // PostgresMigrationRehearsalRequest is the SQL-only managed rehearsal pilot.
 // AttemptID is supplied by the caller so a lost admission response is safe to retry.
 type PostgresMigrationRehearsalRequest struct {

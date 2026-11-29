@@ -20,6 +20,7 @@ type restoreRetentionAPIProvider struct {
 	seconds int64
 	err     error
 	reads   int
+	oldest  time.Time
 }
 
 func (*restoreRetentionAPIProvider) Capabilities() managedpostgres.Capabilities {
@@ -33,7 +34,7 @@ func (p *restoreRetentionAPIProvider) ObserveHistoryRetention(ctx context.Contex
 	if _, hasDeadline := ctx.Deadline(); resource != "PRIVATE_PROJECT" || !hasDeadline {
 		return managedpostgres.HistoryRetentionObservation{}, fmt.Errorf("unexpected retention observation")
 	}
-	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_RETENTION_SCOPE", Seconds: p.seconds}, p.err
+	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_RETENTION_SCOPE", Seconds: p.seconds, OldestRecoverableAt: p.oldest}, p.err
 }
 
 func (*restoreRetentionAPIProvider) SetHistoryRetention(context.Context, string, int64) error {
@@ -118,18 +119,21 @@ func TestManagedPostgresRestoreReadinessUsesProviderMetadata(t *testing.T) {
 		name, status, code  string
 		age                 time.Duration
 		observed, effective int64
+		oldest              time.Time
 		readErr             error
 	}{
-		{"24 hour cap", "limited", "restore_history_limited", 8 * day, daySeconds, daySeconds, nil},
-		{"other short window", "limited", "restore_history_shorter_than_configured", 8 * day, 2 * daySeconds, 2 * daySeconds, nil},
-		{"creation clips bounds", "available", "restore_window_available", time.Hour, 7 * daySeconds, 7 * daySeconds, nil},
-		{"configured window bounds longer history", "available", "restore_window_available", 10 * day, 9 * daySeconds, 7 * daySeconds, nil},
-		{"no provider history", "unavailable", "restore_history_disabled", 8 * day, 0, 0, nil},
-		{"failed observation", "unknown", "restore_window_unknown", 8 * day, 0, 0, fmt.Errorf("PRIVATE_PROVIDER_ERROR")},
+		{"24 hour cap", "limited", "restore_history_limited", 8 * day, daySeconds, daySeconds, created, nil},
+		{"other short window", "limited", "restore_history_shorter_than_configured", 8 * day, 2 * daySeconds, 2 * daySeconds, created, nil},
+		{"creation clips bounds", "available", "restore_window_available", time.Hour, 7 * daySeconds, 7 * daySeconds, created.Add(-day), nil},
+		{"configured window bounds longer history", "available", "restore_window_available", 10 * day, 9 * daySeconds, 7 * daySeconds, created, nil},
+		{"raising retention does not recover dropped history", "limited", "restore_history_shorter_than_policy", 8 * day, 7 * daySeconds, 7 * daySeconds, created.Add(7 * day), nil},
+		{"retention policy without a history boundary", "unknown", "restore_history_bounds_unverified", 8 * day, 7 * daySeconds, 7 * daySeconds, time.Time{}, nil},
+		{"no provider history", "unavailable", "restore_history_disabled", 8 * day, 0, 0, time.Time{}, nil},
+		{"failed observation", "unknown", "restore_window_unknown", 8 * day, 0, 0, time.Time{}, fmt.Errorf("PRIVATE_PROVIDER_ERROR")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now = created.Add(tc.age)
-			provider.seconds, provider.err = tc.observed, tc.readErr
+			provider.seconds, provider.oldest, provider.err = tc.observed, tc.oldest, tc.readErr
 			before := provider.reads
 			rec := e.Do(t, http.MethodGet, endpoint, nil, nil)
 			if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || provider.reads != before+1 {
@@ -161,15 +165,18 @@ func TestManagedPostgresRestoreReadinessUsesProviderMetadata(t *testing.T) {
 				got.ObservedAt != now.Format(time.RFC3339Nano) || !reflect.DeepEqual(got.Range, db.RestoreRange) {
 				t.Fatalf("inconsistent restore bounds: readiness=%+v legacy_range=%+v", got, db.RestoreRange)
 			}
-			if tc.effective == 0 {
+			if tc.effective == 0 || tc.oldest.IsZero() {
 				if got.Range != nil {
-					t.Fatalf("reported bounds for disabled history: %+v", got)
+					t.Fatalf("reported bounds without confirmed history: %+v", got)
 				}
 				return
 			}
 			earliest := now.Add(-time.Duration(tc.effective) * time.Second)
 			if earliest.Before(created) {
 				earliest = created
+			}
+			if earliest.Before(tc.oldest) {
+				earliest = tc.oldest
 			}
 			if got.Range == nil || got.Range.Earliest != earliest.Format(time.RFC3339Nano) || got.Range.Latest != now.Format(time.RFC3339Nano) {
 				t.Fatalf("incorrect time bounds: %+v", got.Range)

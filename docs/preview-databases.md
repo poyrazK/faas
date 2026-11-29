@@ -113,8 +113,10 @@ Retry the same plan to retrieve the same run. Use a new attempt ID to run
 again on a new database. A run can wait in the queue for up to one hour.
 Once a worker starts it, it has 15 minutes to finish. Cleanup starts when
 the run finishes or expires. The result stays readable for 14 days after
-cleanup. Stopping the CLI leaves the managed run available by ID.
-The result includes both smoke outcomes and any failing SQLSTATE.
+cleanup. With `--wait`, the CLI waits up to 76 minutes by default. Set
+`--wait-timeout` to change that limit. Stopping the CLI leaves the run
+available by ID. Migration SQL must finish its transactions before the
+smoke checks. The result includes any recorded smoke outcomes and SQLSTATE.
 
 Operators enroll pilot accounts through
 `FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS`. Starting a run requires

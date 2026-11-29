@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 	const databaseID = "3f1c2a9e-8b7d-4c6e-9a1b-0d2e4f6a8c10"
 	const deploymentID = "3f1c2a9e-8b7d-4c6e-9a1b-0d2e4f6a8c11"
 	const appID, projectID, environmentID = "app-1", "project-1", "environment-1"
-	var wrongEnvironment, expired, expiredPool, customPool atomic.Bool
+	var wrongEnvironment, expired, expiredPool, customPool, personalFree atomic.Bool
 	var inventoryReads, budgetReads, poolReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -26,14 +27,21 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path != "/v1/account" && r.URL.Path != "/v1/postgres/databases/"+databaseID+"/connection-budget" && r.URL.Query().Get("environment") != "staging" {
+		if r.URL.Path != "/v1/account" && r.URL.Path != "/v1/postgres/databases/"+databaseID+"/connection-budget" && !strings.HasPrefix(r.URL.Path, "/v1/orgs/") && r.URL.Query().Get("environment") != "staging" {
 			t.Errorf("environment missing from %s", r.URL)
 		}
 		var response any
 		switch r.URL.Path {
 		case "/v1/account":
-			response = api.AccountResponse{Plan: string(api.PlanScale)}
+			plan := api.PlanScale
+			if personalFree.Load() {
+				plan = api.PlanFree
+			}
+			response = api.AccountResponse{Plan: string(plan)}
+		case "/v1/orgs/acme/postgres/databases/" + databaseID:
+			response = api.ManagedPostgresDatabase{ID: databaseID, Name: "orders"}
 		case "/v1/apps/checkout":
+			w.Header().Set(api.AppResourcePlanHeader, string(api.PlanScale))
 			w.Header().Set("X-Gregale-Workload-Revision", "7")
 			response = api.AppResponse{ID: appID, Slug: "checkout", ProjectID: projectID, MaxConcurrency: 6}
 		case "/v1/apps/checkout/scaling":
@@ -142,5 +150,13 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 	}
 	if inventoryReads.Load() != 7 || budgetReads.Load() != 4 || poolReads.Load() != 2 {
 		t.Fatalf("unexpected advisory read counts: inventory=%d budget=%d pool=%d", inventoryReads.Load(), budgetReads.Load(), poolReads.Load())
+	}
+
+	personalFree.Store(true)
+	expired.Store(false)
+	preview("--org", "acme", "--postgres-pool-max", "5")
+	if got := view.PostgresCapacity; view.AccountPlan != string(api.PlanScale) || got == nil || got.Status != "over_budget" ||
+		len(got.Databases) != 1 || got.Databases[0].AdditionalConnections != 20 {
+		t.Fatalf("the personal plan suppressed the organization forecast: %s", &out)
 	}
 }

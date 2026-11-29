@@ -561,7 +561,7 @@ func (s *server) getManagedPostgresDatabase(w http.ResponseWriter, r *http.Reque
 	view := managedPostgresView(database)
 	readiness := s.managedPostgres.ReadRestoreReadiness(r.Context(), database)
 	view.RestoreReadiness = &readiness
-	if readiness.Status != "unknown" {
+	if readiness.Status != "unknown" || readiness.EffectiveWindowSeconds != nil {
 		view.RestoreRange = readiness.Range
 	}
 	verification := s.managedPostgres.ReadLatestRestoreVerification(r.Context(), database)
