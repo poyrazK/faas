@@ -76,12 +76,14 @@ func WithSyntheticInvocation(ctx context.Context) context.Context {
 // (x-gregale-webhook-*). A public request carrying one has it dropped. The
 // webhook prefix was not dropped, so any caller could send
 // `X-Gregale-Webhook-Provider: stripe` to an app (production-us 2026-11-07).
-// The send() completion header was not dropped either, so any caller could
-// post a forged "succeeded" completion to a function (async assessment
+// The batched trigger marker (X-Gregale-Batch-Size) was missing too, and the
+// SDKs take a request carrying it for a broker batch (prod hunt r80). The
+// send() completion header was not dropped either, so any caller could post
+// a forged "succeeded" completion to a function (async assessment
 // 2026-11-28).
 func isPlatformDeliveryHeader(name string) bool {
 	return api.IsReservedOperationHeader(name) || api.HasLowerPrefix(name, "x-gregale-event-") || api.HasLowerPrefix(name, "x-gregale-webhook-") ||
-		strings.EqualFold(name, api.InvocationCompletionHeader)
+		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader)
 }
 
 func isSyntheticInvocation(ctx context.Context) bool {

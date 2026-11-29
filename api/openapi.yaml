@@ -25674,7 +25674,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: A paid plan is offered and Stripe is not connected.
+          description: A paid plan is offered and Stripe is not connected, or oauth_consumers is on and the gateway does not check the MCP server's OAuth tokens (no MCP jwt edge rule).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -25769,7 +25769,10 @@ paths:
         now; the page shows this snapshot until the next publish, which bumps
         version. The endpoint must be https on the app's own host. The page
         serves while the app takes sign-ups. With registry_name set, the
-        listing also serves an MCP registry server.json.
+        listing also serves an MCP registry server.json. The tools are
+        scanned for prompt injection; high-severity findings refuse the
+        publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
+        unless scan_review_reason says why they are safe.
       requestBody:
         required: true
         content:
@@ -25785,7 +25788,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413':
-          description: The request body is above 512 KiB (`request_too_large`).
+          description: The request body is above 1.5 MiB (`request_too_large`).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -25802,6 +25805,62 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/mcp-contract:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPContract
+      summary: Read the tool contract a listed MCP server's production deploys are held to.
+      description: |
+        A listing published with a contract gates production deploys: a
+        candidate whose MCP tools break it is not promoted unless an override
+        admits it. The baseline is the listing's contract, or the newest
+        accepted candidate's since the listing was published. Lists the
+        newest checks and the open overrides.
+      responses:
+        '200':
+          description: The contract, its checks and open overrides.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPContractResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps/{slug}/mcp-contract/overrides:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [consumers]
+      operationId: createMCPContractOverride
+      summary: Let the next breaking production deploy of a listed MCP server ship.
+      description: |
+        Records why paying customers' tools may break. The override admits
+        one breaking or unverified candidate before it expires (one hour by
+        default, at most 24 hours); an app holds at most five open
+        overrides. The webhook event mcp.contract.changed and the listing's
+        changelog tell customers about the change once it is live.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMCPContractOverrideRequest' }
+      responses:
+        '201':
+          description: The override.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPContractOverride' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The app already holds five open overrides (`conflict`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /v1/apps/{slug}/consumer-identities:
     parameters:
@@ -64424,13 +64483,16 @@ paths:
       operationId: listEgressFlows
       summary: Search the egress flow log (operator-only).
       description: |
-        Destination addresses and TCP ports tenant guests opened new flows to,
-        newest first. Filter by remote address or CIDR, account, and a
+        Destination addresses and ports tenant guests opened new flows to,
+        and the ones they tried to reach that the egress policy blocked
+        (internal addresses, mail ports, ports outside the plan), newest
+        first. Filter by remote address or CIDR, account, verdict, and a
         [from, to) window of at most the 30-day retention. Defaults to the
         last 24 hours and 200 rows.
       parameters:
         - { name: remote, in: query, required: false, schema: { type: string }, description: "Remote IP address or CIDR." }
         - { name: account_id, in: query, required: false, schema: { type: string }, description: "Only flows from this account's instances." }
+        - { name: verdict, in: query, required: false, schema: { type: string, enum: [allowed, blocked] }, description: "Only allowed flows or only blocked attempts; both when omitted." }
         - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: "Window start (inclusive); defaults to 24 hours before to." }
         - { name: to, in: query, required: false, schema: { type: string, format: date-time }, description: "Window end (exclusive); defaults to now." }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000 }, description: "Maximum rows; defaults to 200." }
@@ -104016,9 +104078,9 @@ components:
         changed: { type: boolean }
 
     EgressFlowLogEntry:
-      description: "A destination address and TCP port a tenant guest opened a new flow to."
+      description: "A destination address and port a tenant guest opened a new flow to, or tried to and was blocked."
       type: object
-      required: [observed_at, node, account_id, app_id, instance_id, remote_ip, remote_port]
+      required: [observed_at, node, account_id, app_id, instance_id, remote_ip, remote_port, protocol, blocked]
       properties:
         observed_at: { type: string, format: date-time }
         node: { type: string }
@@ -104027,6 +104089,8 @@ components:
         instance_id: { type: string }
         remote_ip: { type: string }
         remote_port: { type: integer, minimum: 0, maximum: 65535 }
+        protocol: { type: string, enum: [tcp, udp] }
+        blocked: { type: boolean, description: "The egress policy dropped this attempt." }
 
     EgressFlowLogResponse:
       description: "Egress flow log rows, newest first. truncated means the page limit was reached."
@@ -115567,7 +115631,7 @@ components:
 
     AlertRollbackDeploymentEvidence:
       type: object
-      description: Exact deployment request evidence for post-deploy rollback. Windows contain only complete minutes after cutover and before the fire with 30 seconds of ingestion lag. Requests counts only 2xx and 5xx responses, weighted by telemetry publisher counts. At least 20 requests, one server error, and a sample within two minutes of the window end are required. Only error_rate_pct with gt or gte comparisons qualifies. Unaccepted fires expire after two minutes. Accepted evidence is immutable and included in intent and completion audits; existing accepted operations continue without requalification.
+      description: Exact deployment request evidence for post-deploy rollback. Windows contain only complete minutes after cutover and before the fire with 30 seconds of ingestion lag. Requests counts only 2xx and 5xx responses, weighted by telemetry publisher counts. At least 20 requests, one server error, and a sample within two minutes of the window end are required. Only error_rate_pct or boot_failures with gt or gte comparisons qualifies. A boot_failures rule is judged on the deployment's own boots from cutover (or the rule window, if later) to the fire. A failed VM boot counts only on a node that completed a boot of another deployment in the window. Those failures must meet the rule and the deployment must have no completed boot or restore in that window; requests, server_errors, minimum_requests and error_rate_pct are then 0. Boot evidence is PostgreSQL-only, and a boot_failures rule never rolls back an in-flight canary or service rollout. Unaccepted fires expire after two minutes. Accepted evidence is immutable and included in intent and completion audits; existing accepted operations continue without requalification.
       required: [version, deployment_id, metric, comparison, threshold, window_spec, cutover_at, window_start, window_end, requests, server_errors, minimum_requests, error_rate_pct, status]
       properties:
         version: { type: integer, enum: [1] }
@@ -115583,8 +115647,10 @@ components:
         last_sample_at: { type: string, format: date-time }
         requests: { type: integer, format: int64, minimum: 0 }
         server_errors: { type: integer, format: int64, minimum: 0 }
-        minimum_requests: { type: integer, format: int64, minimum: 20 }
+        minimum_requests: { type: integer, format: int64, minimum: 0, description: '20 for error_rate_pct evidence; 0 for boot_failures evidence.' }
         error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        boot_failures: { type: integer, format: int64, minimum: 0, description: "The deployment's failed VM boots in the window on nodes that started another deployment in it (boot_failures evidence only)." }
+        boot_successes: { type: integer, format: int64, minimum: 0, description: "The deployment's completed boots or restores in the window (boot_failures evidence only)." }
         status: { type: string, enum: [pending, breached, healthy, insufficient, unavailable, unsupported, stale, expired] }
         code: { type: string }
 
@@ -130187,7 +130253,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct evidence, a gt or gte comparison, and recorded predecessor lineage.
+          description: Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct or boot_failures evidence, a gt or gte comparison, and recorded predecessor lineage.
         notify_resolved:
           type: boolean
           description: "The webhook also receives a signed alert.resolved event when the rule recovers. Omitted when false."
@@ -130322,6 +130388,13 @@ components:
           type: string
           description: 'The canonical log search filters a log_search_matches rule counts. Present only when metric is log_search_matches.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          description: 'The job a job_failures rule counts; absent when it counts every job of the account.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the app.'
         slo_id:
           type: string
           format: uuid
@@ -130399,7 +130472,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires action=rollback. Only deployment-specific error_rate_pct breaches with gt or gte comparisons can qualify.
+          description: Enable completed-release rollback for this many seconds after cutover; 0 disables it. Requires action=rollback. Only deployment-specific error_rate_pct or boot_failures breaches with gt or gte comparisons can qualify. A boot_failures rule with action=rollback needs a positive window.
         notify_resolved:
           type: boolean
           description: "Also send the webhook a signed alert.resolved event when the rule recovers. Requires webhook_url; notification channels always receive resolves. Defaults to false, because receivers that predate it count every delivery as a fire."
@@ -130434,6 +130507,15 @@ components:
           maxLength: 2048
           description: 'Required when metric is log_search_matches; omit otherwise. URL query string of log search filters (source, level, status, route, deployment_id, request_id, trace_id, q); the rule counts matching log events in its window. Webhook action only, windows up to 24h.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'job_failures rules only. Count only the failed runs of the account''s job with this name; omitted counts every job. The job must exist.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'failed_invocations rules with failure_source cron only. Count only this cron''s failed invocations; omitted counts every cron of the app. The cron must belong to the app.'
         slo_id:
           type: string
           format: uuid
@@ -130495,10 +130577,17 @@ components:
           type: integer
           minimum: 0
           maximum: 3600
-          description: Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct with gt or gte and sufficient exact deployment telemetry qualifies.
+          description: Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct or boot_failures with gt or gte and sufficient exact deployment evidence qualifies. A boot_failures rule with action=rollback needs a positive window.
         notify_resolved:
           type: boolean
           description: "Turn the webhook's alert.resolved events on or off. Turning them on requires the rule to have a webhook_url."
+        job_name:
+          type: string
+          maxLength: 128
+          description: 'Change a job_failures rule''s job filter. Omission preserves it and an empty string clears it.'
+        cron_id:
+          type: string
+          description: 'Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.'
         name: { type: string }
         enabled: { type: boolean }
         metric:
@@ -137003,6 +137092,13 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string, description: "MCP registry name, such as io.github.<user>/<server>; enables server.json." }
         show_usage: { type: boolean, description: "Show the open customer count on the page." }
+        contract:
+          type: object
+          additionalProperties: true
+          description: "The live server's format-2 MCP catalog contract, at most 1,000,000 bytes. Production deploys are then held to it. Without it a republish keeps the contract production deploys are held to now, and its probe_secret, unless drop_contract is set."
+        drop_contract: { type: boolean, description: "Republish without a contract, which ends the tool contract gate. Exclusive with contract." }
+        probe_secret: { type: string, maxLength: 128, pattern: '^[A-Za-z][A-Za-z0-9_]*$', description: "App secret holding a bearer token the gate sends when listing a candidate's tools, for a server that checks credentials itself. Needs a contract, sent or kept; empty on a republish that keeps the contract keeps the current one." }
+        scan_review_reason: { type: string, maxLength: 512, description: "Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked)." }
     MCPListingResponse:
       description: "A sold MCP server's published listing, as its owner sees it."
       type: object
@@ -137021,6 +137117,47 @@ components:
         published_at: { type: string, format: date-time }
         page_url: { type: string, description: "The public listing page." }
         server_json_url: { type: string, description: "The registry server.json, when registry_name is set." }
+        contract_sha256: { type: string, description: "The published tool contract's digest; absent when the listing is not gated." }
+        probe_secret: { type: string, description: "The app secret the gate sends as a bearer token." }
+        tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
+    MCPToolScan:
+      description: "A deterministic tool safety scan of the tool, prompt and resource text clients' models read."
+      type: object
+      required: [rule_set, scanned_at, high, medium, low, findings]
+      properties:
+        rule_set: { type: integer, description: "The scanner rule set version." }
+        scanned_at: { type: string, format: date-time }
+        high: { type: integer }
+        medium: { type: integer }
+        low: { type: integer }
+        truncated: { type: boolean, description: "More findings matched than the 100 kept." }
+        findings:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/MCPToolScanFinding' }
+        review: { type: string, description: "The seller's reason for publishing despite high findings." }
+    MCPToolScanFinding:
+      description: "One rule match of a tool safety scan."
+      type: object
+      required: [rule, severity, kind, name, path]
+      properties:
+        rule: { type: string, description: "Such as instruction_override, concealment, sensitive_file or exfiltration." }
+        severity: { type: string, enum: [high, medium, low] }
+        kind: { type: string, enum: [tool, prompt, resource, resource_template] }
+        name: { type: string }
+        path: { type: string, description: "JSON pointer to the matched text within the item." }
+        excerpt: { type: string, description: "The matched text, escaped and at most 120 characters." }
+        text_sha256: { type: string, description: "SHA-256 of the whole field; a review covers exactly this text." }
+    MCPToolScanBadge:
+      description: "What a public listing shows of the tool safety scan."
+      type: object
+      required: [rule_set, scanned_at, status, source]
+      properties:
+        rule_set: { type: integer }
+        scanned_at: { type: string, format: date-time }
+        source: { type: string, enum: [listing, deployment], description: "listing: the tools the seller published; deployment: the tools the live deployment served to the deploy check." }
+        status: { type: string, enum: [clean, reviewed], description: "clean: no high-severity findings; reviewed: the seller shipped reviewed_high findings with an audited reason." }
+        reviewed_high: { type: integer }
     MCPListingInstall:
       description: "Ways to add a listed MCP server to a client."
       type: object
@@ -137051,6 +137188,105 @@ components:
         install: { $ref: '#/components/schemas/MCPListingInstall' }
         published_at: { type: string, format: date-time }
         customers: { type: integer, format: int64, description: "Open customers, when the seller shows usage." }
+        changelog:
+          type: array
+          maxItems: 20
+          description: "Tool contract changes shipped since the listing was published, newest first."
+          items: { $ref: '#/components/schemas/MCPContractChangelogEntry' }
+        tool_scan: { $ref: '#/components/schemas/MCPToolScanBadge' }
+    MCPContractChange:
+      description: "One difference between a candidate's MCP catalog and the promised contract."
+      type: object
+      required: [path, kind, severity]
+      properties:
+        tool: { type: string }
+        resource: { type: string }
+        resource_template: { type: string }
+        prompt: { type: string }
+        capability: { type: string }
+        path: { type: string, description: "JSON pointer into the contract." }
+        kind: { type: string }
+        severity: { type: string, enum: [informational, needs_review, breaking] }
+    MCPContractCheck:
+      description: "One production candidate's comparison with the tool contract."
+      type: object
+      required: [deployment_id, verdict, baseline_sha256, overridden, changes, checked_at]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        verdict: { type: string, enum: [unchanged, compatible, review, breaking, unverified] }
+        baseline_sha256: { type: string }
+        contract_sha256: { type: string, description: "Absent when the catalog could not be listed (unverified)." }
+        overridden: { type: boolean }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/MCPContractChange' }
+        checked_at: { type: string, format: date-time }
+        accepted_at: { type: string, format: date-time, description: "When the candidate went live." }
+        tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
+        tool_scan_new_high: { type: integer, description: "High scan findings the baseline had not reviewed; they need a tool_scan override." }
+        tool_scan_overridden: { type: boolean }
+    MCPContractOverride:
+      description: "An audited permission for one breaking or unverified candidate (kind contract) or one candidate with unreviewed high tool safety scan findings (kind tool_scan)."
+      type: object
+      required: [id, kind, reason, created_by, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [contract, tool_scan] }
+        reason: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        deployment_id: { type: string, format: uuid, description: "The only deployment the override admits, when bound." }
+    CreateMCPContractOverrideRequest:
+      description: "Why the next breaking candidate may ship."
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 512 }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 86400, description: "Defaults to 3600." }
+        deployment_id: { type: string, format: uuid, description: "Bind the override to one of the app's deployments; without it the app's next breaking production candidate uses it, or an unverified one late in its recovery window." }
+        kind: { type: string, enum: [contract, tool_scan], description: "contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings." }
+    MCPContractResponse:
+      description: "The tool contract a listed MCP server's production deploys are held to."
+      type: object
+      required: [app, baseline_sha256, listing_version, tools, checks, overrides]
+      properties:
+        app: { type: string }
+        baseline_sha256: { type: string }
+        baseline_deployment_id: { type: string, format: uuid, description: "The accepted candidate the baseline comes from; absent when it is the listing's." }
+        listing_version: { type: integer }
+        tools: { type: array, items: { type: string } }
+        probe_secret: { type: string }
+        baseline_tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
+        checks:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/MCPContractCheck' }
+        overrides:
+          type: array
+          items: { $ref: '#/components/schemas/MCPContractOverride' }
+    MCPContractChangelogEntry:
+      description: "One tool contract change on a public listing: changed tool names, never schemas."
+      type: object
+      required: [date, verdict, tools, changes]
+      properties:
+        date: { type: string, format: date-time }
+        verdict: { type: string, enum: [compatible, review, breaking, unverified] }
+        tools: { type: array, items: { type: string } }
+        changes: { type: integer }
+    MCPContractChangedWebhookPayload:
+      type: object
+      description: Data delivered with mcp.contract.changed when a candidate that changed a listed MCP server's tool contract went live.
+      required: [app_id, deployment_id, verdict, baseline_sha256, contract_sha256, overridden, tools, changes]
+      properties:
+        app_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        verdict: { type: string, enum: [compatible, review, breaking, unverified] }
+        baseline_sha256: { type: string }
+        contract_sha256: { type: [string, 'null'], description: "Null when the catalog could not be listed." }
+        overridden: { type: boolean }
+        tools: { type: array, items: { type: string } }
+        changes: { type: integer }
     MCPSellerStatsResponse:
       description: "A sold MCP server's customers, tools and revenue over UTC calendar months."
       type: object
@@ -140799,6 +141035,12 @@ components:
             programmatic consumer can render the same UI for both
             rejection paths. Optional + omitempty.
           items: { $ref: '#/components/schemas/SecretFinding' }
+        tool_scan_findings:
+          type: array
+          description: |
+            High-severity tool safety scan findings. Populated by 422
+            `code: mcp_tool_scan_blocked`.
+          items: { $ref: '#/components/schemas/MCPToolScanFinding' }
         secret_hint:
           type: string
           description: |
@@ -141302,7 +141544,7 @@ components:
         can render "you can use 1 static IP per app" without the CLI
         round-tripping the plan table.
       type: object
-      required: [ip, set_at, plan_cap, plan_allowed]
+      required: [ip, set_at, plan_cap, plan_allowed, active, available_ips]
       properties:
         ip:
           type: [string, "null"]
@@ -141333,6 +141575,23 @@ components:
             (Plan.StaticEgressIPAllowed). `true` for Scale; `false`
             for Free / Hobby / Pro so the CLI can render the upsell.
           example: true
+        active:
+          type: boolean
+          description: |
+            Whether the pin takes effect: `true`
+            when an IP is pinned and the plan allows static egress.
+            A pin kept after a downgrade is inactive; the app leaves
+            through shared egress until the account upgrades.
+          example: true
+        available_ips:
+          type: array
+          description: |
+            The static egress addresses assigned to the account; only
+            these can be pinned. Empty until Gregale support assigns one.
+          items:
+            type: string
+            format: ipv4
+          example: [203.0.113.42]
 
     SetAppStaticEgressIPRequest:
       description: |
@@ -144356,6 +144615,7 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
               - issue.created
@@ -145456,6 +145716,7 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
               - issue.created
@@ -145643,6 +145904,7 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
               - issue.created

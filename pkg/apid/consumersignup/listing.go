@@ -5,6 +5,7 @@ package consumersignup
 // while the seller has the listing published.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/mcpcontract"
 	"github.com/onebox-faas/faas/pkg/apid/mcplisting"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -77,8 +79,43 @@ func (s *Service) Listing(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Customers = &open
 	}
+	out.Changelog = s.listingChangelog(r.Context(), app)
+	out.ToolScan = s.listingToolScan(r.Context(), app, listing)
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// listingChangelog lists the tool contract changes shipped since the
+// listing was published (ADR-20261127191645). The page is still worth
+// serving without them, so a read error leaves them out.
+func (s *Service) listingChangelog(ctx context.Context, app state.App) []api.MCPContractChangelogEntry {
+	store, ok := s.Host.Store().(state.MCPContractStore)
+	if !ok {
+		return nil
+	}
+	checks, err := store.ListMCPContractChangelog(ctx, app.AccountID, app.ID, api.MCPContractChangelogMax)
+	if err != nil || len(checks) == 0 {
+		return nil
+	}
+	return mcpcontract.Changelog(checks)
+}
+
+// listingToolScan is the tool safety scan badge of the tools the server
+// serves now: the effective contract baseline's scan, or the listing's when
+// it is not gated (ADR-20261128135329). A read error leaves it out.
+func (s *Service) listingToolScan(ctx context.Context, app state.App, listing state.MCPListing) *api.MCPToolScanBadge {
+	if store, ok := s.Host.Store().(state.MCPContractStore); ok && len(listing.Contract) > 0 {
+		baseline, err := store.MCPContractBaseline(ctx, app.ID)
+		if err != nil || baseline.AccountID != app.AccountID {
+			return nil
+		}
+		source := api.MCPToolScanSourceListing
+		if baseline.FromDeployment != "" {
+			source = api.MCPToolScanSourceDeployment
+		}
+		return mcplisting.ToolScanBadge(baseline.ToolScan, baseline.ToolScanAt, source)
+	}
+	return mcplisting.ToolScanBadge(listing.ToolScan, listing.ToolScanAt, api.MCPToolScanSourceListing)
 }
 
 // ListingPage serves a published listing's page.

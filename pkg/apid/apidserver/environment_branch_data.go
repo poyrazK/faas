@@ -43,6 +43,37 @@ const (
 	environmentBranchDataInProgressBudget = 10 * time.Minute
 )
 
+// environmentBranchPointLag is how far before its creation a branch reads
+// its parent's data: as old as a latest restore's, so the provider can
+// restore it at once (owner decision 2026-11-28). A point at the moment of
+// creation could not be restored for another 2 s, and every branch with a
+// database copy waited for it. The store takes it off its own clock, the one
+// the branch's and the databases' creation times come from.
+const environmentBranchPointLag = managedpostgres.LatestRestoreLag
+
+// environmentBranchCopyPoint is the point a branch copies source as of, and
+// false for a source made after the branch, which has nothing to copy. A
+// source made between the branch point and the branch's creation is copied
+// as of its own creation, the earliest point it can be restored to
+// (Database.RestoreRange); any other as of the branch point. A branch made
+// before 2026-11-28 has its point at its creation, so nothing falls between.
+func environmentBranchCopyPoint(branch state.ProjectEnvironmentBranch, source managedpostgres.Database) (time.Time, bool) {
+	// Restore points are microseconds; round the creation up, because a
+	// point before it is refused.
+	created := source.CreatedAt.UTC()
+	if t := created.Truncate(time.Microsecond); t.Before(created) {
+		created = t.Add(time.Microsecond)
+	}
+	switch {
+	case !branch.CreatedAt.IsZero() && source.CreatedAt.After(branch.CreatedAt):
+		return time.Time{}, false
+	case created.After(branch.BranchPoint):
+		return created, true
+	default:
+		return branch.BranchPoint, true
+	}
+}
+
 // errEnvironmentBranchDataInProgress marks a copy or binding that is still
 // being made, which is not a failed attempt.
 var errEnvironmentBranchDataInProgress = errors.New("environment branch data is still being copied")
@@ -143,8 +174,8 @@ func (s *server) reconcileEnvironmentBranchDataPass(ctx context.Context, store s
 			s.activateEnvironmentBranch(ctx, store, branch)
 			continue
 		}
-		if environmentBranchDataInProgress(copyErr) && now.Sub(branch.CreatedAt) < environmentBranchDataInProgressBudget {
-			if err := store.DeferProjectEnvironmentBranchData(ctx, branch.EnvironmentID, lease, now.Add(environmentBranchDataInProgressDelay(now.Sub(branch.CreatedAt)))); err != nil {
+		if age := now.Sub(environmentBranchDataInProgressSince(branch, copyErr)); environmentBranchDataInProgress(copyErr) && age < environmentBranchDataInProgressBudget {
+			if err := store.DeferProjectEnvironmentBranchData(ctx, branch.EnvironmentID, lease, now.Add(environmentBranchDataInProgressDelay(age))); err != nil {
 				errs = errors.Join(errs, err)
 			}
 			soon = true
@@ -166,6 +197,45 @@ func (s *server) reconcileEnvironmentBranchDataPass(ctx context.Context, store s
 
 func environmentBranchDataInProgress(err error) bool {
 	return errors.Is(err, errEnvironmentBranchDataInProgress) || errors.Is(err, errDatabaseCopyInProgress)
+}
+
+// copyStartedError is a copy or binding still being made, with when it was
+// made.
+type copyStartedError struct {
+	at  time.Time
+	err error
+}
+
+func (e *copyStartedError) Error() string { return e.err.Error() }
+func (e *copyStartedError) Unwrap() error { return e.err }
+
+// copyStarted records that err is about a database or binding made at at.
+// The latest time wins: a new binding of an older database starts its own
+// budget.
+func copyStarted(at time.Time, err error) error {
+	if err == nil || at.IsZero() {
+		return err
+	}
+	var inner *copyStartedError
+	if errors.As(err, &inner) && !inner.at.Before(at) {
+		return err
+	}
+	return &copyStartedError{at: at, err: err}
+}
+
+// environmentBranchDataInProgressSince is when the in-progress budget of a
+// copy still being made started: when its database was made, or when the
+// branch was if that is later. A branch whose copy could not start for a
+// while (prod 2026-11-28: stale usage refused an empty PR database for two
+// hours) used to spend an attempt, and wait up to 10 minutes, each time it
+// found the copy it finally started still provisioning.
+func environmentBranchDataInProgressSince(branch state.ProjectEnvironmentBranch, err error) time.Time {
+	since := branch.CreatedAt
+	var started *copyStartedError
+	if errors.As(err, &started) && started.at.After(since) {
+		since = started.at
+	}
+	return since
 }
 
 // reconcileOrphanedEnvironmentBranchDatabasesAndBuckets deletes one bounded
@@ -364,10 +434,21 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 	}
 	sort.Strings(ids)
 	var copies, empties []string
+	points := map[string]time.Time{}
 	for _, id := range ids {
 		switch environmentBranchDatabaseMode(branch, sources[id]) {
 		case managedpostgres.PreviewsCopy:
-			copies = append(copies, id)
+			point, ok := environmentBranchCopyPoint(branch, sources[id])
+			if !ok {
+				// Bound to the parent after the branch was made: nothing to
+				// copy, and a restore before its creation would fail the
+				// branch's data for good.
+				if s.log != nil {
+					s.log.Info("environment branch skips a database made after it", "environment_id", branch.EnvironmentID, "database_id", id)
+				}
+				continue
+			}
+			copies, points[id] = append(copies, id), point
 		case managedpostgres.PreviewsEmpty:
 			empties = append(empties, id)
 		}
@@ -375,17 +456,19 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 	// The provider cannot restore to an instant it has not yet archived: a
 	// point a few hundred milliseconds old is refused as invalid, which fails
 	// the branch's data for good. Branch create wakes the reconciler at once,
-	// so wait until the point is as old as a latest restore's (prod
+	// so wait until each copy's point is as old as a latest restore's (prod
 	// 2026-11-24: a copy 112 ms after the point was refused). Waiting is not
 	// a failed attempt.
-	if wait := branch.BranchPoint.Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 && len(copies) > 0 {
-		return fmt.Errorf("the branch point is %s too recent to restore: %w", wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+	for _, id := range copies {
+		if wait := points[id].Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 {
+			return fmt.Errorf("the copy point of database %s is %s too recent to restore: %w", id, wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+		}
 	}
 	for _, id := range copies {
 		source := sources[id]
 		row, err := store.RecordProjectEnvironmentBranchDatabase(ctx, state.ProjectEnvironmentBranchDatabase{
 			AccountID: acct.ID, ProjectID: branch.ProjectID, EnvironmentID: branch.EnvironmentID, EnvironmentSlug: branch.Slug,
-			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: branch.BranchPoint,
+			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: points[id],
 		})
 		if err != nil {
 			return err
@@ -402,7 +485,7 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 			return err
 		}
 		if err := s.bindEnvironmentBranchDatabase(ctx, acct, branch, plans, id, copied.ID); err != nil {
-			return err
+			return copyStarted(copied.CreatedAt, err)
 		}
 	}
 	for _, id := range empties {
@@ -411,10 +494,10 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 			continue // turned off since the plan was read, or the plan gives none
 		}
 		if err != nil {
-			return environmentBranchPreviewError("set up the pull request's empty PostgreSQL database", err)
+			return copyStarted(database.CreatedAt, environmentBranchPreviewError("set up the pull request's empty PostgreSQL database", err))
 		}
 		if err := s.bindEnvironmentBranchPreviewDatabase(ctx, acct, branch, plans, id, database.ID); err != nil {
-			return err
+			return copyStarted(database.CreatedAt, err)
 		}
 	}
 	return nil
@@ -484,12 +567,12 @@ func (s *server) bindEnvironmentBranchPreviewDatabase(ctx context.Context, acct 
 		if plan.kind != "managed_postgres" || plan.database.ID != sourceID {
 			continue
 		}
-		err := manager.BindBranch(ctx, managedpostgres.CreateBindingRequest{
+		binding, err := manager.BindBranch(ctx, managedpostgres.CreateBindingRequest{
 			AccountID: acct.ID, DatabaseID: databaseID, AppID: plan.app.ID,
 			Scope: branch.Slug, EnvironmentKey: plan.postgres.EnvironmentKey, Access: plan.postgres.Access,
 		})
 		if err != nil {
-			return environmentBranchPreviewError(fmt.Sprintf("bind the empty database for workload %q", plan.app.Slug), err)
+			return copyStarted(binding.CreatedAt, environmentBranchPreviewError(fmt.Sprintf("bind the empty database for workload %q", plan.app.Slug), err))
 		}
 	}
 	return nil
@@ -502,7 +585,7 @@ func (s *server) bindEnvironmentBranchPreviewDatabase(ctx context.Context, acct 
 func environmentBranchPreviewError(op string, err error) error {
 	switch {
 	case errors.Is(err, previewdb.ErrPending):
-		return fmt.Errorf("%s: %w%w", op, errEnvironmentBranchDataInProgress, managedpostgres.ErrConflict)
+		return fmt.Errorf("%s: %w: %w", op, errEnvironmentBranchDataInProgress, managedpostgres.ErrConflict)
 	case errors.Is(err, managedpostgres.ErrPreviewDatabaseLimit):
 		return fmt.Errorf("%s: %w", op, errEnvironmentBranchPreviewDatabaseLimit)
 	}
@@ -528,13 +611,13 @@ func (s *server) bindEnvironmentBranchDatabase(ctx context.Context, acct state.A
 		// The binding reconciler holds it, or its next attempt is not due:
 		// still provisioning, not a failed attempt.
 		if errors.Is(err, managedpostgres.ErrConflict) && binding.DatabaseID == databaseID && binding.AppID == plan.app.ID {
-			return fmt.Errorf("branch database binding for workload %q is not ready: %w%w", plan.app.Slug, errEnvironmentBranchDataInProgress, err)
+			return copyStarted(binding.CreatedAt, fmt.Errorf("branch database binding for workload %q is not ready: %w: %w", plan.app.Slug, errEnvironmentBranchDataInProgress, err))
 		}
 		if err != nil {
 			return fmt.Errorf("bind branch database for workload %q: %w", plan.app.Slug, err)
 		}
 		if binding.DatabaseID == databaseID && binding.State == managedpostgres.BindingStateProvisioning {
-			return fmt.Errorf("branch database binding for workload %q is not ready: %w%w", plan.app.Slug, errEnvironmentBranchDataInProgress, managedpostgres.ErrUnavailable)
+			return copyStarted(binding.CreatedAt, fmt.Errorf("branch database binding for workload %q is not ready: %w: %w", plan.app.Slug, errEnvironmentBranchDataInProgress, managedpostgres.ErrUnavailable))
 		}
 		if binding.State != managedpostgres.BindingStateReady || binding.DatabaseID != databaseID {
 			return fmt.Errorf("branch database binding for workload %q is not ready: %w", plan.app.Slug, managedpostgres.ErrUnavailable)

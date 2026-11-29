@@ -511,7 +511,13 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
+  -- volbackup.ChunkBytes).
+  (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
+  + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSessions :many
@@ -522,7 +528,13 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
+  -- volbackup.ChunkBytes).
+  (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
+  + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
  FROM sandbox_sessions
  WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND (sqlc.narg(state)::text IS NULL OR state=sqlc.narg(state)::text)
@@ -713,6 +725,7 @@ WITH session AS (
    WHERE f.forked_from IN (SELECT session_id FROM capture) AND f.fork_capture_id IS NULL AND f.state='queued'
 )
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
+  resume_requested_at=CASE WHEN sqlc.arg(resume_after)::boolean AND sb.close_requested_at IS NULL THEN now() ELSE sb.resume_requested_at END,
   node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(secs=>sqlc.arg(retention_seconds)::double precision), updated_at=now()
  WHERE sb.id IN (SELECT session_id FROM capture);
@@ -819,7 +832,9 @@ UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=N
 -- A persistent session with a volume whose replica stopped renewing lost
 -- its VM, not its files: it goes back to paused without a capture and
 -- resumes cold from its volume (ADR-20261122132055 §4), kept for its plan's
--- paused retention. Run before FailExpiredLiveSandboxSessions.
+-- paused retention. A running one's VM waits on its node for a reattach
+-- until grace_seconds past its lease (§7), as in FailExpiredLiveSandboxSessions.
+-- Run before FailExpiredLiveSandboxSessions.
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   expires_at=now()+make_interval(days=>(sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)]),
@@ -828,6 +843,8 @@ UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_
  WHERE a.id=sb.account_id
    AND coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 0) > 0
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing') AND sb.lease_expires_at < now()
+   AND NOT (sb.state IN ('ready','frozen') AND sb.node_id IS NOT NULL
+     AND sb.lease_expires_at > now()-make_interval(secs=>sqlc.arg(grace_seconds)::double precision))
    AND EXISTS (SELECT 1 FROM sandbox_volumes v WHERE v.session_id=sb.id);
 
 -- name: PauseLostSandboxSession :execrows
@@ -843,10 +860,25 @@ UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_
 
 -- name: FailExpiredLiveSandboxSessions :execrows
 -- A live session whose replica stopped renewing has lost its VM with the
--- replica's stream; it is never booted again.
+-- replica's stream; it is never booted again. A running persistent
+-- session's VM waits on its node for a reattach until grace_seconds past
+-- its lease (ADR-20261122132055 §7).
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
- WHERE state IN ('ready','frozen','pausing') AND lease_expires_at < now();
+ WHERE state IN ('ready','frozen','pausing') AND lease_expires_at < now()
+   AND NOT (kind='persistent' AND state IN ('ready','frozen') AND node_id IS NOT NULL
+     AND lease_expires_at > now()-make_interval(secs=>sqlc.arg(grace_seconds)::double precision));
+
+-- name: ClaimDetachedSandboxSession :one
+-- A running persistent session whose replica stopped renewing, within the
+-- reattach grace: a replica takes it over and reattaches to its VM.
+UPDATE sandbox_sessions SET lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
+  lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=(SELECT d.id FROM sandbox_sessions d
+   WHERE d.kind='persistent' AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
+     AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>sqlc.arg(grace_seconds)::double precision)
+   ORDER BY d.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING id::text AS id, state, coalesce(node_id, '')::text AS node_id, coalesce(instance_id, '')::text AS instance_id;
 
 -- name: ReturnExpiredResumingSandboxSessions :execrows
 -- A resume whose replica stopped renewing ended with its stream before the
@@ -989,6 +1021,30 @@ UPDATE sandbox_volume_backups SET state='deleted', deleted_at=now()
 DELETE FROM sandbox_volumes v USING sandbox_sessions sb
  WHERE v.session_id=sqlc.arg(session_id)::text::uuid AND sb.id=v.session_id AND sb.state IN ('closed','expired','failed')
    AND NOT EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted');
+
+-- name: RecordSandboxStorageHour :execrows
+-- ADR-20261122132055 §8: each account's paused sessions and the bytes they
+-- keep stored this UTC hour; the first sweep of the hour wins. A capture
+-- counts its memory and vmstate bytes, a volume the data chunks of its
+-- newest backup (4194304 is volbackup.ChunkBytes).
+INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes)
+SELECT sb.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)::integer,
+  coalesce(sum(cap.bytes), 0)::bigint, coalesce(sum(vol.bytes), 0)::bigint
+  FROM sandbox_sessions sb
+  LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
+    WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
+  LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
+    JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
+ WHERE sb.state='paused'
+ GROUP BY sb.account_id
+ON CONFLICT (account_id, hour) DO NOTHING;
+
+-- name: ListSandboxStorageHours :many
+-- An account's metered hours from from_hour (inclusive) to to_hour
+-- (exclusive), oldest first.
+SELECT hour, paused_sessions, capture_bytes, volume_bytes FROM sandbox_storage_hours
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz
+ ORDER BY hour;
 
 -- name: GetSandboxForkSource :one
 -- ADR-20261122132055 §3: the session a fork request names, locked so its
