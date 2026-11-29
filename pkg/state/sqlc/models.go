@@ -13722,6 +13722,7 @@ type PrPreviewSet struct {
 	AccountID      pgtype.UUID
 	MemberPins     []byte
 	MemberPinsHead pgtype.Text
+	BranchFallback pgtype.Text
 }
 
 type PrewarmIntent struct {

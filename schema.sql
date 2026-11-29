@@ -57002,6 +57002,7 @@ CREATE TABLE public.pr_preview_sets (
     account_id uuid NOT NULL,
     member_pins jsonb,
     member_pins_head text,
+    branch_fallback text,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -78058,6 +78059,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_copy_readers
 
 ALTER TABLE ONLY public.project_environment_clone_postgres_verifications
     ADD CONSTRAINT postgres_verification_attempt_identity UNIQUE (operation_id, source_database_id, database_oid, verification_id);
+
+
+--
+-- Name: pr_preview_sets pr_preview_sets_branch_fallback_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pr_preview_sets
+    ADD CONSTRAINT pr_preview_sets_branch_fallback_check CHECK (((branch_fallback IS NULL) OR ((length(branch_fallback) >= 1) AND (length(branch_fallback) <= 1000)))) NOT VALID;
 
 
 --
