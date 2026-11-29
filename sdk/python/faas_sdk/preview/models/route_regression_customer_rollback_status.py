@@ -1,10 +1,15 @@
-from enum import Enum
+from typing import Literal
+
+RouteRegressionCustomerRollbackStatus = Literal["recovered", "still_affected", "unverified"]
+
+ROUTE_REGRESSION_CUSTOMER_ROLLBACK_STATUS_VALUES: set[RouteRegressionCustomerRollbackStatus] = {
+    "recovered",
+    "still_affected",
+    "unverified",
+}
 
 
-class RouteRegressionCustomerRollbackStatus(str, Enum):
-    RECOVERED = "recovered"
-    STILL_AFFECTED = "still_affected"
-    UNVERIFIED = "unverified"
-
-    def __str__(self) -> str:
-        return str(self.value)
+def check_route_regression_customer_rollback_status(value: str) -> RouteRegressionCustomerRollbackStatus:
+    if value in ROUTE_REGRESSION_CUSTOMER_ROLLBACK_STATUS_VALUES:
+        return value
+    raise TypeError(f"Unexpected value {value!r}. Expected one of {ROUTE_REGRESSION_CUSTOMER_ROLLBACK_STATUS_VALUES!r}")

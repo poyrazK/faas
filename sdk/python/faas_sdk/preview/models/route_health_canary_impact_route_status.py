@@ -1,11 +1,16 @@
-from enum import Enum
+from typing import Literal
+
+RouteHealthCanaryImpactRouteStatus = Literal["increase", "insufficient_samples", "no_increase", "uncertain"]
+
+ROUTE_HEALTH_CANARY_IMPACT_ROUTE_STATUS_VALUES: set[RouteHealthCanaryImpactRouteStatus] = {
+    "increase",
+    "insufficient_samples",
+    "no_increase",
+    "uncertain",
+}
 
 
-class RouteHealthCanaryImpactRouteStatus(str, Enum):
-    INCREASE = "increase"
-    INSUFFICIENT_SAMPLES = "insufficient_samples"
-    NO_INCREASE = "no_increase"
-    UNCERTAIN = "uncertain"
-
-    def __str__(self) -> str:
-        return str(self.value)
+def check_route_health_canary_impact_route_status(value: str) -> RouteHealthCanaryImpactRouteStatus:
+    if value in ROUTE_HEALTH_CANARY_IMPACT_ROUTE_STATUS_VALUES:
+        return value
+    raise TypeError(f"Unexpected value {value!r}. Expected one of {ROUTE_HEALTH_CANARY_IMPACT_ROUTE_STATUS_VALUES!r}")

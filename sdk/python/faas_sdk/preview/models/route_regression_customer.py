@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.route_regression_customer_rollback_status import (
     RouteRegressionCustomerRollbackStatus,
+    check_route_regression_customer_rollback_status,
 )
 from ..types import UNSET, Unset
 
@@ -22,22 +23,13 @@ T = TypeVar("T", bound="RouteRegressionCustomer")
 
 @_attrs_define
 class RouteRegressionCustomer:
-    """
-    Attributes:
-        customer_id (UUID):
-        baseline (RouteRegressionCustomerSample):
-        affected (RouteRegressionCustomerSample):
-        rollback (RouteRegressionCustomerSample | Unset):
-        rollback_status (RouteRegressionCustomerRollbackStatus | Unset):
-        rollback_until (datetime.datetime | Unset): End of the settled window used for this customer sample.
-    """
-
     customer_id: UUID
     baseline: RouteRegressionCustomerSample
     affected: RouteRegressionCustomerSample
     rollback: RouteRegressionCustomerSample | Unset = UNSET
     rollback_status: RouteRegressionCustomerRollbackStatus | Unset = UNSET
     rollback_until: datetime.datetime | Unset = UNSET
+    """End of the settled window used for this customer sample."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,7 +45,7 @@ class RouteRegressionCustomer:
 
         rollback_status: str | Unset = UNSET
         if not isinstance(self.rollback_status, Unset):
-            rollback_status = self.rollback_status.value
+            rollback_status = self.rollback_status
 
         rollback_until: str | Unset = UNSET
         if not isinstance(self.rollback_until, Unset):
@@ -79,9 +71,7 @@ class RouteRegressionCustomer:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_customer_sample import (
-            RouteRegressionCustomerSample,
-        )
+        from ..models.route_regression_customer_sample import RouteRegressionCustomerSample
 
         d = dict(src_dict)
         customer_id = UUID(d.pop("customer_id"))
@@ -102,7 +92,7 @@ class RouteRegressionCustomer:
         if isinstance(_rollback_status, Unset):
             rollback_status = UNSET
         else:
-            rollback_status = RouteRegressionCustomerRollbackStatus(_rollback_status)
+            rollback_status = check_route_regression_customer_rollback_status(_rollback_status)
 
         _rollback_until = d.pop("rollback_until", UNSET)
         rollback_until: datetime.datetime | Unset

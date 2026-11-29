@@ -8,16 +8,15 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.workspace_route_regression_outcome import WorkspaceRouteRegressionOutcome
+from ..models.workspace_route_regression_outcome import (
+    WorkspaceRouteRegressionOutcome,
+    check_workspace_route_regression_outcome,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_monitor_regression_incident import (
-        RouteMonitorRegressionIncident,
-    )
-    from ..models.route_regression_customer_summary import (
-        RouteRegressionCustomerSummary,
-    )
+    from ..models.route_monitor_regression_incident import RouteMonitorRegressionIncident
+    from ..models.route_regression_customer_summary import RouteRegressionCustomerSummary
     from ..models.route_regression_rollback import RouteRegressionRollback
 
 
@@ -26,27 +25,19 @@ T = TypeVar("T", bound="WorkspaceRouteRegression")
 
 @_attrs_define
 class WorkspaceRouteRegression:
-    """
-    Attributes:
-        app (str): App slug.
-        deployment_id (UUID):
-        incident (RouteMonitorRegressionIncident): A route's latest regression, ordered by conservative estimated impact
-            among open incidents.
-        outcome (WorkspaceRouteRegressionOutcome | Unset): Latest saved outcome in the history view.
-        updated_at (datetime.datetime | Unset): Latest saved update in the history view.
-        rollback (RouteRegressionRollback | Unset): Verification of the first full settled production window after a
-            completed rollback.
-        customer_impact (RouteRegressionCustomerSummary | Unset): Saved customer counts and identity coverage for the
-            opening comparison.
-    """
-
     app: str
+    """App slug."""
     deployment_id: UUID
     incident: RouteMonitorRegressionIncident
+    """A route's latest regression, ordered by conservative estimated impact among open incidents."""
     outcome: WorkspaceRouteRegressionOutcome | Unset = UNSET
+    """Latest saved outcome in the history view."""
     updated_at: datetime.datetime | Unset = UNSET
+    """Latest saved update in the history view."""
     rollback: RouteRegressionRollback | Unset = UNSET
+    """Verification across up to four settled production windows after a completed rollback."""
     customer_impact: RouteRegressionCustomerSummary | Unset = UNSET
+    """Saved customer counts and identity coverage for the opening comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,7 +49,7 @@ class WorkspaceRouteRegression:
 
         outcome: str | Unset = UNSET
         if not isinstance(self.outcome, Unset):
-            outcome = self.outcome.value
+            outcome = self.outcome
 
         updated_at: str | Unset = UNSET
         if not isinstance(self.updated_at, Unset):
@@ -94,12 +85,8 @@ class WorkspaceRouteRegression:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_monitor_regression_incident import (
-            RouteMonitorRegressionIncident,
-        )
-        from ..models.route_regression_customer_summary import (
-            RouteRegressionCustomerSummary,
-        )
+        from ..models.route_monitor_regression_incident import RouteMonitorRegressionIncident
+        from ..models.route_regression_customer_summary import RouteRegressionCustomerSummary
         from ..models.route_regression_rollback import RouteRegressionRollback
 
         d = dict(src_dict)
@@ -114,7 +101,7 @@ class WorkspaceRouteRegression:
         if isinstance(_outcome, Unset):
             outcome = UNSET
         else:
-            outcome = WorkspaceRouteRegressionOutcome(_outcome)
+            outcome = check_workspace_route_regression_outcome(_outcome)
 
         _updated_at = d.pop("updated_at", UNSET)
         updated_at: datetime.datetime | Unset

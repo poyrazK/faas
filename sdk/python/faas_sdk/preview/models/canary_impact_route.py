@@ -25,7 +25,7 @@ class CanaryImpactRoute:
     method: CanaryImpactRouteMethod
     status: CanaryImpactRouteStatus
     observed_canary_requests: int
-    """ Requests before restricting to minutes with traffic on both sides. """
+    """Requests before restricting to minutes with traffic on both sides."""
     canary: ExecutionPathHistoryStats
     stable: ExecutionPathHistoryStats
     matched_minutes: list[datetime.datetime]

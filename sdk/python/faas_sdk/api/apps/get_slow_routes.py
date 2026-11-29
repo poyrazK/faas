@@ -139,7 +139,7 @@ def sync_detailed(
 
     Args:
         view (GetSlowRoutesView | Unset):  Default: 'recent'.
-        since (str | Unset):  Default: '6h'.
+        since (str | Unset):
         until (datetime.datetime | Unset):
         budget_ms (int | Unset):  Default: 500.
         org (str | Unset):
@@ -194,7 +194,7 @@ def sync(
 
     Args:
         view (GetSlowRoutesView | Unset):  Default: 'recent'.
-        since (str | Unset):  Default: '6h'.
+        since (str | Unset):
         until (datetime.datetime | Unset):
         budget_ms (int | Unset):  Default: 500.
         org (str | Unset):
@@ -244,7 +244,7 @@ async def asyncio_detailed(
 
     Args:
         view (GetSlowRoutesView | Unset):  Default: 'recent'.
-        since (str | Unset):  Default: '6h'.
+        since (str | Unset):
         until (datetime.datetime | Unset):
         budget_ms (int | Unset):  Default: 500.
         org (str | Unset):
@@ -297,7 +297,7 @@ async def asyncio(
 
     Args:
         view (GetSlowRoutesView | Unset):  Default: 'recent'.
-        since (str | Unset):  Default: '6h'.
+        since (str | Unset):
         until (datetime.datetime | Unset):
         budget_ms (int | Unset):  Default: 500.
         org (str | Unset):

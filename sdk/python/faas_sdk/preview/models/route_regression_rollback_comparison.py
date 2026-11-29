@@ -19,15 +19,8 @@ T = TypeVar("T", bound="RouteRegressionRollbackComparison")
 
 @_attrs_define
 class RouteRegressionRollbackComparison:
-    """
-    Attributes:
-        window (RouteMonitorRegressionWindow): A whole settled 15-minute window with conservative bounds for the number
-            of latency budget breaches.
-        impact (RouteRegressionImpact | Unset):
-        paths (list[RouteRegressionPathSample] | Unset):
-    """
-
     window: RouteMonitorRegressionWindow
+    """A whole settled 15-minute window with conservative bounds for the number of latency budget breaches."""
     impact: RouteRegressionImpact | Unset = UNSET
     paths: list[RouteRegressionPathSample] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -62,9 +55,7 @@ class RouteRegressionRollbackComparison:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_monitor_regression_window import (
-            RouteMonitorRegressionWindow,
-        )
+        from ..models.route_monitor_regression_window import RouteMonitorRegressionWindow
         from ..models.route_regression_impact import RouteRegressionImpact
         from ..models.route_regression_path_sample import RouteRegressionPathSample
 

@@ -11,12 +11,6 @@ T = TypeVar("T", bound="RouteRegressionIdentityCoverage")
 
 @_attrs_define
 class RouteRegressionIdentityCoverage:
-    """
-    Attributes:
-        requests (int):
-        attributed_requests (int):
-    """
-
     requests: int
     attributed_requests: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.route_health_canary_impact_evidence_status import (
     RouteHealthCanaryImpactEvidenceStatus,
+    check_route_health_canary_impact_evidence_status,
 )
 from ..types import UNSET, Unset
 
@@ -22,17 +23,7 @@ T = TypeVar("T", bound="RouteHealthCanaryImpactEvidence")
 
 @_attrs_define
 class RouteHealthCanaryImpactEvidence:
-    """Advisory route budget evidence sampled when a rollout decision was saved.
-
-    Attributes:
-        status (RouteHealthCanaryImpactEvidenceStatus):
-        canary_deployment_id (UUID):
-        minimum_requests (int):
-        routes (list[RouteHealthCanaryImpactRoute]):
-        stable_deployment_id (UUID | Unset):
-        from_ (datetime.datetime | Unset):
-        until (datetime.datetime | Unset):
-    """
+    """Advisory route budget evidence sampled when a rollout decision was saved."""
 
     status: RouteHealthCanaryImpactEvidenceStatus
     canary_deployment_id: UUID
@@ -44,7 +35,7 @@ class RouteHealthCanaryImpactEvidence:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        status = self.status.value
+        status: str = self.status
 
         canary_deployment_id = str(self.canary_deployment_id)
 
@@ -88,12 +79,10 @@ class RouteHealthCanaryImpactEvidence:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_health_canary_impact_route import (
-            RouteHealthCanaryImpactRoute,
-        )
+        from ..models.route_health_canary_impact_route import RouteHealthCanaryImpactRoute
 
         d = dict(src_dict)
-        status = RouteHealthCanaryImpactEvidenceStatus(d.pop("status"))
+        status = check_route_health_canary_impact_evidence_status(d.pop("status"))
 
         canary_deployment_id = UUID(d.pop("canary_deployment_id"))
 

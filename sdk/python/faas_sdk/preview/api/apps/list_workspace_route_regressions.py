@@ -13,9 +13,7 @@ from ...models.list_workspace_route_regressions_view import (
     ListWorkspaceRouteRegressionsView,
 )
 from ...models.problem import Problem
-from ...models.workspace_route_regressions_response import (
-    WorkspaceRouteRegressionsResponse,
-)
+from ...models.workspace_route_regressions_response import WorkspaceRouteRegressionsResponse
 from ...types import UNSET, Response, Unset
 
 
@@ -23,7 +21,7 @@ def _get_kwargs(
     *,
     org: str | Unset = UNSET,
     project: str | Unset = UNSET,
-    view: ListWorkspaceRouteRegressionsView | Unset = ListWorkspaceRouteRegressionsView.OPEN,
+    view: ListWorkspaceRouteRegressionsView | Unset = "open",
     app: str | Unset = UNSET,
     route: str | Unset = UNSET,
     release: str | Unset = UNSET,
@@ -40,7 +38,7 @@ def _get_kwargs(
 
     json_view: str | Unset = UNSET
     if not isinstance(view, Unset):
-        json_view = view.value
+        json_view = view
 
     params["view"] = json_view
 
@@ -57,7 +55,7 @@ def _get_kwargs(
 
     json_outcome: str | Unset = UNSET
     if not isinstance(outcome, Unset):
-        json_outcome = outcome.value
+        json_outcome = outcome
 
     params["outcome"] = json_outcome
 
@@ -139,7 +137,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org: str | Unset = UNSET,
     project: str | Unset = UNSET,
-    view: ListWorkspaceRouteRegressionsView | Unset = ListWorkspaceRouteRegressionsView.OPEN,
+    view: ListWorkspaceRouteRegressionsView | Unset = "open",
     app: str | Unset = UNSET,
     route: str | Unset = UNSET,
     release: str | Unset = UNSET,
@@ -157,8 +155,7 @@ def sync_detailed(
     Args:
         org (str | Unset):
         project (str | Unset):
-        view (ListWorkspaceRouteRegressionsView | Unset):  Default:
-            ListWorkspaceRouteRegressionsView.OPEN.
+        view (ListWorkspaceRouteRegressionsView | Unset):  Default: 'open'.
         app (str | Unset):
         route (str | Unset):
         release (str | Unset):
@@ -198,7 +195,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org: str | Unset = UNSET,
     project: str | Unset = UNSET,
-    view: ListWorkspaceRouteRegressionsView | Unset = ListWorkspaceRouteRegressionsView.OPEN,
+    view: ListWorkspaceRouteRegressionsView | Unset = "open",
     app: str | Unset = UNSET,
     route: str | Unset = UNSET,
     release: str | Unset = UNSET,
@@ -216,8 +213,7 @@ def sync(
     Args:
         org (str | Unset):
         project (str | Unset):
-        view (ListWorkspaceRouteRegressionsView | Unset):  Default:
-            ListWorkspaceRouteRegressionsView.OPEN.
+        view (ListWorkspaceRouteRegressionsView | Unset):  Default: 'open'.
         app (str | Unset):
         route (str | Unset):
         release (str | Unset):
@@ -252,7 +248,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org: str | Unset = UNSET,
     project: str | Unset = UNSET,
-    view: ListWorkspaceRouteRegressionsView | Unset = ListWorkspaceRouteRegressionsView.OPEN,
+    view: ListWorkspaceRouteRegressionsView | Unset = "open",
     app: str | Unset = UNSET,
     route: str | Unset = UNSET,
     release: str | Unset = UNSET,
@@ -270,8 +266,7 @@ async def asyncio_detailed(
     Args:
         org (str | Unset):
         project (str | Unset):
-        view (ListWorkspaceRouteRegressionsView | Unset):  Default:
-            ListWorkspaceRouteRegressionsView.OPEN.
+        view (ListWorkspaceRouteRegressionsView | Unset):  Default: 'open'.
         app (str | Unset):
         route (str | Unset):
         release (str | Unset):
@@ -309,7 +304,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org: str | Unset = UNSET,
     project: str | Unset = UNSET,
-    view: ListWorkspaceRouteRegressionsView | Unset = ListWorkspaceRouteRegressionsView.OPEN,
+    view: ListWorkspaceRouteRegressionsView | Unset = "open",
     app: str | Unset = UNSET,
     route: str | Unset = UNSET,
     release: str | Unset = UNSET,
@@ -327,8 +322,7 @@ async def asyncio(
     Args:
         org (str | Unset):
         project (str | Unset):
-        view (ListWorkspaceRouteRegressionsView | Unset):  Default:
-            ListWorkspaceRouteRegressionsView.OPEN.
+        view (ListWorkspaceRouteRegressionsView | Unset):  Default: 'open'.
         app (str | Unset):
         route (str | Unset):
         release (str | Unset):

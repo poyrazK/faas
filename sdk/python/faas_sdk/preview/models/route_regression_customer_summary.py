@@ -8,19 +8,17 @@ from attrs import field as _attrs_field
 
 from ..models.route_regression_customer_summary_group_by import (
     RouteRegressionCustomerSummaryGroupBy,
+    check_route_regression_customer_summary_group_by,
 )
 from ..models.route_regression_customer_summary_status import (
     RouteRegressionCustomerSummaryStatus,
+    check_route_regression_customer_summary_status,
 )
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_regression_customer_recovery import (
-        RouteRegressionCustomerRecovery,
-    )
-    from ..models.route_regression_identity_coverage import (
-        RouteRegressionIdentityCoverage,
-    )
+    from ..models.route_regression_customer_recovery import RouteRegressionCustomerRecovery
+    from ..models.route_regression_identity_coverage import RouteRegressionIdentityCoverage
 
 
 T = TypeVar("T", bound="RouteRegressionCustomerSummary")
@@ -28,18 +26,7 @@ T = TypeVar("T", bound="RouteRegressionCustomerSummary")
 
 @_attrs_define
 class RouteRegressionCustomerSummary:
-    """Saved customer counts and identity coverage for the opening comparison.
-
-    Attributes:
-        group_by (RouteRegressionCustomerSummaryGroupBy):
-        status (RouteRegressionCustomerSummaryStatus):
-        comparable_customers (int):
-        affected_customers (int):
-        baseline (RouteRegressionIdentityCoverage | Unset):
-        affected (RouteRegressionIdentityCoverage | Unset):
-        details_truncated (bool | Unset):
-        recovery (RouteRegressionCustomerRecovery | Unset):
-    """
+    """Saved customer counts and identity coverage for the opening comparison."""
 
     group_by: RouteRegressionCustomerSummaryGroupBy
     status: RouteRegressionCustomerSummaryStatus
@@ -52,9 +39,9 @@ class RouteRegressionCustomerSummary:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        group_by = self.group_by.value
+        group_by: str = self.group_by
 
-        status = self.status.value
+        status: str = self.status
 
         comparable_customers = self.comparable_customers
 
@@ -97,17 +84,13 @@ class RouteRegressionCustomerSummary:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_customer_recovery import (
-            RouteRegressionCustomerRecovery,
-        )
-        from ..models.route_regression_identity_coverage import (
-            RouteRegressionIdentityCoverage,
-        )
+        from ..models.route_regression_customer_recovery import RouteRegressionCustomerRecovery
+        from ..models.route_regression_identity_coverage import RouteRegressionIdentityCoverage
 
         d = dict(src_dict)
-        group_by = RouteRegressionCustomerSummaryGroupBy(d.pop("group_by"))
+        group_by = check_route_regression_customer_summary_group_by(d.pop("group_by"))
 
-        status = RouteRegressionCustomerSummaryStatus(d.pop("status"))
+        status = check_route_regression_customer_summary_status(d.pop("status"))
 
         comparable_customers = d.pop("comparable_customers")
 

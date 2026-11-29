@@ -22,6 +22,7 @@ import type { RegisterScenarioTestRequest } from '../models/RegisterScenarioTest
 import type { RegisterScenarioTestResponse } from '../models/RegisterScenarioTestResponse.js';
 import type { ReplayDevBridgeWebhookRequest } from '../models/ReplayDevBridgeWebhookRequest.js';
 import type { ScenarioActionSnapshot } from '../models/ScenarioActionSnapshot.js';
+import type { ScenarioEfficiencyEvidence } from '../models/ScenarioEfficiencyEvidence.js';
 import type { ScenarioObjectsEvidence } from '../models/ScenarioObjectsEvidence.js';
 import type { ScenarioObjectsReceipt } from '../models/ScenarioObjectsReceipt.js';
 import type { ScenarioPostgresEvidence } from '../models/ScenarioPostgresEvidence.js';
@@ -486,6 +487,61 @@ export class DevService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * Read an isolated rehearsal's settled compute and request measurements.
+   * The run, workload and deployment must belong to the same active developer session. Returns pending until the requested window has complete metering and request telemetry.
+   * @returns ScenarioEfficiencyEvidence Observed traffic and any verified measurements for the window.
+   * @throws ApiError
+   */
+  public static getScenarioEfficiency({
+    runId,
+    workload,
+    deployment,
+    from,
+    until,
+  }: {
+    runId: string,
+    workload: string,
+    deployment: string,
+    /**
+     * Inclusive minute-aligned start of the window.
+     */
+    from: string,
+    /**
+     * Exclusive minute-aligned end, at most five minutes after the start.
+     */
+    until: string,
+  }): CancelablePromise<ScenarioEfficiencyEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/dev/test-runs/{run_id}/efficiency',
+      path: {
+        'run_id': runId,
+      },
+      query: {
+        'workload': workload,
+        'deployment': deployment,
+        'from': from,
+        'until': until,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
       },
     });
   }

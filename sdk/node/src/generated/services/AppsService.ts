@@ -202,13 +202,13 @@ import type { RouteMonitorIncident } from '../models/RouteMonitorIncident.js';
 import type { RouteMonitorIncidentPage } from '../models/RouteMonitorIncidentPage.js';
 import type { RouteMonitorPreview } from '../models/RouteMonitorPreview.js';
 import type { RouteMonitorReport } from '../models/RouteMonitorReport.js';
-import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
 import type { RoutePolicyApplyRequest } from '../models/RoutePolicyApplyRequest.js';
 import type { RoutePolicyApplyResponse } from '../models/RoutePolicyApplyResponse.js';
 import type { RoutePolicyPlan } from '../models/RoutePolicyPlan.js';
 import type { RoutePolicyPlanRequest } from '../models/RoutePolicyPlanRequest.js';
 import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
+import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
 import type { RouteRemovalApproval } from '../models/RouteRemovalApproval.js';
 import type { RouteRemovalCheck } from '../models/RouteRemovalCheck.js';
 import type { RouteRemovalPolicy } from '../models/RouteRemovalPolicy.js';
@@ -4287,7 +4287,7 @@ export class AppsService {
      */
     project?: string,
   }): CancelablePromise<SlowRoutesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/analytics/slow-routes',
       query: {
@@ -4356,7 +4356,7 @@ export class AppsService {
      */
     budgetMs?: number,
   }): CancelablePromise<ExecutionPathHistoryResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/analytics/execution-path-history',
       path: {
@@ -4440,7 +4440,7 @@ export class AppsService {
      */
     budgetMs?: number,
   }): CancelablePromise<RequestExecutionPathsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/analytics/execution-paths',
       path: {
@@ -10946,7 +10946,7 @@ export class AppsService {
      */
     budgetMs?: number,
   }): CancelablePromise<CanaryImpactResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/route-health/deployments/{deployment}/impact',
       path: {

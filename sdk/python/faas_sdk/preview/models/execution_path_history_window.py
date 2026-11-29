@@ -24,11 +24,11 @@ class ExecutionPathHistoryWindow:
     total: ExecutionPathHistoryStats
     paths: list[ExecutionPathHistoryCohort]
     path_requests: int
-    """ Requests with execution-path evidence, including explicit unknown classifications. """
+    """Requests with execution-path evidence, including explicit unknown classifications."""
     path_coverage_complete: bool
-    """ Path request counts reconcile with the route total in every hour of the window. """
+    """Path request counts reconcile with the route total in every hour of the window."""
     telemetry_complete: bool | Unset = UNSET
-    """ Platform telemetry completeness for a comparison window, when known. """
+    """Platform telemetry completeness for a comparison window, when known."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

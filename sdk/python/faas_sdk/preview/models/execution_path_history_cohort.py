@@ -22,7 +22,7 @@ class ExecutionPathHistoryCohort:
     over_budget_min: int
     over_budget_max: int
     p95_ms: int | Unset = UNSET
-    """ Estimated 95th-percentile latency. Omitted when the histogram is empty. """
+    """Estimated 95th-percentile latency. Omitted when the histogram is empty."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

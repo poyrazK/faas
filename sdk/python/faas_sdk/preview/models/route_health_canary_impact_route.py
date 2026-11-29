@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..models.route_health_canary_impact_route_status import (
     RouteHealthCanaryImpactRouteStatus,
+    check_route_health_canary_impact_route_status,
 )
 from ..types import UNSET, Unset
 
@@ -20,20 +21,6 @@ T = TypeVar("T", bound="RouteHealthCanaryImpactRoute")
 
 @_attrs_define
 class RouteHealthCanaryImpactRoute:
-    """
-    Attributes:
-        method (str):
-        path (str):
-        budget_ms (int):
-        status (RouteHealthCanaryImpactRouteStatus):
-        observed_canary_requests (int):
-        matched_canary_requests (int):
-        matched_stable_requests (int):
-        matched_minute_offsets (list[int]):
-        expected (CanaryImpactRange | Unset):
-        impact (CanaryImpactRange | Unset):
-    """
-
     method: str
     path: str
     budget_ms: int
@@ -53,7 +40,7 @@ class RouteHealthCanaryImpactRoute:
 
         budget_ms = self.budget_ms
 
-        status = self.status.value
+        status: str = self.status
 
         observed_canary_requests = self.observed_canary_requests
 
@@ -103,7 +90,7 @@ class RouteHealthCanaryImpactRoute:
 
         budget_ms = d.pop("budget_ms")
 
-        status = RouteHealthCanaryImpactRouteStatus(d.pop("status"))
+        status = check_route_health_canary_impact_route_status(d.pop("status"))
 
         observed_canary_requests = d.pop("observed_canary_requests")
 

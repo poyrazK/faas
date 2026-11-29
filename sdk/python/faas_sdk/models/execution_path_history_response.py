@@ -25,7 +25,7 @@ class ExecutionPathHistoryResponse:
     previous: ExecutionPathHistoryWindow
     current: ExecutionPathHistoryWindow
     first_observed_hour: datetime.datetime | Unset = UNSET
-    """ First hour in this response with recorded execution-path data. """
+    """First hour in this response with recorded execution-path data."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -11,14 +11,6 @@ T = TypeVar("T", bound="RouteRegressionImpact")
 
 @_attrs_define
 class RouteRegressionImpact:
-    """
-    Attributes:
-        expected_min (float):
-        expected_max (float):
-        excess_min (float):
-        excess_max (float):
-    """
-
     expected_min: float
     expected_max: float
     excess_min: float

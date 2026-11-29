@@ -10,9 +10,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_monitor_regression_incident import (
-        RouteMonitorRegressionIncident,
-    )
+    from ..models.route_monitor_regression_incident import RouteMonitorRegressionIncident
     from ..models.route_regression_path_sample import RouteRegressionPathSample
 
 
@@ -23,7 +21,7 @@ T = TypeVar("T", bound="RouteRegressionSnapshot")
 class RouteRegressionSnapshot:
     saved_at: datetime.datetime
     incident: RouteMonitorRegressionIncident
-    """ A route's latest regression, ordered by conservative estimated impact among open incidents. """
+    """A route's latest regression, ordered by conservative estimated impact among open incidents."""
     baseline_paths: list[RouteRegressionPathSample] | Unset = UNSET
     current_paths: list[RouteRegressionPathSample] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -64,9 +62,7 @@ class RouteRegressionSnapshot:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_monitor_regression_incident import (
-            RouteMonitorRegressionIncident,
-        )
+        from ..models.route_monitor_regression_incident import RouteMonitorRegressionIncident
         from ..models.route_regression_path_sample import RouteRegressionPathSample
 
         d = dict(src_dict)

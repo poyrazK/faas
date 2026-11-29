@@ -8,15 +8,19 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.route_regression_rollback_reason import RouteRegressionRollbackReason
-from ..models.route_regression_rollback_status import RouteRegressionRollbackStatus
+from ..models.route_regression_rollback_reason import (
+    RouteRegressionRollbackReason,
+    check_route_regression_rollback_reason,
+)
+from ..models.route_regression_rollback_status import (
+    RouteRegressionRollbackStatus,
+    check_route_regression_rollback_status,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.route_regression_rollback_check import RouteRegressionRollbackCheck
-    from ..models.route_regression_rollback_comparison import (
-        RouteRegressionRollbackComparison,
-    )
+    from ..models.route_regression_rollback_comparison import RouteRegressionRollbackComparison
 
 
 T = TypeVar("T", bound="RouteRegressionRollback")
@@ -24,21 +28,7 @@ T = TypeVar("T", bound="RouteRegressionRollback")
 
 @_attrs_define
 class RouteRegressionRollback:
-    """Verification across up to four settled production windows after a completed rollback.
-
-    Attributes:
-        operation_id (UUID):
-        deployment_id (UUID):
-        cutover_at (datetime.datetime):
-        from_ (datetime.datetime):
-        until (datetime.datetime):
-        status (RouteRegressionRollbackStatus):
-        reason (RouteRegressionRollbackReason | Unset):
-        checked_at (datetime.datetime | Unset):
-        comparison (RouteRegressionRollbackComparison | Unset):
-        follow_up_pending (bool | Unset): A route or retained customer verdict still needs further observation.
-        checks (list[RouteRegressionRollbackCheck] | Unset):
-    """
+    """Verification across up to four settled production windows after a completed rollback."""
 
     operation_id: UUID
     deployment_id: UUID
@@ -50,6 +40,7 @@ class RouteRegressionRollback:
     checked_at: datetime.datetime | Unset = UNSET
     comparison: RouteRegressionRollbackComparison | Unset = UNSET
     follow_up_pending: bool | Unset = UNSET
+    """A route or retained customer verdict still needs further observation."""
     checks: list[RouteRegressionRollbackCheck] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -64,11 +55,11 @@ class RouteRegressionRollback:
 
         until = self.until.isoformat()
 
-        status = self.status.value
+        status: str = self.status
 
         reason: str | Unset = UNSET
         if not isinstance(self.reason, Unset):
-            reason = self.reason.value
+            reason = self.reason
 
         checked_at: str | Unset = UNSET
         if not isinstance(self.checked_at, Unset):
@@ -114,12 +105,8 @@ class RouteRegressionRollback:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_rollback_check import (
-            RouteRegressionRollbackCheck,
-        )
-        from ..models.route_regression_rollback_comparison import (
-            RouteRegressionRollbackComparison,
-        )
+        from ..models.route_regression_rollback_check import RouteRegressionRollbackCheck
+        from ..models.route_regression_rollback_comparison import RouteRegressionRollbackComparison
 
         d = dict(src_dict)
         operation_id = UUID(d.pop("operation_id"))
@@ -132,14 +119,14 @@ class RouteRegressionRollback:
 
         until = datetime.datetime.fromisoformat(d.pop("until"))
 
-        status = RouteRegressionRollbackStatus(d.pop("status"))
+        status = check_route_regression_rollback_status(d.pop("status"))
 
         _reason = d.pop("reason", UNSET)
         reason: RouteRegressionRollbackReason | Unset
         if isinstance(_reason, Unset):
             reason = UNSET
         else:
-            reason = RouteRegressionRollbackReason(_reason)
+            reason = check_route_regression_rollback_reason(_reason)
 
         _checked_at = d.pop("checked_at", UNSET)
         checked_at: datetime.datetime | Unset

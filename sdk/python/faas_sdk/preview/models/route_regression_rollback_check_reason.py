@@ -1,14 +1,27 @@
-from enum import Enum
+from typing import Literal
+
+RouteRegressionRollbackCheckReason = Literal[
+    "cutover_unavailable",
+    "incomplete_telemetry",
+    "insufficient_requests",
+    "route_budget_changed",
+    "sample_limited",
+    "serving_release_changed",
+    "uncertain_breach_count",
+]
+
+ROUTE_REGRESSION_ROLLBACK_CHECK_REASON_VALUES: set[RouteRegressionRollbackCheckReason] = {
+    "cutover_unavailable",
+    "incomplete_telemetry",
+    "insufficient_requests",
+    "route_budget_changed",
+    "sample_limited",
+    "serving_release_changed",
+    "uncertain_breach_count",
+}
 
 
-class RouteRegressionRollbackCheckReason(str, Enum):
-    CUTOVER_UNAVAILABLE = "cutover_unavailable"
-    INCOMPLETE_TELEMETRY = "incomplete_telemetry"
-    INSUFFICIENT_REQUESTS = "insufficient_requests"
-    ROUTE_BUDGET_CHANGED = "route_budget_changed"
-    SAMPLE_LIMITED = "sample_limited"
-    SERVING_RELEASE_CHANGED = "serving_release_changed"
-    UNCERTAIN_BREACH_COUNT = "uncertain_breach_count"
-
-    def __str__(self) -> str:
-        return str(self.value)
+def check_route_regression_rollback_check_reason(value: str) -> RouteRegressionRollbackCheckReason:
+    if value in ROUTE_REGRESSION_ROLLBACK_CHECK_REASON_VALUES:
+        return value
+    raise TypeError(f"Unexpected value {value!r}. Expected one of {ROUTE_REGRESSION_ROLLBACK_CHECK_REASON_VALUES!r}")

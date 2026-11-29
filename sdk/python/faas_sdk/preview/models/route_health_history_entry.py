@@ -8,15 +8,22 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.route_health_history_entry_purpose import RouteHealthHistoryEntryPurpose
-from ..models.route_health_history_entry_source import RouteHealthHistoryEntrySource
-from ..models.route_health_history_entry_version import RouteHealthHistoryEntryVersion
+from ..models.route_health_history_entry_purpose import (
+    RouteHealthHistoryEntryPurpose,
+    check_route_health_history_entry_purpose,
+)
+from ..models.route_health_history_entry_source import (
+    RouteHealthHistoryEntrySource,
+    check_route_health_history_entry_source,
+)
+from ..models.route_health_history_entry_version import (
+    RouteHealthHistoryEntryVersion,
+    check_route_health_history_entry_version,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_health_canary_impact_evidence import (
-        RouteHealthCanaryImpactEvidence,
-    )
+    from ..models.route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
     from ..models.route_health_decision import RouteHealthDecision
     from ..models.route_health_evaluation_policy import RouteHealthEvaluationPolicy
     from ..models.route_health_report import RouteHealthReport
@@ -30,25 +37,6 @@ class RouteHealthHistoryEntry:
     """Immutable evidence from a real canary advance evaluation or committed automatic route health abort, bounded to 64
     KiB encoded JSON. Identical advance retries retain the original id and checked_at.
 
-        Attributes:
-            version (RouteHealthHistoryEntryVersion):
-            id (UUID):
-            checked_at (datetime.datetime):
-            source (RouteHealthHistoryEntrySource):
-            traffic_percent (int): Candidate traffic before evaluation.
-            requested_traffic_percent (int):
-            policy (RouteHealthEvaluationPolicy): Versioned thresholds captured with the decision; never inferred from
-                current settings.
-            decision (RouteHealthDecision): Metadata-only decision evaluated inside the canary traffic transaction;
-                history_id correlates the exact saved evidence with the advance response and traffic audit.
-            report (RouteHealthReport): Current observed-only critical-route health comparison with candidate, predecessor,
-                policy, and telemetry provenance. When the app's automatic profile policy is enabled, profile_signal adds an
-                ephemeral report-only comparison for an active canary; it never affects canary advancement or rollback and is
-                not persisted.
-            purpose (RouteHealthHistoryEntryPurpose | Unset): Abort identifies a committed automatic rollback with worker
-                source and requested traffic 0. Omitted for advance evaluations.
-            canary_impact (RouteHealthCanaryImpactEvidence | Unset): Advisory route budget evidence sampled when a rollout
-                decision was saved.
     """
 
     version: RouteHealthHistoryEntryVersion
@@ -56,22 +44,32 @@ class RouteHealthHistoryEntry:
     checked_at: datetime.datetime
     source: RouteHealthHistoryEntrySource
     traffic_percent: int
+    """Candidate traffic before evaluation."""
     requested_traffic_percent: int
     policy: RouteHealthEvaluationPolicy
+    """Versioned thresholds captured with the decision; never inferred from current settings."""
     decision: RouteHealthDecision
+    """Metadata-only decision evaluated inside the canary traffic transaction; history_id correlates the exact
+    saved evidence with the advance response and traffic audit."""
     report: RouteHealthReport
+    """Current observed-only critical-route health comparison with candidate, predecessor, policy, and telemetry
+    provenance. When the app's automatic profile policy is enabled, profile_signal adds an ephemeral report-only
+    comparison for an active canary; it never affects canary advancement or rollback and is not persisted."""
     purpose: RouteHealthHistoryEntryPurpose | Unset = UNSET
+    """Abort identifies a committed automatic rollback with worker source and requested traffic 0. Omitted for
+    advance evaluations."""
     canary_impact: RouteHealthCanaryImpactEvidence | Unset = UNSET
+    """Advisory route budget evidence sampled when a rollout decision was saved."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        version = self.version.value
+        version: int = self.version
 
         id = str(self.id)
 
         checked_at = self.checked_at.isoformat()
 
-        source = self.source.value
+        source: str = self.source
 
         traffic_percent = self.traffic_percent
 
@@ -85,7 +83,7 @@ class RouteHealthHistoryEntry:
 
         purpose: str | Unset = UNSET
         if not isinstance(self.purpose, Unset):
-            purpose = self.purpose.value
+            purpose = self.purpose
 
         canary_impact: dict[str, Any] | Unset = UNSET
         if not isinstance(self.canary_impact, Unset):
@@ -115,21 +113,19 @@ class RouteHealthHistoryEntry:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_health_canary_impact_evidence import (
-            RouteHealthCanaryImpactEvidence,
-        )
+        from ..models.route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
         from ..models.route_health_decision import RouteHealthDecision
         from ..models.route_health_evaluation_policy import RouteHealthEvaluationPolicy
         from ..models.route_health_report import RouteHealthReport
 
         d = dict(src_dict)
-        version = RouteHealthHistoryEntryVersion(d.pop("version"))
+        version = check_route_health_history_entry_version(d.pop("version"))
 
         id = UUID(d.pop("id"))
 
         checked_at = datetime.datetime.fromisoformat(d.pop("checked_at"))
 
-        source = RouteHealthHistoryEntrySource(d.pop("source"))
+        source = check_route_health_history_entry_source(d.pop("source"))
 
         traffic_percent = d.pop("traffic_percent")
 
@@ -146,7 +142,7 @@ class RouteHealthHistoryEntry:
         if isinstance(_purpose, Unset):
             purpose = UNSET
         else:
-            purpose = RouteHealthHistoryEntryPurpose(_purpose)
+            purpose = check_route_health_history_entry_purpose(_purpose)
 
         _canary_impact = d.pop("canary_impact", UNSET)
         canary_impact: RouteHealthCanaryImpactEvidence | Unset

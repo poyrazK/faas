@@ -6080,6 +6080,10 @@ from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
 from .release_diff_side import ReleaseDiffSide
+from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
+from .release_efficiency_response import ReleaseEfficiencyResponse
+from .release_efficiency_response_status import ReleaseEfficiencyResponseStatus
+from .release_efficiency_window import ReleaseEfficiencyWindow
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -6277,6 +6281,7 @@ from .route_group import RouteGroup
 from .route_group_methods_item import RouteGroupMethodsItem
 from .route_group_result import RouteGroupResult
 from .route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
+from .route_health_canary_impact_evidence_status import RouteHealthCanaryImpactEvidenceStatus
 from .route_health_canary_impact_route import RouteHealthCanaryImpactRoute
 from .route_health_canary_impact_route_status import RouteHealthCanaryImpactRouteStatus
 from .route_health_client_error_finding import RouteHealthClientErrorFinding
@@ -6460,8 +6465,12 @@ from .route_public_exception_method import RoutePublicExceptionMethod
 from .route_regression_customer import RouteRegressionCustomer
 from .route_regression_customer_impact import RouteRegressionCustomerImpact
 from .route_regression_customer_recovery import RouteRegressionCustomerRecovery
+from .route_regression_customer_recovery_reason import RouteRegressionCustomerRecoveryReason
+from .route_regression_customer_rollback_status import RouteRegressionCustomerRollbackStatus
 from .route_regression_customer_sample import RouteRegressionCustomerSample
 from .route_regression_customer_summary import RouteRegressionCustomerSummary
+from .route_regression_customer_summary_group_by import RouteRegressionCustomerSummaryGroupBy
+from .route_regression_customer_summary_status import RouteRegressionCustomerSummaryStatus
 from .route_regression_evidence import RouteRegressionEvidence
 from .route_regression_identity_coverage import RouteRegressionIdentityCoverage
 from .route_regression_impact import RouteRegressionImpact
@@ -6609,6 +6618,8 @@ from .scenario_cold_start_evidence_status import ScenarioColdStartEvidenceStatus
 from .scenario_cold_start_evidence_version import ScenarioColdStartEvidenceVersion
 from .scenario_cold_start_spec import ScenarioColdStartSpec
 from .scenario_cold_start_spec_version import ScenarioColdStartSpecVersion
+from .scenario_efficiency_evidence import ScenarioEfficiencyEvidence
+from .scenario_efficiency_evidence_status import ScenarioEfficiencyEvidenceStatus
 from .scenario_managed_work_attempt import ScenarioManagedWorkAttempt
 from .scenario_managed_work_binding import ScenarioManagedWorkBinding
 from .scenario_managed_work_evidence import ScenarioManagedWorkEvidence
@@ -13446,6 +13457,10 @@ __all__ = (
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
     "ReleaseDiffSide",
+    "ReleaseEfficiencyMeasurements",
+    "ReleaseEfficiencyResponse",
+    "ReleaseEfficiencyResponseStatus",
+    "ReleaseEfficiencyWindow",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",
@@ -13637,6 +13652,7 @@ __all__ = (
     "RouteGroupMethodsItem",
     "RouteGroupResult",
     "RouteHealthCanaryImpactEvidence",
+    "RouteHealthCanaryImpactEvidenceStatus",
     "RouteHealthCanaryImpactRoute",
     "RouteHealthCanaryImpactRouteStatus",
     "RouteHealthClientErrorFinding",
@@ -13791,24 +13807,6 @@ __all__ = (
     "RouteMonitorWindow",
     "RouteMonitorWindowErrorStatus",
     "RouteMonitorWindowLatencyStatus",
-    "RouteRegressionCustomer",
-    "RouteRegressionCustomerImpact",
-    "RouteRegressionCustomerRecovery",
-    "RouteRegressionCustomerSample",
-    "RouteRegressionCustomerSummary",
-    "RouteRegressionEvidence",
-    "RouteRegressionIdentityCoverage",
-    "RouteRegressionImpact",
-    "RouteRegressionPathSample",
-    "RouteRegressionPathSamplePath",
-    "RouteRegressionRollback",
-    "RouteRegressionRollbackCheck",
-    "RouteRegressionRollbackCheckReason",
-    "RouteRegressionRollbackCheckStatus",
-    "RouteRegressionRollbackComparison",
-    "RouteRegressionRollbackReason",
-    "RouteRegressionRollbackStatus",
-    "RouteRegressionSnapshot",
     "RoutePlanUnresolved",
     "RoutePolicyAffectedOperation",
     "RoutePolicyAppliedChange",
@@ -13835,6 +13833,28 @@ __all__ = (
     "RoutePriorityRuleMethod",
     "RoutePublicException",
     "RoutePublicExceptionMethod",
+    "RouteRegressionCustomer",
+    "RouteRegressionCustomerImpact",
+    "RouteRegressionCustomerRecovery",
+    "RouteRegressionCustomerRecoveryReason",
+    "RouteRegressionCustomerRollbackStatus",
+    "RouteRegressionCustomerSample",
+    "RouteRegressionCustomerSummary",
+    "RouteRegressionCustomerSummaryGroupBy",
+    "RouteRegressionCustomerSummaryStatus",
+    "RouteRegressionEvidence",
+    "RouteRegressionIdentityCoverage",
+    "RouteRegressionImpact",
+    "RouteRegressionPathSample",
+    "RouteRegressionPathSamplePath",
+    "RouteRegressionRollback",
+    "RouteRegressionRollbackCheck",
+    "RouteRegressionRollbackCheckReason",
+    "RouteRegressionRollbackCheckStatus",
+    "RouteRegressionRollbackComparison",
+    "RouteRegressionRollbackReason",
+    "RouteRegressionRollbackStatus",
+    "RouteRegressionSnapshot",
     "RouteRemovalApproval",
     "RouteRemovalApprovalCoverage",
     "RouteRemovalCheck",
@@ -13969,6 +13989,8 @@ __all__ = (
     "ScenarioColdStartEvidenceVersion",
     "ScenarioColdStartSpec",
     "ScenarioColdStartSpecVersion",
+    "ScenarioEfficiencyEvidence",
+    "ScenarioEfficiencyEvidenceStatus",
     "ScenarioManagedWorkAttempt",
     "ScenarioManagedWorkBinding",
     "ScenarioManagedWorkEvidence",

@@ -21,24 +21,13 @@ T = TypeVar("T", bound="RouteRegressionEvidence")
 
 @_attrs_define
 class RouteRegressionEvidence:
-    """
-    Attributes:
-        deployment_id (UUID):
-        first (RouteRegressionSnapshot):
-        updates (list[RouteRegressionSnapshot]):
-        superseded_at (datetime.datetime | Unset):
-        superseded_by_deployment_id (UUID | Unset):
-        rollback (RouteRegressionRollback | Unset): Verification of the first full settled production window after a
-            completed rollback.
-        customer_impact (RouteRegressionCustomerImpact | Unset):
-    """
-
     deployment_id: UUID
     first: RouteRegressionSnapshot
     updates: list[RouteRegressionSnapshot]
     superseded_at: datetime.datetime | Unset = UNSET
     superseded_by_deployment_id: UUID | Unset = UNSET
     rollback: RouteRegressionRollback | Unset = UNSET
+    """Verification across up to four settled production windows after a completed rollback."""
     customer_impact: RouteRegressionCustomerImpact | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -90,9 +79,7 @@ class RouteRegressionEvidence:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_customer_impact import (
-            RouteRegressionCustomerImpact,
-        )
+        from ..models.route_regression_customer_impact import RouteRegressionCustomerImpact
         from ..models.route_regression_rollback import RouteRegressionRollback
         from ..models.route_regression_snapshot import RouteRegressionSnapshot
 

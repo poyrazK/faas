@@ -9,16 +9,16 @@ from attrs import field as _attrs_field
 
 from ..models.route_regression_rollback_check_reason import (
     RouteRegressionRollbackCheckReason,
+    check_route_regression_rollback_check_reason,
 )
 from ..models.route_regression_rollback_check_status import (
     RouteRegressionRollbackCheckStatus,
+    check_route_regression_rollback_check_status,
 )
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_regression_customer_recovery import (
-        RouteRegressionCustomerRecovery,
-    )
+    from ..models.route_regression_customer_recovery import RouteRegressionCustomerRecovery
 
 
 T = TypeVar("T", bound="RouteRegressionRollbackCheck")
@@ -26,16 +26,7 @@ T = TypeVar("T", bound="RouteRegressionRollbackCheck")
 
 @_attrs_define
 class RouteRegressionRollbackCheck:
-    """An attempted post-rollback verification. Each measured window starts at the rollback's fixed from time.
-
-    Attributes:
-        checked_at (datetime.datetime):
-        status (RouteRegressionRollbackCheckStatus):
-        until (datetime.datetime | Unset):
-        reason (RouteRegressionRollbackCheckReason | Unset):
-        requests (int | Unset):
-        customer_recovery (RouteRegressionCustomerRecovery | Unset):
-    """
+    """An attempted post-rollback verification. Each measured window starts at the rollback's fixed from time."""
 
     checked_at: datetime.datetime
     status: RouteRegressionRollbackCheckStatus
@@ -48,7 +39,7 @@ class RouteRegressionRollbackCheck:
     def to_dict(self) -> dict[str, Any]:
         checked_at = self.checked_at.isoformat()
 
-        status = self.status.value
+        status: str = self.status
 
         until: str | Unset = UNSET
         if not isinstance(self.until, Unset):
@@ -56,7 +47,7 @@ class RouteRegressionRollbackCheck:
 
         reason: str | Unset = UNSET
         if not isinstance(self.reason, Unset):
-            reason = self.reason.value
+            reason = self.reason
 
         requests = self.requests
 
@@ -85,14 +76,12 @@ class RouteRegressionRollbackCheck:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_customer_recovery import (
-            RouteRegressionCustomerRecovery,
-        )
+        from ..models.route_regression_customer_recovery import RouteRegressionCustomerRecovery
 
         d = dict(src_dict)
         checked_at = datetime.datetime.fromisoformat(d.pop("checked_at"))
 
-        status = RouteRegressionRollbackCheckStatus(d.pop("status"))
+        status = check_route_regression_rollback_check_status(d.pop("status"))
 
         _until = d.pop("until", UNSET)
         until: datetime.datetime | Unset
@@ -106,7 +95,7 @@ class RouteRegressionRollbackCheck:
         if isinstance(_reason, Unset):
             reason = UNSET
         else:
-            reason = RouteRegressionRollbackCheckReason(_reason)
+            reason = check_route_regression_rollback_check_reason(_reason)
 
         requests = d.pop("requests", UNSET)
 

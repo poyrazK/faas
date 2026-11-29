@@ -26,9 +26,9 @@ class RequestExecutionPathsResponse:
     truncated: bool
     cohorts: list[RequestExecutionCohort]
     matched_minutes: list[datetime.datetime] | Unset = UNSET
-    """ Echoes the explicit minute subset when supplied. """
+    """Echoes the explicit minute subset when supplied."""
     deployment_id: UUID | Unset = UNSET
-    """ Echoes the deployment filter when supplied. """
+    """Echoes the deployment filter when supplied."""
     telemetry_complete: bool | Unset = UNSET
     telemetry_gaps: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

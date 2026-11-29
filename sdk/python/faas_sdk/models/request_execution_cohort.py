@@ -25,12 +25,12 @@ class RequestExecutionCohort:
     p95_ms: int
     observed_wakes: int
     p95_wake_wait_ms: int | Unset = UNSET
-    """ Per-request admission wait p95. Present for observed wake cohorts. """
+    """Per-request admission wait p95. Present for observed wake cohorts."""
     example_wake_id: UUID | Unset = UNSET
     wake_wait: RequestExecutionTiming | Unset = UNSET
-    """ Weighted p95 and coverage for requests with this measured stage. """
+    """Weighted p95 and coverage for requests with this measured stage."""
     guest_execution: RequestExecutionTiming | Unset = UNSET
-    """ Weighted p95 and coverage for requests with this measured stage. """
+    """Weighted p95 and coverage for requests with this measured stage."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -36,15 +36,15 @@ class RouteMonitorRegressionIncident:
     status: RouteMonitorRegressionIncidentStatus
     opened_at: datetime.datetime
     baseline: RouteMonitorRegressionWindow
-    """ A whole settled 15-minute window with conservative bounds for the number of latency budget breaches. """
+    """A whole settled 15-minute window with conservative bounds for the number of latency budget breaches."""
     current: RouteMonitorRegressionWindow
-    """ A whole settled 15-minute window with conservative bounds for the number of latency budget breaches. """
+    """A whole settled 15-minute window with conservative bounds for the number of latency budget breaches."""
     expected_min: float
     expected_max: float
     excess_min: float
     excess_max: float
     baseline_deployment_id: UUID | Unset = UNSET
-    """ Serving release that produced the saved baseline when it differs from the observed release. """
+    """Serving release that produced the saved baseline when it differs from the observed release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,9 +101,7 @@ class RouteMonitorRegressionIncident:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_monitor_regression_window import (
-            RouteMonitorRegressionWindow,
-        )
+        from ..models.route_monitor_regression_window import RouteMonitorRegressionWindow
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))

@@ -8,13 +8,12 @@ from attrs import field as _attrs_field
 
 from ..models.route_regression_customer_recovery_reason import (
     RouteRegressionCustomerRecoveryReason,
+    check_route_regression_customer_recovery_reason,
 )
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.route_regression_identity_coverage import (
-        RouteRegressionIdentityCoverage,
-    )
+    from ..models.route_regression_identity_coverage import RouteRegressionIdentityCoverage
 
 
 T = TypeVar("T", bound="RouteRegressionCustomerRecovery")
@@ -22,15 +21,6 @@ T = TypeVar("T", bound="RouteRegressionCustomerRecovery")
 
 @_attrs_define
 class RouteRegressionCustomerRecovery:
-    """
-    Attributes:
-        recovered (int):
-        still_affected (int):
-        unverified (int):
-        coverage (RouteRegressionIdentityCoverage | Unset):
-        reason (RouteRegressionCustomerRecoveryReason | Unset):
-    """
-
     recovered: int
     still_affected: int
     unverified: int
@@ -51,7 +41,7 @@ class RouteRegressionCustomerRecovery:
 
         reason: str | Unset = UNSET
         if not isinstance(self.reason, Unset):
-            reason = self.reason.value
+            reason = self.reason
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -71,9 +61,7 @@ class RouteRegressionCustomerRecovery:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.route_regression_identity_coverage import (
-            RouteRegressionIdentityCoverage,
-        )
+        from ..models.route_regression_identity_coverage import RouteRegressionIdentityCoverage
 
         d = dict(src_dict)
         recovered = d.pop("recovered")
@@ -94,7 +82,7 @@ class RouteRegressionCustomerRecovery:
         if isinstance(_reason, Unset):
             reason = UNSET
         else:
-            reason = RouteRegressionCustomerRecoveryReason(_reason)
+            reason = check_route_regression_customer_recovery_reason(_reason)
 
         route_regression_customer_recovery = cls(
             recovered=recovered,

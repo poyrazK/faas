@@ -17,7 +17,7 @@ class RequestExecutionTiming:
     p95_ms: int
     measured_requests: int
     example_request_id: UUID
-    """ Retained request row with a measured duration nearest this stage p95. """
+    """Retained request row with a measured duration nearest this stage p95."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

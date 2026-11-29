@@ -11,13 +11,6 @@ T = TypeVar("T", bound="RouteRegressionCustomerSample")
 
 @_attrs_define
 class RouteRegressionCustomerSample:
-    """
-    Attributes:
-        requests (int):
-        breach_min (int):
-        breach_max (int):
-    """
-
     requests: int
     breach_min: int
     breach_max: int
