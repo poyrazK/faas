@@ -29,18 +29,17 @@ func applicationAuthCLI() bool {
 // environment clones (fullclone.go) or environment branches (envbranch.go),
 // unless they are turned on.
 func visibleCliCommands() []cliCommand {
-	return visibleCliCommandsWith(realtimePreviewCLI(), monetizationCLI())
+	return visibleCliCommandsWith(realtimePreviewCLI(), monetizationCLI(), mcpGatewayPreviewCLI())
 }
 
 // visibleCliCommandsWith is visibleCliCommands with the visibility of the
 // realtime preview and API monetization decided by the caller: discovery for
 // a logged-in account shows them when the account's capability view does
 // (realtime_preview.go, monetization.go).
-func visibleCliCommandsWith(realtimePreview, monetization bool) []cliCommand {
+func visibleCliCommandsWith(realtimePreview, monetization, mcpGateway bool) []cliCommand {
 	auth := applicationAuthCLI()
 	fullClone := fullEnvironmentCloneCLI()
 	branches := environmentBranchCLI()
-	mcpGateway := mcpGatewayPreviewCLI()
 	if auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
 		return cliCommands
 	}

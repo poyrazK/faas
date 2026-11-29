@@ -3091,12 +3091,21 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 	return monetizationInView(accountCapabilityView(hidden))
 }
 
+// MCPGatewayInView is mcpGatewayInView for tier defaults or an account view
+// hiding hidden.
+func MCPGatewayInView(tier bool, hidden ...string) bool {
+	if tier {
+		return mcpGatewayInView(capabilityView{tier: true})
+	}
+	return mcpGatewayInView(accountCapabilityView(hidden))
+}
+
 // VerbsDiscoveredBy lists the verbs of command that discovery shows to an
 // account whose view hides hidden.
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3111,7 +3120,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)

@@ -3416,6 +3416,21 @@
       ]
     },
     {
+      "id": "mcp-gateway-auth",
+      "name": "MCP gateway auth modes",
+      "category": "runtime",
+      "description": "Let the gateway authorize hosted MCP callers with consumer keys (api-key) or a Gregale Auth app (oauth-proxy), limit tool calls per caller, replay a candidate against the serving deployment before promotion, and list per-tool insights and MCP keys.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/adr/20261122194324-mcp-gateway-auth-tool-insights-replay",
+      "acceptance_test": "cmd/gregale/mcp_gateway_preview_cli_test.go::TestMCPGatewayCommandsFollowAccountView",
+      "parent": "mcp-hosting"
+    },
+    {
       "id": "mcp-hosted-tool-invocations",
       "name": "Hosted granted tool invocation",
       "category": "runtime",

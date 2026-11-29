@@ -156,8 +156,8 @@ func withMCPReplayGate(smoke *mcpSmokeGate, replay bool) (*mcpSmokeGate, error) 
 	if !replay {
 		return smoke, nil
 	}
-	if !mcpGatewayPreviewCLI() {
-		return nil, errors.New("--replay is a preview; set FAAS_MCP_GATEWAY_PREVIEW_ENABLED=1")
+	if !mcpGatewayForAccount() {
+		return nil, errors.New("--replay is not released to this account")
 	}
 	if smoke == nil {
 		smoke = &mcpSmokeGate{}
