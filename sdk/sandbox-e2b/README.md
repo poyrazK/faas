@@ -25,6 +25,7 @@ await sbx.kill();
 - `Sandbox.create({ envs })` sets the envs in the session once it runs (`PUT …/env`, kept in the session's memory only), so `Sandbox.connect` from another process sees them; `sandbox.setEnvs(envs)` replaces them.
 - `pty.create` starts a login shell on a terminal as a background command; `sendInput`, `resize` and `kill` drive it, and `onData` receives its output, polled about every 200 ms. Background commands take input with `commands.sendStdin` and `closeStdin`; a foreground command takes none.
 - `pause`/`betaPause` work on sessions created with `kind: 'persistent'` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseedOnFork: true` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
-- Unsupported calls (`files.watchDir`, `pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
+- `files.watchDir` streams changes inside /workspace once the watch is ready (ADR-20261129150000); `timeoutMs` defaults to 60 s, and 0 watches as long as the plan lets one command run.
+- Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 
 Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

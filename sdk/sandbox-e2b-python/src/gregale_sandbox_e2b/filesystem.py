@@ -8,10 +8,12 @@ command and are capped at OUTSIDE_MAX_BYTES.
 from __future__ import annotations
 
 import base64
+import json
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import IO, Any, Dict, Iterator, List, Optional, Union
+from typing import IO, Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from .connection import Connection
 from .errors import InvalidArgumentException, NotFoundException, SandboxException, UnsupportedException
@@ -249,8 +251,122 @@ class Filesystem:
         except NotFoundException:
             pass
 
-    def watch_dir(self, path: str, *args: Any, **kwargs: Any) -> None:
-        raise UnsupportedException("files.watch_dir", "poll files.list, or run a watcher as a background command")
+    def watch_dir(
+        self,
+        path: str,
+        user: Optional[str] = None,
+        request_timeout: Optional[float] = None,
+        recursive: bool = False,
+        timeout: Optional[float] = 0,
+    ) -> "WatchHandle":
+        """Watches a directory inside /workspace.
+
+        It returns once the watch is in place, so a change made after it is
+        seen; ``get_new_events`` on the handle returns the changes since the
+        last call and ``stop`` ends the watch. ``timeout`` is in seconds; 0
+        (the default) watches as long as the plan lets one command run.
+        """
+        _check_user(user, "files.watch_dir")
+        rel = self._inside(path, "files.watch_dir")
+        query: Dict[str, Any] = {"path": rel, "recursive": "true" if recursive else "false"}
+        if timeout is not None:
+            query["timeout_ms"] = int(timeout * 1000)
+        # The socket timeout bounds one read; an idle watch gets a keepalive
+        # every 15 s.
+        res = self._conn.call("GET", "/files:watch", query=query, accept="text/event-stream", timeout=max(request_timeout or 0, 60))
+        events = _sse_events(res)
+        try:
+            first = next(events, None)
+        except Exception:
+            res.close()
+            raise
+        if first is None or first[0] != "ready":
+            res.close()
+            detail = (first[1] or {}).get("detail") if first else None
+            raise SandboxException(detail or "the watch ended before it was ready")
+        return WatchHandle(res, events)
+
+
+class FilesystemEventType(str, Enum):
+    """A change files.watch_dir reports, as E2B names them."""
+
+    CHMOD = "chmod"
+    CREATE = "create"
+    REMOVE = "remove"
+    RENAME = "rename"
+    WRITE = "write"
+
+
+@dataclass
+class FilesystemEvent:
+    """One change; name is relative to the watched directory."""
+
+    name: str
+    type: FilesystemEventType
+
+
+class WatchHandle:
+    """A running watch, read by a background thread."""
+
+    def __init__(self, res: Any, events: Iterator[Tuple[str, Any]]) -> None:
+        self._res = res
+        self._events = events
+        self._lock = threading.Lock()
+        self._pending: List[FilesystemEvent] = []
+        self._error: Optional[Exception] = None
+        self._stopped = False
+        self._thread = threading.Thread(target=self._read, name="gregale-watch", daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        try:
+            for event, value in self._events:
+                if event == "change":
+                    with self._lock:
+                        self._pending.append(FilesystemEvent(value["name"], FilesystemEventType(value["type"])))
+                elif event == "error":
+                    with self._lock:
+                        self._error = SandboxException((value or {}).get("detail") or "the watch failed")
+                elif event == "end":
+                    break
+        except Exception as err:  # the connection broke, or stop closed it
+            with self._lock:
+                if not self._stopped and self._error is None:
+                    self._error = SandboxException(f"the watch stopped: {err}")
+        finally:
+            self._res.close()
+
+    def get_new_events(self) -> List[FilesystemEvent]:
+        """The changes seen since the last call. Once the watch has failed
+        and its changes are read, the failure is raised."""
+        with self._lock:
+            events, self._pending = self._pending, []
+            if not events and self._error is not None:
+                raise self._error
+            return events
+
+    def stop(self) -> None:
+        """Ends the watch."""
+        with self._lock:
+            self._stopped = True
+        self._res.close()
+        self._thread.join(timeout=5)
+
+
+def _sse_events(res: Any) -> Iterator[Tuple[str, Any]]:
+    """The server-sent events in a response, as (event, data) pairs."""
+    event: Optional[str] = None
+    data: Optional[str] = None
+    for raw in res:
+        line = raw.decode("utf-8").rstrip("\r\n")
+        if line.startswith("event: "):
+            event = line[len("event: "):]
+        elif line.startswith("data: "):
+            data = line[len("data: "):]
+        elif line == "":
+            if event and data is not None:
+                yield event, json.loads(data)
+            event, data = None, None
 
 
 def _chunks(res: Any, size: int = 64 << 10) -> Iterator[bytes]:

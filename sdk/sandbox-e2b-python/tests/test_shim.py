@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    FilesystemEvent,
+    FilesystemEventType,
     NotFoundException,
     PtySize,
     Sandbox,
@@ -70,6 +72,7 @@ class FakeGregale:
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        self.watches: List[Dict[str, str]] = []
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -225,6 +228,17 @@ class FakeGregale:
             if rel not in self.files:
                 return js(404, {"code": "sandbox_entry_not_found", "status": 404})
             return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0})
+        if key == "GET /files:watch":
+            self.watches.append(query)
+            if rel == "gone":
+                return js(404, {"code": "sandbox_entry_not_found", "status": 404, "detail": "gone does not exist"})
+            frames = (
+                "event: ready\ndata: {}\n\n: keepalive\n\n"
+                'event: change\ndata: {"name":"a.txt","type":"create"}\n\n'
+                'event: change\ndata: {"name":"sub","type":"remove","is_dir":true}\n\n'
+                'event: end\ndata: {"reason":"timeout","events":2}\n\n'
+            )
+            return FakeResponse(200, frames.encode(), "text/event-stream")
         if key == "GET /files:list":
             return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0} for p in self.files]})
         if key == "POST /files:mkdir":
@@ -323,8 +337,25 @@ class ShimTest(unittest.TestCase):
             sbx.files.write("/tmp/big", bytes(300 << 10))
         with self.assertRaises(UnsupportedException):
             sbx.files.list("/etc")
+
+    def test_watch_dir_collects_changes(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        handle = sbx.files.watch_dir("/workspace/src", recursive=True, timeout=5)
+        deadline = time.time() + 5
+        events: List[FilesystemEvent] = []
+        while len(events) < 2 and time.time() < deadline:
+            events += handle.get_new_events()
+            time.sleep(0.01)
+        handle.stop()
+        self.assertEqual(
+            events,
+            [FilesystemEvent("a.txt", FilesystemEventType.CREATE), FilesystemEvent("sub", FilesystemEventType.REMOVE)],
+        )
+        self.assertEqual(self.fake.watches[0], {"path": "src", "recursive": "true", "timeout_ms": "5000"})
+        with self.assertRaises(NotFoundException):
+            sbx.files.watch_dir("gone")
         with self.assertRaises(UnsupportedException):
-            sbx.files.watch_dir("/workspace", lambda e: None)
+            sbx.files.watch_dir("/etc")
 
     def test_connect_list_set_timeout_and_kill(self) -> None:
         first = Sandbox.create(**self.opts)

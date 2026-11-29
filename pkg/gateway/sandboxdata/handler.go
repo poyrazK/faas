@@ -86,6 +86,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:remove", h.fileChange(sandboxproto.OpFileRemove))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", h.fileChange(sandboxproto.OpFileMkdir))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", h.fileChange(sandboxproto.OpFileRename))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:watch", h.fileWatch)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", h.workspaceHydrate)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", h.workspacePersist)
 }

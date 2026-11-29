@@ -294,6 +294,8 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validMode(r.Mode))
 	case OpFileRename:
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
+	case OpFileWatch:
+		err = r.validateWatch()
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpArchiveExtract:

@@ -123,6 +123,8 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 		}
 	case sandboxproto.OpFileRename:
 		return struct{}{}, nil
+	case sandboxproto.OpFileWatch:
+		return watchGuest(req, call)
 	case sandboxproto.OpExecInput:
 		return sandboxproto.Command{Handle: req.Handle, Running: true, TTY: true}, nil
 	case sandboxproto.OpSessionEnv:

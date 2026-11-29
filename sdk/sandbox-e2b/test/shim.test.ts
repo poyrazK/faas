@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, NotFoundError, Sandbox, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
+import { CommandExitError, FilesystemEventType, NotFoundError, Sandbox, SandboxNotFoundError, UnsupportedError, type FilesystemEvent } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -42,6 +42,7 @@ class FakeGregale {
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
   code: Record<string, unknown>[] = [];
+  watches: Record<string, string>[] = [];
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -190,6 +191,16 @@ class FakeGregale {
           : json(404, { code: 'sandbox_entry_not_found', status: 404 });
       case 'GET /files:list':
         return json(200, { entries: [...this.files.keys()].map((p) => ({ path: p, type: 'file', size: 1, mode: 0o644, mtime_unix_ms: 0 })) });
+      case 'GET /files:watch': {
+        this.watches.push(Object.fromEntries(url.searchParams));
+        if (rel === 'gone') return json(404, { code: 'sandbox_entry_not_found', status: 404, detail: 'gone does not exist' });
+        const body =
+          'event: ready\ndata: {}\n\n: keepalive\n\n' +
+          'event: change\ndata: {"name":"a.txt","type":"create"}\n\n' +
+          'event: change\ndata: {"name":"sub","type":"remove","is_dir":true}\n\n' +
+          'event: end\ndata: {"reason":"timeout","events":2}\n\n';
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
       case 'POST /files:mkdir':
         return json(200, {});
       case 'POST /files:rename': {
@@ -306,7 +317,34 @@ test('files inside /workspace use the files API; outside paths go through comman
   assert.match(fake.execs.at(-1)!.cmd.at(-1)!, /base64 -d > '\/home\/user\/x.txt'/);
   await assert.rejects(sbx.files.write('/tmp/big', new Uint8Array(300 << 10)), UnsupportedError);
   await assert.rejects(sbx.files.list('/etc'), UnsupportedError);
-  await assert.rejects(sbx.files.watchDir(), UnsupportedError);
+});
+
+test('files.watchDir streams changes until the watch ends', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  const seen: FilesystemEvent[] = [];
+  let exited: { err?: Error } | undefined;
+  const ended = new Promise<void>((resolve) => {
+    void sbx.files
+      .watchDir('/workspace/src', (e) => void seen.push(e), {
+        recursive: true,
+        timeoutMs: 5000,
+        onExit: (err) => {
+          exited = { err };
+          resolve();
+        },
+      })
+      .catch(assert.fail);
+  });
+  await ended;
+  assert.deepEqual(seen, [
+    { name: 'a.txt', type: FilesystemEventType.CREATE },
+    { name: 'sub', type: FilesystemEventType.REMOVE },
+  ]);
+  assert.equal(exited?.err, undefined);
+  assert.deepEqual(fake.watches[0], { path: 'src', recursive: 'true', timeout_ms: '5000' });
+  await assert.rejects(sbx.files.watchDir('gone', () => {}), NotFoundError);
+  await assert.rejects(sbx.files.watchDir('/etc', () => {}), UnsupportedError);
 });
 
 test('connect, list, setTimeout and kill', async () => {

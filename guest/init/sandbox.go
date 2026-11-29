@@ -107,6 +107,8 @@ type sandboxServer struct {
 	// templateStarted is set once a template's commands ran, at boot or by
 	// template_start, so they never run twice.
 	templateStarted atomic.Bool
+	// watches counts the open file_watch operations.
+	watches atomic.Int32
 	// startLog is where the start command's output goes.
 	startLog string
 	// env is the session's environment (session_env), in memory only.
@@ -175,6 +177,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return portConnect(ctx, req, call)
 	case sandboxproto.OpTemplateStart:
 		return s.templateStart(ctx, req)
+	case sandboxproto.OpFileWatch:
+		return s.fileWatch(ctx, req, call)
 	}
 	return s.fileOp(req, call)
 }
