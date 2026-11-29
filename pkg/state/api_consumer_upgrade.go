@@ -119,7 +119,8 @@ func (m *MemStore) AttachAPIConsumerStripeCustomer(_ context.Context, accountID,
 		return APIConsumer{}, ErrConflict
 	}
 	for _, other := range m.apiConsumers {
-		if other.AppID == c.AppID && other.ExternalRef == customerID {
+		// External references are unique per environment (ADR-20261104120000).
+		if other.AppID == c.AppID && other.EnvironmentID == c.EnvironmentID && other.ExternalRef == customerID {
 			return APIConsumer{}, ErrConflict
 		}
 	}
