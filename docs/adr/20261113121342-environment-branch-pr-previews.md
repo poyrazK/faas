@@ -128,11 +128,6 @@ For each production database the PR branch's parent binds:
     request's new branch first clears its scope's bindings to its empty databases, which
     repairs a branch deleted before this. githubd logs the reason a pull request on branch
     previews gets an app preview.
-  - *2026-11-29, the reason in the check.* That reason reached only the PR comment, which an
-    installation without issue write permission cannot post, so the check said only "Preview
-    failed". githubd now records it on the PR's preview set with the head
-    (`pr_preview_sets.branch_fallback`, replaced by every new head) and the `gregale-preview`
-    check summary ends with "Not previewed as an environment branch: <reason>".
 - The restore lag (2 s after the branch point) applies only when the branch copies a
   database.
 

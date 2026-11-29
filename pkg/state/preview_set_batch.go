@@ -21,8 +21,6 @@ type PRPreviewHead struct {
 	RepoFullName   string
 	PRNumber       int
 	CommitSHA      string
-	// BranchFallback is PRPreviewSet.BranchFallback for this head.
-	BranchFallback string
 }
 
 // PRPreviewSetBatchStore replaces a PR set and reserves its app rows in one
@@ -331,7 +329,7 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 		reserved = append(reserved, app)
 	}
 	set := PRPreviewSet{InstallationID: head.InstallationID, RepoFullName: head.RepoFullName,
-		PRNumber: head.PRNumber, CommitSHA: head.CommitSHA, RootAppID: reserved[0].ID, BranchFallback: clampBranchFallback(head.BranchFallback)}
+		PRNumber: head.PRNumber, CommitSHA: head.CommitSHA, RootAppID: reserved[0].ID}
 	for _, app := range reserved {
 		set.MemberAppIDs = append(set.MemberAppIDs, app.ID)
 	}
@@ -339,13 +337,13 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `insert into pr_preview_sets
-		(installation_id, repo_full_name, pr_number, commit_sha, root_app_id, member_app_ids, branch_fallback)
-		values ($1, $2, $3, $4, $5, $6, nullif($7, ''))
+		(installation_id, repo_full_name, pr_number, commit_sha, root_app_id, member_app_ids)
+		values ($1, $2, $3, $4, $5, $6)
 		on conflict (account_id, installation_id, repo_full_name, pr_number)
 		do update set commit_sha = excluded.commit_sha, root_app_id = excluded.root_app_id,
 		member_app_ids = excluded.member_app_ids, closed_at = null, setup_error = null,
-		member_pins = null, member_pins_head = null, branch_fallback = excluded.branch_fallback, updated_at = now()`,
-		set.InstallationID, set.RepoFullName, set.PRNumber, set.CommitSHA, set.RootAppID, set.MemberAppIDs, set.BranchFallback); err != nil {
+		member_pins = null, member_pins_head = null, updated_at = now()`,
+		set.InstallationID, set.RepoFullName, set.PRNumber, set.CommitSHA, set.RootAppID, set.MemberAppIDs); err != nil {
 		return nil, fmt.Errorf("state: replace PR preview set: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -694,7 +692,7 @@ func (m *MemStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, 
 		reserved = append(reserved, row)
 	}
 	set := PRPreviewSet{InstallationID: head.InstallationID, RepoFullName: head.RepoFullName,
-		PRNumber: head.PRNumber, CommitSHA: head.CommitSHA, RootAppID: reserved[0].ID, BranchFallback: clampBranchFallback(head.BranchFallback)}
+		PRNumber: head.PRNumber, CommitSHA: head.CommitSHA, RootAppID: reserved[0].ID}
 	for _, app := range reserved {
 		set.MemberAppIDs = append(set.MemberAppIDs, app.ID)
 	}

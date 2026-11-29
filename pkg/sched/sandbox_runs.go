@@ -462,9 +462,14 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err != nil {
 		return err
 	}
+	desktop := storagekey.IsSandboxDesktopImage(a.ImageKey)
+	if desktop && len(r.basePool) == 0 {
+		return &AgentRunInvalidError{Reason: "the sandbox desktop has no node that stages its drive"}
+	}
 	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
-	if a.Base != "" {
-		// Bases are node-local: only the nodes that stage one boot it.
+	if a.Base != "" || desktop {
+		// Bases and the platform desktop drive are node-local: only the
+		// nodes that stage them boot them (ADR-20261124075005 §3a).
 		req.basePool = r.basePool
 	}
 	if a.large() {

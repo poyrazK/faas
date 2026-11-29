@@ -64,17 +64,3 @@ func TestCombinePreviewSetChecks_SharedSHA(t *testing.T) {
 		t.Fatalf("closed or superseded PR remained current: %+v", stale)
 	}
 }
-
-// A pull request on branch previews that got an app preview says why in its
-// check (prod 2026-11-29: the check said only "Preview failed").
-func TestWithBranchFallback(t *testing.T) {
-	check := previewSetCheck{Summary: "Preview PR #1 failed: web deployment failed. 0/1 workloads live."}
-	if got := withBranchFallback(check, ""); got.Summary != check.Summary {
-		t.Fatalf("no reason changed the summary: %q", got.Summary)
-	}
-	got := withBranchFallback(check, "The pull request's environment branch could not be made\n(reserved), so it gets an app preview.")
-	if !strings.HasPrefix(got.Summary, check.Summary) ||
-		!strings.HasSuffix(got.Summary, "Not previewed as an environment branch: The pull request's environment branch could not be made (reserved), so it gets an app preview.") {
-		t.Fatalf("summary = %q", got.Summary)
-	}
-}

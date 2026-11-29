@@ -13725,7 +13725,6 @@ type PrPreviewSet struct {
 	AccountID      pgtype.UUID
 	MemberPins     []byte
 	MemberPinsHead pgtype.Text
-	BranchFallback pgtype.Text
 }
 
 type PrewarmIntent struct {
@@ -17233,6 +17232,10 @@ type SandboxSession struct {
 	ForkCaptureID      pgtype.UUID
 	ForkRequestedAt    pgtype.Timestamptz
 	ForkLocalRefusedAt pgtype.Timestamptz
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
+	// ADR-20261124075005 §3a: the platform desktop drive (base/sandbox-desktop-<digest>.ext4) a desktop session boots. NULL: not a desktop.
+	DesktopImageKey pgtype.Text
 }
 
 type SandboxSessionCapture struct {
