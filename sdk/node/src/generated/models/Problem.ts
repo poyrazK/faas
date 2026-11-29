@@ -86,6 +86,10 @@ export type Problem = {
   limit?: number | null;
   observed?: number | null;
   /**
+   * Machine-readable quota identifier for the limit and observed fields.
+   */
+  limit_kind?: string;
+  /**
    * Explicit byte limit for request-body and other byte-oriented errors.
    */
   limit_bytes?: number | null;

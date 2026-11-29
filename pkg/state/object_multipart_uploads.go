@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"time"
 
@@ -20,7 +21,17 @@ type ObjectMultipartMetadata struct {
 	ContentLanguage    string            `json:"content_language,omitempty"`
 	UserMetadata       map[string]string `json:"metadata,omitempty"`
 	Tags               map[string]string `json:"tags,omitempty"`
+	// ResumeFingerprint belongs to the upload session and is never sent
+	// to the storage provider as object metadata.
+	ResumeFingerprint string `json:"resume_fingerprint,omitempty"`
+	// IfMatch and IfNoneMatch bind management uploads to their destination at creation.
+	IfMatch     string `json:"if_match,omitempty"`
+	IfNoneMatch string `json:"if_none_match,omitempty"`
 }
+
+// ErrObjectMultipartResumeMismatch rejects resumption before reusing parts
+// when one side of the request is bound to a different file or is unbound.
+var ErrObjectMultipartResumeMismatch = fmt.Errorf("multipart resume fingerprint differs: %w", ErrConflict)
 
 const ObjectMultipartLeaseDuration = 2 * time.Minute
 
@@ -59,6 +70,7 @@ type ObjectMultipartUpload struct {
 	CompletionDispatched            bool                            `json:"-"`
 	PartURLUnsafeUntil              time.Time                       `json:"-"`
 	LifecycleAbort                  ObjectLifecycleMultipartBinding `json:"-"`
+	lifecycleReleasedPartBytes      *int64
 	State                           string
 	ExpiresAt, CreatedAt, UpdatedAt time.Time
 	LeaseToken                      string
@@ -123,11 +135,16 @@ func cloneObjectMultipartMetadata(metadata ObjectMultipartMetadata) ObjectMultip
 	return metadata
 }
 
+func (m ObjectMultipartMetadata) WriteConditions() api.ObjectWriteConditions {
+	return api.ObjectWriteConditions{IfMatch: m.IfMatch, IfNoneMatch: m.IfNoneMatch}
+}
+
 func equalObjectMultipartMetadata(a, b ObjectMultipartMetadata) bool {
 	return a.CacheControl == b.CacheControl &&
 		a.ContentDisposition == b.ContentDisposition &&
 		a.ContentEncoding == b.ContentEncoding &&
 		a.ContentLanguage == b.ContentLanguage &&
+		a.ResumeFingerprint == b.ResumeFingerprint && a.WriteConditions() == b.WriteConditions() &&
 		maps.Equal(a.UserMetadata, b.UserMetadata) && maps.Equal(a.Tags, b.Tags)
 }
 
@@ -145,7 +162,8 @@ type ObjectFixedMultipartAdmissionStore interface {
 }
 
 func validFixedMultipartLayout(u ObjectMultipartUpload) bool {
-	return u.SizeBytes > 0 && u.SizeBytes <= api.MaxObjectUploadBytes &&
+	return api.ValidObjectMultipartResumeFingerprint(u.Metadata.ResumeFingerprint) && u.Metadata.WriteConditions().Valid() &&
+		u.SizeBytes > 0 && u.SizeBytes <= api.MaxObjectUploadBytes &&
 		u.PartSizeBytes > 0 && u.PartSizeBytes <= api.MaxObjectSinglePutBytes &&
 		u.PartCount > 0 && u.PartCount <= api.MaxMultipartParts &&
 		int64(u.PartCount) == (u.SizeBytes+u.PartSizeBytes-1)/u.PartSizeBytes

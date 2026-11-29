@@ -14,7 +14,7 @@
     faas_cloudflared_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] }}"
 
 # ADR-20261102081618 step 6: public_edge.entry direct has left the tunnel, so
-# the node runs no connector. Remove one an earlier converge installed, and
+# the node runs no app connector. Remove one an earlier converge installed, and
 # its token; a node that never had it has nothing to remove.
 - name: gatewayd_public_edge_service — inspect the retired connector unit
   ansible.builtin.stat:
@@ -38,9 +38,16 @@
   loop:
     - /etc/systemd/system/faas-cloudflared.service
     - "{{ faas_cloudflared_token_path }}"
-    - "{{ faas_cloudflared_install_dir }}"
   register: faas_cloudflared_removed
   when: not (faas_edge_tunnel | bool)
+
+- name: gatewayd_public_edge_service — remove the unused connector binary directory
+  ansible.builtin.file:
+    path: "{{ faas_cloudflared_install_dir }}"
+    state: absent
+  when:
+    - not (faas_edge_tunnel | bool)
+    - not (faas_object_gateway_on_compute_nodes | default(false) | bool)
 
 - name: gatewayd_public_edge_service — reload systemd after removing the connector  # noqa: no-handler (removal must be visible before the units below start)
   ansible.builtin.systemd_service:
@@ -55,7 +62,7 @@
     system: true
     shell: /usr/sbin/nologin
     create_home: false
-  when: faas_edge_tunnel | bool
+  when: (faas_edge_tunnel | bool) or (faas_object_gateway_on_compute_nodes | default(false) | bool)
 
 - name: gatewayd_public_edge_service — create the connector install directory
   ansible.builtin.file:
@@ -64,10 +71,12 @@
     owner: root
     group: root
     mode: "0755"
-  when: faas_edge_tunnel | bool
+  when: (faas_edge_tunnel | bool) or (faas_object_gateway_on_compute_nodes | default(false) | bool)
 
 - name: gatewayd_public_edge_service — download the pinned connector
-  notify: restart faas-cloudflared
+  notify:
+    - restart faas-cloudflared
+    - restart faas-cloudflared-s3
   ansible.builtin.get_url:
     url: "https://github.com/cloudflare/cloudflared/releases/download/{{ faas_cloudflared_version }}/cloudflared-linux-{{ faas_cloudflared_arch }}"
     dest: "{{ faas_cloudflared_install_dir }}/cloudflared"
@@ -75,7 +84,7 @@
     owner: root
     group: root
     mode: "0755"
-  when: faas_edge_tunnel | bool
+  when: (faas_edge_tunnel | bool) or (faas_object_gateway_on_compute_nodes | default(false) | bool)
 
 - name: gatewayd_public_edge_service — create the token directory
   ansible.builtin.file:
