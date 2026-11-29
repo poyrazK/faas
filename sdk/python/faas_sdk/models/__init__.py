@@ -1488,6 +1488,9 @@ from .mcp_resource_policy_resource_scopes_type_0 import MCPResourcePolicyResourc
 from .mcp_resource_policy_tool_limits import MCPResourcePolicyToolLimits
 from .mcp_resource_policy_tool_scopes_type_0 import MCPResourcePolicyToolScopesType0
 from .mcp_tool_limit import MCPToolLimit
+from .mcp_tool_scan_finding import MCPToolScanFinding
+from .mcp_tool_scan_finding_kind import MCPToolScanFindingKind
+from .mcp_tool_scan_finding_severity import MCPToolScanFindingSeverity
 from .member_list_response import MemberListResponse
 from .mfa_confirm_request import MFAConfirmRequest
 from .mfa_confirm_response import MFAConfirmResponse
@@ -4757,6 +4760,9 @@ __all__ = (
     "MCPResourcePolicyToolLimits",
     "MCPResourcePolicyToolScopesType0",
     "MCPToolLimit",
+    "MCPToolScanFinding",
+    "MCPToolScanFindingKind",
+    "MCPToolScanFindingSeverity",
     "MemberListResponse",
     "MFAConfirmRequest",
     "MFAConfirmResponse",

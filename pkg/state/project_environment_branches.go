@@ -162,10 +162,12 @@ type ProjectEnvironmentBranchCreate struct {
 	ParentSlug string
 	Slug       string
 	// BranchPoint is the time data layers read the parent as of. Zero means
-	// the creating transaction's time.
-	BranchPoint time.Time
-	ExpiresAt   time.Time
-	EgressMode  string
+	// the creating transaction's time less BranchPointLag, on the store's
+	// clock, the one CreatedAt and the source databases' times come from.
+	BranchPoint    time.Time
+	BranchPointLag time.Duration
+	ExpiresAt      time.Time
+	EgressMode     string
 	// PrivateNetworks is off (the default when empty) or join; join needs
 	// live egress.
 	PrivateNetworks string
@@ -190,7 +192,7 @@ func (r ProjectEnvironmentBranchCreate) validate() error {
 		r.PullRequestNumber < 0 {
 		return ErrInvalidArgument
 	}
-	if !r.BranchPoint.IsZero() && !r.BranchPoint.Before(r.ExpiresAt) {
+	if !r.BranchPoint.IsZero() && !r.BranchPoint.Before(r.ExpiresAt) || r.BranchPointLag < 0 || r.BranchPointLag > time.Minute {
 		return ErrInvalidArgument
 	}
 	switch r.EgressMode {
@@ -341,7 +343,7 @@ func (m *MemStore) prepareProjectEnvironmentBranchLocked(req ProjectEnvironmentB
 	}
 	point := req.BranchPoint
 	if point.IsZero() {
-		point = now
+		point = now.Add(-req.BranchPointLag)
 	}
 	dataState := EnvironmentBranchDataReady
 	if dataPending {

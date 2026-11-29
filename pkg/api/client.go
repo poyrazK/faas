@@ -356,7 +356,7 @@ func (c *Client) doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx context.Conte
 			"the gregale CLI cannot reach this route — use the dashboard at "+docsBase+"/dashboards#sessions",
 		).WithDocs(docsBase + "/cli")
 	}
-	path, err := c.projectRoute(path)
+	path, err := c.orgRoute(method, path)
 	if err != nil {
 		return err
 	}
@@ -600,7 +600,7 @@ func (c *Client) doBytesWithHeader(ctx context.Context, method, path string, bod
 		}
 		r = bytes.NewReader(b)
 	}
-	path, err := c.projectRoute(path)
+	path, err := c.orgRoute(method, path)
 	if err != nil {
 		return nil, err
 	}
@@ -778,6 +778,10 @@ func (c *Client) StreamAccountExport(ctx context.Context, includeSecrets bool, r
 	if requestID == "" {
 		requestID = newUUIDv4()
 	}
+	path, err := c.orgRoute(http.MethodGet, path)
+	if err != nil {
+		return 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return 0, err
@@ -832,6 +836,10 @@ func (c *Client) DeleteAccountIncludingManagedPostgres(ctx context.Context, idem
 func (c *Client) deleteAccount(ctx context.Context, idempotencyKey, path string) (AccountDeletionResponse, error) {
 	if idempotencyKey == "" {
 		idempotencyKey = newUUIDv4()
+	}
+	path, err := c.orgRoute(http.MethodDelete, path)
+	if err != nil {
+		return AccountDeletionResponse{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "DELETE", c.baseURL+path, nil)
 	if err != nil {
@@ -6315,6 +6323,7 @@ func (c *Client) ListInvoices(ctx context.Context, month, before string, limit i
 type EgressFlowQuery struct {
 	Remote    string // IP address or CIDR
 	AccountID string
+	Verdict   string // "allowed", "blocked" or "" for both
 	From, To  time.Time
 	Limit     int
 }
@@ -6328,6 +6337,9 @@ func (c *Client) ListEgressFlows(ctx context.Context, q EgressFlowQuery) (Egress
 	}
 	if q.AccountID != "" {
 		v.Set("account_id", q.AccountID)
+	}
+	if q.Verdict != "" {
+		v.Set("verdict", q.Verdict)
 	}
 	if !q.From.IsZero() {
 		v.Set("from", q.From.UTC().Format(time.RFC3339))
@@ -6713,7 +6725,7 @@ func (c *Client) CreateOrgApp(ctx context.Context, slug string, req CreateAppReq
 // slugs are 404 `org_not_found`.
 func (c *Client) GetOrg(ctx context.Context, slug string) (OrgResponse, error) {
 	var out OrgResponse
-	return out, c.do(ctx, "GET", "/v1/orgs/"+slug, nil, &out)
+	return out, c.do(ctx, "GET", "/v1/orgs/"+url.PathEscape(slug), nil, &out)
 }
 
 // ListOrgActivity returns one newest-first page of the organization's global

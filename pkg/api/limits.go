@@ -2154,6 +2154,14 @@ const (
 	MCPContractReasonMax               = 512
 	MCPContractChecksMax               = 20
 	MCPContractChangelogMax            = 20
+	// Tool safety scan (ADR-20261128135329): a scan keeps at most
+	// MCPToolScanFindingsMax findings, each quoting at most
+	// MCPToolScanExcerptMaxRunes of the text it matched. A description or
+	// schema text longer than MCPToolScanDescriptionMaxBytes is itself a
+	// finding (room to hide instructions in).
+	MCPToolScanFindingsMax         = 100
+	MCPToolScanExcerptMaxRunes     = 120
+	MCPToolScanDescriptionMaxBytes = 4096
 )
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
@@ -3622,6 +3630,10 @@ const (
 	// OutboundAISemanticCacheIndexBytesMax bounds one outboundd process's
 	// semantic index across every integration.
 	OutboundAISemanticCacheIndexBytesMax = 64 << 20
+	// OutboundCacheSnapshotMaxAgeSeconds is the oldest cache snapshot a
+	// starting outboundd loads (ADR-20261128150000): a snapshot left by a
+	// generation that stopped longer ago is stale and deleted unread.
+	OutboundCacheSnapshotMaxAgeSeconds = 600
 	// Managed prompts (ADR 20261114180740): a version's messages, distinct
 	// variables, stop strings and size (messages, defaults and params); the
 	// largest response_format object; description and note lengths; the
@@ -3656,6 +3668,11 @@ const (
 	// Admission-time reservations (ADR-991): the output reserve when a call
 	// names no output ceiling, and the bytes per estimated input token.
 	OutboundAIDefaultOutputReserveTokens int64 = 4096
+	// OutboundAIBudgetOutputCapMinTokens is the smallest output ceiling the
+	// gateway writes into a call that names none when its model's longest
+	// response does not fit the budget left (ADR-20261128190000). Below it
+	// the call is refused: an answer cut that short is rarely useful.
+	OutboundAIBudgetOutputCapMinTokens int64 = 256
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -6350,6 +6367,19 @@ type Limits struct {
 	CronLimitPerApp     int
 	CronLimitPerAccount int
 
+	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
+	// sessions, `app cp`, `app port-forward`) one account may have queued or
+	// running at once, across all its apps. Each holds a VM of the app's size.
+	// Release commands, command crons and platform probes are not counted.
+	// The hot `app_task_concurrency` runtime-config key overrides it per plan
+	// (pkg/api/app_task_concurrency.go).
+	AppTaskConcurrency int
+
+	// AppTaskRetentionDays is how long a finished manual or cron app task
+	// (its record and output tail) is kept before schedd deletes it. Release
+	// tasks and binding verifications are deploy evidence and are kept.
+	AppTaskRetentionDays int
+
 	// EventSubscriptionsPerApp and EventSubscriptionsPerAccount cap the
 	// enabled event subscriptions (gregale.yaml event_triggers) of one app
 	// and of all apps sharing a billing subject (ADR-20261031130000). Every
@@ -7672,6 +7702,8 @@ var planLimits = map[Plan]Limits{
 		// value the store still reads.
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
+		AppTaskConcurrency:           2,
+		AppTaskRetentionDays:         7,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
 		// M-2 / ADR-137+138: Free stays request-only — same
@@ -8124,6 +8156,8 @@ var planLimits = map[Plan]Limits{
 		// template's tutorials.
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
+		AppTaskConcurrency:           4,
+		AppTaskRetentionDays:         30,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
 		// M-2 / ADR-137+138: Hobby gets the documented 30 s
@@ -8577,6 +8611,8 @@ var planLimits = map[Plan]Limits{
 		// run more apps (25) than Hobby (5).
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
+		AppTaskConcurrency:           10,
+		AppTaskRetentionDays:         90,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
 		// M-2 / ADR-137+138: Pro doubles Hobby's defaults
@@ -9004,6 +9040,8 @@ var planLimits = map[Plan]Limits{
 		// at the per-app cap, the typical SaaS fan-out.
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
+		AppTaskConcurrency:           25,
+		AppTaskRetentionDays:         180,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
 		// M-2 / ADR-137+138: Scale doubles Pro (ADR-138
@@ -10490,6 +10528,15 @@ const (
 	// requests a second. The rest of the rule's inspect_body_bytes is still
 	// sampled off-path and reported.
 	EdgeWAFMaxInlineBodyBytes = 2 << 10
+	// EdgeWAFMaxInlineBodyFields is how many JSON leaf values or form fields
+	// of that prefix a warn or block rule scores in-path. CRS runs each
+	// body rule once per parsed field, so the cost grows with fields, not
+	// bytes; the rest of the prefix is sampled off-path and reported. On
+	// the 4-vCPU test host (2026-11-28), with the vendored Coraza's FindAll
+	// cache (amendment 23), 12 fields kept the in-path p95 at 1.6-1.9 ms at
+	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
+	// W1's 2 ms. Stock Coraza managed 6.
+	EdgeWAFMaxInlineBodyFields = 12
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
@@ -18542,6 +18589,20 @@ const (
 	AuthMessagesPerRecipientMax     = 50
 	AuthMessagesPerNetworkMax       = 1000
 	AuthMessageWindowSeconds        = 3600
+	// AuthSecurityLogDaysDefault is how long an Auth app keeps its security
+	// events (wrong passwords and codes, holds, passes past a spent account
+	// budget, message limits and new-device alerts) after the last one alike,
+	// unless the owner sets AUTH_SECURITY_LOG_DAYS, up to
+	// AuthSecurityLogMaxDays. They name networks and keyed address digests,
+	// never addresses, and live in the owner's own database.
+	AuthSecurityLogDaysDefault = 30
+	AuthSecurityLogMaxDays     = 365
+	// AuthSecurityEventsQueued bounds the security-event rows an Auth app
+	// instance holds waiting for its one writer; alike events merge into a
+	// waiting row's count, and past the bound events are dropped (and the
+	// count logged), so recording neither grows memory nor takes more than
+	// one of the front's database connections during an attack.
+	AuthSecurityEventsQueued = 1000
 	// AuthAnonymousRetentionMaxDays bounds how long idle anonymous users may
 	// be kept before the Auth app deletes them, when the owner sets a limit.
 	AuthAnonymousRetentionMaxDays = 3650

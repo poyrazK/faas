@@ -72,6 +72,8 @@ var (
 	EnvironmentBranchDataInProgress     = environmentBranchDataInProgress
 	EnvironmentBranchDataInProgressWait = environmentBranchDataInProgressDelay
 	EnvironmentBranchDataInProgressFrom = environmentBranchDataInProgressSince
+	EnvironmentBranchPointLag           = environmentBranchPointLag
+	EnvironmentBranchCopyPoint          = environmentBranchCopyPoint
 	CopyStarted                         = copyStarted
 )
 
