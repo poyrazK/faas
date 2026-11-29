@@ -1,4 +1,4 @@
--- filename: 20261129081626789_app_tasks_run_limit.sql
+-- filename: 20261129132526100_app_tasks_run_limit.sql
 -- migration-compat: expand
 
 -- +goose Up
