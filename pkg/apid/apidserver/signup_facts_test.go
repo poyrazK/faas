@@ -180,7 +180,7 @@ func TestSignupFactsWebTierVisitorAddress(t *testing.T) {
 				}
 				return ""
 			}, nil)
-			srv.SetWebProxySecretForTest(tc.configured)
+			srv.SetWebProxySecretForTest(tc.configured, false)
 			body, _ := json.Marshal(api.PasswordLoginRequest{Email: "browser@example.com", Password: "farm-horse-battery-staple"})
 			req := httptest.NewRequest(http.MethodPost, "/v1/auth/signup", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
