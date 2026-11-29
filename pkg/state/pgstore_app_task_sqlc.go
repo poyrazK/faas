@@ -24,7 +24,7 @@ func appTaskFromSQLC(row sqlc.AppTask) (AppTask, error) {
 		StartedAt: timestamptzToTimePtr(row.StartedAt), FinishedAt: timestamptzToTimePtr(row.FinishedAt),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(),
 		ScheduledFor: timestamptzToTimePtr(row.ScheduledFor), StartDeadlineAt: timestamptzToTimePtr(row.StartDeadlineAt),
-		OutcomeCode: row.OutcomeCode,
+		OutcomeCode: row.OutcomeCode, RunLimit: executionIntPtr(row.RunLimit),
 	}
 	if row.ExclusiveOperationID.Valid {
 		task.ExclusiveOperationID = pgUUIDString(row.ExclusiveOperationID)
