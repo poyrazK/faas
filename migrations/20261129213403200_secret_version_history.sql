@@ -1,4 +1,4 @@
--- filename: 20261129194701200_secret_version_history.sql
+-- filename: 20261129213403200_secret_version_history.sql
 -- migration-compat: expand
 -- ADR-20261128195037 §2: keep the sealed value a set, rotation, unset or
 -- restore replaces, so `env rollback` and `env rotate --undo` can restore a

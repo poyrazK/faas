@@ -2663,6 +2663,17 @@ const (
 	PlatformAlertRetention = 30 * 24 * time.Hour
 )
 
+// cron_missed_runs alerts (ADR-045 amendment 2). A scheduled time counts as
+// missed once CronMissedRunGrace has passed (plus a command cron's timeout)
+// without a successful run since; runs normally start within seconds. The
+// count stops at CronMissedRunsMax, which also bounds a rule's threshold, so
+// a minute cron down for a week costs the evaluator 1,000 schedule steps,
+// not 10,000.
+const (
+	CronMissedRunGrace = 15 * time.Minute
+	CronMissedRunsMax  = 1000
+)
+
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,
 // amendment 2026-11-16). A check or SLO a customer created alerted nobody
 // unless they also wrote an alert rule with a channel: a store's checkout
@@ -18480,10 +18491,21 @@ const (
 	// gregale_auth.invite accepts 300 s to AuthMaxInvitationTTLSeconds.
 	AuthInvitationTTLSeconds    = 7 * 24 * 3600
 	AuthMaxInvitationTTLSeconds = 14 * 24 * 3600
+	AuthMinInvitationTTLSeconds = 300
+	// GoTrue's defaults that gregale auth dev (pkg/authdev) mirrors: how long
+	// a sent code or link lasts, how long a replaced refresh token still
+	// works, how long an MFA challenge lasts, and a sent code's digits.
+	AuthOTPTTLSeconds          = 3600
+	AuthRefreshReuseSeconds    = 10
+	AuthMFAChallengeTTLSeconds = 300
+	AuthOTPDigits              = 6
 	// AuthMaxOrganizationsPerUser and AuthMaxPendingInvitationsPerOrg bound
 	// what one end user can create in the customer's database.
 	AuthMaxOrganizationsPerUser     = 100
 	AuthMaxPendingInvitationsPerOrg = 500
+	// AuthOrgNameMaxChars bounds an organization's name in characters
+	// (gregale_auth.organizations CHECK char_length(name) BETWEEN 1 AND 200).
+	AuthOrgNameMaxChars = 200
 	// AuthInvitationsPerInviterPerHour and AuthInvitationsPerAddressPerDay
 	// bound the invitation emails any signed-in member can make the app send,
 	// through the customer's own email provider.
@@ -18663,6 +18685,11 @@ const (
 	// never addresses, and live in the owner's own database.
 	AuthSecurityLogDaysDefault = 30
 	AuthSecurityLogMaxDays     = 365
+	// AuthTestCodeMinDigits and AuthTestCodeMaxDigits bound an Auth app's
+	// test code, the fixed code its test addresses sign in with outside
+	// production (ADR-20261129091127); `gregale auth dev` defaults to 424242.
+	AuthTestCodeMinDigits = 6
+	AuthTestCodeMaxDigits = 10
 	// AuthSecurityEventsQueued bounds the security-event rows an Auth app
 	// instance holds waiting for its one writer; alike events merge into a
 	// waiting row's count, and past the bound events are dropped (and the
