@@ -94,7 +94,8 @@ on Free and Hobby, and all of these hold:
 - `next` 15.4 or later is in `dependencies`. Next 15.0 to 15.3 cannot
   turn on the standalone build for Gregale, so those apps ship
   `node_modules` and need a plan whose app layer fits it; upgrading to
-  15.5 or 16 is enough;
+  15.5 or 16 is enough. Next 16.3.0 to 16.3.4 also ship `node_modules`:
+  their build fails when asked for a standalone server, which 16.3.5 fixed;
 - the `build` script runs `next build`;
 - the `start` script is `next start`, with no `prestart` or `poststart`
   script. It may set `-p`/`--port`, `-H`/`--hostname` and

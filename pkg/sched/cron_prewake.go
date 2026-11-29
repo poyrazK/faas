@@ -32,6 +32,9 @@ type cronPrewakeIntentCreator interface {
 }
 
 type cronPrewake struct {
+	// on is the hot switch (runtime config cron_prewake_enabled,
+	// ADR-20261107122928 amendment 6); nil means on.
+	on       func() bool
 	released func(platformflags.Subject) bool
 	// filed holds the fire time each app's intent was filed for, so the
 	// minute's later passes and a resumed sweep do not file it twice.
@@ -71,6 +74,16 @@ func (l *Loop) WithCronPrewake(released func(platformflags.Subject) bool, reg pr
 	return l
 }
 
+// WithCronPrewakeSwitch makes the cron pre-wake installed by WithCronPrewake
+// run only while on reports true (ADR-20261107122928 amendment 6). It must
+// follow WithCronPrewake.
+func (l *Loop) WithCronPrewakeSwitch(on func() bool) *Loop {
+	if l.cronPrewake != nil {
+		l.cronPrewake.on = on
+	}
+	return l
+}
+
 func (p *cronPrewake) observe(outcome string) {
 	if p != nil && p.outcome != nil {
 		p.outcome.WithLabelValues(outcome).Inc()
@@ -83,7 +96,7 @@ func (p *cronPrewake) observe(outcome string) {
 // and an intent beside it could admit a second instance.
 func (l *Loop) runCronPrewake(ctx context.Context) {
 	p := l.cronPrewake
-	if p == nil {
+	if p == nil || (p.on != nil && !p.on()) {
 		return
 	}
 	store := l.engine.Store()
