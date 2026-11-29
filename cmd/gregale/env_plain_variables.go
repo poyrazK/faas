@@ -141,7 +141,8 @@ func refusePlainCredentials(values [][2]string) error {
 // leadingWordIsSlug reports whether the first of several unset arguments is
 // the app: a valid slug with no upper-case letter. Keys may be lower-case
 // (ADR-20261128195037), so `env unset myapp FOO` names the app; pass --app
-// to remove a lower-case key that is also a valid slug.
+// to remove a lower-case key that is also a valid slug: with --app, a
+// leading word is the app only when it repeats the --app slug.
 func leadingWordIsSlug(word string) bool {
 	if !api.ValidAppSlug(word) {
 		return false

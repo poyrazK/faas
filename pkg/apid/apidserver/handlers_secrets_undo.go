@@ -65,23 +65,21 @@ func (s *server) secretUndoTarget(r *http.Request, store state.ConfigRevisionSto
 	if err != nil {
 		return nil, 0, api.ErrCapacity("could not read retained secret versions")
 	}
-	var pick *state.SecretVersion
-	for i := range list {
-		if list[i].ValueHash != "" && list[i].ValueHash != current {
-			pick = &list[i]
-			break
-		}
-	}
-	if pick == nil {
-		return nil, 0, api.ErrSecretVersionNotRetained(key)
-	}
 	revisions, err := store.ListConfigRevisions(r.Context(), app.ID, scope, api.ConfigRevisionsRetained)
 	if err != nil {
 		return nil, 0, api.ErrCapacity("could not read config history")
 	}
-	for _, rev := range revisions {
-		if rev.Secrets[key].ValueHash == pick.ValueHash {
-			return pick, rev.Revision, nil
+	// Newest first: the first differing value that a retained revision
+	// recorded wins, so an older value still restores when the newest one's
+	// revision has aged out of the window.
+	for i := range list {
+		if list[i].ValueHash == "" || list[i].ValueHash == current {
+			continue
+		}
+		for _, rev := range revisions {
+			if rev.Secrets[key].ValueHash == list[i].ValueHash {
+				return &list[i], rev.Revision, nil
+			}
 		}
 	}
 	return nil, 0, api.ErrSecretVersionNotRetained(key)

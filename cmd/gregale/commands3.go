@@ -1197,7 +1197,7 @@ func secretsUnset(args []string) int {
 	// lower-case since ADR-20261128195037, so a leading all-lower-case slug
 	// followed by more words is the app.
 	positionals := fs.Args()
-	if len(positionals) > 1 && leadingWordIsSlug(positionals[0]) {
+	if len(positionals) > 1 && leadingWordIsSlug(positionals[0]) && (!explicitAppFlag(fs) || positionals[0] == *app) {
 		if err := mergeLeadingSlug(app, positionals[0]); err != nil {
 			return printErr("Invalid arguments", err)
 		}

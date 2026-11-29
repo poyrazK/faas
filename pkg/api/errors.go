@@ -6043,9 +6043,6 @@ func ErrSecretValueTooLarge(l Limits, observedBytes int) *Problem {
 		WithDocs(docsBase + "/secrets")
 }
 
-// ErrSecretNotFound is returned by DELETE /v1/apps/{slug}/secrets/{key} when
-// the key isn't set on the app. Distinct from CodeNotFound because the URL
-// shape (the resource IS the secret) is intentional.
 // ErrEnvKeyKindConflict refuses writing a key in one kind while it exists in
 // the other in the same scope, unless the caller passes replace_kind=true.
 func ErrEnvKeyKindConflict(key string, writingPlain bool) *Problem {
@@ -6056,7 +6053,7 @@ func ErrEnvKeyKindConflict(key string, writingPlain bool) *Problem {
 	return NewProblem(http.StatusConflict, CodeEnvKeyKindConflict,
 		"Key exists as another kind",
 		fmt.Sprintf("%s is already a %s variable in this scope; a key holds one kind.", key, existing)).
-		WithHint(fmt.Sprintf("To make it %s, set it again with replace_kind=true (`gregale env set%s` asks first).", wanted, flag)).
+		WithHint(fmt.Sprintf("To make it %s, set it again with replace_kind=true; `gregale env set%s` does this and says so.", wanted, flag)).
 		WithDocs(docsBase + "/env")
 }
 
@@ -6070,6 +6067,9 @@ func ErrSecretVersionNotRetained(key string) *Problem {
 		WithDocs(docsBase + "/secrets")
 }
 
+// ErrSecretNotFound is returned by DELETE /v1/apps/{slug}/secrets/{key} when
+// the key isn't set on the app. Distinct from CodeNotFound because the URL
+// shape (the resource IS the secret) is intentional.
 func ErrSecretNotFound(key string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretNotFound,
 		"Secret not set",

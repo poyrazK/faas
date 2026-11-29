@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,28 @@ func TestConfigRollbackKeepsOneKindPerKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ADR-20261128195037 §1.3: replacing a sealed value with a plain one revokes
+// it like `env unset`: the revocation is audited as secret.deleted.
+func TestEnvKeyKindReplaceRecordsRevocation(t *testing.T) {
+	f := newConfigGuardFixture(t, "kind-revoke", true)
+	f.write(http.MethodPut, "/secrets/API_URL?guard=false", api.PutAppSecretRequest{Value: "https://sealed"}, http.StatusOK)
+	f.write(http.MethodPut, "/env/API_URL?guard=false&replace_kind=true", api.PutAppEnvRequest{Value: "https://plain"}, http.StatusOK)
+	if f.secretExists("API_URL") || !f.plainExists("API_URL") {
+		t.Fatal("the sealed value was not replaced by the plain one")
+	}
+	rec := f.e.Do(t, http.MethodGet, "/v1/audit-events?kind_prefix=secret.deleted", nil, nil)
+	var list api.ListAuditEventsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("list audit events: %d %s", rec.Code, rec.Body)
+	}
+	for _, ev := range list.Events {
+		if strings.Contains(string(ev.Data), "API_URL") {
+			return
+		}
+	}
+	t.Fatalf("no secret.deleted event for the replaced key: %+v", list.Events)
 }
 
 // ADR-20261128195037 §2: purge_history=true on a key already removed still

@@ -376,12 +376,6 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		return
 	}
 	revision := s.finishConfigChange(r.Context(), change, state.ConfigSourceEnvSet, key, false)
-	if replaceKind {
-		if err := s.envKeyKindReplace(r, acct, app, scope, key, true); err != nil {
-			api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
-			return
-		}
-	}
 	// A snapshot contains the guest process environment in its memory image.
 	// Invalidate snapshots in this scope before acknowledging the mutation;
 	// default-scope values overlay every environment and invalidate all scopes.
@@ -502,6 +496,14 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		s.recordAppActivity(r.Context(), r, acct, app, activity)
 	}
 	s.notifyRuntimeConfigChange(r.Context(), db.NotifyAppEnvChanged, acct, app, "set", scope, key)
+	// The other kind goes last, so a failure here never skips the plain
+	// value's snapshot invalidation, classification or audit above.
+	if replaceKind {
+		if err := s.envKeyKindReplace(r, acct, app, scope, key, true); err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`
 		Scope        string                   `json:"scope"`

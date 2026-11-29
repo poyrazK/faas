@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -549,9 +550,6 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	if !ok {
 		return
 	}
-	safeAppSlug := logsanitize.Field(app.Slug)
-	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\n", "")
-	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\r", "")
 	scope, _, prob := s.appScopeFromQuery(r, app, false /* allowAll */)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -563,13 +561,7 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	if err != nil {
 		s.abandonConfigChange(r.Context(), change)
 		if errors.Is(err, state.ErrNotFound) {
-			// A key removed earlier can still have its history purged after
-			// a leak (ADR-20261128195037 §2.5).
-			if wantsSecretHistoryPurge(r) {
-				s.purgeRemovedSecretHistory(w, r, acct, app, scope, key)
-				return
-			}
-			api.WriteProblem(w, api.ErrSecretNotFound(key))
+			s.deleteMissingSecret(w, r, acct, app, scope, key)
 			return
 		}
 		if errors.Is(err, state.ErrConflict) {
@@ -581,22 +573,10 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	}
 	// ADR-1451: deletion is revocation; a guard never restores it.
 	s.finishConfigChange(r.Context(), change, state.ConfigSourceSecretDelete, key, true)
-	if removesPreviewCopy {
-		s.removeFromPRPreviews(r.Context(), acct, app, previewRemoval)
-	}
-	if key == "DATA_API_USAGE_URL" {
-		s.forgetDataAPIAccess(r.Context(), acct.ID, app.ID)
-	}
-	invalidated, err := s.invalidateAppSnapshots(r.Context(), app.ID)
-	if err != nil {
-		s.log.Error("secret delete: invalidate snapshots", "app", safeAppSlug, "err", err)
-		s.audit.Emit(r.Context(), "secret.snapshot_invalidation_failed", &acct.ID, map[string]any{
-			"app_id": app.ID, "scope": scope, "name": key, "operation": "delete",
-		})
+	if err := s.afterSecretRevocation(r.Context(), acct, app, scope, key, revocation.ID, previewRemoval, removesPreviewCopy); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not invalidate application snapshots"))
 		return
 	}
-	s.recordSecretDeleteEvents(r.Context(), acct, app, scope, key, invalidated, revocation.ID)
 	// Purge last, so a failure here never skips the revocation's snapshot
 	// and preview cleanup above.
 	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
@@ -609,6 +589,40 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteMissingSecret answers a delete of a key that is not set: a key
+// removed earlier can still have its history purged after a leak
+// (ADR-20261128195037 §2.5); otherwise it is secret_not_found.
+func (s *server) deleteMissingSecret(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) {
+	if wantsSecretHistoryPurge(r) {
+		s.purgeRemovedSecretHistory(w, r, acct, app, scope, key)
+		return
+	}
+	api.WriteProblem(w, api.ErrSecretNotFound(key))
+}
+
+// afterSecretRevocation runs what every removal of a sealed value needs once
+// the row is revoked: the PR preview copies go, Data API access is forgotten
+// with its URL, the app's snapshots are invalidated, and the revocation is
+// recorded. deleteSecret and a replace_kind write share it.
+func (s *server) afterSecretRevocation(ctx context.Context, acct state.Account, app state.App, scope, key, revocationID string, previewRemoval previewconfig.Removal, removesPreviewCopy bool) error {
+	if removesPreviewCopy {
+		s.removeFromPRPreviews(ctx, acct, app, previewRemoval)
+	}
+	if key == "DATA_API_USAGE_URL" {
+		s.forgetDataAPIAccess(ctx, acct.ID, app.ID)
+	}
+	invalidated, err := s.invalidateAppSnapshots(ctx, app.ID)
+	if err != nil {
+		s.log.Error("secret delete: invalidate snapshots", "app", logsanitize.Field(app.Slug), "err", err)
+		s.audit.Emit(ctx, "secret.snapshot_invalidation_failed", &acct.ID, map[string]any{
+			"app_id": app.ID, "scope": scope, "name": key, "operation": "delete",
+		})
+		return err
+	}
+	s.recordSecretDeleteEvents(ctx, acct, app, scope, key, invalidated, revocationID)
+	return nil
 }
 
 func (s *server) recordSecretDeleteEvents(ctx context.Context, acct state.Account, app state.App, scope, key string, invalidated int, revocationID string) {

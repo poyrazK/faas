@@ -258,7 +258,7 @@ func environmentEnvUnset(args []string) int {
 				_, _ = fmt.Fprintf(osStdout, "Removed %s (sealed) from %s/%s. Services stop receiving it at their next boot.\n", key, project, environment)
 			}
 		}
-		return 0
+		return environmentEnvUnsetJSON(keys, false)
 	}
 	removed, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
 		changed := false
@@ -281,7 +281,20 @@ func environmentEnvUnset(args []string) int {
 			_, _ = fmt.Fprintf(osStdout, "Removed %s (plain) from %s/%s. Services stop receiving it at their next boot.\n", key, project, environment)
 		}
 	}
-	return 0
+	return environmentEnvUnsetJSON(keys, true)
+}
+
+// environmentEnvUnsetJSON prints the removed keys under --json, like set and
+// push print the stored ones.
+func environmentEnvUnsetJSON(keys []string, plain bool) int {
+	if !jsonOutput {
+		return 0
+	}
+	pairs := make([]secretsPair, 0, len(keys))
+	for _, key := range keys {
+		pairs = append(pairs, secretsPair{Key: key})
+	}
+	return jsonOut(writeJSON(environmentEnvKeys(pairs, plain)))
 }
 
 // editEnvironmentConfig applies edit to the latest configuration document and

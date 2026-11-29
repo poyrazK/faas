@@ -64,21 +64,24 @@ func (s *server) envKeyKindCheck(r *http.Request, app state.App, scope, key stri
 // like `env unset`.
 func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app state.App, scope, key string, wrotePlain bool) error {
 	ctx := r.Context()
-	change := s.beginConfigChange(r, acct, app, scope, "")
-	var err error
-	source := state.ConfigSourceEnvDelete
-	if wrotePlain {
-		source = state.ConfigSourceSecretDelete
-		_, err = s.store.DeleteAppSecretInScopeWithRevocation(ctx, app.AccountID, app.ID, scope, key)
-	} else {
-		err = s.store.DeleteAppEnvInScope(ctx, app.AccountID, app.ID, scope, key)
+	if !wrotePlain {
+		change := s.beginConfigChange(r, acct, app, scope, "")
+		if err := s.store.DeleteAppEnvInScope(ctx, app.AccountID, app.ID, scope, key); err != nil {
+			s.abandonConfigChange(ctx, change)
+			return err
+		}
+		s.finishConfigChange(ctx, change, state.ConfigSourceEnvDelete, key, false)
+		return nil
 	}
+	previewRemoval, removesPreviewCopy := s.pendingPRPreviewRemoval(ctx, app, scope, key, true)
+	change := s.beginConfigChange(r, acct, app, scope, "")
+	revocation, err := s.store.DeleteAppSecretInScopeWithRevocation(ctx, app.AccountID, app.ID, scope, key)
 	if err != nil {
 		s.abandonConfigChange(ctx, change)
 		return err
 	}
-	s.finishConfigChange(ctx, change, source, key, wrotePlain)
-	return nil
+	s.finishConfigChange(ctx, change, state.ConfigSourceSecretDelete, key, true)
+	return s.afterSecretRevocation(ctx, acct, app, scope, key, revocation.ID, previewRemoval, removesPreviewCopy)
 }
 
 // restoreOneKindPerKey keeps a rollback or undo from leaving a key in both

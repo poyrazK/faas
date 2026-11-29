@@ -165,21 +165,9 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, problem)
 		return
 	}
-	if req.RequestID != "" {
-		reader, ok := s.store.(state.ConfigRollbackReceiptReader)
-		if !ok {
-			api.WriteProblem(w, api.ErrCapacity("reviewed rollback recovery is unavailable"))
-			return
-		}
-		_, err := reader.ConfigRollbackReceipt(r.Context(), acct.ID, app.ID, scope, req.RequestID, req.ReceiptProof)
-		if err == nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Rollback already recorded", "Read the original rollback receipt"))
-			return
-		}
-		if !errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, api.ErrCapacity("reviewed rollback recovery is unavailable"))
-			return
-		}
+	if problem := s.configRollbackRecorded(r.Context(), acct, app, scope, req); problem != nil {
+		api.WriteProblem(w, problem)
+		return
 	}
 	target, err := store.GetConfigRevision(r.Context(), app.ID, scope, req.Revision)
 	if errors.Is(err, state.ErrNotFound) {
@@ -191,10 +179,44 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
-	restoredSecrets, notRestored, err := s.secretVersionRestores(r.Context(), acct.ID, app.ID, scope, target.Secrets, secrets)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read retained secret versions"))
+	restore, out, problem := s.planConfigRollback(r.Context(), acct, app, scope, req, target, variables, secrets)
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
+	}
+	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// configRollbackRecorded refuses a reviewed rollback whose request id already
+// has a receipt.
+func (s *server) configRollbackRecorded(ctx context.Context, acct state.Account, app state.App, scope string, req api.ConfigRollbackRequest) *api.Problem {
+	if req.RequestID == "" {
+		return nil
+	}
+	reader, ok := s.store.(state.ConfigRollbackReceiptReader)
+	if !ok {
+		return api.ErrCapacity("reviewed rollback recovery is unavailable")
+	}
+	_, err := reader.ConfigRollbackReceipt(ctx, acct.ID, app.ID, scope, req.RequestID, req.ReceiptProof)
+	if err == nil {
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Rollback already recorded", "Read the original rollback receipt")
+	}
+	if !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("reviewed rollback recovery is unavailable")
+	}
+	return nil
+}
+
+// planConfigRollback builds the restore toward target: its variables, the
+// sealed values still retained (ADR-20261128195037 §2) and the one-kind-per-
+// key removals (§1.3), with the response naming what is and is not restored.
+func (s *server) planConfigRollback(ctx context.Context, acct state.Account, app state.App, scope string, req api.ConfigRollbackRequest, target state.ConfigRevision, variables map[string]string, secrets map[string]state.ConfigSecretFingerprint) (state.ConfigRestore, api.ConfigRollbackResponse, *api.Problem) {
+	restoredSecrets, notRestored, err := s.secretVersionRestores(ctx, acct.ID, app.ID, scope, target.Secrets, secrets)
+	if err != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read retained secret versions")
 	}
 	out := api.ConfigRollbackResponse{RestoredRevision: target.Revision, Set: []string{}, Deleted: []string{},
 		SecretsNotRestored: notRestored, SecretsRestored: []string{}}
@@ -206,14 +228,10 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read config"))
-		return
+	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets); err != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read config")
 	}
-	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	return restore, out, nil
 }
 
 func validateReviewedConfigRollback(req api.ConfigRollbackRequest, appID, scope string) *api.Problem {

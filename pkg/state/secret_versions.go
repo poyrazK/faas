@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -79,6 +80,16 @@ func (s *PgStore) SweepSecretVersions(ctx context.Context, before time.Time) (in
 	}
 	projects, err := q.SweepProjectEnvironmentSecretVersions(ctx, s.pool, pgTimestamptzUTC(before))
 	return apps + projects, mapErr(err)
+}
+
+// secretUpdateIsVersion mirrors the app_secret_version_on_update trigger's
+// WHEN clause: a re-seal that keeps the value (same value hash, new kid and
+// ciphertext) is not a version.
+func secretUpdateIsVersion(old AppSecret, ciphertext []byte, kid, valueHash string) bool {
+	if bytes.Equal(old.Ciphertext, ciphertext) {
+		return false
+	}
+	return old.ValueHash != valueHash || (old.ValueHash == "" && old.Kid == kid)
 }
 
 // recordSecretVersionLocked mirrors the app_secrets version trigger: it keeps

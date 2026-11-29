@@ -23662,7 +23662,9 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
-	m.recordSecretVersionLocked(existing, "set")
+	if secretUpdateIsVersion(existing, ciphertext, kid, valueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
 	existing.ValueHash = valueHash

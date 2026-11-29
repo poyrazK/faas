@@ -77,12 +77,6 @@ func NormalizeProjectEnvironmentConfig(raw []byte) (json.RawMessage, string, err
 	return json.RawMessage(canonical), hex.EncodeToString(sum[:]), nil
 }
 
-// ProjectEnvironmentConfigEnv returns the configuration entries delivered to a
-// project environment's services as environment variables (ADR-1136):
-// top-level keys that are valid variable names whose value is a JSON string,
-// number or boolean. Strings are delivered as-is, numbers as their JSON text
-// and booleans as "true" or "false"; every other entry stays document-only.
-// The database trigger that invalidates snapshots applies the same rule.
 // projectConfigEnvKeyRe is the ADR-1136 grammar for document keys that
 // become environment variables.
 var projectConfigEnvKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -93,6 +87,12 @@ func ProjectEnvironmentConfigEnvKey(key string) bool {
 	return len(key) <= MaxSecretKeyLen && projectConfigEnvKeyRe.MatchString(key)
 }
 
+// ProjectEnvironmentConfigEnv returns the configuration entries delivered to a
+// project environment's services as environment variables (ADR-1136):
+// top-level keys that are valid variable names whose value is a JSON string,
+// number or boolean. Strings are delivered as-is, numbers as their JSON text
+// and booleans as "true" or "false"; every other entry stays document-only.
+// The database trigger that invalidates snapshots applies the same rule.
 func ProjectEnvironmentConfigEnv(values json.RawMessage) (map[string]string, error) {
 	env := map[string]string{}
 	if len(bytes.TrimSpace(values)) == 0 {
