@@ -32,6 +32,10 @@ func (e *doctorAppEnv) uncheckedReason() string {
 // not stall a local preflight.
 const doctorAppEnvTimeout = 10 * time.Second
 
+// doctorAppEnvQuickTimeout bounds the best-effort read a plain deploy makes,
+// so a slow API delays it by at most this much.
+const doctorAppEnvQuickTimeout = 3 * time.Second
+
 // loadDoctorAppEnv reads the env and secret names of the app doctor runs
 // for: --app, else the linked project's app. Nothing is read when no app is
 // known or the CLI is logged out; env-required then warns instead of

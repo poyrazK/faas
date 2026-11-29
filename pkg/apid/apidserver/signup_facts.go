@@ -101,11 +101,21 @@ func (g *signupGeo) signupFacts(accountID, email, method, ip, userAgent string, 
 // openWebProxy reads the web tier's shared secret (FAAS_WEB_PROXY_SECRET,
 // ADR-20261129074240). Unset, or too short, trusts no forwarded visitor
 // address: sign-up records keep the edge's client address.
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 also keys per-address rate limits on the
+// vouched address (amendment 1).
 func openWebProxy(getenv func(string) string, log *slog.Logger) *webproxy.Trust {
 	trust, err := webproxy.New(getenv("FAAS_WEB_PROXY_SECRET"))
 	if err != nil {
 		log.Error("apid: FAAS_WEB_PROXY_SECRET ignored; sign-up records keep the edge address", "err", err)
 		return nil
+	}
+	if getenv("FAAS_WEB_PROXY_TRUST_LIMITS") == "1" {
+		if trust == nil {
+			log.Warn("apid: FAAS_WEB_PROXY_TRUST_LIMITS ignored without FAAS_WEB_PROXY_SECRET")
+			return nil
+		}
+		log.Info("apid: per-address rate limits key on the web tier's vouched visitor address")
+		return trust.WithLimits()
 	}
 	return trust
 }
