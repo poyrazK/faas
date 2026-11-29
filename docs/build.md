@@ -78,5 +78,6 @@ runs as written, without the package manager, so it must not:
 
 Yarn Plug'n'Play installs need yarn to run; set `nodeLinker: node-modules`
 in `.yarnrc.yml`. Any other app also carries Node and its package manager
-in its layer. Next.js and Bun apps have their own rules: see
-[Deploy Next.js](deploy-nextjs.md) and [Deploy Bun](deploy-bun.md).
+in its layer. Next.js, Nuxt and Bun apps have their own rules: see
+[Deploy Next.js](deploy-nextjs.md), [Deploy Nuxt](deploy-nuxt.md) and
+[Deploy Bun](deploy-bun.md).
