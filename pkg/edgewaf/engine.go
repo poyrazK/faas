@@ -52,7 +52,9 @@ type Result struct {
 	// such a cookie in a visitor's browser (ADR-831 amendment 18).
 	CookiesOnly bool
 	// Oversized is true when the URI was longer than a check scores
-	// (api.EdgeWAFURIExceedsInspection, ADR-831 amendment 21).
+	// (api.EdgeWAFURIExceedsInspection, ADR-831 amendment 21) and that
+	// alone made the request a detection: what was scored stayed below the
+	// threshold.
 	Oversized bool
 }
 
@@ -187,7 +189,13 @@ func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 		// Only the prefix was scored. Report it as warn and block would
 		// treat it, so observe shows what block would refuse and a payload
 		// past the cut does not go unreported (ADR-831 amendment 21).
-		res.Detected, res.Oversized, res.CookiesOnly = true, true, false
+		// Oversized (never boxes) only when the length alone made it a
+		// detection: an attack scored in the prefix, headers or body still
+		// counts as one (ADR-831 amendment 24).
+		if !res.Detected {
+			res.Oversized, res.CookiesOnly = true, false
+		}
+		res.Detected = true
 		if !slices.Contains(res.Categories, api.EdgeWAFCategoryUninspectedURI) {
 			res.Categories = append(res.Categories, api.EdgeWAFCategoryUninspectedURI)
 			slices.Sort(res.Categories)

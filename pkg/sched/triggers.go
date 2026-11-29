@@ -112,4 +112,10 @@ const (
 	// It is distinct from TriggerServiceMesh so the wake timeline shows which
 	// restores were predictions, and it never parks idle instances for room.
 	TriggerServiceWakeAhead = "service.wake_ahead"
+
+	// TriggerEnvironmentBranchWarmStart boots one instance of a new
+	// environment branch's workload when it goes live, so the branch's
+	// first request is not a cold boot (ADR-20261031193635 amendment
+	// 2026-11-29). Like a wake-ahead, it never parks other apps for room.
+	TriggerEnvironmentBranchWarmStart = "environment_branch.warm_start"
 )

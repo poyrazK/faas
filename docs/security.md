@@ -367,7 +367,8 @@ receives the whole body. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
 2 KiB, compressed bodies (`Content-Encoding`),
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
-reported. Either way, protect body fields
+reported. A `block` rule with a penalty can box a client those sampled
+detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
 in your app (parameterized queries, output encoding) and declare their shape
 with a `kind=validate` rule, which the edge enforces on the whole body. In
 `warn` and `block`, a request without a body is checked in-path only; it is
@@ -674,6 +675,16 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
+  fields, in a compressed body, or when the check was skipped under load)
+  that the sampled check finds later also counts as a refusal, so a client
+  that keeps sending one is boxed. Its request was already served; the box
+  refuses the ones after it. Only sampled requests are checked, so under
+  load this can take more attempts. Detections only in cookies or in an
+  oversized URL never count.
 - The edge protection summary shows how many clients were boxed and how many
   of their requests were refused.
 - Each box is also an event, from the request that tipped the client in:

@@ -22,6 +22,9 @@ type EgressFlowRecord struct {
 	RemotePort uint16
 	Protocol   string
 	Blocked    bool
+	// SourceIP is the static egress address the flow left from
+	// (ADR-20261128090000); zero is the node's shared egress address.
+	SourceIP netip.Addr
 }
 
 // protocolOrTCP returns the record's protocol, defaulting to "tcp".
@@ -36,9 +39,11 @@ func (r EgressFlowRecord) protocolOrTCP() string {
 // address; an address-only lookup is a single-host prefix. From is
 // inclusive, To exclusive. A nil Blocked matches allowed and blocked rows.
 type EgressFlowFilter struct {
-	Remote    netip.Prefix
+	Remote netip.Prefix
+	// Source selects flows that left from one static egress address; zero
+	// matches any source.
+	Source    netip.Addr
 	AccountID string
-	AppID     string
 	Blocked   *bool
 	From, To  time.Time
 	Limit     int
@@ -68,16 +73,20 @@ func (s *PgStore) InsertEgressFlows(ctx context.Context, records []EgressFlowRec
 	n := len(records)
 	at, node, acct, app, inst, ip, port := make([]time.Time, n), make([]string, n), make([]string, n),
 		make([]string, n), make([]string, n), make([]string, n), make([]int32, n)
-	proto, blocked := make([]string, n), make([]bool, n)
+	proto, blocked, source := make([]string, n), make([]bool, n), make([]*string, n)
 	for i, r := range records {
 		at[i], node[i], acct[i], app[i], inst[i] = r.ObservedAt.UTC(), r.NodeName, r.AccountID, r.AppID, r.InstanceID
 		ip[i], port[i] = r.RemoteIP.String(), int32(r.RemotePort)
 		proto[i], blocked[i] = r.protocolOrTCP(), r.Blocked
+		if r.SourceIP.IsValid() {
+			v := r.SourceIP.String()
+			source[i] = &v
+		}
 	}
 	if _, err := s.pool.Exec(ctx, `
-		insert into egress_flow_log (observed_at, node_name, account_id, app_id, instance_id, remote_ip, remote_port, protocol, blocked)
-		select * from unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::inet[], $7::int[], $8::text[], $9::bool[])`,
-		at, node, acct, app, inst, ip, port, proto, blocked); err != nil {
+		insert into egress_flow_log (observed_at, node_name, account_id, app_id, instance_id, remote_ip, remote_port, protocol, blocked, source_ip)
+		select * from unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::inet[], $7::int[], $8::text[], $9::bool[], $10::inet[])`,
+		at, node, acct, app, inst, ip, port, proto, blocked, source); err != nil {
 		return fmt.Errorf("state: insert egress flows: %w", mapErr(err))
 	}
 	return nil
@@ -90,16 +99,22 @@ func (s *PgStore) ListEgressFlows(ctx context.Context, f EgressFlowFilter) ([]Eg
 		v := f.Remote.Masked().String()
 		remote = &v
 	}
+	var source *string
+	if f.Source.IsValid() {
+		v := f.Source.String()
+		source = &v
+	}
 	rows, err := s.pool.Query(ctx, `
-		select observed_at, node_name, account_id, app_id, instance_id, host(remote_ip), remote_port, protocol, blocked
+		select observed_at, node_name, account_id, app_id, instance_id, host(remote_ip), remote_port, protocol, blocked,
+		       coalesce(host(source_ip), '')
 		  from egress_flow_log
 		 where ($1::cidr is null or remote_ip <<= $1::cidr)
 		   and ($2 = '' or account_id = $2)
 		   and observed_at >= $3 and observed_at < $4
 		   and ($6::bool is null or blocked = $6::bool)
-		   and ($7 = '' or app_id = $7)
+		   and ($7::inet is null or source_ip = $7::inet)
 		 order by observed_at desc, id desc
-		 limit $5`, remote, f.AccountID, f.From.UTC(), f.To.UTC(), f.Limit, f.Blocked, f.AppID)
+		 limit $5`, remote, f.AccountID, f.From.UTC(), f.To.UTC(), f.Limit, f.Blocked, source)
 	if err != nil {
 		return nil, fmt.Errorf("state: list egress flows: %w", mapErr(err))
 	}
@@ -107,12 +122,15 @@ func (s *PgStore) ListEgressFlows(ctx context.Context, f EgressFlowFilter) ([]Eg
 	var out []EgressFlowRecord
 	for rows.Next() {
 		var r EgressFlowRecord
-		var ip string
+		var ip, source string
 		var port int32
-		if err := rows.Scan(&r.ObservedAt, &r.NodeName, &r.AccountID, &r.AppID, &r.InstanceID, &ip, &port, &r.Protocol, &r.Blocked); err != nil {
+		if err := rows.Scan(&r.ObservedAt, &r.NodeName, &r.AccountID, &r.AppID, &r.InstanceID, &ip, &port, &r.Protocol, &r.Blocked, &source); err != nil {
 			return nil, fmt.Errorf("state: scan egress flow: %w", err)
 		}
 		r.RemoteIP, _ = netip.ParseAddr(ip)
+		if source != "" {
+			r.SourceIP, _ = netip.ParseAddr(source)
+		}
 		r.RemotePort = uint16(port)
 		out = append(out, r)
 	}
@@ -156,7 +174,7 @@ func (m *MemStore) ListEgressFlows(_ context.Context, f EgressFlowFilter) ([]Egr
 		if f.AccountID != "" && r.AccountID != f.AccountID {
 			continue
 		}
-		if f.AppID != "" && r.AppID != f.AppID {
+		if f.Source.IsValid() && r.SourceIP != f.Source {
 			continue
 		}
 		if f.Blocked != nil && r.Blocked != *f.Blocked {
