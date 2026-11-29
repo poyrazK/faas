@@ -36987,15 +36987,25 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - $ref: '#/components/parameters/EnvScope'
+      - name: Gregale-MFA-Code
+        in: header
+        required: false
+        schema: { type: string }
+        description: |
+          A current code from the caller's authenticator app. Required when
+          the caller authenticates with their own full-access key (the CLI);
+          each code opens once. Browser sessions use their step-up instead.
     post:
       tags: [secrets]
       operationId: openAppEnvForExec
       summary: Open a non-production environment's values for a local command.
       description: |
         Returns every variable of a non-production scope, sealed values
-        included, for `gregale env exec` (ADR-20261128195037 §3). Only a
-        person signed in with a session that passed an authenticator check in
-        the last 15 minutes may call it; API keys are refused. Production and
+        included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+        is a person: a browser session that passed an authenticator check in
+        the last 15 minutes, or their own full-access key with a current code
+        in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
+        keys are refused. Production and
         protected environments are always refused. Owners and admins only.
         Each open is audited and limited per person per hour. The answer is
         sent with `Cache-Control: no-store`.
@@ -37010,9 +37020,13 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        '401':
+          description: 'Not signed in, or the authenticator code did not match or was already used (mfa_invalid_code).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '403':
-          description: 'Refused: any of {step_up_required, env_exec_session_required, env_exec_production_refused, forbidden}.'
+          description: 'Refused: any of {step_up_required, env_exec_session_required, env_exec_mfa_code_required, env_exec_production_refused, mfa_required, forbidden}.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }

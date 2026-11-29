@@ -15,6 +15,7 @@ import (
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -105,16 +106,16 @@ func (s *server) envExecApp(w http.ResponseWriter, r *http.Request, acct state.A
 func (s *server) requireEnvExecProof(next accountHandler) accountHandler {
 	session := s.requireStepUpStrict(envExecStepUpTTL)(next)
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		p, ok := principalFrom(r)
+		_, key, ok := middleware.AccountFromContext(r)
 		if !ok {
 			api.WriteProblem(w, api.ErrEnvExecSessionRequired())
 			return
 		}
-		if p.Key == nil {
+		if key == nil {
 			session(w, r, acct)
 			return
 		}
-		if !envExecPersonalKey(p.Key) {
+		if !envExecPersonalKey(key) {
 			api.WriteProblem(w, api.ErrEnvExecSessionRequired())
 			return
 		}
@@ -136,7 +137,7 @@ const envExecStepUpTTL = 15 * time.Minute
 // envExecPersonalKey reports whether key is a person's own full-access key.
 func envExecPersonalKey(key *state.APIKey) bool {
 	return key.AppID == "" && !key.ProjectLimited && key.PlatformTenantID == "" &&
-		key.HostingSiteID == "" && key.RunsPrincipalID == "" && slices.Contains(key.Scopes, api.ScopeAdmin)
+		key.HostingSiteID == "" && slices.Contains(key.Scopes, api.ScopeAdmin)
 }
 
 // acceptEnvExecCode checks code against the person's authenticator with the

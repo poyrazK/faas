@@ -164,7 +164,7 @@ gregale env exec --app api --env staging -- python manage.py shell
   "a human session with MFA in the last 15 minutes" has two forms: a browser
   session stepped up in the last 15 minutes (`requireStepUpStrict`), or the
   person's own full-access key (admin scope; not limited to an app, project,
-  tenant, hosting site or Runs principal) with a current authenticator code in
+  tenant or hosting site) with a current authenticator code in
   the `Gregale-MFA-Code` header. The code goes through the same attempt limit
   and replay guard as `/v1/account/mfa/verify`, so each code opens once. An
   account without an enrolled authenticator cannot use `env exec`.

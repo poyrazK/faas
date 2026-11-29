@@ -104,7 +104,7 @@ func TestEnvExecKeyNeedsCurrentAuthenticatorCode(t *testing.T) {
 		return rec
 	}
 	full := mint(api.ScopesAdminOnly)
-	narrow := mint(api.ScopesSecretsWriteSurface)
+	narrow := mint([]string{api.ScopeDeployWrite})
 	code, err := totp.GenerateCode(secret, time.Now())
 	if err != nil {
 		t.Fatal(err)

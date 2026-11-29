@@ -561,9 +561,11 @@ export class SecretsService {
   /**
    * Open a non-production environment's values for a local command.
    * Returns every variable of a non-production scope, sealed values
-   * included, for `gregale env exec` (ADR-20261128195037 §3). Only a
-   * person signed in with a session that passed an authenticator check in
-   * the last 15 minutes may call it; API keys are refused. Production and
+   * included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+   * is a person: a browser session that passed an authenticator check in
+   * the last 15 minutes, or their own full-access key with a current code
+   * in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
+   * keys are refused. Production and
    * protected environments are always refused. Owners and admins only.
    * Each open is audited and limited per person per hour. The answer is
    * sent with `Cache-Control: no-store`.
@@ -574,6 +576,7 @@ export class SecretsService {
   public static openAppEnvForExec({
     slug,
     scope,
+    gregaleMfaCode,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -589,6 +592,13 @@ export class SecretsService {
      *
      */
     scope?: string,
+    /**
+     * A current code from the caller's authenticator app. Required when
+     * the caller authenticates with their own full-access key (the CLI);
+     * each code opens once. Browser sessions use their step-up instead.
+     *
+     */
+    gregaleMfaCode?: string,
   }): CancelablePromise<EnvExecResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -596,13 +606,16 @@ export class SecretsService {
       path: {
         'slug': slug,
       },
+      headers: {
+        'Gregale-MFA-Code': gregaleMfaCode,
+      },
       query: {
         'scope': scope,
       },
       errors: {
         400: `Invalid scope: any of {env_scope_invalid, env_scope_reserved}.`,
-        401: `code: unauthorized`,
-        403: `Refused: any of {step_up_required, env_exec_session_required, env_exec_production_refused, forbidden}.`,
+        401: `Not signed in, or the authenticator code did not match or was already used (mfa_invalid_code).`,
+        403: `Refused: any of {step_up_required, env_exec_session_required, env_exec_mfa_code_required, env_exec_production_refused, mfa_required, forbidden}.`,
         404: `The app does not exist.`,
         429: `Too many opens this hour (env_exec_rate_limited), or the request rate limit.`,
         503: `Env exec is off on this deployment (env_exec_unavailable), or secretd is unreachable.`,
