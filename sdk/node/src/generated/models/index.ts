@@ -998,6 +998,7 @@ export type { EnvDiffCell } from './EnvDiffCell.js';
 export type { EnvDiffKind } from './EnvDiffKind.js';
 export type { EnvDiffResponse } from './EnvDiffResponse.js';
 export type { EnvDiffRow } from './EnvDiffRow.js';
+export type { EnvExecResponse } from './EnvExecResponse.js';
 export type { EnvScope } from './EnvScope.js';
 export type { EnvironmentDefinition } from './EnvironmentDefinition.js';
 export type { EnvironmentDesiredRevision } from './EnvironmentDesiredRevision.js';

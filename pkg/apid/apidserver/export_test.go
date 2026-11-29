@@ -699,6 +699,12 @@ func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
 
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envExecOpener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
+
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 
 // ProfilePlanForTest exposes the plan profiling judges app by (ADR-1155).

@@ -293,14 +293,14 @@ func cmdStatus(args []string) int {
 func cmdEnv(args []string) int {
 	if len(args) == 0 || args[0] == "clone-status" && !fullEnvironmentCloneCLI() ||
 		args[0] == "resume-automation" && !fullEnvironmentCloneCLI() && !environmentBranchCLI() {
-		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback>"
+		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback|exec>"
 		switch {
 		case fullEnvironmentCloneCLI():
-			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback|exec>"
 		case environmentBranchCLI():
 			// Branches copy their parent's automation paused too
 			// (ADR-20261031193635 amendment 2026-11-17).
-			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback|exec>"
 		}
 		PrintUsage(osStderr, usage, "env")
 		return 1
@@ -310,6 +310,8 @@ func cmdEnv(args []string) int {
 		return envHistory(args[1:])
 	case "rollback":
 		return envRollback(args[1:])
+	case "exec":
+		return envExec(args[1:])
 	case "create":
 		return envCreate(args[1:])
 	case "clone-status":

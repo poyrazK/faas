@@ -158,6 +158,28 @@ gregale env exec --app api --env staging -- python manage.py shell
    values), session and client IP; the account's security log shows it.
 6. **Rate limit:** 30 opens per user per hour.
 
+**Amendment (slice 5, 2026-11-29):** as built,
+
+- *Caller.* The CLI holds a `gregale login` key, not a browser session, so
+  "a human session with MFA in the last 15 minutes" has two forms: a browser
+  session stepped up in the last 15 minutes (`requireStepUpStrict`), or the
+  person's own full-access key (admin scope; not limited to an app, project,
+  tenant, hosting site or Runs principal) with a current authenticator code in
+  the `Gregale-MFA-Code` header. The code goes through the same attempt limit
+  and replay guard as `/v1/account/mfa/verify`, so each code opens once. An
+  account without an enrolled authenticator cannot use `env exec`.
+- *Permission.* `org.read_app_secret_values`, held by owners and admins.
+  Per-member grants are not built; a member is refused.
+- *Response.* `{app, scope, variables, sealed_keys}`; plain values merge under
+  sealed ones. No `expires_at`: nothing is cached on either side.
+- *Rate limit and audit.* secretd counts opens per user in
+  `secret_developer_open_audit` and refuses the 31st in an hour
+  (`env_exec_rate_limited`), recording each open before returning values.
+  apid emits `secrets.exec_opened`.
+- *Rollout.* apid enables the route only when its developer-exec leaf
+  (`apid-developer-exec.faas`) is installed, which the operator turns on with
+  `faas_env_exec_enabled`; otherwise it answers `503 env_exec_unavailable`.
+
 `env pull` keeps writing names only.
 
 ## Consequences

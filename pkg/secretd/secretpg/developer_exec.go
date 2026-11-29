@@ -3,6 +3,7 @@ package secretpg
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/secretd/secretpg/sqlc"
@@ -56,4 +57,17 @@ func (s *Store) RecordDeveloperOpen(ctx context.Context, accountID, appID, scope
 		return fmt.Errorf("secretpg: record env exec open: %w", err)
 	}
 	return nil
+}
+
+// DeveloperOpensSince implements secretd.DeveloperExecStore.
+func (s *Store) DeveloperOpensSince(ctx context.Context, userID string, since time.Time) (int, error) {
+	user, err := pgUUID(userID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.q.CountDeveloperOpensSince(ctx, s.db, sqlc.CountDeveloperOpensSinceParams{UserID: user, Since: pgTime(since)})
+	if err != nil {
+		return 0, fmt.Errorf("secretpg: count env exec opens: %w", err)
+	}
+	return int(n), nil
 }

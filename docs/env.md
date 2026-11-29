@@ -145,6 +145,30 @@ gregale env unset LEAKED_TOKEN --app my-api --purge-history
 Retained values are never shown or returned. After a leak, remove the key with
 `--purge-history` so its earlier values are deleted too.
 
+## Run locally with an environment
+
+```bash
+gregale env exec --env development -- npm run dev
+gregale env exec --app api --env staging -- python manage.py shell
+```
+
+`gregale env exec` runs a command on your machine with the environment's
+variables, sealed values included, set over your shell's own. The values exist
+only in memory and in the command's environment; nothing is written to disk,
+so there is no `.env` file to copy around or leak.
+
+- Production, the default scope and protected environments are always
+  refused. Their values never leave the platform.
+- Only owners and admins can use it, signed in with `gregale login`. Every run
+  asks for a current code from your authenticator app (set one up with
+  `gregale account mfa enroll`); pass `--mfa-code` when there is no terminal.
+  Deploy tokens, agent connections and keys limited to an app or project are
+  refused.
+- Each run is recorded as `secrets.exec_opened` in the account's security log,
+  with the key names (never the values). A person can open values 30 times an
+  hour.
+- The command's exit code is `env exec`'s exit code.
+
 ## Config guard
 
 A config change to a scope with a live deployment opens a config guard. The

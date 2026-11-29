@@ -450,6 +450,7 @@ export type { EnvDiffCell } from './models/EnvDiffCell.js';
 export type { EnvDiffKind } from './models/EnvDiffKind.js';
 export type { EnvDiffResponse } from './models/EnvDiffResponse.js';
 export type { EnvDiffRow } from './models/EnvDiffRow.js';
+export type { EnvExecResponse } from './models/EnvExecResponse.js';
 export type { EnvironmentGitOpsChange } from './models/EnvironmentGitOpsChange.js';
 export type { EnvironmentGitOpsChangedWebhookPayload } from './models/EnvironmentGitOpsChangedWebhookPayload.js';
 export type { EnvironmentGitOpsDiagnostic } from './models/EnvironmentGitOpsDiagnostic.js';

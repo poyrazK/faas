@@ -1004,6 +1004,7 @@ export type { EnvDiffCell } from './models/EnvDiffCell.js';
 export type { EnvDiffKind } from './models/EnvDiffKind.js';
 export type { EnvDiffResponse } from './models/EnvDiffResponse.js';
 export type { EnvDiffRow } from './models/EnvDiffRow.js';
+export type { EnvExecResponse } from './models/EnvExecResponse.js';
 export type { EnvironmentDefinition } from './models/EnvironmentDefinition.js';
 export type { EnvironmentDesiredRevision } from './models/EnvironmentDesiredRevision.js';
 export type { EnvironmentFieldOwnershipRequest } from './models/EnvironmentFieldOwnershipRequest.js';

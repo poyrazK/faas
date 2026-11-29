@@ -4981,11 +4981,21 @@ var cliCommands = []cliCommand{
 				{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
 				{Name: "limit", Short: "revisions to show (1-100, default 20)", Value: "N"},
 			}},
-			{Name: "rollback", Short: "Restore a scope's variables to a config revision", Notes: []string{"Applied as one guarded change; differing secrets are listed, not restored."}, Positionals: []string{"<revision>"}, Examples: []string{"gregale env rollback 12 --app my-api", "gregale env rollback 12 --app my-api --yes"}, Flags: []cliFlag{
+			{Name: "rollback", Short: "Restore a scope's variables to a config revision", Notes: []string{"Applied as one guarded change. Secrets come back from sealed history (kept 30 days, 10 values per key); one no longer kept is listed, not restored."}, Positionals: []string{"<revision>"}, Examples: []string{"gregale env rollback 12 --app my-api", "gregale env rollback 12 --app my-api --yes"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 				{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
 				{Name: "yes", Short: "skip the typed confirmation", Bool: true},
 				{Name: "no-guard", Short: "do not open a config guard for the rollback", Bool: true},
+			}},
+			{Name: "exec", Short: "Run a local command with a non-production environment", Positionals: []string{"<command>", "[arg...]"}, Notes: []string{
+				"Sealed values are opened and merged over your shell's environment for the command only; nothing is written to disk.",
+				"Production and protected environments are refused. Needs an owner or admin and a current authenticator code, asked for in a terminal.",
+				"Each open is recorded in the account's security log; 30 opens per person per hour.",
+			}, Examples: []string{"gregale env exec --env development -- npm run dev", "gregale env exec --app api --env staging -- python manage.py shell"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
+				{Name: "env", Short: "environment (defaults to linked project environment)", Value: "NAME"},
+				{Name: "scope", Short: "alias for --env", Value: "NAME"},
+				{Name: "mfa-code", Short: "current authenticator code (asked for in a terminal)", Value: "CODE"},
 			}},
 		},
 	},

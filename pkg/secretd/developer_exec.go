@@ -2,6 +2,7 @@ package secretd
 
 import (
 	"context"
+	"time"
 
 	"google.golang.org/grpc/codes"
 
@@ -23,6 +24,8 @@ type DeveloperExecStore interface {
 	AppSecretKeysInScope(ctx context.Context, appID, scope string) ([]string, error)
 	// RecordDeveloperOpen appends the audit row before any value leaves.
 	RecordDeveloperOpen(ctx context.Context, accountID, appID, scope, userID string, entries int) error
+	// DeveloperOpensSince counts userID's opens since a time.
+	DeveloperOpensSince(ctx context.Context, userID string, since time.Time) (int, error)
 }
 
 // developerExecRefused reports whether env exec may never open scope:
@@ -62,6 +65,14 @@ func (s *Server) OpenAppSecretsForDeveloper(ctx context.Context, req *secretdpb.
 	}
 	if protected {
 		return refuse(ReasonNotAuthorized, codes.PermissionDenied, "env exec never opens a protected environment's values")
+	}
+	opens, err := store.DeveloperOpensSince(ctx, userID, s.now().Add(-time.Hour))
+	if err != nil {
+		s.log.Error("secretd: env exec open count", "err", err)
+		return nil, rpcErr(codes.Unavailable, "secretd could not count the person's opens")
+	}
+	if opens >= api.EnvExecOpensPerHour {
+		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, "env exec allows 30 opens per person per hour")
 	}
 	target, err := s.store.AppTarget(ctx, appID)
 	if err != nil {

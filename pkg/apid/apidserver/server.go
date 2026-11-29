@@ -141,6 +141,9 @@ import (
 // wires a stub that returns 503 for every RPC; slices 7-8 replace with a
 // live socket-dialed client.
 type server struct {
+	// envExec opens non-production values for `gregale env exec`; nil keeps
+	// it off (env_exec.go, ADR-20261128195037 §3).
+	envExec                  envExecOpener
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -5442,6 +5445,8 @@ func (s *server) handler() http.Handler {
 	// is already in the customer's hand.
 	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.rotateAppSecret))))
 	mux.HandleFunc("POST /v1/apps/{slug}/secrets/{key}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.undoAppSecret))))
+	// ADR-20261128195037 §3: a person with a fresh authenticator check only.
+	mux.HandleFunc("POST /v1/apps/{slug}/env/exec", s.authLimited(s.requireMFA(s.requireEnvExecProof(s.envExecApp))))
 
 	// Per-app private-registry Basic Auth (issue #461 / ADR-062).
 	// Password is sealed server-side under namespace "registry_creds";

@@ -98,6 +98,24 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 	return i, err
 }
 
+const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz
+`
+
+type CountDeveloperOpensSinceParams struct {
+	UserID pgtype.UUID
+	Since  pgtype.Timestamptz
+}
+
+// A person's env exec opens since a time, for the hourly limit.
+func (q *Queries) CountDeveloperOpensSince(ctx context.Context, db DBTX, arg CountDeveloperOpensSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countDeveloperOpensSince, arg.UserID, arg.Since)
+	var opens int32
+	err := row.Scan(&opens)
+	return opens, err
+}
+
 const crashCaptureSealedKey = `-- name: CrashCaptureSealedKey :one
 SELECT app_id, sealed_key FROM crash_captures
  WHERE id = $1::uuid AND status <> 'expired' AND sealed_key IS NOT NULL

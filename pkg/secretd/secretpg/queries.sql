@@ -209,3 +209,8 @@ SELECT key FROM app_secrets
 -- name: InsertDeveloperOpenAudit :exec
 INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(user_id)::uuid, sqlc.arg(entries)::integer);
+
+-- name: CountDeveloperOpensSince :one
+-- A person's env exec opens since a time, for the hourly limit.
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = sqlc.arg(user_id)::uuid AND opened_at >= sqlc.arg(since)::timestamptz;

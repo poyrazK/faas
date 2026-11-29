@@ -8,6 +8,7 @@ import type { AppSecretReferenceResponse } from '../models/AppSecretReferenceRes
 import type { AppSecretResponse } from '../models/AppSecretResponse.js';
 import type { AppSecretRevocationResponse } from '../models/AppSecretRevocationResponse.js';
 import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
+import type { EnvExecResponse } from '../models/EnvExecResponse.js';
 import type { ListSecretsForAccountResponse } from '../models/ListSecretsForAccountResponse.js';
 import type { PutAppSecretReferenceRequest } from '../models/PutAppSecretReferenceRequest.js';
 import type { PutAppSecretRequest } from '../models/PutAppSecretRequest.js';
@@ -554,6 +555,57 @@ export class SecretsService {
         Resource increases can return service_recovery_capacity_unavailable
         when enabled bare-metal service protection needs more recovery headroom.
         `,
+      },
+    });
+  }
+  /**
+   * Open a non-production environment's values for a local command.
+   * Returns every variable of a non-production scope, sealed values
+   * included, for `gregale env exec` (ADR-20261128195037 §3). Only a
+   * person signed in with a session that passed an authenticator check in
+   * the last 15 minutes may call it; API keys are refused. Production and
+   * protected environments are always refused. Owners and admins only.
+   * Each open is audited and limited per person per hour. The answer is
+   * sent with `Cache-Control: no-store`.
+   *
+   * @returns EnvExecResponse The scope's variables; sealed values win over plain ones.
+   * @throws ApiError
+   */
+  public static openAppEnvForExec({
+    slug,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+  }): CancelablePromise<EnvExecResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/env/exec',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `Invalid scope: any of {env_scope_invalid, env_scope_reserved}.`,
+        401: `code: unauthorized`,
+        403: `Refused: any of {step_up_required, env_exec_session_required, env_exec_production_refused, forbidden}.`,
+        404: `The app does not exist.`,
+        429: `Too many opens this hour (env_exec_rate_limited), or the request rate limit.`,
+        503: `Env exec is off on this deployment (env_exec_unavailable), or secretd is unreachable.`,
       },
     });
   }

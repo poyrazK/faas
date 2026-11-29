@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,16 @@ func (s *devExecStore) AppSecretKeysInScope(_ context.Context, appID, scope stri
 	}
 	sort.Strings(keys)
 	return keys, nil
+}
+
+func (s *devExecStore) DeveloperOpensSince(_ context.Context, userID string, _ time.Time) (int, error) {
+	n := 0
+	for _, row := range s.audit {
+		if strings.HasSuffix(row, "/"+userID) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (s *devExecStore) RecordDeveloperOpen(_ context.Context, accountID, appID, scope, userID string, entries int) error {
@@ -88,6 +99,17 @@ func TestOpenAppSecretsForDeveloper(t *testing.T) {
 	}
 	if len(store.audit) != 1 {
 		t.Fatalf("refused calls were audited as opens: %v", store.audit)
+	}
+
+	// 30 opens per person per hour.
+	f.caller = pki.ApidDeveloperExecClient
+	for len(store.audit) < 30 {
+		if _, code := open("staging"); code != codes.OK {
+			t.Fatalf("open %d = %v", len(store.audit), code)
+		}
+	}
+	if _, code := open("staging"); code != codes.ResourceExhausted {
+		t.Fatalf("31st open = %v, want ResourceExhausted", code)
 	}
 
 	// The developer-exec leaf may not call the node RPCs.

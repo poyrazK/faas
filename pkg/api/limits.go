@@ -38,6 +38,11 @@ const (
 )
 
 // Pipeline limits bound durable orchestration independently of Run concurrency.
+// EnvExecOpensPerHour bounds `gregale env exec` opens per person per rolling
+// hour on every plan (ADR-20261128195037 §3); secretd counts its own audit
+// rows.
+const EnvExecOpensPerHour = 30
+
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
 	ExecutionPipelineProgressRetained   = 256
