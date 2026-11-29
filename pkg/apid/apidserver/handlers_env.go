@@ -377,7 +377,7 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	revision := s.finishConfigChange(r.Context(), change, state.ConfigSourceEnvSet, key, false)
 	if replaceKind {
-		if err := s.envKeyKindReplace(r.Context(), app, scope, key, true); err != nil {
+		if err := s.envKeyKindReplace(r, acct, app, scope, key, true); err != nil {
 			api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
 			return
 		}

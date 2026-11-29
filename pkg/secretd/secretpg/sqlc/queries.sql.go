@@ -334,6 +334,17 @@ func (q *Queries) JobRegistryCredentialSealed(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const lockDeveloperOpens = `-- name: LockDeveloperOpens :exec
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||$1::uuid::text,0))
+`
+
+// Serializes one person's env exec opens, so the hourly count and the audit
+// append are atomic.
+func (q *Queries) LockDeveloperOpens(ctx context.Context, db DBTX, userID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockDeveloperOpens, userID)
+	return err
+}
+
 const logDrainHeaderSealed = `-- name: LogDrainHeaderSealed :one
 SELECT auth_header_sealed FROM app_log_drains
  WHERE id = $1::uuid AND app_id = $2::uuid

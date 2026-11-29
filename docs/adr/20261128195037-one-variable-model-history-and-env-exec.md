@@ -170,7 +170,10 @@ gregale env exec --app api --env staging -- python manage.py shell
    no-store`. apid obtains sealed values from secretd through a new
    `OpenAppSecretsForDeveloper` RPC that re-checks scope protection against
    the database, so the open stays on the control plane
-   (ADR-20261110210000).
+   (ADR-20261110210000). The plain values are the project environment's
+   configuration (ADR-1136) with the app's variables over it, as at runtime;
+   a PR preview inherits none. Project shared secrets (ADR-1139) are not
+   opened: they are a separate grant, out of scope here.
 5. **Audit:** `secrets.exec_opened` with the app, scope, key names (never
    values), session and client IP; the account's security log shows it.
 6. **Rate limit:** 30 opens per user per hour.

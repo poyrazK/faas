@@ -329,7 +329,7 @@ func (s *server) setSecret(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	if replaceKind {
-		if err := s.envKeyKindReplace(r.Context(), app, scope, key, false); err != nil {
+		if err := s.envKeyKindReplace(r, acct, app, scope, key, false); err != nil {
 			api.WriteProblem(w, api.ErrCapacity("the sealed value was saved, but the plain value of the key could not be removed; remove it with `gregale env unset --plain`"))
 			return
 		}
@@ -563,6 +563,12 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	if err != nil {
 		s.abandonConfigChange(r.Context(), change)
 		if errors.Is(err, state.ErrNotFound) {
+			// A key removed earlier can still have its history purged after
+			// a leak (ADR-20261128195037 §2.5).
+			if wantsSecretHistoryPurge(r) {
+				s.purgeRemovedSecretHistory(w, r, acct, app, scope, key)
+				return
+			}
 			api.WriteProblem(w, api.ErrSecretNotFound(key))
 			return
 		}
@@ -575,10 +581,6 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	}
 	// ADR-1451: deletion is revocation; a guard never restores it.
 	s.finishConfigChange(r.Context(), change, state.ConfigSourceSecretDelete, key, true)
-	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("secret deleted, but its retained versions could not be purged; retry the delete with purge_history=true"))
-		return
-	}
 	if removesPreviewCopy {
 		s.removeFromPRPreviews(r.Context(), acct, app, previewRemoval)
 	}
@@ -595,6 +597,12 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	s.recordSecretDeleteEvents(r.Context(), acct, app, scope, key, invalidated, revocation.ID)
+	// Purge last, so a failure here never skips the revocation's snapshot
+	// and preview cleanup above.
+	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("secret deleted, but its retained versions could not be purged; retry the delete with purge_history=true"))
+		return
+	}
 	if prefersSecretRevocationRepresentation(r.Header.Get("Prefer")) {
 		w.Header().Set("Preference-Applied", "return=representation")
 		writeJSON(w, http.StatusOK, secretRevocationResponse(revocation))

@@ -206,6 +206,11 @@ SELECT key FROM app_secrets
  ORDER BY key
  LIMIT 512;
 
+-- name: LockDeveloperOpens :exec
+-- Serializes one person's env exec opens, so the hourly count and the audit
+-- append are atomic.
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||sqlc.arg(user_id)::uuid::text,0));
+
 -- name: InsertDeveloperOpenAudit :exec
 INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(user_id)::uuid, sqlc.arg(entries)::integer);

@@ -11542,7 +11542,7 @@ BEGIN
   RETURN false;
  END IF;
  IF EXISTS(SELECT 1 FROM jsonb_each_text(frozen_refs) entry
-   WHERE entry.key !~ '^[A-Z][A-Z0-9_]{0,127}$' OR entry.value !~ '^secret:[A-Z][A-Z0-9_]{0,127}$') OR
+   WHERE entry.key !~ '^[A-Za-z][A-Za-z0-9_]{0,127}$' OR entry.value !~ '^secret:[A-Za-z][A-Za-z0-9_]{0,127}$') OR
     EXISTS(SELECT 1 FROM jsonb_object_keys(frozen_refs) secret_key(key)
       JOIN jsonb_object_keys(coalesce(input_value->'variables','{}'::jsonb)) variable_key(key) USING(key)) OR
     EXISTS(SELECT 1 FROM jsonb_object_keys(frozen_refs) secret_key(key)

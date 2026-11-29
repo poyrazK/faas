@@ -8,19 +8,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// unsetPurgesHistory is set by `env unset --purge-history`: the delete also
-// removes every retained earlier value of the key (ADR-20261128195037 §2).
-var unsetPurgesHistory bool
-
 type secretUnsetClient interface {
 	UnsetSecretWithScopeAndStatus(ctx context.Context, slug, key, scope string) (api.AppSecretRevocationResponse, error)
-	UnsetSecretPurgingHistory(ctx context.Context, slug, key, scope string) (api.AppSecretRevocationResponse, error)
 }
 
+// unsetSecretWithStatus removes a key; a client from WithPurgeHistory
+// (`env unset --purge-history`) also deletes its retained earlier values
+// (ADR-20261128195037 §2.5).
 func unsetSecretWithStatus(ctx context.Context, client secretUnsetClient, app, key, scope string) (api.AppSecretRevocationResponse, error) {
-	if unsetPurgesHistory {
-		return client.UnsetSecretPurgingHistory(ctx, app, key, scope)
-	}
 	return client.UnsetSecretWithScopeAndStatus(ctx, app, key, scope)
 }
 

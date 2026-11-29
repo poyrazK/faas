@@ -147,6 +147,9 @@ type Client struct {
 	noConfigGuard bool
 	// replaceKind adds replace_kind=true to env and secret writes.
 	replaceKind bool
+	// purgeHistory makes secret deletes purge retained versions
+	// (WithPurgeHistory).
+	purgeHistory bool
 	// kindChangeNotice, when set, retries a kind conflict (see
 	// WithKindChangeNotice in client_env_kind.go).
 	kindChangeNotice KindChangeNotice
@@ -164,6 +167,14 @@ type Client struct {
 func (c *Client) WithoutConfigGuard() *Client {
 	cp := *c
 	cp.noConfigGuard = true
+	return &cp
+}
+
+// WithPurgeHistory returns a client whose secret deletes also delete every
+// retained earlier value of the key (ADR-20261128195037 §2.5).
+func (c *Client) WithPurgeHistory() *Client {
+	cp := *c
+	cp.purgeHistory = true
 	return &cp
 }
 
@@ -5431,7 +5442,15 @@ func (c *Client) UnsetSecretWithScopeAndStatus(ctx context.Context, slug, key, s
 	var out AppSecretRevocationResponse
 	headers := make(http.Header)
 	headers.Set("Prefer", "return=representation")
-	err := c.doWithHeaders(ctx, "DELETE", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope), nil, &out, headers)
+	path := c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope)
+	if c.purgeHistory {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + "purge_history=true"
+	}
+	err := c.doWithHeaders(ctx, "DELETE", path, nil, &out, headers)
 	return out, err
 }
 

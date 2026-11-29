@@ -25,47 +25,14 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, problem)
 		return
 	}
-	versions, ok := s.store.(state.SecretVersionStore)
-	if !ok {
-		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
-		return
-	}
 	variables, secrets, err := store.ConfigState(r.Context(), acct.ID, app.ID, scope)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
-	list, err := versions.ListAppSecretVersions(r.Context(), acct.ID, app.ID, scope, key)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read retained secret versions"))
-		return
-	}
-	current := secrets[key].ValueHash
-	var pick *state.SecretVersion
-	for i := range list {
-		if list[i].ValueHash != "" && list[i].ValueHash != current {
-			pick = &list[i]
-			break
-		}
-	}
-	if pick == nil {
-		api.WriteProblem(w, api.ErrSecretVersionNotRetained(key))
-		return
-	}
-	revisions, err := store.ListConfigRevisions(r.Context(), app.ID, scope, api.ConfigRevisionsRetained)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read config history"))
-		return
-	}
-	var restored int64
-	for _, rev := range revisions {
-		if rev.Secrets[key].ValueHash == pick.ValueHash {
-			restored = rev.Revision
-			break
-		}
-	}
-	if restored == 0 {
-		api.WriteProblem(w, api.ErrSecretVersionNotRetained(key))
+	pick, restored, prob := s.secretUndoTarget(r, store, acct, app, scope, key, secrets[key].ValueHash)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	out := api.ConfigRollbackResponse{RestoredRevision: restored, Set: []string{}, Deleted: []string{},
@@ -74,6 +41,10 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 		Source: state.ConfigSourceRollback, RestoredRevision: restored},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Secrets: []state.ConfigGuardSecret{pick.GuardSecret()}}
+	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read config"))
+		return
+	}
 	if !s.applyConfigRollback(w, r, acct, app, restore, &out) {
 		return
 	}
@@ -83,11 +54,44 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 	writeJSON(w, http.StatusOK, out)
 }
 
+// secretUndoTarget picks the newest retained version of key whose value
+// differs from current, and the config revision that recorded it.
+func (s *server) secretUndoTarget(r *http.Request, store state.ConfigRevisionStore, acct state.Account, app state.App, scope, key, current string) (*state.SecretVersion, int64, *api.Problem) {
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		return nil, 0, api.ErrCapacity("secret history is unavailable")
+	}
+	list, err := versions.ListAppSecretVersions(r.Context(), acct.ID, app.ID, scope, key)
+	if err != nil {
+		return nil, 0, api.ErrCapacity("could not read retained secret versions")
+	}
+	var pick *state.SecretVersion
+	for i := range list {
+		if list[i].ValueHash != "" && list[i].ValueHash != current {
+			pick = &list[i]
+			break
+		}
+	}
+	if pick == nil {
+		return nil, 0, api.ErrSecretVersionNotRetained(key)
+	}
+	revisions, err := store.ListConfigRevisions(r.Context(), app.ID, scope, api.ConfigRevisionsRetained)
+	if err != nil {
+		return nil, 0, api.ErrCapacity("could not read config history")
+	}
+	for _, rev := range revisions {
+		if rev.Secrets[key].ValueHash == pick.ValueHash {
+			return pick, rev.Revision, nil
+		}
+	}
+	return nil, 0, api.ErrSecretVersionNotRetained(key)
+}
+
 // purgeSecretHistory serves DELETE …/secrets/{key}?purge_history=true after a
 // successful removal: every retained version of the key is deleted, so a
 // leaked value cannot be restored or stay stored for 30 days.
 func (s *server) purgeSecretHistory(r *http.Request, acct state.Account, app state.App, scope, key string) error {
-	if r.URL.Query().Get("purge_history") != "true" {
+	if !wantsSecretHistoryPurge(r) {
 		return nil
 	}
 	versions, ok := s.store.(state.SecretVersionStore)
@@ -102,4 +106,19 @@ func (s *server) purgeSecretHistory(r *http.Request, acct state.Account, app sta
 		"app_id": app.ID, "scope": scope, "name": key, "versions": n,
 	})
 	return nil
+}
+
+func wantsSecretHistoryPurge(r *http.Request) bool {
+	return r.URL.Query().Get("purge_history") == "true"
+}
+
+// purgeRemovedSecretHistory answers DELETE …?purge_history=true for a key
+// already removed: there is nothing to revoke, only its retained versions to
+// delete.
+func (s *server) purgeRemovedSecretHistory(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) {
+	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

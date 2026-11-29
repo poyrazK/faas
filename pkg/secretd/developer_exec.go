@@ -22,8 +22,11 @@ type DeveloperExecStore interface {
 	DeveloperExecScopeProtected(ctx context.Context, appID, scope string) (bool, error)
 	// AppSecretKeysInScope lists appID's sealed keys in scope.
 	AppSecretKeysInScope(ctx context.Context, appID, scope string) ([]string, error)
-	// RecordDeveloperOpen appends the audit row before any value leaves.
-	RecordDeveloperOpen(ctx context.Context, accountID, appID, scope, userID string, entries int) error
+	// RecordDeveloperOpen appends the audit row before any value leaves,
+	// unless userID already has limit opens since a time; the count and the
+	// append are atomic per person, so concurrent opens cannot overshoot.
+	// It reports whether the open was recorded.
+	RecordDeveloperOpen(ctx context.Context, accountID, appID, scope, userID string, entries int, since time.Time, limit int) (bool, error)
 	// DeveloperOpensSince counts userID's opens since a time.
 	DeveloperOpensSince(ctx context.Context, userID string, since time.Time) (int, error)
 }
@@ -66,7 +69,8 @@ func (s *Server) OpenAppSecretsForDeveloper(ctx context.Context, req *secretdpb.
 	if protected {
 		return refuse(ReasonNotAuthorized, codes.PermissionDenied, "env exec never opens a protected environment's values")
 	}
-	opens, err := store.DeveloperOpensSince(ctx, userID, s.now().Add(-time.Hour))
+	window := s.now().Add(-time.Hour)
+	opens, err := store.DeveloperOpensSince(ctx, userID, window)
 	if err != nil {
 		s.log.Error("secretd: env exec open count", "err", err)
 		return nil, rpcErr(codes.Unavailable, "secretd could not count the person's opens")
@@ -91,10 +95,15 @@ func (s *Server) OpenAppSecretsForDeveloper(ctx context.Context, req *secretdpb.
 	}
 	// The record precedes the plaintext: an open that cannot be recorded
 	// does not happen.
-	if err := store.RecordDeveloperOpen(ctx, target.AccountID, appID, scope, userID, len(values)); err != nil {
+	recorded, err := store.RecordDeveloperOpen(ctx, target.AccountID, appID, scope, userID, len(values), window, api.EnvExecOpensPerHour)
+	if err != nil {
 		clear(values)
 		s.log.Error("secretd: record env exec open", "app_id", logsanitize.Field(appID), "err", err)
 		return nil, rpcErr(codes.Unavailable, "secretd could not record the open")
+	}
+	if !recorded {
+		clear(values)
+		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, "env exec allows 30 opens per person per hour")
 	}
 	s.metrics.open(rpcOpenAppSecretsForDeveloper, "developer")
 	return &secretdpb.OpenAppSecretsForDeveloperResponse{Values: values}, nil

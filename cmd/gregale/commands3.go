@@ -1273,7 +1273,9 @@ func secretsUnset(args []string) int {
 		client = client.WithoutConfigGuard()
 	}
 	printMutationTarget(*app, *scope, appSource, scopeSource)
-	unsetPurgesHistory = *purgeHistory
+	if *purgeHistory {
+		client = client.WithPurgeHistory()
+	}
 	if len(keys) > 1 {
 		return executeSecretsUnsetBatch(client, *app, keys, *scope, *restart, *waitForAck, *timeout)
 	}

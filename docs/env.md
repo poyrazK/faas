@@ -189,6 +189,10 @@ so there is no `.env` file to copy around or leak.
   with the key names (never the values). A person can open values 30 times an
   hour.
 - The command's exit code is `env exec`'s exit code.
+- It sets what the app sees at runtime from its own configuration: the
+  project environment's configuration, then the app's variables and sealed
+  values over it. A project environment's shared secrets are not opened; set
+  them yourself if the command needs them.
 
 ## Config guard
 

@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -18,7 +19,13 @@ import (
 func (s *server) envKeyKindOther(ctx context.Context, accountID, appID, scope, key string, writingPlain bool) (bool, error) {
 	if writingPlain {
 		secret, err := s.store.GetAppSecretInScope(ctx, accountID, appID, scope, key)
-		if err != nil || secret == nil {
+		if errors.Is(err, state.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if secret == nil {
 			return false, nil
 		}
 		return secret.ManagedPostgresBindingID == "" && secret.ManagedObjectStorageCredentialID == "", nil
@@ -51,10 +58,61 @@ func (s *server) envKeyKindCheck(r *http.Request, app state.App, scope, key stri
 	return true, nil
 }
 
-// envKeyKindReplace removes the other kind's row after the new value saved.
-func (s *server) envKeyKindReplace(ctx context.Context, app state.App, scope, key string, wrotePlain bool) error {
+// envKeyKindReplace removes the other kind's row after the new value saved,
+// as its own config revision (ADR-20261128195037 §1.3), so config history and
+// rollback see the key in one kind. Removing a sealed value is a revocation,
+// like `env unset`.
+func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app state.App, scope, key string, wrotePlain bool) error {
+	ctx := r.Context()
+	change := s.beginConfigChange(r, acct, app, scope, "")
+	var err error
+	source := state.ConfigSourceEnvDelete
 	if wrotePlain {
-		return s.store.DeleteAppSecretInScope(ctx, app.AccountID, app.ID, scope, key)
+		source = state.ConfigSourceSecretDelete
+		_, err = s.store.DeleteAppSecretInScopeWithRevocation(ctx, app.AccountID, app.ID, scope, key)
+	} else {
+		err = s.store.DeleteAppEnvInScope(ctx, app.AccountID, app.ID, scope, key)
 	}
-	return s.store.DeleteAppEnvInScope(ctx, app.AccountID, app.ID, scope, key)
+	if err != nil {
+		s.abandonConfigChange(ctx, change)
+		return err
+	}
+	s.finishConfigChange(ctx, change, source, key, wrotePlain)
+	return nil
+}
+
+// restoreOneKindPerKey keeps a rollback or undo from leaving a key in both
+// kinds (ADR-20261128195037 §1.3): a restored sealed value removes the key's
+// plain variable, and a restored plain variable removes the key's sealed
+// value unless a managed resource owns it. variables and secrets are the
+// scope's current state.
+func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope string, restore *state.ConfigRestore, variables map[string]string, secrets map[string]state.ConfigSecretFingerprint) error {
+	touchedVar := map[string]bool{}
+	for _, v := range restore.Variables {
+		touchedVar[v.Key] = true
+	}
+	touchedSecret := map[string]bool{}
+	for _, sec := range restore.Secrets {
+		touchedSecret[sec.Key] = true
+	}
+	for _, sec := range restore.Secrets {
+		if _, plain := variables[sec.Key]; sec.Existed && plain && !touchedVar[sec.Key] {
+			restore.Variables = append(restore.Variables, state.ConfigVariableRestore{Key: sec.Key, Delete: true})
+			touchedVar[sec.Key] = true
+		}
+	}
+	for _, v := range restore.Variables {
+		if _, sealed := secrets[v.Key]; v.Delete || !sealed || touchedSecret[v.Key] {
+			continue
+		}
+		other, err := s.envKeyKindOther(ctx, app.AccountID, app.ID, scope, v.Key, true)
+		if err != nil {
+			return err
+		}
+		if other {
+			restore.Secrets = append(restore.Secrets, state.ConfigGuardSecret{Key: v.Key})
+			touchedSecret[v.Key] = true
+		}
+	}
+	return nil
 }

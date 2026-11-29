@@ -51,9 +51,12 @@ func (s *devExecStore) DeveloperOpensSince(_ context.Context, userID string, _ t
 	return n, nil
 }
 
-func (s *devExecStore) RecordDeveloperOpen(_ context.Context, accountID, appID, scope, userID string, entries int) error {
+func (s *devExecStore) RecordDeveloperOpen(ctx context.Context, accountID, appID, scope, userID string, _ int, since time.Time, limit int) (bool, error) {
+	if n, _ := s.DeveloperOpensSince(ctx, userID, since); n >= limit {
+		return false, nil
+	}
 	s.audit = append(s.audit, accountID+"/"+appID+"/"+scope+"/"+userID)
-	return nil
+	return true, nil
 }
 
 // ADR-20261128195037 §3: only apid's developer-exec leaf opens a scope's

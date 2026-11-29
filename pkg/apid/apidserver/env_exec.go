@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -79,7 +80,7 @@ func (s *server) envExecApp(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, prob)
 		return
 	}
-	plain, err := s.store.ListAppEnvInScope(r.Context(), app.AccountID, app.ID, scope)
+	plain, err := s.envExecPlainValues(r.Context(), app, scope)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
@@ -196,10 +197,10 @@ func envExecOpenProblem(scope string, err error) *api.Problem {
 }
 
 // envExecResponse merges plain values under sealed ones, as at runtime.
-func envExecResponse(slug, scope string, plain []state.AppEnv, sealed map[string]string) api.EnvExecResponse {
+func envExecResponse(slug, scope string, plain map[string]string, sealed map[string]string) api.EnvExecResponse {
 	resp := api.EnvExecResponse{App: slug, Scope: scope, Variables: make(map[string]string, len(plain)+len(sealed)), SealedKeys: []string{}}
-	for _, row := range plain {
-		resp.Variables[row.Key] = row.Value
+	for key, value := range plain {
+		resp.Variables[key] = value
 	}
 	for key, value := range sealed {
 		resp.Variables[key] = value
@@ -214,4 +215,36 @@ func scopeOrDefault(scope string) string {
 		return api.DefaultEnvScope
 	}
 	return scope
+}
+
+// envExecPlainValues returns the scope's readable values in runtime order
+// (ADR-20261128195037 §3.1): the project environment's configuration
+// (ADR-1136), then the app's plain variables over it. A PR preview inherits
+// nothing, as at runtime. The project environment's shared secrets
+// (ADR-1139) are not opened by env exec.
+func (s *server) envExecPlainValues(ctx context.Context, app state.App, scope string) (map[string]string, error) {
+	out := map[string]string{}
+	if app.ProjectID != "" && app.PreviewOfSlug == "" {
+		config, err := s.store.ProjectEnvironmentConfigLatest(ctx, app.AccountID, app.ProjectID, scope)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			inherited, err := api.ProjectEnvironmentConfigEnv(config.Values)
+			if err != nil {
+				return nil, err
+			}
+			for key, value := range inherited {
+				out[key] = value
+			}
+		}
+	}
+	rows, err := s.store.ListAppEnvInScope(ctx, app.AccountID, app.ID, scope)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.Key] = row.Value
+	}
+	return out, nil
 }
