@@ -1457,8 +1457,14 @@ message SandboxRunStart {
   // books the VM there again and vmmd hands its stream to this one. The
   // machine fields above must match the session's.
   SandboxRunReattach reattach = 26;
+  // base names the platform drive0 a preset session boots in place of the
+  // agent base, one schedd's FAAS_SCHEDD_SANDBOX_BASES enables ("ubuntu",
+  // ADR-20261128180407 amendment 2); empty is the agent base. schedd echoes
+  // it in AgentRunBooted.base, and agentd closes a session it is not echoed
+  // for, so a schedd that does not know the field never boots the wrong one.
+  string base = 27;
   // browser_profile is the session's browser profile (ADR-20261128180713 §2).
-  SandboxBrowserProfile browser_profile = 27;
+  SandboxBrowserProfile browser_profile = 28;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1797,6 +1803,9 @@ message AgentRunBooted {
   // (ADR-20261117091026 §3); agentd closes a session with a policy that
   // boots without it.
   bool egress_policy = 4;
+  // base echoes SandboxRunStart.base for the session schedd booted
+  // (ADR-20261128180407 amendment 2).
+  string base = 6;
 }
 
 message AgentRunOutput {

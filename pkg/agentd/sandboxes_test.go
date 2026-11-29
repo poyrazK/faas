@@ -64,6 +64,15 @@ func (f *fakeSandboxSchedd) volumeState() (backups, deletes []string) {
 	return append([]string(nil), f.volumeBackups...), append([]string(nil), f.volumeDeletes...)
 }
 
+// echoBase is the base the fake schedd reports booting: the one asked for,
+// or none for the "old-schedd" script, a schedd from before bases.
+func echoBase(script string, start *scheddpb.SandboxRunStart) string {
+	if script == "old-schedd" {
+		return ""
+	}
+	return start.GetBase()
+}
+
 func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	first, err := stream.Recv()
 	if err != nil {
@@ -126,7 +135,8 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
-		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil}}}); err != nil {
+		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil,
+		Base: echoBase(script, start)}}}); err != nil {
 		return err
 	}
 	// vmmd's usage of the session VM, cumulative (step 11).

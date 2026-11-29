@@ -3724,8 +3724,14 @@ type SandboxRunStart struct {
 	// books the VM there again and vmmd hands its stream to this one. The
 	// machine fields above must match the session's.
 	Reattach *SandboxRunReattach `protobuf:"bytes,26,opt,name=reattach,proto3" json:"reattach,omitempty"`
+	// base names the platform drive0 a preset session boots in place of the
+	// agent base, one schedd's FAAS_SCHEDD_SANDBOX_BASES enables ("ubuntu",
+	// ADR-20261128180407 amendment 2); empty is the agent base. schedd echoes
+	// it in AgentRunBooted.base, and agentd closes a session it is not echoed
+	// for, so a schedd that does not know the field never boots the wrong one.
+	Base string `protobuf:"bytes,27,opt,name=base,proto3" json:"base,omitempty"`
 	// browser_profile is the session's browser profile (ADR-20261128180713 §2).
-	BrowserProfile *SandboxBrowserProfile `protobuf:"bytes,27,opt,name=browser_profile,json=browserProfile,proto3" json:"browser_profile,omitempty"`
+	BrowserProfile *SandboxBrowserProfile `protobuf:"bytes,28,opt,name=browser_profile,json=browserProfile,proto3" json:"browser_profile,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3940,6 +3946,13 @@ func (x *SandboxRunStart) GetReattach() *SandboxRunReattach {
 		return x.Reattach
 	}
 	return nil
+}
+
+func (x *SandboxRunStart) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
 }
 
 func (x *SandboxRunStart) GetBrowserProfile() *SandboxBrowserProfile {
@@ -6671,7 +6684,10 @@ type AgentRunBooted struct {
 	// egress_policy is set by a vmmd that enforces a session's domain policy
 	// (ADR-20261117091026 §3); agentd closes a session with a policy that
 	// boots without it.
-	EgressPolicy  bool `protobuf:"varint,4,opt,name=egress_policy,json=egressPolicy,proto3" json:"egress_policy,omitempty"`
+	EgressPolicy bool `protobuf:"varint,4,opt,name=egress_policy,json=egressPolicy,proto3" json:"egress_policy,omitempty"`
+	// base echoes SandboxRunStart.base for the session schedd booted
+	// (ADR-20261128180407 amendment 2).
+	Base          string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6739,6 +6755,13 @@ func (x *AgentRunBooted) GetEgressPolicy() bool {
 		return x.EgressPolicy
 	}
 	return false
+}
+
+func (x *AgentRunBooted) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
 }
 
 type AgentRunOutput struct {
@@ -11485,7 +11508,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\frequire_node\x18\x06 \x01(\bR\vrequireNode\x12\x12\n" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
-	"forkedFrom\"\xd4\b\n" +
+	"forkedFrom\"\xe8\b\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -11518,8 +11541,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0evolume_node_id\x18\x17 \x01(\tR\fvolumeNodeId\x125\n" +
 	"\x17volume_stored_backup_id\x18\x18 \x01(\tR\x14volumeStoredBackupId\x127\n" +
 	"\x18volume_source_sandbox_id\x18\x19 \x01(\tR\x15volumeSourceSandboxId\x12E\n" +
-	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\x12U\n" +
-	"\x0fbrowser_profile\x18\x1b \x01(\v2,.onebox.faas.schedd.v1.SandboxBrowserProfileR\x0ebrowserProfile\"\x9c\x01\n" +
+	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\x12\x12\n" +
+	"\x04base\x18\x1b \x01(\tR\x04base\x12U\n" +
+	"\x0fbrowser_profile\x18\x1c \x01(\v2,.onebox.faas.schedd.v1.SandboxBrowserProfileR\x0ebrowserProfile\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +
@@ -11730,7 +11754,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xa0\x01\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xb4\x01\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -11738,7 +11762,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"reattached\x18\x05 \x01(\bR\n" +
 	"reattached\x12\x18\n" +
 	"\aactions\x18\x03 \x01(\bR\aactions\x12#\n" +
-	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\">\n" +
+	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x12\n" +
+	"\x04base\x18\x06 \x01(\tR\x04base\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +
