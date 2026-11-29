@@ -43,7 +43,6 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`app`](#app) | Inspect, change, scale and operate apps |
-| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -3319,86 +3318,6 @@ Check observed network health without sending probe traffic
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
-
-
-## sandbox
-
-Run code in disposable sandboxes and inspect past runs
-
-`gregale sandbox [<subcommand>]`
-
-### sandbox session
-
-List, pause, resume, fork and close sandbox sessions
-
-#### sandbox session list
-
-List sandbox sessions, newest first
-
-`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--paused` | only paused persistent sessions |  |
-| `--state <STATE>` | only sessions in this state |  |
-| `--limit <N>` | sessions per page (default 50) |  |
-
-Examples:
-
-```sh
-gregale sandbox session list --paused
-```
-
-#### sandbox session get
-
-Show one session
-
-`gregale sandbox session get <id>`
-
-#### sandbox session pause
-
-Pause a persistent session, keeping its memory and /workspace
-
-`gregale sandbox session pause [--no-wait] [--wait-timeout <D>] <id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--no-wait` | ask and return without waiting |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-#### sandbox session resume
-
-Resume a paused session
-
-`gregale sandbox session resume [--no-wait] [--wait-timeout <D>] <id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--no-wait` | ask and return without waiting |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-#### sandbox session fork
-
-Start sessions from a session&#39;s memory and /workspace
-
-`gregale sandbox session fork [--count <N>] [--kind <KIND>] <id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
-| `--kind <KIND>` | the forks&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
-
-Examples:
-
-```sh
-gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
-```
-
-#### sandbox session delete
-
-Close a session; its memory and workspace go with it
-
-`gregale sandbox session delete <id>`
 
 
 ## invocation
@@ -8745,7 +8664,7 @@ List alert rules
 
 Add an alert rule
 
-`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
+`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8760,6 +8679,8 @@ Add an alert rule
 | `--edge-rule-id <ID>` | edge rule for edge_rule_hits / edge_rule_log_hits (empty = all rules) |  |
 | `--mcp-readiness-scope <SCOPE>` | readiness environment; omitted means all environments (immutable) |  |
 | `--failure-source <SOURCE>` | any\|cron\|queue\|delayed_task\|async_invoke\|inbound_webhook |  |
+| `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
+| `--cron <CRON_ID>` | with --failure-source cron: count only this cron&#39;s invocations (see gregale cron list) |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
@@ -8815,7 +8736,7 @@ gregale alert deliveries --app my-api --interactive
 
 Update one alert rule
 
-`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [<alert-id>]`
+`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [<alert-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8833,6 +8754,8 @@ Update one alert rule
 | `--post-deploy-rollback-window <duration>` | completed-release rollback window (0 off; up to 1h) |  |
 | `--webhook-secret-stdin` | read the replacement webhook secret from stdin |  |
 | `--notify-resolved` | send the webhook alert.resolved events (=false turns them off) |  |
+| `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
+| `--cron <CRON_ID>` | cron failure rule: count only this cron&#39;s invocations (--cron= clears) |  |
 
 Examples:
 

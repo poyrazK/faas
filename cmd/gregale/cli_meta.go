@@ -1373,6 +1373,8 @@ var cliCommands = []cliCommand{
 				{Name: "edge-rule-id", Short: "edge rule for edge_rule_hits / edge_rule_log_hits (empty = all rules)", Value: "ID"},
 				{Name: "mcp-readiness-scope", Short: "readiness environment; omitted means all environments (immutable)", Value: "SCOPE"},
 				{Name: "failure-source", Short: "any|cron|queue|delayed_task|async_invoke|inbound_webhook", Value: "SOURCE"},
+				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
+				{Name: "cron", Short: "with --failure-source cron: count only this cron's invocations (see gregale cron list)", Value: "CRON_ID"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
@@ -1411,6 +1413,8 @@ var cliCommands = []cliCommand{
 				{Name: "post-deploy-rollback-window", Short: "completed-release rollback window (0 off; up to 1h)", Value: "duration"},
 				{Name: "webhook-secret-stdin", Short: "read the replacement webhook secret from stdin"},
 				{Name: "notify-resolved", Short: "send the webhook alert.resolved events (=false turns them off)", Bool: true},
+				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
+				{Name: "cron", Short: "cron failure rule: count only this cron's invocations (--cron= clears)", Value: "CRON_ID"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{
@@ -5915,6 +5919,22 @@ var cliCommands = []cliCommand{
 	{
 		Name: "auth", DocSlug: "application-auth", Short: "Add sign-up, sessions and users to your app (not your Gregale login)", Unreleased: true,
 		Subcommands: []cliSub{
+			{Name: "init", Short: "Set up Auth for the project in this directory: database, Auth app, SDK and sign-in pages", Positionals: []string{"[<name>]"}, Flags: []cliFlag{
+				{Name: "database", Value: "DATABASE", Short: "existing managed database name or ID (default: reuse or create NAME-db)"},
+				{Name: "framework", Value: "FRAMEWORK", Short: "project framework (default: detected)", ClosedSet: []string{"next", "react", "html", "node", "python"}},
+				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
+				{Name: "site-url", Value: "URL", Short: "application URL users return to after sign-in (default: the framework's local dev URL)"},
+				{Name: "region", Value: "REGION", Short: "region for a new database"},
+				{Name: "typescript", Short: "write TypeScript files (default: when tsconfig.json exists)"},
+				{Name: "src", Short: "put Next.js or Node files under src/ (default: when the project uses src/)"},
+				{Name: "next-major", Value: "N", Short: "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware"},
+				{Name: "fastapi", Short: "add the FastAPI dependency to the Python verifier (default: when FastAPI is a dependency)"},
+				{Name: "esm", Short: "the Node project is an ES module package (default: from package.json)"},
+				{Name: "yes", Short: "create the database and Auth app without asking"},
+				{Name: "dry-run", Short: "show what would be created and written, and change nothing"},
+				{Name: "no-write", Short: "set up Auth but return the project files instead of writing them"},
+			}, Notes: []string{"NAME defaults to the directory's name with -auth. An existing Auth app of that name is reused; otherwise the database (NAME-db, or --database) and the app are created after you confirm, showing what the plan includes.", "Files are added, never overwritten: Next.js gets a sign-in page on the hosted pages, a session cookie for server components and middleware protecting /dashboard; React (Vite) a client and a RequireAuth component; plain HTML a script; Node and Python a token verifier."},
+				Examples: []string{"gregale auth init", "gregale auth init shop-auth --database shop-db --yes", "gregale auth init --dry-run --json"}},
 			{Name: "create", Short: "Deploy a managed GoTrue Auth server bound to your database", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "database", Value: "DATABASE", Req: true, Short: "ready managed database name or ID"},
 				{Name: "site-url", Value: "URL", Req: true, Short: "application URL users return to after sign-in"},
