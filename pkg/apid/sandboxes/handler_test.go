@@ -62,6 +62,8 @@ type fakeStore struct {
 	// HTTP API actions recorded (ADR-20261128180713 §3).
 	threads    map[string]agentstore.SandboxThread
 	apiActions []fakeAPIAction
+	// storage are metered storage hours by account.
+	storage map[string][]agentstore.SandboxStorageHour
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {
@@ -182,6 +184,19 @@ func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id str
 	}
 	s.VolumeGB = gb
 	return true, nil
+}
+
+// SandboxStorageHours returns the metered hours in [from, to).
+func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []agentstore.SandboxStorageHour
+	for _, h := range f.storage[accountID] {
+		if !h.Hour.Before(from) && h.Hour.Before(to) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
 }
 
 // ForkSandbox queues a's forks as the Postgres store does: a running or

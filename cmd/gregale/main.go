@@ -645,6 +645,8 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-sessions":
+		return cmdSandboxSessions(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
 	case "agents":

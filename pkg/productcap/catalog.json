@@ -92,6 +92,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-sessions",
         "sandbox-templates"
       ],
       "consumers": [

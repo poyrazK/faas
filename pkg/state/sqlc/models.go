@@ -768,6 +768,8 @@ type AlertRule struct {
 	EnvironmentScope                string
 	RecoveryConfirmationChecks      int32
 	EnvironmentID                   pgtype.UUID
+	JobName                         pgtype.Text
+	CronID                          pgtype.UUID
 }
 
 type AlertRuleChannel struct {
@@ -1486,6 +1488,7 @@ type App struct {
 	ScalingRevision                   int64
 	SandboxTemplate                   bool
 	OwnerHomeNodeID                   pgtype.UUID
+	RouteOfAppID                      pgtype.UUID
 }
 
 type AppApiRoute struct {
@@ -5570,6 +5573,8 @@ type EgressFlowLog struct {
 	InstanceID string
 	RemoteIp   netip.Addr
 	RemotePort int32
+	Blocked    bool
+	Protocol   string
 }
 
 type EgressPolicy struct {
@@ -10821,18 +10826,23 @@ type McpCatalogMonitor struct {
 }
 
 type McpContractCheck struct {
-	DeploymentID    pgtype.UUID
-	AppID           pgtype.UUID
-	AccountID       pgtype.UUID
-	BaselineSha256  string
-	CandidateSha256 pgtype.Text
-	Candidate       []byte
-	Verdict         string
-	Changes         []byte
-	OverrideID      pgtype.UUID
-	CheckedAt       pgtype.Timestamptz
-	AcceptedAt      pgtype.Timestamptz
-	LiveAt          pgtype.Timestamptz
+	DeploymentID       pgtype.UUID
+	AppID              pgtype.UUID
+	AccountID          pgtype.UUID
+	BaselineSha256     string
+	CandidateSha256    pgtype.Text
+	Candidate          []byte
+	Verdict            string
+	Changes            []byte
+	OverrideID         pgtype.UUID
+	CheckedAt          pgtype.Timestamptz
+	AcceptedAt         pgtype.Timestamptz
+	LiveAt             pgtype.Timestamptz
+	ToolScan           []byte
+	ToolScanHigh       int32
+	ToolScanNewHigh    int32
+	ToolScanOverrideID pgtype.UUID
+	ToolScanReviewed   bool
 }
 
 type McpContractOverride struct {
@@ -10846,23 +10856,29 @@ type McpContractOverride struct {
 	DeploymentID     pgtype.UUID
 	UsedByDeployment pgtype.UUID
 	UsedAt           pgtype.Timestamptz
+	Kind             string
 }
 
 type McpListing struct {
-	AppID          pgtype.UUID
-	AccountID      pgtype.UUID
-	Title          string
-	Summary        string
-	Endpoint       string
-	Tools          []byte
-	RegistryName   string
-	ShowUsage      bool
-	Version        int32
-	PublishedAt    pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
-	Contract       []byte
-	ContractSha256 pgtype.Text
-	ProbeSecret    string
+	AppID              pgtype.UUID
+	AccountID          pgtype.UUID
+	Title              string
+	Summary            string
+	Endpoint           string
+	Tools              []byte
+	RegistryName       string
+	ShowUsage          bool
+	Version            int32
+	PublishedAt        pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	Contract           []byte
+	ContractSha256     pgtype.Text
+	ProbeSecret        string
+	ToolScan           []byte
+	ToolScanAt         pgtype.Timestamptz
+	ToolScanHigh       int32
+	ToolScanReview     string
+	ToolScanReviewedBy string
 }
 
 type McpOauthRetirement struct {
@@ -17304,6 +17320,15 @@ type SandboxSessionUsage struct {
 	BaseBillableMbMs        int64
 }
 
+type SandboxStorageHour struct {
+	AccountID      pgtype.UUID
+	Hour           pgtype.Timestamptz
+	PausedSessions int32
+	CaptureBytes   int64
+	VolumeBytes    int64
+	CreatedAt      pgtype.Timestamptz
+}
+
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
 type SandboxTemplate struct {
 	ID            pgtype.UUID
@@ -17862,6 +17887,15 @@ type StageWorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	LastAdmittedAt  pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type StaticEgressAddress struct {
+	Ip        netip.Addr
+	NodeID    pgtype.UUID
+	AccountID pgtype.UUID
+	Note      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type StaticEgressProvisioningGrant struct {

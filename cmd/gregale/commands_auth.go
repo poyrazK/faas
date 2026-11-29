@@ -31,7 +31,7 @@ const (
 
 func cmdAuth(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale auth <create|status|config|providers|keys|admin-key|users|orgs|signups|impersonations|emails|import|activity|sso|oauth-clients|service-accounts>", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth <init|create|status|config|providers|keys|admin-key|users|orgs|signups|impersonations|emails|import|activity|sso|oauth-clients|service-accounts>", "auth")
 		return 1
 	}
 	switch args[0] {
@@ -41,6 +41,8 @@ func cmdAuth(args []string) int {
 		return cmdAuthProviders(args[1:])
 	case "keys":
 		return cmdAuthKeys(args[1:])
+	case "init":
+		return cmdAuthInit(args[1:])
 	case "create":
 		return cmdAuthCreate(args[1:])
 	case "status":
@@ -72,7 +74,7 @@ func cmdAuth(args []string) int {
 		// Gregale account; other CLIs use the same verbs for account login.
 		return printErr("Not an account command", errors.New("`gregale auth` manages application Auth; use `gregale "+args[0]+"` for your Gregale account"))
 	default:
-		return printErr("Unknown auth command", errors.New("use create, status, config, providers, keys, admin-key, users, orgs, signups, impersonations, emails, import, activity, sso, oauth-clients or service-accounts"))
+		return printErr("Unknown auth command", errors.New("use init, create, status, config, providers, keys, admin-key, users, orgs, signups, impersonations, emails, import, activity, sso, oauth-clients or service-accounts"))
 	}
 }
 
@@ -142,42 +144,54 @@ func cmdAuthCreate(args []string) int {
 	if db.State != "ready" {
 		return printErr("Database unavailable", errors.New("the managed database must be ready"))
 	}
+	external, code := deployAuthApp(ctx, client, fs.Arg(0), db.ID, opts, *resume)
+	if code != 0 {
+		return code
+	}
+	if !jsonOutput {
+		issuer := external + "/auth/v1"
+		PrintOK(osStdout, "Auth is deployed for %s", fs.Arg(0))
+		_, _ = fmt.Fprintf(osStdout, "  issuer:   %s\n  jwks:     %s/.well-known/jwks.json\n  audience: %s\n", issuer, issuer, authAudience)
+		_, _ = fmt.Fprintf(osStdout, "Verify these tokens in a Data API:\n  gregale data-api create <name> --database %s --issuer %s --jwks-url %s/.well-known/jwks.json --audience %s\n", opts.database, issuer, issuer, authAudience)
+	}
+	return 0
+}
+
+// deployAuthApp creates (or, resuming, loads) the Auth app, binds it to the
+// database, seals its settings and deploys the template. It returns the app's
+// external origin, or a non-zero exit code after printing the problem.
+func deployAuthApp(ctx context.Context, client *api.Client, slug, database string, opts authCreateOptions, resume bool) (string, int) {
 	var app api.AppResponse
-	if *resume {
-		app, err = client.GetApp(ctx, fs.Arg(0))
+	var err error
+	if resume {
+		app, err = client.GetApp(ctx, slug)
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn})
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn})
 	}
 	if err != nil {
-		return printErr("Could not create Auth app", err)
+		return "", printErr("Could not create Auth app", err)
 	}
 	if app.Type != "" && app.Type != "app" {
-		return printErr("Invalid Auth app", errors.New("application Auth requires an app workload"))
+		return "", printErr("Invalid Auth app", errors.New("application Auth requires an app workload"))
 	}
 	external, err := authExternalOrigin(app)
 	if err != nil {
-		return printErr("Could not determine the Auth URL", err)
+		return "", printErr("Could not determine the Auth URL", err)
 	}
 	// Retain partially configured intent on failure: the ordinary app and
 	// binding recovery paths own cleanup and retries, never an ad-hoc rollback.
-	if err := configureAuth(ctx, client, app, db.ID, external, opts); err != nil {
-		return printErr("Auth configuration failed; the app is retained for recovery", err)
+	if err := configureAuth(ctx, client, app, database, external, opts); err != nil {
+		return "", printErr("Auth configuration failed; the app is retained for recovery", err)
 	}
 	deployArgs := []string{"--name", app.Slug, "--template", "auth", "--dockerfile", "--healthcheck-path", "/healthz", "--no-doctor"}
 	if opts.scope != api.DefaultEnvScope {
 		deployArgs = append(deployArgs, "--environment", opts.scope)
 	}
 	if code := cmdDeployTarballToExisting(ctx, deployArgs, true); code != 0 {
-		return code
+		return "", code
 	}
-	if !jsonOutput {
-		issuer := external + "/auth/v1"
-		PrintOK(osStdout, "Auth is deployed for %s", app.Slug)
-		_, _ = fmt.Fprintf(osStdout, "  issuer:   %s\n  jwks:     %s/.well-known/jwks.json\n  audience: %s\n", issuer, issuer, authAudience)
-		_, _ = fmt.Fprintf(osStdout, "Verify these tokens in a Data API:\n  gregale data-api create <name> --database %s --issuer %s --jwks-url %s/.well-known/jwks.json --audience %s\n", opts.database, issuer, issuer, authAudience)
-	}
-	return 0
+	return external, 0
 }
 
 func configureAuth(ctx context.Context, client *api.Client, app api.AppResponse, database, external string, opts authCreateOptions) error {
