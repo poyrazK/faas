@@ -190,24 +190,44 @@ func clientPathBreadth(events []state.EdgeRuleEvent) map[string]int {
 	return out
 }
 
-// clientsOutsideCatalog marks the clients a CRS rule outside the
-// false-positive catalog flagged in the window (ADR-831 amendment 25). Real
-// users sending GraphQL or SQL snippets trip only catalog rules; an attacker
-// probing an endpoint with a catalog rule usually trips others too.
+// clientsOutsideCatalog marks the clients that tripped what real users do
+// not in the window (ADR-831 amendment 25): a CRS rule outside the
+// false-positive catalog, or catalog rules of more than one family. Real
+// users send one kind of legitimate content (GraphQL, SQL text or HTML); an
+// attacker probing an endpoint usually trips other rules, or mixes SQL
+// injection (942100) with XSS (941160), both in the catalog.
 func clientsOutsideCatalog(events []state.EdgeRuleEvent) map[string]bool {
 	out := map[string]bool{}
+	families := map[string]string{}
 	for _, e := range events {
 		if e.ClientIP == "" || out[e.ClientIP] {
 			continue
 		}
 		for _, crs := range e.WAFRuleIDs {
-			if api.EdgeWAFKnownFalsePositive(crs) == "" {
+			family := falsePositiveFamily(crs)
+			if seen, ok := families[e.ClientIP]; family == "" || (ok && seen != family) {
 				out[e.ClientIP] = true
 				break
 			}
+			families[e.ClientIP] = family
 		}
 	}
 	return out
+}
+
+// falsePositiveFamily is the kind of legitimate content a catalog CRS rule
+// flags, or "" for a rule outside the catalog. One GraphQL client trips
+// 942190 in URLs and 932235 and 942290 in bodies; that is one family.
+func falsePositiveFamily(crs int) string {
+	switch {
+	case api.EdgeWAFKnownFalsePositive(crs) == "":
+		return ""
+	case crs == 942190 || crs == 932235 || crs == 942290:
+		return "graphql"
+	case crs == 941160:
+		return "html"
+	}
+	return "sql"
 }
 
 // reviewNetwork is the /24 (IPv6 /48) a client address belongs to, or the
@@ -303,17 +323,24 @@ func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
 	case g.KnownFalsePositive != "":
 		if missing := falsePositiveEvidenceMissing(g); missing != "" {
 			return api.EdgeWAFReviewUndecided, fmt.Sprintf("CRS %d is a documented false positive (%s), but %s; "+
-				"an attacker probing one endpoint looks the same, so open the example requests before excluding it",
-				g.CRSRuleID, g.KnownFalsePositive, missing)
+				"an attacker probing one endpoint looks the same, so open the example requests, then exclude it with %s if they are legitimate",
+				g.CRSRuleID, g.KnownFalsePositive, missing, excludeCommand(g))
 		}
 		return api.EdgeWAFReviewLikelyFalsePositive, fmt.Sprintf("a documented false positive (%s), from %d clients on %d networks over %s",
-			g.KnownFalsePositive, g.Clients, g.Networks, g.LastSeen.Sub(g.FirstSeen).Round(time.Minute))
+			g.KnownFalsePositive, g.Clients, g.Networks, g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute))
 	case g.Clients >= api.EdgeWAFReviewMinClients && g.TopClientPercent <= 50:
 		return api.EdgeWAFReviewUndecided, fmt.Sprintf("%d clients were flagged on this path and none sent most of the detections, "+
 			"as with a false positive, but a few addresses probing one endpoint look the same; "+
-			"open the example requests before excluding it", g.Clients)
+			"open the example requests, then exclude it with %s if they are legitimate", g.Clients, excludeCommand(g))
 	}
 	return api.EdgeWAFReviewUndecided, "too few clients to tell; open the example requests"
+}
+
+// excludeCommand is the CLI command that excludes g's CRS rule: the review
+// offers an Exclude button only on likely false positives, so a review
+// group's reason says how to exclude it by hand.
+func excludeCommand(g api.EdgeWAFReviewGroup) string {
+	return fmt.Sprintf("`gregale edge rule waf update %s --add %d`", g.RuleID, g.CRSRuleID)
 }
 
 // falsePositiveEvidenceMissing says what a documented false positive lacks
@@ -331,9 +358,9 @@ func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup) string {
 	case g.TopClientPercent > 50:
 		return fmt.Sprintf("one client sent %d%% of it", g.TopClientPercent)
 	case g.LastSeen.Sub(g.FirstSeen) < api.EdgeWAFReviewMinSpan:
-		return fmt.Sprintf("it all arrived within %s", g.LastSeen.Sub(g.FirstSeen).Round(time.Minute))
+		return fmt.Sprintf("it all arrived within %s, under %s", g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute), api.EdgeWAFReviewMinSpan)
 	case g.OtherSignatureClients*2 >= g.Clients:
-		return fmt.Sprintf("%d of its %d clients also tripped signatures outside the catalog", g.OtherSignatureClients, g.Clients)
+		return fmt.Sprintf("%d of its %d clients also tripped signatures outside the catalog or of another kind", g.OtherSignatureClients, g.Clients)
 	}
 	return ""
 }

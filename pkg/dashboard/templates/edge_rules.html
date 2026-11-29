@@ -446,7 +446,7 @@
                 <td>{{.Events}}</td>
                 <td>{{.Clients}}</td>
                 <td>{{.RuleLabel}}{{if .RuleMode}} <span class="muted">({{.RuleMode}})</span>{{end}}</td>
-                <td class="actions nowrap">{{if and (not .Excluded) (eq .Assessment "likely_false_positive")}}<form method="POST" action="/dashboard/apps/{{$.Data.App.Slug}}/edge-rules/{{.RuleID}}/waf-exclusions"><input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}"><input type="hidden" name="crs_rule_id" value="{{.CRSRuleID}}"><button type="submit">Exclude {{.CRSRuleID}}</button></form>{{end}}</td>
+                <td class="actions nowrap">{{if .CanExclude}}<form method="POST" action="/dashboard/apps/{{$.Data.App.Slug}}/edge-rules/{{.RuleID}}/waf-exclusions"><input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}"><input type="hidden" name="crs_rule_id" value="{{.CRSRuleID}}"><button type="submit">Exclude {{.CRSRuleID}}</button></form>{{end}}</td>
               </tr>
             {{end}}
           </tbody>

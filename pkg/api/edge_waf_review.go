@@ -67,7 +67,8 @@ type EdgeWAFReviewGroup struct {
 	ScannerPercent   int    `json:"scanner_percent"`
 	// Networks counts the distinct /24 (IPv6 /48) networks of the group's
 	// clients; OtherSignatureClients how many of them also tripped a CRS
-	// rule outside the false-positive catalog in the window (amendment 25).
+	// rule outside the catalog, or catalog rules of another kind (SQL text,
+	// HTML, GraphQL), in the window (amendment 25).
 	Networks              int       `json:"networks"`
 	OtherSignatureClients int       `json:"other_signature_clients"`
 	FirstSeen             time.Time `json:"first_seen"`

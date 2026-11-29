@@ -293,6 +293,12 @@ func TestWAFReviewFalsePositiveNeedsEvidence(t *testing.T) {
 		"clients also trip other signatures": {hits: append(each(spread, 90*time.Minute, 942100),
 			hit{"198.51.100.1", time.Minute, []int{942100, 942260}}, hit{"203.0.113.2", 91 * time.Minute, []int{941100}}),
 			want: api.EdgeWAFReviewUndecided, wantReason: "2 of its 3 clients also tripped signatures outside the catalog"},
+		// Bots mixing SQL injection and XSS trip only catalog rules, but of
+		// two kinds; real users send one kind of content.
+		"bots mixing SQLi and XSS": {hits: append(each(spread, 90*time.Minute, 942100), each(spread, 90*time.Minute+time.Minute, 941160)...),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients also tripped signatures outside the catalog or of another kind"},
+		"GraphQL in URLs and bodies is one kind": {hits: append(each(spread, 90*time.Minute, 942190), each(spread, 90*time.Minute+time.Minute, 932235, 942290)...),
+			want: api.EdgeWAFReviewLikelyFalsePositive},
 		"GraphQL trips two catalog rules at once": {hits: each(spread, 90*time.Minute, 932235, 942290),
 			want: api.EdgeWAFReviewLikelyFalsePositive},
 	} {

@@ -27,8 +27,6 @@ func wafReviewRuleParams(accountID, appID string) state.CreateEdgeRuleParams {
 	}
 }
 
-// graphqlDetections are three clients' detections of a GraphQL query in the
-// URL, the documented false positive CRS 942190.
 // graphqlDetections are GraphQL queries from three clients on three
 // networks over three hours: the evidence a documented false positive needs
 // before the review calls it likely (ADR-831 amendment 25).
