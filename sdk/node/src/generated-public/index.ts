@@ -104,6 +104,8 @@ export type { APISandboxVerification } from './models/APISandboxVerification.js'
 export type { AppAgentBinding } from './models/AppAgentBinding.js';
 export type { AppBindingInventory } from './models/AppBindingInventory.js';
 export type { AppBindingInventoryItem } from './models/AppBindingInventoryItem.js';
+export type { AppBlockedEgressDestination } from './models/AppBlockedEgressDestination.js';
+export type { AppBlockedEgressResponse } from './models/AppBlockedEgressResponse.js';
 export type { AppConfiguredResources } from './models/AppConfiguredResources.js';
 export type { AppCostCoverage } from './models/AppCostCoverage.js';
 export type { AppCostMeter } from './models/AppCostMeter.js';
