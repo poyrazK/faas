@@ -37,5 +37,9 @@ export type PutMCPListingRequest = {
    * App secret holding a bearer token the gate sends when listing a candidate's tools, for a server that checks credentials itself. Needs a contract, sent or kept; empty on a republish that keeps the contract keeps the current one.
    */
   probe_secret?: string;
+  /**
+   * Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked).
+   */
+  scan_review_reason?: string;
 };
 
