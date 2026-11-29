@@ -38,6 +38,7 @@ func (r EgressFlowRecord) protocolOrTCP() string {
 type EgressFlowFilter struct {
 	Remote    netip.Prefix
 	AccountID string
+	AppID     string
 	Blocked   *bool
 	From, To  time.Time
 	Limit     int
@@ -96,8 +97,9 @@ func (s *PgStore) ListEgressFlows(ctx context.Context, f EgressFlowFilter) ([]Eg
 		   and ($2 = '' or account_id = $2)
 		   and observed_at >= $3 and observed_at < $4
 		   and ($6::bool is null or blocked = $6::bool)
+		   and ($7 = '' or app_id = $7)
 		 order by observed_at desc, id desc
-		 limit $5`, remote, f.AccountID, f.From.UTC(), f.To.UTC(), f.Limit, f.Blocked)
+		 limit $5`, remote, f.AccountID, f.From.UTC(), f.To.UTC(), f.Limit, f.Blocked, f.AppID)
 	if err != nil {
 		return nil, fmt.Errorf("state: list egress flows: %w", mapErr(err))
 	}
@@ -152,6 +154,9 @@ func (m *MemStore) ListEgressFlows(_ context.Context, f EgressFlowFilter) ([]Egr
 			continue
 		}
 		if f.AccountID != "" && r.AccountID != f.AccountID {
+			continue
+		}
+		if f.AppID != "" && r.AppID != f.AppID {
 			continue
 		}
 		if f.Blocked != nil && r.Blocked != *f.Blocked {

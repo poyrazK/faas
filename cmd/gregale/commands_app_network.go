@@ -35,7 +35,17 @@ type appNetworkSnapshot struct {
 	ServiceDiscovery appNetworkServiceDiscovery `json:"service_discovery"`
 	PrivateNetwork   appNetworkPrivateNetwork   `json:"private_network"`
 	Upstreams        appNetworkUpstreams        `json:"upstreams"`
+	BlockedEgress    appNetworkBlockedEgress    `json:"blocked_egress"`
 	ObservedAt       string                     `json:"observed_at"`
+}
+
+// appNetworkBlockedEgress is the app's blocked outbound destinations over
+// the last 24 hours.
+type appNetworkBlockedEgress struct {
+	Available    bool                              `json:"available"`
+	Destinations []api.AppBlockedEgressDestination `json:"destinations"`
+	Truncated    bool                              `json:"truncated,omitempty"`
+	Error        string                            `json:"error,omitempty"`
 }
 
 type appNetworkApp struct {
@@ -103,7 +113,7 @@ type appNetworkDoctorReport struct {
 // intent actions.
 func cmdAppNetwork(slug string, args []string) int {
 	if slug == "" || len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 	if args[0] == "attach" {
@@ -112,8 +122,11 @@ func cmdAppNetwork(slug string, args []string) int {
 	if args[0] == "detach" {
 		return cmdAppNetworkDetach(slug, args[1:])
 	}
+	if args[0] == "blocked" {
+		return cmdAppNetworkBlocked(slug, args[1:])
+	}
 	if (args[0] != "show" && args[0] != "doctor") || len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> network {show|doctor|blocked [--since 24h] [--limit N]|attach <network-id> --region REGION --cidrs CIDR[,CIDR...]|detach}", "apps")
 		return 1
 	}
 
@@ -158,8 +171,9 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 			Status:    "unavailable",
 			Detail:    "private network attachment status is unavailable",
 		},
-		Upstreams:  appNetworkUpstreams{Items: []api.DataUpstreamResponse{}},
-		ObservedAt: time.Now().UTC().Format(time.RFC3339),
+		Upstreams:     appNetworkUpstreams{Items: []api.DataUpstreamResponse{}},
+		BlockedEgress: appNetworkBlockedEgress{Destinations: []api.AppBlockedEgressDestination{}},
+		ObservedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
 
 	static, staticErr := client.GetAppStaticEgressIP(ctx, slug)
@@ -208,6 +222,13 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 			Quota:     quota,
 			Items:     rows,
 		}
+	}
+
+	blocked, blockedErr := client.GetAppBlockedEgress(ctx, slug, "24h", 0)
+	if blockedErr != nil {
+		snapshot.BlockedEgress.Error = blockedErr.Error()
+	} else {
+		snapshot.BlockedEgress = appNetworkBlockedEgress{Available: true, Destinations: blocked.Destinations, Truncated: blocked.Truncated}
 	}
 	return snapshot, nil
 }
@@ -419,6 +440,8 @@ func buildAppNetworkDoctorReport(snapshot appNetworkSnapshot, now time.Time) app
 			})
 		}
 	}
+
+	report.Checks = append(report.Checks, blockedEgressCheck(snapshot))
 
 	switch {
 	case !snapshot.PrivateNetwork.Available && snapshot.PrivateNetwork.NotOffered:
