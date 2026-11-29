@@ -40,6 +40,11 @@
     "since": "2026-11-05"
   },
   {
+    "step": "TestAIGateway/ai_gateway_enabled",
+    "bug": "the AI gateway is a preview (GA row 114): gregale feature list reports ai-gateway disabled until it is released to the e2e account, and the journey's other steps report blocked; remove once the owner releases it",
+    "since": "2026-11-29"
+  },
+  {
     "step": "TestAIManagedPrompts/prompts_enabled",
     "bug": "managed prompts are part of the AI gateway preview (GA row 114): gregale feature list reports ai-prompts disabled until the AI gateway is released to the e2e account, and the journey's other steps report blocked; remove once the owner releases it",
     "since": "2026-11-14"
