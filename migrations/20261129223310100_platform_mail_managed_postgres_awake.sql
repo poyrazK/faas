@@ -1,4 +1,4 @@
--- filename: 20261129201955100_platform_mail_managed_postgres_awake.sql
+-- filename: 20261129223310100_platform_mail_managed_postgres_awake.sql
 -- migration-compat: contract
 -- migration-lint: allow dynamic-ddl: each DROP is followed in the same transaction by the same-named CHECK with one more template, so the previous release's writes stay admitted; no table, column or name it reads goes away
 
