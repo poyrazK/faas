@@ -244,11 +244,12 @@ func releaseEmailContent(n ReleaseNotice) (subject, body string) {
 	} else if link := reviewLink(n.ReviewURL, ""); link != "" {
 		fmt.Fprintf(&b, "\nReview: %s\n", link)
 	}
-	if n.Event == EventCacheRefreshFailed || n.Event == EventCanaryCacheHeld {
+	switch n.Event {
+	case EventCacheRefreshFailed, EventCanaryCacheHeld:
 		b.WriteString("\nYou receive this because this app's production cache refresh plan notifies this address.\n")
-	} else if n.Event == EventScheduleStarted || n.Event == EventScheduleBlocked {
+	case EventScheduleStarted, EventScheduleBlocked:
 		b.WriteString("\nYou receive this because this scheduled release notifies this address.\n")
-	} else {
+	default:
 		b.WriteString("\nYou receive this because this app's release approval policy notifies this address. Change it with `gregale approvals require --notify`.\n")
 	}
 	return "[Gregale] " + headline, b.String()

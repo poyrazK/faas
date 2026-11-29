@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -43,7 +44,10 @@ func (h *Handler) PrepareCandidateCacheRoutes(ctx context.Context, app App, targ
 		record.ProductionHost = input.Host
 		record.FreshUntil, record.RevalidateUntil, record.ErrorUntil = deadline, deadline, deadline
 		payload, err := json.Marshal(record)
-		if err != nil || len(payload) > state.ResponseCachePublicationMaxPayloadBytes {
+		if err != nil {
+			return rows, nil, time.Time{}, fmt.Errorf("encode prepared cache response: %w", err)
+		}
+		if len(payload) > state.ResponseCachePublicationMaxPayloadBytes {
 			rows[i].Result, rows[i].Reason = api.CachePreflightNeedsAttention, "response_too_large"
 			return rows, nil, time.Time{}, nil
 		}

@@ -205,6 +205,8 @@ export type { AnonymousSessionResponse } from './AnonymousSessionResponse.js';
 export type { AppAgentBinding } from './AppAgentBinding.js';
 export type { AppBindingInventory } from './AppBindingInventory.js';
 export type { AppBindingInventoryItem } from './AppBindingInventoryItem.js';
+export type { AppBlockedEgressDestination } from './AppBlockedEgressDestination.js';
+export type { AppBlockedEgressResponse } from './AppBlockedEgressResponse.js';
 export type { AppChangeEvent } from './AppChangeEvent.js';
 export type { AppChangeTimelineResponse } from './AppChangeTimelineResponse.js';
 export type { AppConfiguredResources } from './AppConfiguredResources.js';

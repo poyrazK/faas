@@ -83,6 +83,7 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 	}
 	if rec.cacheCheck != nil {
 		rec.cacheCheck.matchedRuleID = rule.ID
+		rec.cacheCheck.decision = trafficDecisionFrom(r.Context())
 	}
 
 	// Apply the rule's method filter as a defence-in-depth pass:
@@ -165,6 +166,7 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 		written, err := w.Write(entry.body)
 		if entry.wakeRefillUse != nil && method == http.MethodGet && productionHost != "" &&
 			rec.cacheCheck == nil && !isRouteProbe(r.Context()) && err == nil && written == len(entry.body) {
+			//nolint:contextcheck // the refill worker records the completed hit under its own shutdown context.
 			h.observeCacheWakeRefillUse(entry)
 		}
 		rec.status = entry.statusCode

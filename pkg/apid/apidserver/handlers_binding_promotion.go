@@ -284,7 +284,8 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 		return state.BindingPromotionResult{}, observation.report, problem
 	}
 	if cachePlanVersion != "" {
-		prepared, problem := s.prepareCacheForTrafficChange(r.Context(), app, deployment.ID, cachePlanVersion, cacheAttemptID, "")
+		//nolint:contextcheck // contractTrafficContext derives this context from the inbound request.
+		prepared, problem := s.prepareCacheForTrafficChange(contractCtx, app, deployment.ID, cachePlanVersion, cacheAttemptID, "")
 		if problem != nil {
 			return state.BindingPromotionResult{}, observation.report, problem
 		}

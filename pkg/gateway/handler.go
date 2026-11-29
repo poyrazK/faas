@@ -9851,7 +9851,7 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 		// Read only the application's value. Edge header rules run afterward
 		// and cannot impersonate or overwrite the abuse target signal.
 		s.capturePreAuthTargetHeader()
-		proof := s.cacheCheckProof(code)
+		proof := s.cacheCheckProof()
 		for _, op := range s.headerOps {
 			applyHeaderOp(s.Header(), op)
 		}

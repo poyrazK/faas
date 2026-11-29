@@ -71,7 +71,7 @@ func (s *server) startDueScheduledReleases(ctx context.Context, now time.Time) {
 	}
 	// ADR 20261022140000: a break-glass pause holds due schedules; they are
 	// decided on the first pass after it is lifted.
-	if s.platformReleasePauseProblem() != nil {
+	if s.platformReleasePaused() {
 		s.releaseMetrics.Pass(releasemetrics.WorkerScheduledReleases, now)
 		return
 	}
@@ -112,7 +112,7 @@ func (s *server) runScheduledRelease(ctx context.Context, store state.ScheduledR
 }
 
 func (s *server) runScheduledReleaseAttempt(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, now time.Time, cache *state.ScheduledReleaseCacheStart, mode scheduledCacheMode) error {
-	if s.platformReleasePauseProblem() != nil {
+	if s.platformReleasePaused() {
 		return nil
 	}
 

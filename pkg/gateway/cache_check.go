@@ -11,6 +11,7 @@ import (
 
 type cacheCheck struct {
 	nonce, ruleID, matchedRuleID string
+	decision                     *trafficDecision
 }
 
 type cacheCheckVerifier struct {
@@ -44,7 +45,7 @@ func (h *Handler) takeCacheCheck(r *http.Request) *cacheCheck {
 	return &cacheCheck{nonce: nonce, ruleID: id}
 }
 
-func (s *statusRecorder) cacheCheckProof(code int) string {
+func (s *statusRecorder) cacheCheckProof() string {
 	check := s.cacheCheck
 	if check == nil {
 		return ""
@@ -52,9 +53,14 @@ func (s *statusRecorder) cacheCheckProof(code int) string {
 	outcome, reason, age := "unconfirmed", "no_cache_decision", "-"
 	switch check.matchedRuleID {
 	case check.ruleID:
-		decision := trafficDecisionEvidence(s.trafficResponseContext(), code, false)
+		var cacheOutcome string
+		if decision := check.decision; decision != nil {
+			decision.Lock()
+			cacheOutcome = decision.cache
+			decision.Unlock()
+		}
 		reason = "-"
-		switch decision.cache {
+		switch cacheOutcome {
 		case "hit":
 			outcome = "hit"
 		case "stale_while_revalidate_served", "stale_if_error_served", "stale_while_waking":
