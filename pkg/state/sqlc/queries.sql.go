@@ -40084,7 +40084,8 @@ INSERT INTO request_telemetry (
     node_id, region, commit_sha, deployment_tag, deployment_created_at, image_digest,
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
-    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived
+    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
+    execution_path, execution_wake_id, wake_wait_ms
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40108,7 +40109,10 @@ INSERT INTO request_telemetry (
     $34::bool,
     $35::bool,
     $36::bool,
-    $37::bool
+    $37::bool,
+    $38::text,
+    $39::text,
+    $40::int
 )
 `
 
@@ -40150,6 +40154,9 @@ type InsertRequestTelemetryParams struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 // ---------------------------------------------------------------------------
@@ -40225,6 +40232,9 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.PlatformRefusal,
 		arg.DeploymentPinned,
 		arg.LongLived,
+		arg.ExecutionPath,
+		arg.ExecutionWakeID,
+		arg.WakeWaitMs,
 	)
 	return err
 }
@@ -58011,30 +58021,33 @@ WHERE app_id = $1
   -- Route labels carry their method ("GET /checkout"). A filter that is a
   -- bare path ("/checkout") matches the path under every method.
   AND ($6::text = '' OR route = $6::text
-       OR (left($6::text, 1) = '/' AND split_part(route, ' ', 2) = $6::text))
+       OR ($7::text = '' AND left($6::text, 1) = '/'
+           AND split_part(route, ' ', 2) = $6::text))
+  AND ($7::text = '' OR request_analytics_method(method) = $7::text)
+  AND ($8::int = 0 OR status >= $8::int)
   -- Filters are explicit query parameters so sqlc keeps the generated
   -- params stable. The cursor stores the same values and the handler
   -- rejects a page walk when they change.
-  AND ($7::text = ''
-       OR deployment_id = NULLIF($7::text, '')::uuid)
-  AND ($8::int = 0
-       OR status = $8::int)
-  AND ($9::int = -1
-       OR cold_boot = ($9::int = 1))
+  AND ($9::text = ''
+       OR deployment_id = NULLIF($9::text, '')::uuid)
+  AND ($10::int = 0
+       OR status = $10::int)
+  AND ($11::int = -1
+       OR cold_boot = ($11::int = 1))
   AND (
-       ($10::boolean AND consumer_id IS NULL)
+       ($12::boolean AND consumer_id IS NULL)
        OR (
-           NOT $10::boolean
+           NOT $12::boolean
            AND (
-               $11::text = ''
-               OR consumer_id = NULLIF($11::text, '')::uuid
+               $13::text = ''
+               OR consumer_id = NULLIF($13::text, '')::uuid
            )
        )
   )
-  AND ($12::int = 0
-       OR latency_ms >= $12::int)
+  AND ($14::int = 0
+       OR latency_ms >= $14::int)
 ORDER BY received_at DESC, id DESC
-LIMIT $13::int
+LIMIT $15::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -58044,6 +58057,8 @@ type ListRequestTelemetryByAppParams struct {
 	CursorReceivedAt  pgtype.Timestamptz
 	CursorID          pgtype.UUID
 	Route             string
+	Method            string
+	MinStatus         int32
 	DeploymentID      string
 	StatusFilter      int32
 	ColdBootFilter    int32
@@ -58093,6 +58108,8 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.CursorReceivedAt,
 		arg.CursorID,
 		arg.Route,
+		arg.Method,
+		arg.MinStatus,
 		arg.DeploymentID,
 		arg.StatusFilter,
 		arg.ColdBootFilter,
@@ -97255,6 +97272,31 @@ func (q *Queries) ReadRouteHealthGate(ctx context.Context, db DBTX, arg ReadRout
 	return gate, err
 }
 
+const readRouteHealthHistoryByKey = `-- name: ReadRouteHealthHistoryByKey :one
+SELECT entry FROM route_health_history
+ WHERE deployment_id = $1::text::uuid AND app_id = $2::text::uuid
+ AND account_id = $3::text::uuid AND decision_key = $4
+`
+
+type ReadRouteHealthHistoryByKeyParams struct {
+	DeploymentID string
+	AppID        string
+	AccountID    string
+	DecisionKey  string
+}
+
+func (q *Queries) ReadRouteHealthHistoryByKey(ctx context.Context, db DBTX, arg ReadRouteHealthHistoryByKeyParams) ([]byte, error) {
+	row := db.QueryRow(ctx, readRouteHealthHistoryByKey,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.AccountID,
+		arg.DecisionKey,
+	)
+	var entry []byte
+	err := row.Scan(&entry)
+	return entry, err
+}
+
 const readRouteHealthHistoryEntry = `-- name: ReadRouteHealthHistoryEntry :one
 SELECT entry FROM route_health_history
  WHERE id = $1::text::uuid AND deployment_id = $2::text::uuid
@@ -106519,12 +106561,12 @@ func (q *Queries) RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX,
 const requestTelemetryAnalyticsTimeseries = `-- name: RequestTelemetryAnalyticsTimeseries :many
 WITH buckets AS (
     SELECT generate_series(
-        date_bin('1 hour', $3::timestamptz, 'epoch'::timestamptz),
-        date_bin('1 hour', $4::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
-        interval '1 hour'
+        date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), $4::timestamptz, 'epoch'::timestamptz),
+        date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), $5::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
+        make_interval(mins => COALESCE(NULLIF($3::int, 0), 60))
     )::timestamptz AS bucket_start
 ), filtered AS (
-    SELECT date_bin('1 hour', received_at, 'epoch'::timestamptz) AS bucket_start,
+    SELECT date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), received_at, 'epoch'::timestamptz) AS bucket_start,
            latency_ms,
            cold_boot,
            status,
@@ -106532,16 +106574,21 @@ WITH buckets AS (
     FROM request_telemetry
     WHERE app_id = $1
       AND account_id = $2
-      AND received_at >= $3::timestamptz
-      AND received_at <  $4::timestamptz
-      AND ($5::text = '' OR route = $5::text)
-      AND ($6::text = '' OR request_analytics_method(method) = $6::text)
+      AND received_at >= $4::timestamptz
+      AND received_at <  $5::timestamptz
+      AND ($6::text = '' OR route = $6::text)
+      AND ($7::text = '' OR request_analytics_method(method) = $7::text)
 ), latency_values AS (
     SELECT bucket_start,
            latency_ms,
            SUM(request_count)::bigint AS sample_count
     FROM filtered
     GROUP BY bucket_start, latency_ms
+    UNION ALL
+    SELECT NULL::timestamptz, latency_ms, SUM(request_count)::bigint
+    FROM filtered
+    WHERE $6::text <> ''
+    GROUP BY latency_ms
 ), ranked AS (
     SELECT bucket_start,
            latency_ms,
@@ -106563,6 +106610,13 @@ WITH buckets AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots
     FROM filtered
     GROUP BY bucket_start
+    UNION ALL
+    SELECT NULL::timestamptz,
+           COALESCE(SUM(request_count), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE status >= 400), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint
+    FROM filtered
+    WHERE $6::text <> ''
 )
 SELECT b.bucket_start,
        COALESCE(t.requests, 0)::bigint AS requests,
@@ -106574,16 +106628,23 @@ SELECT b.bucket_start,
 FROM buckets AS b
 LEFT JOIN totals AS t USING (bucket_start)
 LEFT JOIN percentiles AS p USING (bucket_start)
-ORDER BY b.bucket_start ASC
+UNION ALL
+SELECT t.bucket_start, t.requests, t.error_requests, t.cold_boots,
+       COALESCE(p.p50_ms, 0)::int, COALESCE(p.p95_ms, 0)::int, COALESCE(p.p99_ms, 0)::int
+FROM totals AS t
+LEFT JOIN percentiles AS p ON p.bucket_start IS NULL
+WHERE t.bucket_start IS NULL AND $6::text <> ''
+ORDER BY bucket_start ASC NULLS LAST
 `
 
 type RequestTelemetryAnalyticsTimeseriesParams struct {
-	AppID       pgtype.UUID
-	AccountID   pgtype.UUID
-	ReceivedAt  pgtype.Timestamptz
-	ReceivedAt2 pgtype.Timestamptz
-	Route       string
-	Method      string
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	BucketMinutes int32
+	ReceivedAt    pgtype.Timestamptz
+	ReceivedAt2   pgtype.Timestamptz
+	Route         string
+	Method        string
 }
 
 type RequestTelemetryAnalyticsTimeseriesRow struct {
@@ -106596,13 +106657,15 @@ type RequestTelemetryAnalyticsTimeseriesRow struct {
 	P99Ms         int32
 }
 
-// Zero-filled UTC hourly request analytics for customer charts. The
+// Zero-filled UTC time bucket request analytics for customer charts. The
 // recorder collapses rows by count, so all totals and percentile ranks
 // expand that weight rather than counting stored rows.
+// The null bucket carries whole-window ranks from the same filtered rows.
 func (q *Queries) RequestTelemetryAnalyticsTimeseries(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsTimeseriesParams) ([]RequestTelemetryAnalyticsTimeseriesRow, error) {
 	rows, err := db.Query(ctx, requestTelemetryAnalyticsTimeseries,
 		arg.AppID,
 		arg.AccountID,
+		arg.BucketMinutes,
 		arg.ReceivedAt,
 		arg.ReceivedAt2,
 		arg.Route,
@@ -107281,6 +107344,165 @@ func (q *Queries) RequestTelemetryErrorsByRoute(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const requestTelemetryExecutionPaths = `-- name: RequestTelemetryExecutionPaths :many
+WITH recent AS (
+    SELECT execution_path, execution_wake_id, wake_wait_ms, latency_ms, count, received_at, id,
+           CASE WHEN guest_runtime <> '__unknown__' AND guest_outcome <> 'missing'
+                THEN guest_duration_ms END AS guest_ms
+    FROM request_telemetry
+    WHERE app_id = $1
+      AND account_id = $2
+      AND ($3::uuid IS NULL OR deployment_id = $3::uuid)
+      AND received_at >= $4::timestamptz
+      AND received_at < $5::timestamptz
+      AND ($6::text = '' OR route = $6::text)
+      AND ($7::text = '' OR request_analytics_method(method) = $7::text)
+      AND (COALESCE(cardinality($8::timestamptz[]), 0) = 0
+        OR date_bin(interval '1 minute', received_at, 'epoch'::timestamptz) = ANY($8::timestamptz[]))
+      AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50001
+), samples AS (
+    SELECT CASE execution_path
+               WHEN 'warm' THEN 'warm'
+               WHEN 'snapshot_restore' THEN 'snapshot_restore'
+               WHEN 'fresh_boot' THEN 'fresh_boot'
+               ELSE 'unknown'
+           END::text AS path,
+           execution_wake_id, wake_wait_ms, guest_ms, latency_ms, count, received_at, id
+    FROM recent
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), cohorts AS (
+    SELECT path, SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE latency_ms > $9::int), 0)::bigint AS over_budget,
+           COUNT(DISTINCT NULLIF(execution_wake_id, ''))::bigint AS observed_wakes,
+           COALESCE(MAX(NULLIF(execution_wake_id, '')), '')::text AS example_wake_id
+    FROM samples
+    GROUP BY path
+), stages AS (
+    SELECT path, id, received_at, count, 'wake_wait'::text AS kind, wake_wait_ms AS ms
+    FROM samples
+    WHERE path IN ('snapshot_restore', 'fresh_boot') AND NULLIF(execution_wake_id, '') IS NOT NULL
+    UNION ALL
+    SELECT path, id, received_at, count, 'guest_execution'::text, guest_ms
+    FROM samples
+    WHERE guest_ms IS NOT NULL
+), distributions AS (
+    SELECT path, 'latency'::text AS kind, latency_ms AS ms, SUM(count)::bigint AS weight
+    FROM samples
+    GROUP BY path, latency_ms
+    UNION ALL
+    SELECT path, kind, ms, SUM(count)::bigint
+    FROM stages
+    GROUP BY path, kind, ms
+), ranks AS (
+    SELECT path, kind, ms,
+           SUM(weight) OVER (PARTITION BY path, kind ORDER BY ms) AS cumulative,
+           SUM(weight) OVER (PARTITION BY path, kind) AS total
+    FROM distributions
+), percentiles AS (
+    SELECT path,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'latency' AND cumulative * 100 >= total * 95), 0)::int AS p95_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'wake_wait' AND cumulative * 100 >= total * 95), 0)::int AS p95_wake_wait_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'guest_execution' AND cumulative * 100 >= total * 95), 0)::int AS p95_guest_ms,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'wake_wait'), 0)::bigint AS wake_measured_requests,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'guest_execution'), 0)::bigint AS guest_measured_requests
+    FROM ranks
+    GROUP BY path
+)
+SELECT cohorts.path, requests, over_budget, observed_wakes, example_wake_id,
+       p95_ms, p95_wake_wait_ms, p95_guest_ms, wake_measured_requests, guest_measured_requests,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'wake_wait'
+           ORDER BY ABS(ms - p95_wake_wait_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_wake_request_id,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'guest_execution'
+           ORDER BY ABS(ms - p95_guest_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_guest_request_id,
+       ((SELECT COUNT(*) FROM recent) > 50000)::bool AS truncated
+FROM cohorts
+JOIN percentiles USING (path)
+ORDER BY cohorts.path
+`
+
+type RequestTelemetryExecutionPathsParams struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	DeploymentID   pgtype.UUID
+	ReceivedFrom   pgtype.Timestamptz
+	ReceivedUntil  pgtype.Timestamptz
+	Route          string
+	Method         string
+	MatchedMinutes []pgtype.Timestamptz
+	BudgetMs       int32
+}
+
+type RequestTelemetryExecutionPathsRow struct {
+	Path                  string
+	Requests              int64
+	OverBudget            int64
+	ObservedWakes         int64
+	ExampleWakeID         string
+	P95Ms                 int32
+	P95WakeWaitMs         int32
+	P95GuestMs            int32
+	WakeMeasuredRequests  int64
+	GuestMeasuredRequests int64
+	ExampleWakeRequestID  string
+	ExampleGuestRequestID string
+	Truncated             bool
+}
+
+// Keep the newest retained aggregates and explicitly report when the row
+// budget excludes older aggregates. Weights preserve the gateway's Counts.
+func (q *Queries) RequestTelemetryExecutionPaths(ctx context.Context, db DBTX, arg RequestTelemetryExecutionPathsParams) ([]RequestTelemetryExecutionPathsRow, error) {
+	rows, err := db.Query(ctx, requestTelemetryExecutionPaths,
+		arg.AppID,
+		arg.AccountID,
+		arg.DeploymentID,
+		arg.ReceivedFrom,
+		arg.ReceivedUntil,
+		arg.Route,
+		arg.Method,
+		arg.MatchedMinutes,
+		arg.BudgetMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestTelemetryExecutionPathsRow{}
+	for rows.Next() {
+		var i RequestTelemetryExecutionPathsRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Requests,
+			&i.OverBudget,
+			&i.ObservedWakes,
+			&i.ExampleWakeID,
+			&i.P95Ms,
+			&i.P95WakeWaitMs,
+			&i.P95GuestMs,
+			&i.WakeMeasuredRequests,
+			&i.GuestMeasuredRequests,
+			&i.ExampleWakeRequestID,
+			&i.ExampleGuestRequestID,
+			&i.Truncated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requestTelemetryKnownServerErrors = `-- name: RequestTelemetryKnownServerErrors :one
 WITH known AS (
     SELECT DISTINCT method, route, status
@@ -107618,6 +107840,138 @@ func (q *Queries) RequestTelemetrySharedRouteLatency(ctx context.Context, db DBT
 		&i.BaselineP95LatencyMs,
 	)
 	return i, err
+}
+
+const requestTelemetrySlowRoutes = `-- name: RequestTelemetrySlowRoutes :many
+WITH scope AS (
+    SELECT unnest($1::uuid[]) AS app_id,
+           unnest($2::uuid[]) AS account_id
+), recent AS (
+    SELECT scope.app_id, r.id, r.received_at, r.route, r.method, r.latency_ms, r.count, r.execution_path, r.execution_wake_id, r.app_row
+    FROM scope
+    CROSS JOIN LATERAL (
+        SELECT id, received_at, route, request_analytics_method(method) AS method,
+               latency_ms, count, execution_path, execution_wake_id,
+               row_number() OVER (ORDER BY received_at DESC, id DESC) AS app_row
+        FROM request_telemetry
+        WHERE app_id = scope.app_id AND account_id = scope.account_id
+          AND received_at >= $3::timestamptz
+          AND received_at < $4::timestamptz
+          AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+          AND (left(route, 1) = '/' OR left(split_part(route, ' ', 2), 1) = '/')
+        ORDER BY received_at DESC, id DESC
+        LIMIT 5001
+    ) r
+), samples AS (
+    SELECT app_id, route, method, count,
+           latency_ms > $5::int AS breached,
+           execution_path, NULLIF(execution_wake_id, '') AS execution_wake_id
+    FROM recent
+    WHERE app_row <= 5000
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), routes AS (
+    SELECT app_id, route, method,
+           SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE breached), 0)::bigint AS over_budget,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot') AND execution_wake_id IS NOT NULL
+           ), 0)::bigint AS over_budget_after_wake,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND (
+                   execution_path <> 'warm'
+                   AND (execution_path NOT IN ('snapshot_restore', 'fresh_boot') OR execution_wake_id IS NULL)
+               )
+           ), 0)::bigint AS over_budget_unknown,
+           COUNT(DISTINCT execution_wake_id) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot')
+           )::bigint AS observed_wakes
+    FROM samples
+    GROUP BY app_id, route, method
+    HAVING bool_or(breached)
+    ORDER BY over_budget DESC, requests DESC, app_id, route, method
+    LIMIT 26
+), summary AS (
+    SELECT (COUNT(*) > 50000 OR COALESCE(bool_or(app_row > 5000), false))::bool AS sample_truncated,
+           (SELECT COALESCE(SUM(count), 0)::bigint FROM samples) AS represented_requests,
+           ((SELECT COUNT(*) FROM routes) > 25)::bool AS more_routes
+    FROM recent
+)
+SELECT COALESCE(routes.app_id::text, '')::text AS app_id,
+       COALESCE(routes.route, '')::text AS route,
+       COALESCE(routes.method, '')::text AS method,
+       COALESCE(routes.requests, 0)::bigint AS requests,
+       COALESCE(routes.over_budget, 0)::bigint AS over_budget,
+       COALESCE(routes.over_budget_after_wake, 0)::bigint AS over_budget_after_wake,
+       COALESCE(routes.over_budget_unknown, 0)::bigint AS over_budget_unknown,
+       COALESCE(routes.observed_wakes, 0)::bigint AS observed_wakes,
+       summary.sample_truncated, summary.represented_requests, summary.more_routes
+FROM summary
+LEFT JOIN routes ON true
+ORDER BY over_budget DESC, requests DESC, app_id, route, method
+LIMIT 25
+`
+
+type RequestTelemetrySlowRoutesParams struct {
+	AppIds        []pgtype.UUID
+	AccountIds    []pgtype.UUID
+	ReceivedFrom  pgtype.Timestamptz
+	ReceivedUntil pgtype.Timestamptz
+	BudgetMs      int32
+}
+
+type RequestTelemetrySlowRoutesRow struct {
+	AppID               string
+	Route               string
+	Method              string
+	Requests            int64
+	OverBudget          int64
+	OverBudgetAfterWake int64
+	OverBudgetUnknown   int64
+	ObservedWakes       int64
+	SampleTruncated     bool
+	RepresentedRequests int64
+	MoreRoutes          bool
+}
+
+// Scope pairs are selected by authorization, not caller-supplied app IDs.
+// Bound how much each app can contribute before ranking the workspace.
+func (q *Queries) RequestTelemetrySlowRoutes(ctx context.Context, db DBTX, arg RequestTelemetrySlowRoutesParams) ([]RequestTelemetrySlowRoutesRow, error) {
+	rows, err := db.Query(ctx, requestTelemetrySlowRoutes,
+		arg.AppIds,
+		arg.AccountIds,
+		arg.ReceivedFrom,
+		arg.ReceivedUntil,
+		arg.BudgetMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestTelemetrySlowRoutesRow{}
+	for rows.Next() {
+		var i RequestTelemetrySlowRoutesRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Route,
+			&i.Method,
+			&i.Requests,
+			&i.OverBudget,
+			&i.OverBudgetAfterWake,
+			&i.OverBudgetUnknown,
+			&i.ObservedWakes,
+			&i.SampleTruncated,
+			&i.RepresentedRequests,
+			&i.MoreRoutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requeueFailedWorkflowStepForRetry = `-- name: RequeueFailedWorkflowStepForRetry :execrows
