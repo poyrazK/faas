@@ -62,7 +62,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v6 (2026-11-29 async review) adds apps:invoke on top of v5.
 	constraintFailure(insert(ScopeAppsInvoke))
-	upV6, downV6 := read("20261129152939100_api_key_apps_invoke_scope.sql")
+	upV6, downV6 := read("20261129193517100_api_key_apps_invoke_scope.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV6); err != nil {
 			t.Fatal(err)

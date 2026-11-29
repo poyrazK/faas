@@ -588,6 +588,10 @@ from .create_notification_channel_request_kind import CreateNotificationChannelR
 from .create_notification_channel_request_pagerduty_region import CreateNotificationChannelRequestPagerdutyRegion
 from .create_object_bucket_body import CreateObjectBucketBody
 from .create_object_multipart_upload_request import CreateObjectMultipartUploadRequest
+from .create_object_multipart_upload_request_checksum_algorithm import (
+    CreateObjectMultipartUploadRequestChecksumAlgorithm,
+)
+from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
 from .create_object_storage_compute_binding_request import CreateObjectStorageComputeBindingRequest
@@ -1533,6 +1537,8 @@ from .object_bucket_notifications_request import ObjectBucketNotificationsReques
 from .object_bucket_retry import ObjectBucketRetry
 from .object_bucket_retry_reason import ObjectBucketRetryReason
 from .object_bucket_state import ObjectBucketState
+from .object_bucket_upload_capacity import ObjectBucketUploadCapacity
+from .object_bucket_upload_capacity_billing_scope import ObjectBucketUploadCapacityBillingScope
 from .object_capacity_reconciliation import ObjectCapacityReconciliation
 from .object_capacity_reconciliation_inventory_scope import ObjectCapacityReconciliationInventoryScope
 from .object_capacity_reconciliation_state import ObjectCapacityReconciliationState
@@ -1540,13 +1546,17 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_resume_range import ObjectDownloadResumeRange
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_multipart_completed_part import ObjectMultipartCompletedPart
+from .object_multipart_download_checksum import ObjectMultipartDownloadChecksum
+from .object_multipart_download_part import ObjectMultipartDownloadPart
 from .object_multipart_part import ObjectMultipartPart
 from .object_multipart_part_list import ObjectMultipartPartList
 from .object_multipart_part_sign_request import ObjectMultipartPartSignRequest
 from .object_multipart_upload import ObjectMultipartUpload
+from .object_multipart_upload_if_none_match import ObjectMultipartUploadIfNoneMatch
 from .object_multipart_upload_list import ObjectMultipartUploadList
 from .object_multipart_upload_state import ObjectMultipartUploadState
 from .object_notification_rule import ObjectNotificationRule
@@ -1561,6 +1571,7 @@ from .object_s3_credential_secret import ObjectS3CredentialSecret
 from .object_s3_credential_secret_addressing_style import ObjectS3CredentialSecretAddressingStyle
 from .object_s3_credential_status import ObjectS3CredentialStatus
 from .object_sign_request import ObjectSignRequest
+from .object_sign_request_checksum_mode import ObjectSignRequestChecksumMode
 from .object_sign_request_if_none_match import ObjectSignRequestIfNoneMatch
 from .object_sign_request_metadata import ObjectSignRequestMetadata
 from .object_sign_request_method import ObjectSignRequestMethod
@@ -1590,6 +1601,7 @@ from .object_tagging_result import ObjectTaggingResult
 from .object_tagging_result_tags import ObjectTaggingResultTags
 from .object_upload_route import ObjectUploadRoute
 from .object_upload_route_list import ObjectUploadRouteList
+from .object_version_inventory_breakdown import ObjectVersionInventoryBreakdown
 from .object_version_legal_hold import ObjectVersionLegalHold
 from .object_version_legal_hold_status import ObjectVersionLegalHoldStatus
 from .object_version_retention import ObjectVersionRetention
@@ -3892,6 +3904,8 @@ __all__ = (
     "CreateNotificationChannelRequestPagerdutyRegion",
     "CreateObjectBucketBody",
     "CreateObjectMultipartUploadRequest",
+    "CreateObjectMultipartUploadRequestChecksumAlgorithm",
+    "CreateObjectMultipartUploadRequestIfNoneMatch",
     "CreateObjectS3CredentialRequest",
     "CreateObjectS3CredentialRequestPermission",
     "CreateObjectStorageComputeBindingRequest",
@@ -4805,6 +4819,8 @@ __all__ = (
     "ObjectBucketRetry",
     "ObjectBucketRetryReason",
     "ObjectBucketState",
+    "ObjectBucketUploadCapacity",
+    "ObjectBucketUploadCapacityBillingScope",
     "ObjectCapacityReconciliation",
     "ObjectCapacityReconciliationInventoryScope",
     "ObjectCapacityReconciliationState",
@@ -4812,13 +4828,17 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadResumeRange",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectMultipartCompletedPart",
+    "ObjectMultipartDownloadChecksum",
+    "ObjectMultipartDownloadPart",
     "ObjectMultipartPart",
     "ObjectMultipartPartList",
     "ObjectMultipartPartSignRequest",
     "ObjectMultipartUpload",
+    "ObjectMultipartUploadIfNoneMatch",
     "ObjectMultipartUploadList",
     "ObjectMultipartUploadState",
     "ObjectNotificationRule",
@@ -4836,6 +4856,7 @@ __all__ = (
     "ObjectSignedRequestHeaders",
     "ObjectSignedRequestMethod",
     "ObjectSignRequest",
+    "ObjectSignRequestChecksumMode",
     "ObjectSignRequestIfNoneMatch",
     "ObjectSignRequestMetadata",
     "ObjectSignRequestMethod",
@@ -4862,6 +4883,7 @@ __all__ = (
     "ObjectTaggingResultTags",
     "ObjectUploadRoute",
     "ObjectUploadRouteList",
+    "ObjectVersionInventoryBreakdown",
     "ObjectVersionLegalHold",
     "ObjectVersionLegalHoldStatus",
     "ObjectVersionRetention",

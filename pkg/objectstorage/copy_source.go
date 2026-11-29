@@ -35,6 +35,11 @@ func validCopyETagCondition(value string) bool {
 	if value == "" || value == "*" {
 		return true
 	}
+	return ValidExactETag(value)
+}
+
+// ValidExactETag accepts one strong, quoted ETag for a write precondition.
+func ValidExactETag(value string) bool {
 	if len(value) < 3 || len(value) > api.MaxObjectWriteETagBytes || value[0] != '"' || value[len(value)-1] != '"' {
 		return false
 	}

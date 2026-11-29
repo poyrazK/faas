@@ -76,7 +76,8 @@ func (s *PgStore) ReserveAdmittedObjectMultipartUpload(ctx context.Context, uplo
 }
 
 func (s *PgStore) reserveObjectMultipart(ctx context.Context, upload ObjectMultipartUpload, limit int, policy *api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
-	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) {
+	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) ||
+		policy == nil && (upload.Metadata.ResumeFingerprint != "" || !upload.Metadata.WriteConditions().Empty()) {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
 	unknownSize := upload.SizeBytes == 0 && upload.PartSizeBytes == 0 && upload.PartCount == 0
@@ -111,6 +112,9 @@ func (s *PgStore) reserveObjectMultipart(ctx context.Context, upload ObjectMulti
 		out, convertErr := objectMultipartFromSQL(old)
 		if convertErr != nil {
 			return ObjectMultipartUpload{}, convertErr
+		}
+		if out.Metadata.ResumeFingerprint != upload.Metadata.ResumeFingerprint {
+			return ObjectMultipartUpload{}, ErrObjectMultipartResumeMismatch
 		}
 		if out.Checksum.Policy != upload.Checksum.Policy || out.SizeBytes != upload.SizeBytes || out.ContentType != upload.ContentType || !equalObjectMultipartMetadata(out.Metadata, upload.Metadata) || !sameMultipartProtectionRequest(out, upload.Protection) || !sameMultipartEncryptionRequest(out, upload.Encryption) {
 			return ObjectMultipartUpload{}, ErrConflict

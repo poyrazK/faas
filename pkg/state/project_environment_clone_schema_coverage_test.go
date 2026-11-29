@@ -271,6 +271,8 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"object_s3_copy_source_epochs":                       state.CloneSchemaConfiguration,
 		"object_version_references":                          state.CloneSchemaData,
 		"object_deletions":                                   state.CloneSchemaOperational,
+		"object_lifecycle_multipart_releases":                state.CloneSchemaOperational,
+		"object_lifecycle_protection_deferrals":              state.CloneSchemaOperational,
 		"object_node_settlement_outbox":                      state.CloneSchemaOperational, // ADR-1562: source delivery authority.
 		"object_lifecycle_scans":                             state.CloneSchemaOperational,
 		"object_storage_capacity_reconciliations":            state.CloneSchemaOperational,

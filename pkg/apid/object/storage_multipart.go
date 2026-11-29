@@ -16,6 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/objectstorageactivity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -56,8 +57,12 @@ func ViewMultipartUpload(upload state.ObjectMultipartUpload) api.ObjectMultipart
 	out := api.ObjectMultipartUpload{
 		ID: upload.ID, Key: upload.Key, SizeBytes: upload.SizeBytes, PartSizeBytes: upload.PartSizeBytes,
 		PartCount: upload.PartCount, ContentType: upload.ContentType, State: upload.State,
+		ResumeFingerprint: upload.Metadata.ResumeFingerprint, ChecksumAlgorithm: upload.Checksum.Algorithm, IfMatch: upload.Metadata.IfMatch, IfNoneMatch: upload.Metadata.IfNoneMatch,
 		ExpiresAt: upload.ExpiresAt, CreatedAt: upload.CreatedAt, CompletionErrorCode: upload.CompletionErrorCode,
 		ETag: upload.CompletionETag, VersionID: upload.CompletionVersionID,
+	}
+	if upload.State == state.ObjectMultipartCompleted && upload.Checksum.Algorithm == "SHA256" {
+		out.ChecksumSHA256 = upload.Checksum.Value
 	}
 	if !upload.Encryption.Empty() {
 		selection := upload.Encryption.Clone().Selection
@@ -207,20 +212,14 @@ func (s *Service) ListObjectMultipartParts(w http.ResponseWriter, r *http.Reques
 		BucketProblem(w, err)
 		return
 	}
-	if err := s.CustomerObjectRequestRecorder(bucket)(r.Context()); err != nil {
-		BucketProblem(w, err)
-		return
-	}
-	page, err := provider.ListMultipartParts(r.Context(), bucket.PhysicalName, objectstorage.MultipartListPartsRequest{
-		Key: upload.Key, ProviderUploadID: upload.ProviderUploadID, PartNumberMarker: marker, Limit: limit,
-	})
+	page, err := s.controlMultipartPartPage(r.Context(), bucket, upload, provider, marker, limit)
 	if err != nil {
 		BucketProblem(w, err)
 		return
 	}
 	out := api.ObjectMultipartPartList{Items: make([]api.ObjectMultipartPart, 0, len(page.Items)), NextPartNumberMarker: page.NextPartNumberMarker}
 	for _, part := range page.Items {
-		out.Items = append(out.Items, api.ObjectMultipartPart{PartNumber: part.PartNumber, ETag: part.ETag, SizeBytes: part.SizeBytes, LastModified: part.LastModified})
+		out.Items = append(out.Items, api.ObjectMultipartPart{PartNumber: part.PartNumber, ETag: part.ETag, SizeBytes: part.SizeBytes, LastModified: part.LastModified, ChecksumSHA256: controlMultipartPartSHA256(upload, part)})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -302,18 +301,19 @@ func prepareObjectMultipartPartSign(w http.ResponseWriter, r *http.Request, uplo
 	if !decodeBucketRequest(w, r, &req) {
 		return objectstorage.MultipartPartRequest{}, false
 	}
-	if req.ExpiresIn < 0 || req.ExpiresIn > api.MaxObjectSignedURLExpiresSeconds {
+	if req.ExpiresIn < 0 || req.ExpiresIn > api.MaxObjectSignedURLExpiresSeconds || !validControlMultipartChecksum(upload, req.ChecksumSHA256) {
 		BucketProblem(w, objectstorage.ErrInvalid)
 		return objectstorage.MultipartPartRequest{}, false
 	}
 	return objectstorage.MultipartPartRequest{
 		Key: upload.Key, ProviderUploadID: upload.ProviderUploadID, PartNumber: part, SizeBytes: partBytes, ExpiresIn: req.ExpiresIn,
+		Checksum: objectchecksum.Digest{Policy: upload.Checksum.Policy, Value: req.ChecksumSHA256},
 	}, true
 }
 
 func (s *Service) CompleteObjectMultipartUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	bucket, upload, store, _, ok := s.loadMultipartUpload(w, r, acct)
+	bucket, upload, store, provider, ok := s.loadMultipartUpload(w, r, acct)
 	if !ok {
 		return
 	}
@@ -325,19 +325,56 @@ func (s *Service) CompleteObjectMultipartUpload(w http.ResponseWriter, r *http.R
 		BucketProblem(w, err)
 		return
 	}
+	for _, part := range req.Parts {
+		if !validControlMultipartChecksum(upload, part.ChecksumSHA256) {
+			BucketProblem(w, objectstorage.ErrInvalid)
+			return
+		}
+	}
+	failure := objectstorage.MultipartCompletionFailure(upload.CompletionErrorCode)
+	if (state.ObjectMultipartIsCompleting(upload.State) || upload.State == state.ObjectMultipartCompleted || failure != nil) && !slices.Equal(upload.Parts, req.Parts) {
+		BucketProblem(w, state.ErrConflict)
+		return
+	}
+	if failure != nil {
+		BucketProblem(w, failure)
+		return
+	}
 	if upload.State == state.ObjectMultipartCompleted {
-		writeCompletedMultipartReplay(w, upload, req.Parts)
+		httpkit.WriteJSON(w, http.StatusOK, ViewMultipartUpload(upload))
 		return
 	}
 	if upload.State == state.ObjectMultipartAborted || upload.State == state.ObjectMultipartAborting {
 		BucketProblem(w, state.ErrConflict)
 		return
 	}
-	if upload.State == state.ObjectMultipartCompleting && !slices.Equal(upload.Parts, req.Parts) {
-		BucketProblem(w, state.ErrConflict)
-		return
+
+	token := uuid.NewString()
+	var claimed state.ObjectMultipartUpload
+	var err error
+	conditions := upload.Metadata.WriteConditions()
+	if !upload.Checksum.Empty() || upload.State == state.ObjectMultipartActive && !conditions.Empty() {
+		transfers, ok := store.(state.ObjectMultipartTransferStore)
+		if !ok {
+			BucketProblem(w, objectstorage.ErrUnsupported)
+			return
+		}
+		upload.CompletionConditions = conditions
+		if !upload.Checksum.Empty() && upload.State == state.ObjectMultipartActive {
+			upload.Checksum, err = s.verifyControlMultipartParts(r.Context(), bucket, upload, provider, req.Parts)
+			if err != nil {
+				BucketProblem(w, err)
+				return
+			}
+		}
+		claimed, err = transfers.PrepareObjectMultipartCompletion(r.Context(), upload, token, upload.SizeBytes, req.Parts, s.Host.ObjectStorage().Accounting)
+	} else {
+		operation := state.ObjectMultipartCompleting
+		if upload.State == state.ObjectMultipartCompletingConditional {
+			operation = upload.State
+		}
+		claimed, err = store.ClaimObjectMultipartUpload(r.Context(), acct.ID, bucket.AppID, bucket.ID, upload.ID, token, operation, req.Parts, false)
 	}
-	claimed, err := store.ClaimObjectMultipartUpload(r.Context(), acct.ID, bucket.AppID, bucket.ID, upload.ID, uuid.NewString(), state.ObjectMultipartCompleting, req.Parts, false)
 	if err != nil {
 		BucketProblem(w, err)
 		return
@@ -352,14 +389,6 @@ func (s *Service) CompleteObjectMultipartUpload(w http.ResponseWriter, r *http.R
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, ViewMultipartUpload(completed))
-}
-
-func writeCompletedMultipartReplay(w http.ResponseWriter, upload state.ObjectMultipartUpload, parts []api.ObjectMultipartCompletedPart) {
-	if !slices.Equal(upload.Parts, parts) {
-		BucketProblem(w, state.ErrConflict)
-		return
-	}
-	httpkit.WriteJSON(w, http.StatusOK, ViewMultipartUpload(upload))
 }
 
 func (s *Service) AbortObjectMultipartUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {

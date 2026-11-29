@@ -1,10 +1,8 @@
 # s3-uploader
 
-A minimal port-8080 Node.js app that uploads `POST /upload/`
-bodies to an S3-compatible object store. **This is a scaffold, not a
-production-ready uploader** — it demonstrates the AWS SDK v3 wiring
-and the fail-fast-on-missing-env-var pattern; production apps should
-add multipart streaming, retries, and error reporting.
+A Node.js starter on port 8080. The default mode writes small request bodies
+to any S3-compatible store. The optional browser mode demonstrates resumable
+multipart uploads to a managed Gregale bucket.
 
 ## Managed service
 
@@ -76,6 +74,37 @@ The response is `{"ok":true,"key":"hello.txt","bucket":"my-bucket"}`. The body i
 byte-for-byte with the request's `Content-Type`.
 Check the bucket in the AWS / R2 / B2 console to confirm the object
 landed.
+
+## Browser multipart uploads
+
+Use a dedicated managed Gregale bucket where bucket CORS is enabled. Keep the
+four S3 template variables above and add these server-side settings:
+
+| Variable | Value |
+| --- | --- |
+| `GREGALE_BROWSER_APP` | Slug of the app that owns the bucket |
+| `GREGALE_BROWSER_BUCKET_ID` | Bucket UUID |
+| `GREGALE_BROWSER_API_KEY` | Gregale API key with storage write access to this bucket |
+| `GREGALE_BROWSER_UPLOAD_TOKEN` | Random access token for this demo, at least 32 characters |
+| `GREGALE_BROWSER_API_URL` | Optional HTTPS management API origin, defaults to `https://api.gregale.dev` |
+
+Set a CORS rule for the exact HTTPS origin serving the starter. The part URLs
+authorize their matching PUT only. The browser needs permission to read the
+part's ETag:
+
+```json
+{"rules":[{"allowed_origins":["https://uploader.example.com"],"allowed_methods":["PUT"],"allowed_headers":["content-type","x-amz-checksum-crc32","content-md5"],"expose_headers":["ETag"],"max_age_seconds":300}]}
+```
+
+Open `/browser-upload/`, enter the demo's upload token, and choose a nonempty
+file. The browser fingerprints the file in bounded chunks, uploads the missing
+parts, and shows confirmed byte progress. To resume after an interruption,
+reload the page, enter the token again, and select the same file. The browser
+stores a session UUID locally and reads the committed part list from Gregale.
+Signed part URLs and API credentials stay out of browser storage. The raw
+`/upload/:filename` route is disabled in browser mode. For a multi-user app,
+replace the shared demo token with your app's user authentication and assign
+object keys per user.
 
 ## Re-deploy after edits
 
