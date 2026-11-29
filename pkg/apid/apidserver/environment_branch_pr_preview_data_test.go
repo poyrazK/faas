@@ -229,4 +229,49 @@ func TestEnvironmentBranchPRDataFollowsPreviews(t *testing.T) {
 	if len(keys) != 2 || !keys["DATABASE_URL"] || !keys["REPORTS_DATABASE_URL"] {
 		t.Fatalf("pr-8 binds %v; want DATABASE_URL and REPORTS_DATABASE_URL", keys)
 	}
+
+	// Deleting the branch frees its scope at once, so the pull request gets
+	// a branch again while it stays open (prod 2026-11-29: the empty
+	// database's bindings stayed in pr-1, and the reopened PR got an app
+	// preview).
+	req, rec := apidserver.ProjectRequest(http.MethodDelete, "/v1/projects/shop/environments/pr-8", "shop", nil)
+	req.SetPathValue("environment", "pr-8")
+	srv.DeleteProjectEnvironment(rec, req, acct)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete pr-8 = %d %s", rec.Code, rec.Body.String())
+	}
+	if left := liveBindings(scoped(t, same[0].ID, "pr-8")); len(left) != 0 {
+		t.Fatalf("pr-8 bindings to its empty database after delete = %+v", left)
+	}
+	branchFor(t, 8)
+	if fresh, err := service.PreviewDatabases(ctx, acct.ID, project.ID, 8); err != nil || len(fresh) != 1 || fresh[0].ID == same[0].ID {
+		t.Fatalf("pr-8 preview databases after delete and a new branch = %+v, %v; want a new one", fresh, err)
+	}
+
+	// A branch deleted before the fix left its bindings behind: the pull
+	// request's next branch clears them first.
+	branchFor(t, 9)
+	leftover, err := service.PreviewDatabases(ctx, acct.ID, project.ID, 9)
+	if err != nil || len(leftover) != 1 {
+		t.Fatalf("pr-9 preview databases = %+v, %v", leftover, err)
+	}
+	if err := store.DeleteProjectEnvironmentBranch(ctx, acct.ID, project.ID, "pr-9"); err != nil {
+		t.Fatal(err)
+	}
+	if left := liveBindings(scoped(t, leftover[0].ID, "pr-9")); len(left) == 0 {
+		t.Fatal("deleting the row alone released pr-9's bindings; the leftover case is not covered")
+	}
+	branchFor(t, 9)
+}
+
+// liveBindings keeps the bindings that still hold a credential in their
+// scope.
+func liveBindings(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	var out []managedpostgres.Binding
+	for _, b := range bindings {
+		if b.State == managedpostgres.BindingStateReady || b.State == managedpostgres.BindingStateProvisioning {
+			out = append(out, b)
+		}
+	}
+	return out
 }
