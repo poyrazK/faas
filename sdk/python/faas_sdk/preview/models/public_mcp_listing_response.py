@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.mcp_contract_changelog_entry import MCPContractChangelogEntry
     from ..models.mcp_listing_install import MCPListingInstall
     from ..models.mcp_listing_tool import MCPListingTool
+    from ..models.mcp_tool_scan_badge import MCPToolScanBadge
 
 
 T = TypeVar("T", bound="PublicMCPListingResponse")
@@ -42,6 +43,8 @@ class PublicMCPListingResponse:
     """Open customers, when the seller shows usage."""
     changelog: list[MCPContractChangelogEntry] | Unset = UNSET
     """Tool contract changes shipped since the listing was published, newest first."""
+    tool_scan: MCPToolScanBadge | Unset = UNSET
+    """What a public listing shows of the tool safety scan."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -84,6 +87,10 @@ class PublicMCPListingResponse:
                 changelog_item = changelog_item_data.to_dict()
                 changelog.append(changelog_item)
 
+        tool_scan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.tool_scan, Unset):
+            tool_scan = self.tool_scan.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -108,6 +115,8 @@ class PublicMCPListingResponse:
             field_dict["customers"] = customers
         if changelog is not UNSET:
             field_dict["changelog"] = changelog
+        if tool_scan is not UNSET:
+            field_dict["tool_scan"] = tool_scan
 
         return field_dict
 
@@ -117,6 +126,7 @@ class PublicMCPListingResponse:
         from ..models.mcp_contract_changelog_entry import MCPContractChangelogEntry
         from ..models.mcp_listing_install import MCPListingInstall
         from ..models.mcp_listing_tool import MCPListingTool
+        from ..models.mcp_tool_scan_badge import MCPToolScanBadge
 
         d = dict(src_dict)
         app = d.pop("app")
@@ -164,6 +174,13 @@ class PublicMCPListingResponse:
 
                 changelog.append(changelog_item)
 
+        _tool_scan = d.pop("tool_scan", UNSET)
+        tool_scan: MCPToolScanBadge | Unset
+        if isinstance(_tool_scan, Unset):
+            tool_scan = UNSET
+        else:
+            tool_scan = MCPToolScanBadge.from_dict(_tool_scan)
+
         public_mcp_listing_response = cls(
             app=app,
             title=title,
@@ -179,6 +196,7 @@ class PublicMCPListingResponse:
             signup_url=signup_url,
             customers=customers,
             changelog=changelog,
+            tool_scan=tool_scan,
         )
 
         public_mcp_listing_response.additional_properties = d

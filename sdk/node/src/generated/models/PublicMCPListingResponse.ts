@@ -6,6 +6,7 @@ import type { ConsumerSignupPlan } from './ConsumerSignupPlan.js';
 import type { MCPContractChangelogEntry } from './MCPContractChangelogEntry.js';
 import type { MCPListingInstall } from './MCPListingInstall.js';
 import type { MCPListingTool } from './MCPListingTool.js';
+import type { MCPToolScanBadge } from './MCPToolScanBadge.js';
 /**
  * A sold MCP server's public listing.
  */
@@ -36,5 +37,6 @@ export type PublicMCPListingResponse = {
    * Tool contract changes shipped since the listing was published, newest first.
    */
   changelog?: Array<MCPContractChangelogEntry>;
+  tool_scan?: MCPToolScanBadge;
 };
 

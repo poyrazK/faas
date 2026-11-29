@@ -40,6 +40,9 @@ class PutMCPListingRequest:
     """App secret holding a bearer token the gate sends when listing a candidate's tools, for a server that checks
     credentials itself. Needs a contract, sent or kept; empty on a republish that keeps the contract keeps the
     current one."""
+    scan_review_reason: str | Unset = UNSET
+    """Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is
+    safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +69,8 @@ class PutMCPListingRequest:
 
         probe_secret = self.probe_secret
 
+        scan_review_reason = self.scan_review_reason
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -87,6 +92,8 @@ class PutMCPListingRequest:
             field_dict["drop_contract"] = drop_contract
         if probe_secret is not UNSET:
             field_dict["probe_secret"] = probe_secret
+        if scan_review_reason is not UNSET:
+            field_dict["scan_review_reason"] = scan_review_reason
 
         return field_dict
 
@@ -124,6 +131,8 @@ class PutMCPListingRequest:
 
         probe_secret = d.pop("probe_secret", UNSET)
 
+        scan_review_reason = d.pop("scan_review_reason", UNSET)
+
         put_mcp_listing_request = cls(
             title=title,
             endpoint=endpoint,
@@ -134,6 +143,7 @@ class PutMCPListingRequest:
             contract=contract,
             drop_contract=drop_contract,
             probe_secret=probe_secret,
+            scan_review_reason=scan_review_reason,
         )
 
         put_mcp_listing_request.additional_properties = d
