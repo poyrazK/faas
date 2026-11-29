@@ -88,6 +88,9 @@ type WAFSample struct {
 	// country resolves the client's country on demand for a detection
 	// event (ResolveCountry); nil when the request had no match context.
 	country func() string
+	// penalize counts an off-path detection toward the rule's penalty box
+	// (PenalizeDetection, ADR-831 amendment 24); nil when it would not.
+	penalize func(cookiesOnly, oversized bool)
 }
 
 // WAFInspector evaluates samples off the request path. Submit must never
@@ -237,6 +240,12 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 		// A skipped or failed check is still sampled.
 		if outcome == WAFInlineClean && !requestHasBody(r) {
 			return false, nil
+		}
+		// A block rule let this request through, so an attack the sampled
+		// check finds was past the in-path bounds or unchecked: it counts
+		// toward the rule's penalty (amendment 24).
+		if rule.Mode == api.EdgeWAFModeBlock {
+			sample.penalize = h.sampledWAFPenalty(r, app, rule.ID)
 		}
 	}
 	return false, h.sampleEdgeRuleWAF(r, rule, sample)
