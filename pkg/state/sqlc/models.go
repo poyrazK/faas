@@ -2393,6 +2393,7 @@ type AppTask struct {
 	ExclusiveGeneration   pgtype.Int8
 	BindingVerification   []byte
 	CapacityWaitStartedAt pgtype.Timestamptz
+	RunLimit              pgtype.Int4
 }
 
 type AppTaskAttachSession struct {
