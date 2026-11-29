@@ -5816,6 +5816,7 @@ var cliCommands = []cliCommand{
 					orgSlugFlag,
 					{Name: "email", Short: "invitee email", Value: "ADDR", Req: true},
 					{Name: "role", Short: "role (default developer; owner is rejected)", Value: "ROLE", ClosedSet: orgMemberRoles},
+					{Name: "no-email", Short: "do not email the invitee; send them the printed token yourself"},
 				}},
 				{Name: "change-role", Short: "Change a member's role", Flags: []cliFlag{
 					orgSlugFlag,

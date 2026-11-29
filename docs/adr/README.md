@@ -2556,3 +2556,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261118150000: SDK pipeline output resources](20261118150000-sdk-pipeline-output-resources.md) — verified pipeline report links and reads through MCP.
 - [ADR-20261118160001: SDK pipeline Task client](20261118160001-sdk-pipeline-task-client.md) — typed Task consumers with portable checkpoints and reconnecting watches.
 - [ADR-20261118170000: SDK pipeline Task manifests and bindings](20261118170000-sdk-pipeline-task-manifest.md) — scoped discovery and deterministic client generation.
+- [ADR-20261129120000: Organization invitations are emailed](20261129120000-org-invitations-emailed.md) — accepted (owner, 2026-11-29); invite mails a sign-in link to the invitation page; `send_email: false` / `--no-email` skips it; 20 invitation mails per inviter per hour, past that the invitation is created unmailed

@@ -143003,6 +143003,12 @@ components:
         role:
           type: string
           enum: [admin, developer, viewer, billing]
+        send_email:
+          type: boolean
+          default: true
+          description: |
+            Mail the invitee a link to accept the invitation. False returns
+            the token only, for you to send yourself.
 
     OrgInvitationResponse:
       description: |
@@ -143056,6 +143062,12 @@ components:
                 Returned ONCE; never re-served. SHA-256 hash is what's
                 stored. Treat as a secret — anyone with this token
                 can accept the invitation.
+            emailed:
+              type: boolean
+              description: |
+                The invitee is being mailed a link to accept. Absent when
+                `send_email` was false or the inviter sent more than 20
+                invitation mails in the last hour.
               example: "Y3J5cHRvX3JhbmRvbV8zMl9ieXRlc19iYXNlNjR1cmw="
 
     InvitationListResponse:

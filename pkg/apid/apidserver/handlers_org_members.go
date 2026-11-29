@@ -179,9 +179,14 @@ func (s *server) inviteOrgMember(w http.ResponseWriter, r *http.Request, acct st
 		s.mailOrgSecurityEvent(r.Context(), "org_admin_invited", org.ID,
 			s.orgMemberLabel(r.Context(), acct.ID)+" invited "+mailpkg.MaskEmail(email)+" as an admin", acct.ID)
 	}
+	emailed := false
+	if req.SendEmail == nil || *req.SendEmail {
+		emailed = s.mailOrgInvitation(r, acct, org, inv, token)
+	}
 	writeJSON(w, http.StatusCreated, api.OrgInvitationWithToken{
 		OrgInvitationResponse: api.OrgInvitationResponseFromRow(invitationToRow(inv, org.Slug, now)),
 		Token:                 token,
+		Emailed:               emailed,
 	})
 }
 
