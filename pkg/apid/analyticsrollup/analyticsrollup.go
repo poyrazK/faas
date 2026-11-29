@@ -227,6 +227,7 @@ type Query struct {
 	Route, Method string
 	Limit         int
 	Hourly        bool
+	BucketMinutes int32 // 0 uses hourly buckets and can read the hourly tier
 }
 
 // SupportsFilter reports whether the rollups can answer groupBy with the
@@ -264,22 +265,28 @@ func Read(ctx context.Context, reader Reader, q Query) ([]Group, error) {
 	if groupBy == "" {
 		groupBy = "route"
 	}
-	hoursFrom, hoursUntil, err := hourRange(ctx, reader, q.AppID, q.From, q.Until)
-	if err != nil {
-		return nil, err
+	hoursFrom := pgtype.Timestamptz{Time: q.From, Valid: true}
+	hoursUntil := hoursFrom
+	if q.BucketMinutes == 0 {
+		var err error
+		hoursFrom, hoursUntil, err = hourRange(ctx, reader, q.AppID, q.From, q.Until)
+		if err != nil {
+			return nil, err
+		}
 	}
 	rows, err := reader.RequestAnalyticsRollupGroups(ctx, sqlc.RequestAnalyticsRollupGroupsParams{
-		Hourly:      q.Hourly,
-		GroupBy:     groupBy,
-		AppID:       pgUUID(q.AppID),
-		AccountID:   pgUUID(q.AccountID),
-		WindowFrom:  pgtype.Timestamptz{Time: q.From, Valid: true},
-		WindowUntil: pgtype.Timestamptz{Time: q.Until, Valid: true},
-		HoursFrom:   hoursFrom,
-		HoursUntil:  hoursUntil,
-		Route:       q.Route,
-		Method:      q.Method,
-		GroupLimit:  int32(q.Limit),
+		Hourly:        q.Hourly,
+		BucketMinutes: q.BucketMinutes,
+		GroupBy:       groupBy,
+		AppID:         pgUUID(q.AppID),
+		AccountID:     pgUUID(q.AccountID),
+		WindowFrom:    pgtype.Timestamptz{Time: q.From, Valid: true},
+		WindowUntil:   pgtype.Timestamptz{Time: q.Until, Valid: true},
+		HoursFrom:     hoursFrom,
+		HoursUntil:    hoursUntil,
+		Route:         q.Route,
+		Method:        q.Method,
+		GroupLimit:    int32(q.Limit),
 	})
 	if err != nil {
 		return nil, err
@@ -365,22 +372,26 @@ func ByDimension(groups []Group, sampled []sqlc.RequestTelemetryAnalyticsByDimen
 
 // Hours lists the UTC hour buckets the raw timeseries zero-fills.
 func Hours(from, until time.Time) []time.Time {
-	first := from.UTC().Truncate(time.Hour)
-	last := until.UTC().Add(-time.Microsecond).Truncate(time.Hour)
+	return buckets(from, until, time.Hour)
+}
+
+func buckets(from, until time.Time, width time.Duration) []time.Time {
+	first := from.UTC().Truncate(width)
+	last := until.UTC().Add(-time.Microsecond).Truncate(width)
 	var hours []time.Time
-	for h := first; !h.After(last); h = h.Add(time.Hour) {
+	for h := first; !h.After(last); h = h.Add(width) {
 		hours = append(hours, h)
 	}
 	return hours
 }
 
-// Timeseries is the zero-filled hourly series of every group together.
-func Timeseries(groups []Group, from, until time.Time) []sqlc.RequestTelemetryAnalyticsTimeseriesRow {
+// Timeseries is the zero-filled series of every group together.
+func Timeseries(groups []Group, from, until time.Time, width time.Duration) []sqlc.RequestTelemetryAnalyticsTimeseriesRow {
 	byHour := map[int64][]Group{}
 	for _, g := range groups {
 		byHour[g.Bucket.Unix()] = append(byHour[g.Bucket.Unix()], g)
 	}
-	hours := Hours(from, until)
+	hours := buckets(from, until, width)
 	out := make([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, 0, len(hours))
 	for _, h := range hours {
 		total := merge(byHour[h.Unix()])

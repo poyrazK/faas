@@ -2578,6 +2578,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/dev/test-runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerScenarioTest))))
 	mux.HandleFunc("POST /v1/dev/test-runs/{run_id}/suspend-resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scenarioSuspendResume))))
 	mux.HandleFunc("GET /v1/dev/test-runs/{run_id}/suspend-resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scenarioSuspendResume))))
+	mux.HandleFunc("GET /v1/dev/test-runs/{run_id}/efficiency", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.getScenarioEfficiency))))
 	mux.HandleFunc("POST /v1/dev/test-runs/{run_id}/actions/seal", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sealScenarioTestActions))))
 	mux.HandleFunc("POST /v1/dev/test-runs/{run_id}/objects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createScenarioObjects))))
 	mux.HandleFunc("POST /v1/dev/test-runs/{run_id}/objects/seal", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sealScenarioObjects))))
@@ -3111,6 +3112,8 @@ func (s *server) handler() http.Handler {
 	// gb_hours), so the auth chain matches /v1/usage (MFA +
 	// usage:read). Cross-account isolation is the SQL JOIN
 	// on apps.account_id = $1 in the pgstore helper.
+	mux.HandleFunc("GET /v1/analytics/slow-routes", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.loadOrg(s.getSlowRoutes))))
+	mux.HandleFunc("GET /v1/analytics/route-regressions", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.loadOrg(s.getWorkspaceRouteRegressions))))
 	mux.HandleFunc("GET /v1/account/slo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesUsageReadSurface...)(s.getAccountSLO))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateApp))))
 	mux.HandleFunc("GET /v1/apps/{slug}/scaling", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.appScalingHandler())))
@@ -3238,6 +3241,7 @@ func (s *server) handler() http.Handler {
 	// App-scoped release cockpit: current deployment, predecessor, field-level
 	// diff, and the eligible rollback target in one read.
 	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/summary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.getAppDeploymentSummary))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/efficiency", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getReleaseEfficiency))))
 	mux.HandleFunc("POST /v1/apps/{slug}/deployments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.withDeploymentSubmission(s.idempotentDeploy(s.createDeployment)))))))
 	// Published artifacts have a durable app/scope/digest identity; always read
 	// its current row rather than caching a pending HTTP deployment receipt.
@@ -3359,9 +3363,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/route-monitor/report", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteMonitorReport))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-monitor/incidents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listRouteMonitorIncidents))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-monitor/incidents/{incident}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteMonitorIncident))))
+	mux.HandleFunc("GET /v1/apps/{slug}/route-monitor/regressions/{incident}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteRegressionEvidence))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-health/gate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteHealthGate))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/route-health/gate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.putRouteHealthGate))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-health/deployments/{deployment}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteHealthReport))))
+	mux.HandleFunc("GET /v1/apps/{slug}/route-health/deployments/{deployment}/impact", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getCanaryImpact))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-health/deployments/{deployment}/investigation", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteHealthInvestigation))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-health/deployments/{deployment}/history", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listRouteHealthHistory))))
 	mux.HandleFunc("GET /v1/apps/{slug}/route-health/deployments/{deployment}/history/{decision_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getRouteHealthHistoryEntry))))
@@ -4875,6 +4881,8 @@ func (s *server) handler() http.Handler {
 	// ADR-127 production debugger — request telemetry, evidence, compare,
 	// and replay. The browser dashboard has a separate CSRF-protected form;
 	// API writes remain Bearer-key + MFA + deploy-scope gated below.
+	mux.HandleFunc("GET /v1/apps/{slug}/analytics/execution-paths", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestExecutionPaths)))
+	mux.HandleFunc("GET /v1/apps/{slug}/analytics/execution-path-history", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppExecutionPathHistory)))
 	mux.HandleFunc("GET /v1/apps/{slug}/analytics/timeseries", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestAnalyticsTimeseries)))
 	mux.HandleFunc("GET /v1/apps/{slug}/analytics/route-customers", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteCustomerUsage)))
 	mux.HandleFunc("GET /v1/apps/{slug}/analytics/route-resources", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteResources)))

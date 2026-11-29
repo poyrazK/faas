@@ -4,8 +4,9 @@
 /* eslint-disable */
 import type { RouteMonitorCustomerReport } from './RouteMonitorCustomerReport.js';
 import type { RouteMonitorFinding } from './RouteMonitorFinding.js';
+import type { RouteMonitorRegressionShadow } from './RouteMonitorRegressionShadow.js';
 /**
- * Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited to stored telemetry.
+ * Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored telemetry.
  */
 export type RouteMonitorReport = {
   version: number;
@@ -24,5 +25,6 @@ export type RouteMonitorReport = {
   minimum_latency_requests: number;
   routes: Array<RouteMonitorFinding>;
   customers?: RouteMonitorCustomerReport;
+  regression_shadow?: RouteMonitorRegressionShadow;
 };
 

@@ -1039,6 +1039,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_RESTORE_RESEED_THREAD", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "boolean switch booting app VMs whose Node processes answer the restore reseed barrier from a native thread (ADR-20261024105607); code default off; ansible vmmd_restore_reseed_thread (group_vars/compute_nodes, true) renders zz-faas-restore-speedups.conf in node_join.yml"},
 	{Name: "FAAS_RETENTION_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_ROLLUP_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
+	{Name: "FAAS_ROUTE_MONITOR_REGRESSION_SHADOW", Owners: []string{"apid", "shared"}, Source: EnvSourceDefault, Default: "0", Note: "`1` makes the route monitor also evaluate and save the shadow route regression comparison (release vs previous healthy window) after each production check; it never changes notifications or rollbacks; default off"},
 	{Name: "FAAS_ROUTE_PROBE_URL", Owners: []string{"apid"}, Source: EnvSourceDropin, Validate: EnvValidationURL, Note: "public origin for ADR-847 synthetic route probes; unset disables probes"},
 	{Name: "FAAS_ROUTE_RESOURCE_PEAKS", Owners: []string{"gatewayd-internal", "vmmd"}, Source: EnvSourceDefault, Note: "`0` stops vmmd sending guest resource minutes and the gateway sending per-instance route minutes to apid (ADR-20261121170000); whether an app's minutes are kept is the route_resource_peaks platform flag"},
 	{Name: "FAAS_RUNTIME_KIND", Owners: []string{"guest"}, Source: EnvSourceGuest},

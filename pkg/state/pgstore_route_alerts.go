@@ -2,8 +2,13 @@ package state
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math"
 	"sort"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -50,6 +55,42 @@ func (s *PgStore) RouteMonitorIncidentsSince(ctx context.Context, appID string, 
 			Signal: r.Signal, OpenedAt: r.OpenedAt.Time.UTC()})
 	}
 	return out, rows[0].Total, nil
+}
+
+// RouteMonitorIncidentLinkStore finds the incident a fired route alert links
+// to; the evaluator type-asserts it.
+type RouteMonitorIncidentLinkStore interface {
+	// RouteMonitorIncidentOpenedBy returns the newest of the app's monitor
+	// incidents open at any time at or after since that had opened by
+	// openedBy, or "" when there is none.
+	RouteMonitorIncidentOpenedBy(ctx context.Context, appID string, since, openedBy time.Time) (string, error)
+}
+
+func (s *PgStore) RouteMonitorIncidentOpenedBy(ctx context.Context, appID string, since, openedBy time.Time) (string, error) {
+	id, err := sqlc.New().RouteMonitorIncidentOpenedBy(ctx, s.pool, sqlc.RouteMonitorIncidentOpenedByParams{
+		AppID: appID, Since: pgTimestamptzUTC(since), OpenedBy: pgTimestamptzUTC(openedBy),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read route monitor incident opened by %s: %w", openedBy.Format(time.RFC3339), err)
+	}
+	return id, nil
+}
+
+// RouteMonitorIncidentOpenedBy mirrors the Postgres read.
+func (m *MemStore) RouteMonitorIncidentOpenedBy(ctx context.Context, appID string, since, openedBy time.Time) (string, error) {
+	incidents, _, err := m.RouteMonitorIncidentsSince(ctx, appID, since, math.MaxInt)
+	if err != nil {
+		return "", err
+	}
+	for _, incident := range incidents {
+		if !incident.OpenedAt.After(openedBy) {
+			return incident.ID, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *PgStore) RouteHealthHoldsSince(ctx context.Context, appID string, since time.Time, limit int) ([]RouteHealthHoldAlert, int64, error) {
