@@ -120,7 +120,7 @@ func TestAwakeNoticesPGRecordOncePerWeek(t *testing.T) {
 	}
 	database := func(scaleToZero bool, starts ...start) string {
 		t.Helper()
-		db := postgresReadyDatabase(t, s, accountID, "aw-"+uuid.NewString()[:8], week.Add(-48*time.Hour))
+		db := postgresReadyDatabaseCtx(ctx, t, s, accountID, "aw-"+uuid.NewString()[:8], week.Add(-48*time.Hour))
 		if _, err := pool.Exec(ctx, "UPDATE managed_postgres_databases SET scale_to_zero=$2 WHERE id=$1", db.ID, scaleToZero); err != nil {
 			t.Fatal(err)
 		}
