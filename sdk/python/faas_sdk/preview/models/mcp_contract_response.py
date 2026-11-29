@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.mcp_contract_check import MCPContractCheck
     from ..models.mcp_contract_override import MCPContractOverride
+    from ..models.mcp_tool_scan import MCPToolScan
 
 
 T = TypeVar("T", bound="MCPContractResponse")
@@ -30,6 +31,8 @@ class MCPContractResponse:
     baseline_deployment_id: UUID | Unset = UNSET
     """The accepted candidate the baseline comes from; absent when it is the listing's."""
     probe_secret: str | Unset = UNSET
+    baseline_tool_scan: MCPToolScan | Unset = UNSET
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +60,10 @@ class MCPContractResponse:
 
         probe_secret = self.probe_secret
 
+        baseline_tool_scan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.baseline_tool_scan, Unset):
+            baseline_tool_scan = self.baseline_tool_scan.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -73,6 +80,8 @@ class MCPContractResponse:
             field_dict["baseline_deployment_id"] = baseline_deployment_id
         if probe_secret is not UNSET:
             field_dict["probe_secret"] = probe_secret
+        if baseline_tool_scan is not UNSET:
+            field_dict["baseline_tool_scan"] = baseline_tool_scan
 
         return field_dict
 
@@ -80,6 +89,7 @@ class MCPContractResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.mcp_contract_check import MCPContractCheck
         from ..models.mcp_contract_override import MCPContractOverride
+        from ..models.mcp_tool_scan import MCPToolScan
 
         d = dict(src_dict)
         app = d.pop("app")
@@ -113,6 +123,13 @@ class MCPContractResponse:
 
         probe_secret = d.pop("probe_secret", UNSET)
 
+        _baseline_tool_scan = d.pop("baseline_tool_scan", UNSET)
+        baseline_tool_scan: MCPToolScan | Unset
+        if isinstance(_baseline_tool_scan, Unset):
+            baseline_tool_scan = UNSET
+        else:
+            baseline_tool_scan = MCPToolScan.from_dict(_baseline_tool_scan)
+
         mcp_contract_response = cls(
             app=app,
             baseline_sha256=baseline_sha256,
@@ -122,6 +139,7 @@ class MCPContractResponse:
             overrides=overrides,
             baseline_deployment_id=baseline_deployment_id,
             probe_secret=probe_secret,
+            baseline_tool_scan=baseline_tool_scan,
         )
 
         mcp_contract_response.additional_properties = d

@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { MCPContractCheck } from './MCPContractCheck.js';
 import type { MCPContractOverride } from './MCPContractOverride.js';
+import type { MCPToolScan } from './MCPToolScan.js';
 /**
  * The tool contract a listed MCP server's production deploys are held to.
  */
@@ -17,6 +18,7 @@ export type MCPContractResponse = {
   listing_version: number;
   tools: Array<string>;
   probe_secret?: string;
+  baseline_tool_scan?: MCPToolScan;
   checks: Array<MCPContractCheck>;
   overrides: Array<MCPContractOverride>;
 };

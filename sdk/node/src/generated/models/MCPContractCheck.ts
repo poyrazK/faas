@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { MCPContractChange } from './MCPContractChange.js';
+import type { MCPToolScan } from './MCPToolScan.js';
 /**
  * One production candidate's comparison with the tool contract.
  */
@@ -21,5 +22,11 @@ export type MCPContractCheck = {
    * When the candidate went live.
    */
   accepted_at?: string;
+  tool_scan?: MCPToolScan;
+  /**
+   * High scan findings the baseline had not reviewed; they need a tool_scan override.
+   */
+  tool_scan_new_high?: number;
+  tool_scan_overridden?: boolean;
 };
 

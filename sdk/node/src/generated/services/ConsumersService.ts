@@ -2449,7 +2449,10 @@ export class ConsumersService {
    * now; the page shows this snapshot until the next publish, which bumps
    * version. The endpoint must be https on the app's own host. The page
    * serves while the app takes sign-ups. With registry_name set, the
-   * listing also serves an MCP registry server.json.
+   * listing also serves an MCP registry server.json. The tools are
+   * scanned for prompt injection; high-severity findings refuse the
+   * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
+   * unless scan_review_reason says why they are safe.
    *
    * @returns MCPListingResponse The published listing.
    * @throws ApiError
