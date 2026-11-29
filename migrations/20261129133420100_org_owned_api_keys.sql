@@ -1,4 +1,4 @@
--- filename: 20261129101305100_org_owned_api_keys.sql
+-- filename: 20261129133420100_org_owned_api_keys.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
