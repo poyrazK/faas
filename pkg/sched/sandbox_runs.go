@@ -708,6 +708,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}
 	closed := make(chan struct{})
 	go func() {
+		closing := false
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -715,6 +716,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 			case req, ok := <-control:
 				if !ok {
 					return
+				}
+				// After close only a persist's answers go on: vmmd saves a
+				// browser profile before it ends the stream
+				// (ADR-20261128180713 §2).
+				if closing && req.Op != SandboxOpPersistGrant && req.Op != SandboxOpPersistRecorded {
+					continue
 				}
 				msg := sandboxControlFrame(req)
 				if msg == nil {
@@ -724,8 +731,8 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 					return
 				}
 				if req == SandboxClose {
+					closing = true
 					close(closed)
-					return
 				}
 			}
 		}

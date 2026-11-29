@@ -275,7 +275,8 @@ func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
 func sandboxBrowserStartCommand(plan api.Plan) string {
 	i := plan.PlanIndex()
 	if api.SandboxLiveViewersMax[i] < 1 {
-		return sandboxBrowserStartCmd
+		// Explicit: the guest's own default starts a live server.
+		return sandboxBrowserStartCmd + " --live-viewers 0"
 	}
 	return fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
 }

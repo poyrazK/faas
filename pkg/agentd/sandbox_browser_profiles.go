@@ -165,6 +165,19 @@ func deleteSealedArchive(ctx context.Context, backend storage.StorageBackend, ke
 	return errors.Join(errs...)
 }
 
+// browserProfileIdleDays is each plan's idle days; a plan without profiles
+// (0) keeps a downgraded account's profiles for the downgrade grace, so a
+// downgrade never deletes recently used profiles at once.
+func browserProfileIdleDays() [4]int {
+	days := api.SandboxBrowserProfileIdleDays
+	for i, d := range days {
+		if d <= 0 {
+			days[i] = api.SandboxBrowserProfileDowngradeGraceDays
+		}
+	}
+	return days
+}
+
 // sweepBrowserProfiles deletes replaced generations, unused reservations,
 // and profiles asked to be deleted or idle that no live session holds. An
 // archive that cannot be deleted keeps its row for the next sweep.
@@ -174,7 +187,7 @@ func (s *Sandboxes) sweepBrowserProfiles(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if _, err := store.MarkIdleBrowserProfiles(ctx, api.SandboxBrowserProfileIdleDays); err != nil {
+	if _, err := store.MarkIdleBrowserProfiles(ctx, browserProfileIdleDays()); err != nil {
 		errs = append(errs, err)
 	}
 	saves, err := store.SweepableBrowserProfileSaves(ctx, time.Duration(api.SandboxSnapshotPendingSec)*time.Second, snapshotSweepBatch)

@@ -148,6 +148,10 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 // kind of action on the session.
 var ErrIdempotencyKeyReused = errors.New("agents: idempotency key already used for another action")
 
+// apiActionInsertAttempts bounds the inserts an API action takes when
+// concurrent actions race for the session's next seq.
+const apiActionInsertAttempts = 5
+
 // CreateSandboxAPIAction records an HTTP API action as the session's next
 // (ADR-20261128180713 §3). A key already used on the session returns its
 // action with existing set; a session that is not live is
@@ -164,8 +168,14 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
-	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw,
-		IdempotencyKey: idempotencyKey, SessionID: sessionID, AccountID: accountID})
+	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID, AccountID: accountID}
+	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+	// Two actions posted at once read the same max(seq); the one that loses
+	// the (session_id, seq) race takes the next seq. An Idempotency-Key
+	// conflict inserts nothing, so a unique violation is always the seq.
+	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
+		row, err = s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+	}
 	if err == nil {
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
 	}

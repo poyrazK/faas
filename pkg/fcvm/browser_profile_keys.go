@@ -2,9 +2,8 @@ package fcvm
 
 // Browser profile keys (ADR-20261128180713 §2). A profile holds login
 // cookies, so each save is sealed like a crash capture: crashcrypt with a
-// key of its own, sealed to the runtime domain's recipient (the fleet
-// recipient before it is staged), so any vmmd opens it wherever the
-// profile's next session runs. A node
+// key of its own, sealed to the fleet recipient so any vmmd with the fleet
+// identity opens it wherever the profile's next session runs. A node
 // without the fleet identity neither saves nor loads profiles; opening by
 // reference through secretd is a follow-up.
 
@@ -32,15 +31,12 @@ func (m *Manager) SealBrowserProfileKey(saveID string) (*age.X25519Identity, []b
 	if saveID == "" {
 		return nil, nil, errors.New("fcvm: a browser profile key needs its save id")
 	}
-	// The capture recipient (the runtime domain once staged) seals profile
-	// keys as it does capture keys; the fleet recipient otherwise.
-	recipient := m.captureRecipient
-	if recipient == nil {
-		var err error
-		recipient, err = secretbox.CurrentRecipient(m.hostIdentities)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrNoBrowserProfileKey, err)
-		}
+	// Sealed to the fleet recipient, never to the runtime domain's capture
+	// recipient: only secretd opens that, and profile keys have no secretd
+	// opener yet, so OpenBrowserProfileKey could not open them.
+	recipient, err := secretbox.CurrentRecipient(m.hostIdentities)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrNoBrowserProfileKey, err)
 	}
 	return crashcrypt.NewKey(recipient, browserProfileKeyID(saveID))
 }

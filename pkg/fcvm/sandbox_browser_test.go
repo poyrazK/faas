@@ -136,7 +136,7 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 
 func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
 	for plan, want := range map[api.Plan]string{
-		api.PlanFree:  "gregale-browser",
+		api.PlanFree:  "gregale-browser --live-viewers 0",
 		api.PlanHobby: "gregale-browser --live-viewers 2 --live-fps 5",
 		api.PlanScale: "gregale-browser --live-viewers 10 --live-fps 10",
 	} {

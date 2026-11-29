@@ -12304,10 +12304,13 @@ var (
 	// SandboxBrowserProfilesMax browser profiles, each saved at most
 	// SandboxBrowserProfileMaxMB (a save over it fails and keeps the last
 	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted.
+	// A plan with no profiles (idle days 0) keeps a downgraded account's
+	// profiles for SandboxBrowserProfileDowngradeGraceDays unused instead.
 	// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces.
-	SandboxBrowserProfilesMax     = [4]int{0, 5, 50, 200}
-	SandboxBrowserProfileMaxMB    = [4]int{0, 100, 250, 500}
-	SandboxBrowserProfileIdleDays = [4]int{0, 30, 90, 90}
+	SandboxBrowserProfilesMax               = [4]int{0, 5, 50, 200}
+	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
+	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
+	SandboxBrowserProfileDowngradeGraceDays = 30
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

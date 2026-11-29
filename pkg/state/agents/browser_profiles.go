@@ -334,8 +334,14 @@ func (s *Store) SweepableBrowserProfileSaves(ctx context.Context, pendingTTL tim
 }
 
 // MarkIdleBrowserProfiles asks for profiles unused past their plan's idle
-// days (Free, Hobby, Pro, Scale) to be deleted, and reports how many.
+// days (Free, Hobby, Pro, Scale) to be deleted, and reports how many. A day
+// count below 1 would delete every profile not held, so it is refused.
 func (s *Store) MarkIdleBrowserProfiles(ctx context.Context, idleDays [4]int) (int64, error) {
+	for _, d := range idleDays {
+		if d < 1 {
+			return 0, fmt.Errorf("mark idle browser profiles: idle days %v must each be at least 1", idleDays)
+		}
+	}
 	n, err := s.q.MarkIdleSandboxBrowserProfiles(ctx, s.pool, sqlc.MarkIdleSandboxBrowserProfilesParams{IdleDaysFree: int32(idleDays[0]),
 		IdleDaysHobby: int32(idleDays[1]), IdleDaysPro: int32(idleDays[2]), IdleDaysScale: int32(idleDays[3])})
 	if err != nil {

@@ -323,9 +323,15 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 }
 
 // saveProfileOnClose saves a closing session's browser profile, then
-// closes saved.
+// closes saved. The save counts as a call in flight, so no pause captures
+// the VM under it; a pause already capturing it skips the save.
 func (s *Server) saveProfileOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
 	defer close(saved)
+	if !act.tryBegin() {
+		s.log.Warn("sandbox: browser profile not saved at close: the session is pausing", "instance", instance)
+		return
+	}
+	defer func() { act.end(time.Now()) }()
 	ctx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
 	defer cancel()
 	if _, err := act.saveProfile(ctx); err != nil {
@@ -420,6 +426,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				}
 				closeSaved = make(chan struct{})
 				go s.saveProfileOnClose(ctx, instance, act, closeSaved)
+			case msg.GetFreeze() != nil && closeSaved != nil:
+				// The close's profile save needs the VM running.
+				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: "busy"}}}
 			case msg.GetFreeze() != nil:
 				ev = s.freezeSandbox(ctx, instance)
 			case msg.GetPause() != nil:

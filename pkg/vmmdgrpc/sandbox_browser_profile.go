@@ -266,8 +266,13 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 }
 
 // handedBack reports whether a person handed back control since it last
-// asked, without waking a frozen VM.
+// asked, without waking a frozen or quiet-paused VM: a person in the live
+// view keeps the guest running, and a hand-back the guest records just
+// before a quiet pause is seen at its next wake or saved at close.
 func (s *Server) handedBack(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest) bool {
+	if q, ok := s.vmm.(quietReporter); ok && q.QuietPauseReport(wake.Instance).Paused {
+		return false
+	}
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
 	if s.prepareGuest(ctx, wake.Instance) != nil {

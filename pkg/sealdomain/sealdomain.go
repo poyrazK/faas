@@ -136,8 +136,8 @@ var registry = []Spec{
 		// opened by vmmd (or secretd by reference) to restore it.
 		cols("snapshots", "sealed_key"),
 		// ADR-20261128180713 §2: a browser profile save's key, sealed at
-		// the source by vmmd exactly as a capture key, opened by vmmd to
-		// load the profile into the profile's next session.
+		// the source by vmmd to the fleet recipient (no secretd opener
+		// yet), opened by vmmd to load the profile into its next session.
 		cols("sandbox_browser_profiles", "sealed_key"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
