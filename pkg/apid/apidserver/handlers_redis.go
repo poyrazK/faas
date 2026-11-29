@@ -526,8 +526,12 @@ func (s *server) beginRedisCacheChange(w http.ResponseWriter, r *http.Request, a
 // the cache and does not block.
 func (s *server) redisChangeInFlight(ctx context.Context, app state.App) *api.Problem {
 	dep, err := s.store.LatestDeployment(ctx, app.ID)
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: redis change: read latest deployment", "app_id", app.ID, "err", err)
+		return api.ErrCapacity("could not check the cache's earlier changes; retry")
 	}
 	switch dep.Status {
 	case state.DeployPending, state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting:
