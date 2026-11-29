@@ -1,0 +1,56 @@
+--- a/pkg/api/route_monitor.go
++++ b/pkg/api/route_monitor.go
+@@ -75,22 +75,23 @@
+ 
+ // Monitoring describes stored observations, not a complete capture or an SLO.
+ type RouteMonitorReport struct {
+-	CustomerGroupBy        string                      `json:"customer_group_by,omitempty"`
+-	Customers              *RouteMonitorCustomerReport `json:"customers,omitempty"`
+-	Version                int                         `json:"version"`
+-	AppID                  string                      `json:"app_id"`
+-	Enabled                bool                        `json:"enabled"`
+-	Revision               int64                       `json:"revision"`
+-	DeploymentID           string                      `json:"deployment_id,omitempty"`
+-	CommitSHA              string                      `json:"commit_sha,omitempty"`
+-	CheckedAt              time.Time                   `json:"checked_at"`
+-	ObservationAnchor      *time.Time                  `json:"observation_anchor,omitempty"`
+-	Coverage               string                      `json:"coverage"`
+-	Status                 string                      `json:"status"`
+-	Reason                 string                      `json:"reason"`
+-	MinimumRequests        int64                       `json:"minimum_requests"`
+-	MinimumLatencyRequests int64                       `json:"minimum_latency_requests"`
+-	Routes                 []RouteMonitorFinding       `json:"routes"`
++	RegressionShadow       *RouteMonitorRegressionShadow `json:"regression_shadow,omitempty"`
++	CustomerGroupBy        string                        `json:"customer_group_by,omitempty"`
++	Customers              *RouteMonitorCustomerReport   `json:"customers,omitempty"`
++	Version                int                           `json:"version"`
++	AppID                  string                        `json:"app_id"`
++	Enabled                bool                          `json:"enabled"`
++	Revision               int64                         `json:"revision"`
++	DeploymentID           string                        `json:"deployment_id,omitempty"`
++	CommitSHA              string                        `json:"commit_sha,omitempty"`
++	CheckedAt              time.Time                     `json:"checked_at"`
++	ObservationAnchor      *time.Time                    `json:"observation_anchor,omitempty"`
++	Coverage               string                        `json:"coverage"`
++	Status                 string                        `json:"status"`
++	Reason                 string                        `json:"reason"`
++	MinimumRequests        int64                         `json:"minimum_requests"`
++	MinimumLatencyRequests int64                         `json:"minimum_latency_requests"`
++	Routes                 []RouteMonitorFinding         `json:"routes"`
+ }
+ 
+ // RouteMonitorPreview pairs a read-only evaluation of proposed budgets with
+--- a/pkg/state/export_test.go
++++ b/pkg/state/export_test.go
+@@ -1168,6 +1168,11 @@
+ 	ObjectUploadGrantLookups = objectUploadGrantLookups
+ )
+ 
++// EvaluateRouteMonitorAtForTest drives the worker at a settled replay timestamp.
++func (s *PgStore) EvaluateRouteMonitorAtForTest(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
++	return s.evaluateRouteMonitor(ctx, accountID, appID, now)
++}
++
+ // BeginTrafficBindingForTest opens the app binding transaction a deploy uses,
+ // so a test can time its analysis bound (Hunt 31 H31-11).
+ func (s *PgStore) BeginTrafficBindingForTest(ctx context.Context, account, appID string) (pgx.Tx, error) {

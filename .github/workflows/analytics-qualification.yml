@@ -1,4 +1,4 @@
-name: Analytics PostgreSQL qualification
+name: Route regression replay on PostgreSQL
 
 on:
   pull_request:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   analytics-pg:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/analytics-qualification-20261127'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/analytics-replay-qualification-20261129'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -49,18 +49,23 @@ jobs:
           cat ../qualification/.github/analytics-qualification/patch-*.b64 | base64 --decode | gzip --decompress > "$RUNNER_TEMP/analytics.patch"
           git apply --check "$RUNNER_TEMP/analytics.patch"
           git apply "$RUNNER_TEMP/analytics.patch"
+          overlay=../qualification/.github/analytics-qualification
+          git apply --check "$overlay/route-monitor-replay.patch"
+          git apply "$overlay/route-monitor-replay.patch"
+          cp -R "$overlay/replay-src/." .
       - uses: actions/setup-go@v6
         with:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
-      - name: Run the three migrated analytics checks
+      - name: Run the migrated route regression replay and evidence checks
         working-directory: candidate
         env:
           GOGC: '40'
           GOMAXPROCS: '4'
         run: |
-          tests='TestCanaryImpactMatchesProductionMinutesAndWeightsStableRates|TestExecutionPathHistoryUsesRetainedHourlyRollups|TestRegressionImpactRanksSettledHourlyRollups'
-          go test -p 2 -count=1 -json ./pkg/apid/analyticsrollup -run "^($tests)$" | tee "$RUNNER_TEMP/analytics-pg.json"
+          set -euo pipefail
+          tests='TestRouteMonitorRegressionReplayPostgres|TestRouteMonitorRegressionObservationsCompareEligibleWindows|TestWorkspaceRouteRegressionsRankRecentAuthorizedFindings'
+          go test -p 2 -ldflags="-s -w" -count=1 -json ./pkg/state -run "^($tests)$" | tee "$RUNNER_TEMP/analytics-pg.json"
           python3 - "$RUNNER_TEMP/analytics-pg.json" "$tests" <<'PY'
           import json
           import sys
