@@ -202,7 +202,7 @@ func localAuthInit(opts authInitOptions, project authProject) int {
 	if opts.dir != "" && opts.dir != "." {
 		dev += " --dir " + authDevArg(opts.dir)
 	}
-	dev += " --site-url " + opts.siteURL
+	dev += " --site-url " + authDevArg(opts.siteURL)
 	result := authInitResult{
 		App: authInitResource{Name: "gregale auth dev", Action: "local"}, Database: authInitResource{Action: "none"},
 		URL: origin, Issuer: origin + "/auth/v1", Framework: project.Framework, SiteURL: opts.siteURL, DryRun: opts.dryRun, local: true, devCommand: dev,
@@ -897,10 +897,18 @@ func printAuthInit(result authInitResult) int {
 
 var authFrameworkNames = map[string]string{"next": "Next.js", "react": "React (Vite)", "html": "HTML", "node": "Node.js", "python": "Python"}
 
-// authDevArg quotes a path for a command line when it needs it.
+// authDevArg quotes an argument for a POSIX shell when it needs it: in
+// single quotes, where nothing expands; an embedded quote closes the string,
+// adds an escaped quote and reopens it.
 func authDevArg(arg string) string {
-	if strings.ContainsAny(arg, " \t'\"$`\\") {
-		return strconv.Quote(arg)
+	if arg != "" && strings.IndexFunc(arg, shellUnsafe) < 0 {
+		return arg
 	}
-	return arg
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+// shellUnsafe reports a rune a POSIX shell may treat specially unquoted.
+func shellUnsafe(r rune) bool {
+	safe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@%+=,", r)
+	return !safe
 }

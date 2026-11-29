@@ -236,6 +236,8 @@ test('createTestSession asks the Auth app for a test session with the admin key'
   assert.equal(calls[1].init.headers.Authorization, undefined)
   assert.deepEqual(JSON.parse(calls[1].init.body), { phone: '+15555550100' })
   await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', fetch: fetchImpl }), /adminKey/)
+  // Plain HTTP only to loopback: a key never travels in clear text.
+  await assert.rejects(createTestSession({ url: 'http://shop-auth-staging.example', email: 'ci@shop.test', adminKey: key, fetch: fetchImpl }), /HTTPS/)
   await assert.rejects(createTestSession({ url: origin, adminKey: key, fetch: fetchImpl }), /email or phone/)
   const refused = async () => new Response(JSON.stringify({ status: 404, code: 'test_users_off' }), { status: 404 })
   await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', adminKey: key, fetch: refused }), err => err instanceof AuthError && err.status === 404 && err.code === 'test_users_off')

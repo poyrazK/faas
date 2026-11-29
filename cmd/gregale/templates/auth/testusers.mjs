@@ -138,9 +138,10 @@ export async function createTestSession({ testUsers, admin, phoneUserId }, body)
   }
   const id = created.status === 200 ? created.data?.id : await phoneUserId(phone)
   if (typeof id !== 'string') throw new HTTPError(503, 'auth_unavailable')
-  // Random, and meeting any password policy (all four classes). A test
+  // Random, and meeting any password policy: all four classes, and the
+  // longest minimum an owner may set (72, GoTrue's bcrypt maximum). A test
   // phone user's own password is replaced by each test session.
-  const password = randomBytes(24).toString('base64url') + 'aA1!'
+  const password = randomBytes(51).toString('base64url') + 'aA1!'
   const set = await admin('PUT', `/admin/users/${encodeURIComponent(id)}`, { password })
   if (set.status !== 200) throw goTrueFailure(set)
   const signedIn = await admin('POST', '/token?grant_type=password', { phone, password })

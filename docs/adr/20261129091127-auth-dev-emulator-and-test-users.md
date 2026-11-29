@@ -119,5 +119,9 @@ production; both fixed codes and a session API.
 - Copying a staging scope's secrets into production would carry
   `AUTH_TEST_SCOPE` with them; the CLI never does, and the setting shows in
   `gregale auth config` for that scope.
+- Whether an environment is protected is checked when test users are turned
+  on (and when `--test-app off` is passed, which must say whether test users
+  stay on); protecting an environment later does not turn them off, so turn
+  them off when you protect it.
 - The emulator ships in slice 1; test users on real Auth apps (front, CLI
   config, `test-session`, SDK helper) in slice 2.

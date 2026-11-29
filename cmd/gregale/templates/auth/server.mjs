@@ -255,7 +255,12 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // A test address's test code is exchanged for a real one (testusers.mjs).
     // Nor a phone second step: the shared code would answer its challenges.
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/factors') {
-      return readBody(req, res, bodyBytes, body => testPhoneBody(body) ? problem(res, 422, 'test_number_refused') : upstreamRequest(req, res, path, upstreamPort, { ...forwardHeaders(req.headers), 'content-length': String(body.length) }, { oauth, signedIn }).end(body))
+      // Any other number takes the usual path: the SMS country allowlist and
+      // the message budgets (forwardSend).
+      const send = sends ? sendRoute(req.method, path) : null
+      const sms = smsCountries !== null && smsSendPath(req.method, req.url)
+      return readBody(req, res, bodyBytes, body => testPhoneBody(body) ? problem(res, 422, 'test_number_refused')
+        : forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers }))
     }
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
       return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }))

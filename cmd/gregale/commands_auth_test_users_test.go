@@ -144,6 +144,12 @@ func TestAuthConfigTestUsersRefusedInAProtectedEnvironment(t *testing.T) {
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--scope", "qa", "--test-users", "on", "--test-code", "424242"}); code != 0 || writes == 0 {
 		t.Fatalf("unregistered environment refused: exit %d, %d writes", code, writes)
 	}
+	// Unmarking a test app must say whether test users stay on, so the
+	// environment is checked again.
+	before := writes
+	if code := main.Run([]string{"auth", "config", "shop-auth", "--env", "live", "--test-app", "off"}); code == 0 || writes != before {
+		t.Fatalf("--test-app off alone accepted: exit %d, %d writes", code, writes-before)
+	}
 }
 
 func TestAuthConfigTestUsersSaysWhenSettingsCannotBeRead(t *testing.T) {

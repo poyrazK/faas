@@ -289,6 +289,11 @@ func (f authTestUserFlags) apply(given map[string]bool, change *authsettings.Cha
 	if given["test-code"] {
 		change.TestCode = f.code
 	}
+	// Unmarking a test app may leave test users on where real users sign in;
+	// say whether they stay on, so the environment is checked again.
+	if change.TestApp != nil && !*change.TestApp && change.TestUsers == nil {
+		return errors.New("--test-app off needs --test-users off, or --test-users on with --test-code, so the environment is checked again")
+	}
 	change.TestScope = scope
 	return nil
 }

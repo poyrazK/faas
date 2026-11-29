@@ -90,6 +90,7 @@ test('a test session makes and signs in a test user without a message', async ()
   const [, set, token] = calls
   assert.deepEqual([set.path, token.path, token.body.phone], ['/admin/users/u9', '/token?grant_type=password', '15555550142'])
   assert.equal(token.body.password, set.body.password)
+  assert.equal(set.body.password.length, 72,'meets the longest minimum an owner may set')
   assert.notEqual(calls[4].body.password, set.body.password, 'each session gets a new password')
   for (const [body, code] of [[{ email: 'ann@shop.com' }, 'not_a_test_address'], [{ phone: '+12025550142' }, 'not_a_test_address'], [{}, 'email_or_phone_required'], [{ email: 'a@b.test', phone: '+15555550100' }, 'email_or_phone_required']]) {
     await assert.rejects(createTestSession({ testUsers: on, admin }, body), { code }, JSON.stringify(body))
@@ -205,7 +206,7 @@ test('a test number never becomes a phone second step or an existing user\'s num
   const upstream = http.createServer((req, res) => { req.resume(); req.on('end', () => { forwarded++; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}') }) })
   const upstreamPort = await listen(upstream)
   const sends = { recipients: async () => [], take: async () => ({ taken: [] }), release: async () => {} }
-  const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, sends })
+  const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, sends, smsCountries: ['1'] })
   const port = await listen(front)
   t.after(() => { front.close(); upstream.close() })
   const call = (method, path, body) => fetch(`http://127.0.0.1:${port}/auth/v1${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -216,5 +217,10 @@ test('a test number never becomes a phone second step or an existing user\'s num
   }
   assert.equal(forwarded, 0)
   assert.equal((await call('POST', '/factors', { factor_type: 'phone', phone: '+12025550142' })).status, 200)
+  assert.equal(forwarded, 1)
+  // Any other number still meets the SMS country allowlist.
+  const abroad = await call('POST', '/factors', { factor_type: 'phone', phone: '+447700900123' })
+  assert.equal(abroad.status, 422)
+  assert.equal((await abroad.json()).code, 'sms_country_not_allowed')
   assert.equal(forwarded, 1)
 })

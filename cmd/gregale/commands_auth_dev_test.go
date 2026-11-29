@@ -42,6 +42,13 @@ func TestAuthInitLocalWiresTheProjectToAuthDev(t *testing.T) {
 	if env, err := os.ReadFile(filepath.Join(other, ".env.local")); err != nil || !strings.Contains(string(env), "VITE_GREGALE_AUTH_URL=http://localhost:9998") {
 		t.Fatalf(".env.local: %q %v", env, err)
 	}
+	out.Reset()
+	if code := main.Run([]string{"auth", "init", "--local", "--port", "9998", "--dir", other, "--site-url", "http://localhost:5173/app?x=1&y=2"}); code != 0 {
+		t.Fatalf("auth init --local --site-url: exit %d\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "--site-url 'http://localhost:5173/app?x=1&y=2'") {
+		t.Errorf("the site URL is not quoted for the shell:\n%s", out.String())
+	}
 	if !strings.Contains(out.String(), "gregale auth dev --port 9998") {
 		t.Errorf("next steps do not start gregale auth dev on the wired port:\n%s", out.String())
 	}
