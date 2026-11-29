@@ -249,6 +249,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				// A vmmd from before forks never answers one.
 				continue
 			}
+			noEnv := frame.GetFork().GetRequireNoSessionEnv()
+			if noEnv && script == "env-set" {
+				// The guest has session env set (ADR-20261129160000).
+				_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{
+					ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: "session_env_set"}}})
+				continue
+			}
+			// A vmmd from before saved templates drops the check.
+			checked := noEnv && script != "old-vmmd"
 			mem := "snap/sandbox-session-" + start.GetAccountId() + "/captures/" + id + "/v2/mem"
 			var volumeBackup string
 			f.mu.Lock()
@@ -259,7 +268,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Unlock()
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked}}})
 		case frame.GetClose() != nil:
 			f.mu.Lock()
 			f.closes++

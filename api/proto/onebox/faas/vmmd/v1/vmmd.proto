@@ -3593,6 +3593,11 @@ message RunSandboxRequest {
 // storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
 message RunSandboxFork {
   string capture_id = 1;
+  // require_no_session_env asks for a saved template's capture
+  // (ADR-20261129160000): vmmd asks the guest for its session state and
+  // refuses with session_env_set while the environment holds variables, or
+  // unsupported_guest when the guest cannot say.
+  bool require_no_session_env = 2;
 }
 
 // RunSandboxPause names the capture: vmmd keeps it under
@@ -3852,6 +3857,9 @@ message RunSandboxForked {
   int64 fork_ms = 3;
   bool has_backing = 4;
   string volume_backup_id = 5;
+  // session_env_checked: the guest reported no session environment before
+  // the capture, as require_no_session_env asked (ADR-20261129160000).
+  bool session_env_checked = 6;
 }
 
 message RunSandboxForkRefused {

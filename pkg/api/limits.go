@@ -12369,6 +12369,14 @@ var (
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxSavedTemplatesMax bounds an account's templates saved from a
+	// running session (ADR-20261129160000); each keeps a live capture,
+	// metered as sandbox storage. SandboxTemplateSaveCaptureSec bounds how
+	// long a save waits for its capture and SandboxTemplateSaveUploadSec for
+	// the shared store to hold it before the save fails.
+	SandboxSavedTemplatesMax      = [4]int{0, 3, 20, 100}
+	SandboxTemplateSaveCaptureSec = 600
+	SandboxTemplateSaveUploadSec  = 3600
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.

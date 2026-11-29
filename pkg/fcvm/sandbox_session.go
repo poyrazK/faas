@@ -246,6 +246,24 @@ func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, r
 	m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
 }
 
+// SandboxSessionEnvCount asks a session's guest how many session
+// environment variables are set, before vmmd captures it as a saved
+// template (ADR-20261129160000). A guest-init from before session_state
+// answers with a *sandboxproto.GuestError.
+func (m *Manager) SandboxSessionEnvCount(ctx context.Context, instance, sandboxID string) (int, error) {
+	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.SessionStateResult
+	if err := sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpSessionState},
+		func(uint32, []byte) error { return nil }, &res); err != nil {
+		return 0, fmt.Errorf("sandbox session state: %w", err)
+	}
+	return res.EnvCount, nil
+}
+
 // sandboxForkMarkTimeout bounds telling a fork's guest it is one.
 const sandboxForkMarkTimeout = 5 * time.Second
 

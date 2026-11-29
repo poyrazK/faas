@@ -133,6 +133,9 @@ type SandboxForked struct {
 	ForkMs         int64
 	HasBacking     bool
 	VolumeBackupID string
+	// SessionEnvChecked: vmmd found the session's environment empty, as
+	// RequireNoSessionEnv asked (ADR-20261129160000).
+	SessionEnvChecked bool
 }
 
 // SandboxPaused is vmmd's answer to a pause: the published capture.
@@ -278,6 +281,9 @@ type SandboxControl struct {
 	Action          *SandboxAction
 	// CaptureID names a pause's capture (ADR-20261122132055 §2).
 	CaptureID string
+	// RequireNoSessionEnv makes a fork a saved template's capture, refused
+	// while the session's environment holds variables (ADR-20261129160000).
+	RequireNoSessionEnv bool
 }
 
 // SandboxOp is what a SandboxControl asks.
@@ -812,7 +818,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Forked(ctx, SandboxForked{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: f.GetVmstateBytes(), ForkMs: f.GetForkMs(), HasBacking: f.GetHasBacking(),
-					VolumeBackupID: f.GetVolumeBackupId()})
+					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked()})
 			}
 		case event.GetForkRefused() != nil:
 			if hooks.ForkRefused != nil {
@@ -856,7 +862,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID,
+				RequireNoSessionEnv: req.RequireNoSessionEnv}}}
 		}
 	case SandboxOpAction:
 		if a := req.Action; a != nil {

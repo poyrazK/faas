@@ -126,7 +126,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	if prob == nil && body.Template != "" {
-		prob = h.template(r.Context(), acct, body.Template, &admission)
+		prob = h.template(r.Context(), acct, body, &admission)
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -155,8 +155,10 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 	return nil
 }
 
-// template points the session at a template with a finished build.
-func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
+// template points the session at a template with a finished build, or at
+// a ready saved template's capture (ADR-20261129160000).
+func (h *Handler) template(ctx context.Context, acct state.Account, body createBody, a *agentstore.SandboxAdmission) *api.Problem {
+	name := body.Template
 	store, ok := h.Store.(TemplateStore)
 	if !ok {
 		return api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
@@ -167,6 +169,9 @@ func (h *Handler) template(ctx context.Context, acct state.Account, name string,
 	}
 	if err != nil {
 		return h.problem(acct, "sandbox.template.read", err)
+	}
+	if t.Saved != nil {
+		return h.savedTemplate(acct, body, t, a)
 	}
 	if !t.Ready() {
 		return api.ErrSandboxTemplateNotReady(name)
@@ -455,6 +460,12 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotForkable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotForkable, "Sandbox cannot be forked",
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
+	case errors.Is(err, agentstore.ErrSandboxNotSavable):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotSavable, "Sandbox cannot be saved as a template",
+			"only a running ephemeral session without a volume saves as a template; not a task or a closing session")
+	case errors.Is(err, agentstore.ErrTemplateNotReady):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxTemplateNotReady, "Sandbox template not ready",
+			"the saved template is still saving or failed, or was deleted meanwhile")
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")

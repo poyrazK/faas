@@ -141,6 +141,11 @@ type SandboxAdmission struct {
 	VCPU          int
 	VolumeGB      int
 	PersistentMax int
+	// SavedTemplateID starts the session from a template saved from a
+	// running session (ADR-20261129160000): it restores the template's
+	// capture as a fork restores its source's. The caller copies the
+	// template's shape into the other fields.
+	SavedTemplateID string
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -205,6 +210,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB)}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
+	}
+	if a.SavedTemplateID != "" {
+		capture, err := s.savedTemplateCapture(ctx, tx, a.AccountID, a.SavedTemplateID)
+		if err != nil {
+			return "", err
+		}
+		params.ForkCaptureID, params.SavedTemplateID = optText(capture), optText(a.SavedTemplateID)
 	}
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {

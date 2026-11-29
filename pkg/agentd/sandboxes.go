@@ -84,6 +84,11 @@ type SandboxStore interface {
 	UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([]agentstore.SandboxCapture, error)
 	MarkSandboxForkCaptureUploaded(ctx context.Context, captureID string) error
 	SweepSandboxForks(ctx context.Context) (consumed, failed int, err error)
+	// Saved templates (ADR-20261129160000).
+	RecordSandboxTemplateCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
+	FailSandboxTemplateSaves(ctx context.Context, id, token, code, message string) (int, error)
+	MarkSandboxTemplatesReady(ctx context.Context) (int, error)
+	SweepSandboxTemplates(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
 	RecordSandboxStorageHour(ctx context.Context) (int, error)
 }
@@ -277,7 +282,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepTemplates(ctx), s.meterStorage(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -346,6 +351,9 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// forkTemplate: the capture being taken is a saved template's
+	// (ADR-20261129160000).
+	forkTemplate bool
 }
 
 type sessionEnd struct{ state, code, message string }
@@ -667,7 +675,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				return err
 			}
 		case ev.GetForkRefused() != nil:
-			s.forkRefused(ss, ev.GetForkRefused().GetReason())
+			s.forkRefused(ctx, ss, ev.GetForkRefused().GetReason())
 		case ev.GetEvacuate() != nil:
 			s.evacuate(ss, ev.GetEvacuate().GetReason(), send)
 		case ev.GetVolumeBackup() != nil:
@@ -738,7 +746,9 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 		freeze := ready && !frozen && !freezing && !pausing && idle >= s.scfg.IdleFreeze
 		ss.mu.Unlock()
 		if s.forkDue(ss, now) {
-			s.fork(ss, send)
+			s.fork(ctx, ss, send)
+		} else if s.templateDue(ss, now) {
+			s.saveTemplate(ctx, ss, send)
 		}
 		sendFreeze := func() {
 			ss.mu.Lock()

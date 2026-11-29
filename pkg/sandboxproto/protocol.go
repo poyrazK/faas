@@ -111,13 +111,18 @@ const (
 	// reseed_on_fork get SIGUSR2 to reseed their own PRNG state. Only vmmd
 	// sends it, once, right after the restore.
 	OpForked = "forked"
+	// OpSessionState reports what of the session would outlive a capture
+	// other sessions restore (ADR-20261129160000): how many session
+	// environment variables are set, never their names or values. Only vmmd
+	// sends it, before it captures a session as a saved template.
+	OpSessionState = "session_state"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
 const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
-func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked }
+func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked || op == OpSessionState }
 
 // Command users (ADR-20261027090013 §10).
 const (
@@ -253,6 +258,11 @@ type ForkedResult struct {
 	Signaled int `json:"signaled"`
 }
 
+// SessionStateResult answers OpSessionState.
+type SessionStateResult struct {
+	EnvCount int `json:"env_count"`
+}
+
 // handleRE is a background command's handle.
 var handleRE = regexp.MustCompile(`^c[0-9a-f]{16}$`)
 
@@ -307,6 +317,7 @@ func (r Request) Validate() error {
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
 		}
+	case OpSessionState:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

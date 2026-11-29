@@ -49,6 +49,15 @@ func (s *sandboxServer) setSessionEnv(env map[string]string) sandboxproto.Sessio
 	return sandboxproto.SessionEnvResult{Names: names}
 }
 
+// sessionState counts the session's environment variables, which a saved
+// template's capture would hand every session restored from it
+// (ADR-20261129160000).
+func (s *sandboxServer) sessionState() sandboxproto.SessionStateResult {
+	s.envMu.Lock()
+	defer s.envMu.Unlock()
+	return sandboxproto.SessionStateResult{EnvCount: len(s.env)}
+}
+
 // forked records that this session is a fork of source and signals the
 // commands that asked to reseed (ADR-20261122132055 §3).
 func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {

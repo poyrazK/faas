@@ -435,6 +435,22 @@ func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg Comp
 	return result.RowsAffected(), nil
 }
 
+const consumeOrphanedSandboxTemplateCaptures = `-- name: ConsumeOrphanedSandboxTemplateCaptures :execrows
+UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
+ WHERE cap.purpose='template' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
+ AND NOT EXISTS (SELECT 1 FROM sandbox_templates t WHERE t.capture_id=cap.id AND t.state IN ('saving','ready'))
+`
+
+// A template capture no saving or ready template holds is used; the capture
+// sweep deletes its objects once no session restoring it is still starting.
+func (q *Queries) ConsumeOrphanedSandboxTemplateCaptures(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, consumeOrphanedSandboxTemplateCaptures)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeSpentSandboxForkCaptures = `-- name: ConsumeSpentSandboxForkCaptures :execrows
 UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
  WHERE cap.purpose='fork' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
@@ -586,6 +602,19 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 	return i, err
 }
 
+const countSavedSandboxTemplates = `-- name: CountSavedSandboxTemplates :one
+SELECT count(*)::bigint FROM sandbox_templates WHERE account_id=$1::text::uuid AND app_id IS NULL
+`
+
+// An account's saved templates (SandboxSavedTemplatesMax), failed ones too:
+// each keeps its name until deleted.
+func (q *Queries) CountSavedSandboxTemplates(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSavedSandboxTemplates, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
 DELETE FROM agent_github_subscriptions WHERE id IN (
   SELECT id FROM agent_github_subscriptions WHERE expires_at < $1::timestamptz
@@ -651,7 +680,7 @@ func (q *Queries) DeleteSandboxSnapshot(ctx context.Context, db DBTX, snapshotID
 
 const deleteSandboxTemplate = `-- name: DeleteSandboxTemplate :one
 DELETE FROM sandbox_templates WHERE account_id=$1::text::uuid AND name=$2::text
-RETURNING app_id::text AS app_id
+RETURNING coalesce(app_id::text, '')::text AS app_id
 `
 
 type DeleteSandboxTemplateParams struct {
@@ -752,7 +781,7 @@ WITH ended AS (
   RETURNING id
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM ended) AND state='live'
+   WHERE session_id IN (SELECT id FROM ended) AND state='live' AND purpose <> 'template'
 )
 SELECT id::text AS id FROM ended
 `
@@ -999,6 +1028,69 @@ func (q *Queries) FailOrphanedSandboxForks(ctx context.Context, db DBTX) (int64,
 	return result.RowsAffected(), nil
 }
 
+const failOrphanedSandboxTemplateSaves = `-- name: FailOrphanedSandboxTemplateSaves :execrows
+UPDATE sandbox_templates t SET state='failed',
+  outcome_code=CASE WHEN t.capture_id IS NOT NULL THEN 'upload_timeout'
+    WHEN src.state IN ('closed','expired','failed') THEN 'source_ended' ELSE 'capture_timeout' END,
+  outcome_message=CASE WHEN t.capture_id IS NOT NULL THEN 'the template capture never reached the shared store'
+    WHEN src.state IN ('closed','expired','failed') THEN 'the session ended before the template was captured'
+    ELSE 'the session was not captured in time' END,
+  updated_at=now()
+  FROM sandbox_sessions src
+ WHERE src.id=t.source_session_id AND t.state='saving'
+   AND ((t.capture_id IS NULL AND (src.state IN ('closed','expired','failed')
+       OR t.created_at < now()-make_interval(secs=>$1::double precision)))
+     OR (t.capture_id IS NOT NULL AND t.created_at < now()-make_interval(secs=>$2::double precision)))
+`
+
+type FailOrphanedSandboxTemplateSavesParams struct {
+	CaptureSeconds float64
+	UploadSeconds  float64
+}
+
+// A save never captured, whose source ended or which waited past
+// capture_seconds, or never uploaded within upload_seconds, fails.
+func (q *Queries) FailOrphanedSandboxTemplateSaves(ctx context.Context, db DBTX, arg FailOrphanedSandboxTemplateSavesParams) (int64, error) {
+	result, err := db.Exec(ctx, failOrphanedSandboxTemplateSaves, arg.CaptureSeconds, arg.UploadSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failSandboxTemplateSaves = `-- name: FailSandboxTemplateSaves :execrows
+WITH source AS (
+  SELECT id FROM sandbox_sessions WHERE id=$3::text::uuid AND lease_token=$4::text
+), answered AS (
+  UPDATE sandbox_sessions sb SET template_save_requested_at=NULL, updated_at=now() FROM source s WHERE sb.id=s.id
+)
+UPDATE sandbox_templates t SET state='failed', outcome_code=$1::text,
+  outcome_message=$2::text, updated_at=now()
+  FROM source s WHERE t.source_session_id=s.id AND t.state='saving' AND t.capture_id IS NULL
+`
+
+type FailSandboxTemplateSavesParams struct {
+	OutcomeCode    string
+	OutcomeMessage pgtype.Text
+	SessionID      string
+	LeaseToken     string
+}
+
+// vmmd refused the capture: the source's saving templates fail and the
+// request is answered.
+func (q *Queries) FailSandboxTemplateSaves(ctx context.Context, db DBTX, arg FailSandboxTemplateSavesParams) (int64, error) {
+	result, err := db.Exec(ctx, failSandboxTemplateSaves,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findDedupedRun = `-- name: FindDedupedRun :one
 SELECT id::text AS id FROM agent_runs
  WHERE agent_id=$1::text::uuid AND tenant_id IS NOT DISTINCT FROM $2::text::uuid
@@ -1114,7 +1206,8 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 const finishSandboxSession = `-- name: FinishSandboxSession :execrows
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id=$4::text::uuid AND state='live' AND $1::text IN ('closed','expired','failed')
+   WHERE session_id=$4::text::uuid AND state='live' AND purpose <> 'template'
+   AND $1::text IN ('closed','expired','failed')
    AND EXISTS (SELECT 1 FROM sandbox_sessions WHERE id=$4::text::uuid AND lease_token=$5::text
      AND state IN ('starting','ready','frozen','pausing','resuming'))
 )
@@ -2028,6 +2121,41 @@ func (q *Queries) GetSandboxTaskResult(ctx context.Context, db DBTX, arg GetSand
 	return i, err
 }
 
+const getSandboxTemplateSaveSource = `-- name: GetSandboxTemplateSaveSource :one
+SELECT sb.state, sb.kind, (sb.task_kind IS NOT NULL)::boolean AS is_task,
+  (sb.close_requested_at IS NOT NULL)::boolean AS close_requested, coalesce(sb.volume_gb, 0)::integer AS volume_gb
+ FROM sandbox_sessions sb WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+ FOR UPDATE OF sb
+`
+
+type GetSandboxTemplateSaveSourceParams struct {
+	SessionID string
+	AccountID string
+}
+
+type GetSandboxTemplateSaveSourceRow struct {
+	State          string
+	Kind           string
+	IsTask         bool
+	CloseRequested bool
+	VolumeGb       int32
+}
+
+// ADR-20261129160000: the session a save names, locked so the save sees
+// one state.
+func (q *Queries) GetSandboxTemplateSaveSource(ctx context.Context, db DBTX, arg GetSandboxTemplateSaveSourceParams) (GetSandboxTemplateSaveSourceRow, error) {
+	row := db.QueryRow(ctx, getSandboxTemplateSaveSource, arg.SessionID, arg.AccountID)
+	var i GetSandboxTemplateSaveSourceRow
+	err := row.Scan(
+		&i.State,
+		&i.Kind,
+		&i.IsTask,
+		&i.CloseRequested,
+		&i.VolumeGb,
+	)
+	return i, err
+}
+
 const getTenantStatus = `-- name: GetTenantStatus :one
 SELECT status FROM platform_tenants WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
@@ -2044,6 +2172,31 @@ func (q *Queries) GetTenantStatus(ctx context.Context, db DBTX, arg GetTenantSta
 	return status, err
 }
 
+const getUsableSavedSandboxTemplate = `-- name: GetUsableSavedSandboxTemplate :one
+SELECT coalesce(t.capture_id::text, '')::text AS capture_id, t.state FROM sandbox_templates t
+ WHERE t.id=$1::text::uuid AND t.account_id=$2::text::uuid AND t.app_id IS NULL
+ FOR SHARE OF t
+`
+
+type GetUsableSavedSandboxTemplateParams struct {
+	TemplateID string
+	AccountID  string
+}
+
+type GetUsableSavedSandboxTemplateRow struct {
+	CaptureID string
+	State     string
+}
+
+// The capture a session from a saved template restores, locked against a
+// delete until the session is inserted.
+func (q *Queries) GetUsableSavedSandboxTemplate(ctx context.Context, db DBTX, arg GetUsableSavedSandboxTemplateParams) (GetUsableSavedSandboxTemplateRow, error) {
+	row := db.QueryRow(ctx, getUsableSavedSandboxTemplate, arg.TemplateID, arg.AccountID)
+	var i GetUsableSavedSandboxTemplateRow
+	err := row.Scan(&i.CaptureID, &i.State)
+	return i, err
+}
+
 const growPausedSandboxVolume = `-- name: GrowPausedSandboxVolume :one
 WITH old AS (
   SELECT id, coalesce(volume_gb, 0) AS volume_gb FROM sandbox_sessions
@@ -2056,7 +2209,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < $3::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'template'
 )
 SELECT id::text AS id FROM grown
 `
@@ -2550,13 +2703,15 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,
+  fork_capture_id,saved_template_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
-  $20::smallint,$21::integer)
+  $20::smallint,$21::integer,$22::text::uuid,
+  $23::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -2582,6 +2737,8 @@ type InsertSandboxSessionParams struct {
 	EgressDeny          []string
 	Vcpu                pgtype.Int2
 	VolumeGb            pgtype.Int4
+	ForkCaptureID       pgtype.Text
+	SavedTemplateID     pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -2607,6 +2764,8 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.EgressDeny,
 		arg.Vcpu,
 		arg.VolumeGb,
+		arg.ForkCaptureID,
+		arg.SavedTemplateID,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -2695,6 +2854,31 @@ func (q *Queries) InsertSandboxTemplate(ctx context.Context, db DBTX, arg Insert
 		arg.ReadyCmd,
 		arg.ReadyTimeoutS,
 	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSavedSandboxTemplate = `-- name: InsertSavedSandboxTemplate :one
+INSERT INTO sandbox_templates (account_id, name, source_session_id, state, preset, ram_mb, vcpu, network_mode, idle_timeout_sec,
+  image_ref, image_job_id, base_template_id, browser, egress_allow, egress_deny)
+SELECT src.account_id, $1::text, src.id, 'saving', src.preset, src.ram_mb, src.vcpu, src.network_mode,
+  src.idle_timeout_sec, src.image_ref, src.image_job_id, src.template_id, src.browser, src.egress_allow, src.egress_deny
+ FROM sandbox_sessions src WHERE src.id=$2::text::uuid AND src.account_id=$3::text::uuid
+ON CONFLICT (account_id, name) DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSavedSandboxTemplateParams struct {
+	Name      string
+	SourceID  string
+	AccountID string
+}
+
+// A saved template takes its source session's shape and waits, saving, for
+// the capture agentd records.
+func (q *Queries) InsertSavedSandboxTemplate(ctx context.Context, db DBTX, arg InsertSavedSandboxTemplateParams) (string, error) {
+	row := db.QueryRow(ctx, insertSavedSandboxTemplate, arg.Name, arg.SourceID, arg.AccountID)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -3649,15 +3833,24 @@ func (q *Queries) ListSandboxStorageHours(ctx context.Context, db DBTX, arg List
 }
 
 const listSandboxTemplates = `-- name: ListSandboxTemplates :many
-SELECT t.id::text AS id, t.name, t.app_id::text AS app_id, a.slug AS app_slug,
+SELECT t.id::text AS id, t.name, coalesce(t.app_id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS app_slug,
   coalesce(t.start_cmd,'')::text AS start_cmd, coalesce(t.ready_cmd,'')::text AS ready_cmd, t.ready_timeout_s,
   t.created_at, t.updated_at,
   coalesce(latest.id::text,'')::text AS build_id, coalesce(latest.status,'')::text AS build_status,
   coalesce(latest.error,'')::text AS build_error,
   coalesce(live.id::text,'')::text AS live_deployment_id, coalesce(live.rootfs_key,'')::text AS live_rootfs_key,
-  live.created_at AS live_built_at
+  live.created_at AS live_built_at,
+  t.state, coalesce(t.outcome_code, '')::text AS outcome_code, coalesce(t.outcome_message, '')::text AS outcome_message,
+  coalesce(t.source_session_id::text, '')::text AS source_session_id, coalesce(t.capture_id::text, '')::text AS capture_id,
+  coalesce(cap.mem_bytes + cap.vmstate_bytes, 0)::bigint AS capture_bytes,
+  coalesce(t.preset, '')::text AS preset, coalesce(t.ram_mb, 0)::integer AS ram_mb, coalesce(t.vcpu, 0)::integer AS vcpu,
+  coalesce(t.network_mode, '')::text AS network_mode, coalesce(t.idle_timeout_sec, 0)::integer AS idle_timeout_sec,
+  coalesce(t.image_ref, '')::text AS image_ref, coalesce(t.image_job_id::text, '')::text AS image_job_id,
+  coalesce(t.base_template_id::text, '')::text AS base_template_id, t.browser,
+  coalesce(t.egress_allow, '{}')::text[] AS egress_allow, coalesce(t.egress_deny, '{}')::text[] AS egress_deny
 FROM sandbox_templates t
-JOIN apps a ON a.id = t.app_id
+LEFT JOIN apps a ON a.id = t.app_id
+LEFT JOIN sandbox_session_captures cap ON cap.id = t.capture_id AND cap.state = 'live'
 LEFT JOIN LATERAL (SELECT d.id, d.status, d.error FROM deployments d WHERE d.app_id = t.app_id
   ORDER BY d.created_at DESC, d.id DESC LIMIT 1) latest ON true
 LEFT JOIN LATERAL (SELECT d.id, d.rootfs_key, d.created_at FROM deployments d WHERE d.app_id = t.app_id
@@ -3688,10 +3881,29 @@ type ListSandboxTemplatesRow struct {
 	LiveDeploymentID string
 	LiveRootfsKey    string
 	LiveBuiltAt      pgtype.Timestamptz
+	State            string
+	OutcomeCode      string
+	OutcomeMessage   string
+	SourceSessionID  string
+	CaptureID        string
+	CaptureBytes     int64
+	Preset           string
+	RamMb            int32
+	Vcpu             int32
+	NetworkMode      string
+	IdleTimeoutSec   int32
+	ImageRef         string
+	ImageJobID       string
+	BaseTemplateID   string
+	Browser          bool
+	EgressAllow      []string
+	EgressDeny       []string
 }
 
 // A template with its build app and that app's newest deployment (the build
 // in progress or last finished) and newest live one (what sessions boot).
+// A saved template (ADR-20261129160000) has no app: it has its source's
+// shape and the capture its sessions restore.
 func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSandboxTemplatesParams) ([]ListSandboxTemplatesRow, error) {
 	rows, err := db.Query(ctx, listSandboxTemplates, arg.AccountID, arg.Name)
 	if err != nil {
@@ -3717,6 +3929,23 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 			&i.LiveDeploymentID,
 			&i.LiveRootfsKey,
 			&i.LiveBuiltAt,
+			&i.State,
+			&i.OutcomeCode,
+			&i.OutcomeMessage,
+			&i.SourceSessionID,
+			&i.CaptureID,
+			&i.CaptureBytes,
+			&i.Preset,
+			&i.RamMb,
+			&i.Vcpu,
+			&i.NetworkMode,
+			&i.IdleTimeoutSec,
+			&i.ImageRef,
+			&i.ImageJobID,
+			&i.BaseTemplateID,
+			&i.Browser,
+			&i.EgressAllow,
+			&i.EgressDeny,
 		); err != nil {
 			return nil, err
 		}
@@ -4113,7 +4342,7 @@ const listUnuploadedSandboxForkCaptures = `-- name: ListUnuploadedSandboxForkCap
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id
   FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
-   AND ((cap.purpose='fork' AND cap.state='live')
+   AND ((cap.purpose IN ('fork','template') AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
  ORDER BY cap.created_at, cap.id LIMIT $1::integer
 `
@@ -4131,7 +4360,8 @@ type ListUnuploadedSandboxForkCapturesRow struct {
 // Captures forks wait for that the shared store may not hold yet: a live
 // fork capture, or a pause capture a queued fork names (its session may have
 // resumed before the upload). agentd checks each and marks it uploaded once
-// the store holds it, and its forks become claimable.
+// the store holds it, and its forks become claimable. A live template
+// capture too (ADR-20261129160000): its template is ready once uploaded.
 func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX, maxRows int32) ([]ListUnuploadedSandboxForkCapturesRow, error) {
 	rows, err := db.Query(ctx, listUnuploadedSandboxForkCaptures, maxRows)
 	if err != nil {
@@ -4442,7 +4672,7 @@ WITH session AS (
    WHERE id=$5::text::uuid AND lease_token=$6::text AND state='resuming'
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM session) AND state='live'
+   WHERE session_id IN (SELECT id FROM session) AND state='live' AND purpose <> 'template'
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=$3::boolean,
@@ -4517,6 +4747,21 @@ UPDATE agent_sandbox_task_calls SET delivered_at = now() WHERE sandbox_id = $1::
 func (q *Queries) MarkSandboxTaskCallDelivered(ctx context.Context, db DBTX, sandboxID string) error {
 	_, err := db.Exec(ctx, markSandboxTaskCallDelivered, sandboxID)
 	return err
+}
+
+const markSandboxTemplatesReady = `-- name: MarkSandboxTemplatesReady :execrows
+UPDATE sandbox_templates t SET state='ready', updated_at=now()
+  FROM sandbox_session_captures c
+ WHERE c.id=t.capture_id AND t.state='saving' AND c.state='live' AND c.uploaded_at IS NOT NULL
+`
+
+// A saving template whose capture the shared store holds is ready.
+func (q *Queries) MarkSandboxTemplatesReady(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxTemplatesReady)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markSandboxVolumeBackupDeleted = `-- name: MarkSandboxVolumeBackupDeleted :execrows
@@ -4973,22 +5218,31 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 
 const recordSandboxStorageHour = `-- name: RecordSandboxStorageHour :execrows
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes)
-SELECT sb.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)::integer,
-  coalesce(sum(cap.bytes), 0)::bigint, coalesce(sum(vol.bytes), 0)::bigint
-  FROM sandbox_sessions sb
-  LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
-    WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
-  LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
-    JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
- WHERE sb.state='paused'
- GROUP BY sb.account_id
+SELECT s.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', sum(s.paused)::integer,
+  coalesce(sum(s.capture_bytes), 0)::bigint, coalesce(sum(s.volume_bytes), 0)::bigint
+  FROM (
+    SELECT sb.account_id, 1 AS paused, coalesce(cap.bytes, 0)::bigint AS capture_bytes, coalesce(vol.bytes, 0)::bigint AS volume_bytes
+      FROM sandbox_sessions sb
+      LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
+        WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
+      LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
+        JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
+     WHERE sb.state='paused'
+    UNION ALL
+    SELECT c.account_id, 0, (c.mem_bytes + c.vmstate_bytes)::bigint, 0::bigint FROM sandbox_session_captures c
+     WHERE c.purpose='template' AND c.state='live'
+       AND EXISTS (SELECT 1 FROM sandbox_templates t WHERE t.capture_id=c.id AND t.state IN ('saving','ready'))
+  ) s
+ GROUP BY s.account_id
 ON CONFLICT (account_id, hour) DO NOTHING
 `
 
 // ADR-20261122132055 §8: each account's paused sessions and the bytes they
 // keep stored this UTC hour; the first sweep of the hour wins. A capture
 // counts its memory and vmstate bytes, a volume the data chunks of its
-// newest backup (4194304 is volbackup.ChunkBytes).
+// newest backup (4194304 is volbackup.ChunkBytes). A saved template's live
+// capture counts as capture bytes too (ADR-20261129160000), once however
+// many templates share it.
 func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxStorageHour)
 	if err != nil {
@@ -5023,6 +5277,62 @@ func (q *Queries) RecordSandboxTaskResult(ctx context.Context, db DBTX, arg Reco
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordSandboxTemplateCapture = `-- name: RecordSandboxTemplateCapture :one
+WITH source AS (
+  SELECT id, account_id FROM sandbox_sessions
+   WHERE id=$1::text::uuid AND lease_token=$2::text
+), capture AS (
+  INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
+    mem_bytes, vmstate_bytes, has_backing, purpose)
+  SELECT $3::text::uuid, id, account_id, $4::text, $5::text,
+    $6::text, $7::text, $8::bigint, $9::bigint,
+    $10::boolean, 'template'
+  FROM source
+  RETURNING id, session_id
+), saved AS (
+  UPDATE sandbox_templates t SET capture_id=c.id, updated_at=now() FROM capture c
+   WHERE t.source_session_id=c.session_id AND t.state='saving' AND t.capture_id IS NULL
+  RETURNING t.id
+), answered AS (
+  UPDATE sandbox_sessions sb SET template_save_requested_at=NULL, updated_at=now() FROM capture c WHERE sb.id=c.session_id
+)
+SELECT count(*)::bigint AS templates FROM saved
+`
+
+type RecordSandboxTemplateCaptureParams struct {
+	SessionID         string
+	LeaseToken        string
+	CaptureID         string
+	NodeID            string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	VmstateBytes      int64
+	HasBacking        bool
+}
+
+// vmmd captured the running source for its saving templates: the capture
+// is theirs and the request is answered. A template deleted meanwhile
+// leaves the capture to the orphan sweep.
+func (q *Queries) RecordSandboxTemplateCapture(ctx context.Context, db DBTX, arg RecordSandboxTemplateCaptureParams) (int64, error) {
+	row := db.QueryRow(ctx, recordSandboxTemplateCapture,
+		arg.SessionID,
+		arg.LeaseToken,
+		arg.CaptureID,
+		arg.NodeID,
+		arg.StorageKey,
+		arg.VmstateStorageKey,
+		arg.FcVersion,
+		arg.MemBytes,
+		arg.VmstateBytes,
+		arg.HasBacking,
+	)
+	var templates int64
+	err := row.Scan(&templates)
+	return templates, err
 }
 
 const recordSandboxVolumeBackup = `-- name: RecordSandboxVolumeBackup :one
@@ -5096,7 +5406,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
  WHERE id=$3::text::uuid AND lease_token=$4::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (template_save_requested_at IS NOT NULL)::boolean AS template_save_requested
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -5107,11 +5418,12 @@ type RenewSandboxSessionLeaseParams struct {
 }
 
 type RenewSandboxSessionLeaseRow struct {
-	CloseRequested bool
-	IdleTimeoutSec int32
-	ExpiresAt      pgtype.Timestamptz
-	PauseRequested bool
-	ForkRequested  bool
+	CloseRequested        bool
+	IdleTimeoutSec        int32
+	ExpiresAt             pgtype.Timestamptz
+	PauseRequested        bool
+	ForkRequested         bool
+	TemplateSaveRequested bool
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -5130,6 +5442,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.ExpiresAt,
 		&i.PauseRequested,
 		&i.ForkRequested,
+		&i.TemplateSaveRequested,
 	)
 	return i, err
 }
@@ -5249,6 +5562,26 @@ type RequestSandboxSnapshotDeleteParams struct {
 // apid's delete is a request; agentd's sweep deletes the archive and the row.
 func (q *Queries) RequestSandboxSnapshotDelete(ctx context.Context, db DBTX, arg RequestSandboxSnapshotDeleteParams) (int64, error) {
 	result, err := db.Exec(ctx, requestSandboxSnapshotDelete, arg.SnapshotID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestSandboxTemplateSave = `-- name: RequestSandboxTemplateSave :execrows
+UPDATE sandbox_sessions SET template_save_requested_at=coalesce(template_save_requested_at, now()), updated_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+ AND state IN ('starting','ready','frozen')
+`
+
+type RequestSandboxTemplateSaveParams struct {
+	SessionID string
+	AccountID string
+}
+
+// A running source's template capture is agentd's: apid records the request.
+func (q *Queries) RequestSandboxTemplateSave(ctx context.Context, db DBTX, arg RequestSandboxTemplateSaveParams) (int64, error) {
+	result, err := db.Exec(ctx, requestSandboxTemplateSave, arg.SessionID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}
