@@ -269,6 +269,8 @@ const RouteCostByRequestTime = routeCostByRequestTime
 const RouteCostByRequests = routeCostByRequests
 const RuntimeConfigAppNameBlocklist = runtimeConfigAppNameBlocklist
 const RuntimeConfigAppTaskConcurrency = runtimeConfigAppTaskConcurrency
+
+const RuntimeConfigAppTaskQueueDepth = runtimeConfigAppTaskQueueDepth
 const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
