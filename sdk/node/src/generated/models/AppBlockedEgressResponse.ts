@@ -8,7 +8,7 @@ import type { AppBlockedEgressDestination } from './AppBlockedEgressDestination.
  */
 export type AppBlockedEgressResponse = {
   /**
-   * App slug.
+   * Slug of the app whose blocked connections are listed.
    */
   app: string;
   since: string;

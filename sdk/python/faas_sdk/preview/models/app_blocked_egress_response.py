@@ -19,7 +19,7 @@ class AppBlockedEgressResponse:
     """Destinations an app tried to reach and the egress policy blocked."""
 
     app: str
-    """App slug."""
+    """Slug of the app whose blocked connections are listed."""
     since: datetime.datetime
     until: datetime.datetime
     destinations: list[AppBlockedEgressDestination]

@@ -55759,7 +55759,7 @@ components:
       type: object
       required: [app, since, until, destinations, total, truncated]
       properties:
-        app: {type: string, description: App slug.}
+        app: {type: string, description: Slug of the app whose blocked connections are listed.}
         since: {type: string, format: date-time}
         until: {type: string, format: date-time}
         destinations:
