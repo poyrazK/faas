@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -32,8 +33,8 @@ type AuthLimitConfig struct {
 	Now func() time.Time
 	// Log is the structured logger for the 429 event. nil ⇒ slog.Default.
 	Log *slog.Logger
-	// ClientIPFn extracts the rate-limit key. nil ⇒ net.SplitHostPort
-	// from r.RemoteAddr, falling back to the literal string.
+	// ClientIPFn extracts the rate-limit key. nil ⇒ RateLimitClientIP:
+	// an address a trusted layer recorded, else ClientIP.
 	ClientIPFn func(*http.Request) string
 	// CountStatuses lists the HTTP statuses that count toward the
 	// per-IP bucket. Default: [401]. The sentinel value 0 means
@@ -199,7 +200,7 @@ func NewLimiter(cfg AuthLimitConfig) *Limiter {
 		cfg.Log = slog.Default()
 	}
 	if cfg.ClientIPFn == nil {
-		cfg.ClientIPFn = defaultClientIP
+		cfg.ClientIPFn = RateLimitClientIP
 	}
 	return &Limiter{inner: &authLimiter{cfg: cfg}}
 }
@@ -305,7 +306,7 @@ func AuthLimitWithLimiter(cfg AuthLimitConfig, lim *Limiter) func(http.Handler) 
 		cfg.Log = slog.Default()
 	}
 	if cfg.ClientIPFn == nil {
-		cfg.ClientIPFn = defaultClientIP
+		cfg.ClientIPFn = RateLimitClientIP
 	}
 	countAll := false
 	for _, s := range cfg.CountStatuses {
@@ -464,11 +465,38 @@ func defaultClientIP(r *http.Request) string {
 // the per-IP bucket key, the Prometheus `ip` label, and the audit
 // row's `ip` field in sync. Disagreement between the rate-limit
 // bucket and the audit surface would silently make a credential-
-// stuffing burst look like a different (smaller) attack.
+// stuffing burst look like a different (smaller) attack. The limiter
+// itself reads RateLimitClientIP, which is ClientIP unless a trusted
+// layer recorded the visitor; the failed-login audit row reads it too.
 //
 // The implementation is intentionally a one-line wrapper so the
 // trust contract has a single source of truth.
 func ClientIP(r *http.Request) string {
+	return defaultClientIP(r)
+}
+
+type rateLimitClientIPKey struct{}
+
+// WithRateLimitClientIP returns r carrying the client address a trusted
+// layer established for per-address rate limits, which RateLimitClientIP
+// then prefers to ClientIP. apid sets it for the visitor address its own web
+// tier vouches for (ADR-20261129074240 amendment 1); nothing a client sends
+// can set it. An invalid addr leaves r unchanged.
+func WithRateLimitClientIP(r *http.Request, addr netip.Addr) *http.Request {
+	if !addr.IsValid() {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), rateLimitClientIPKey{}, addr.Unmap()))
+}
+
+// RateLimitClientIP is the address per-address rate limits key on, and the
+// default AuthLimitConfig.ClientIPFn: the one a trusted layer recorded with
+// WithRateLimitClientIP, else ClientIP. Audit rows, sessions and logs that
+// describe the connection keep ClientIP.
+func RateLimitClientIP(r *http.Request) string {
+	if addr, ok := r.Context().Value(rateLimitClientIPKey{}).(netip.Addr); ok {
+		return addr.String()
+	}
 	return defaultClientIP(r)
 }
 

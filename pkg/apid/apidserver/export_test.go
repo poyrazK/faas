@@ -2781,9 +2781,18 @@ func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.I
 }
 
 // SetWebProxySecretForTest configures the web tier's shared secret
-// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would.
-func (s *server) SetWebProxySecretForTest(secret string) {
-	s.webProxy = openWebProxy(func(string) string { return secret }, s.log)
+// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would, and with limits
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 (amendment 1).
+func (s *server) SetWebProxySecretForTest(secret string, limits bool) {
+	s.webProxy = openWebProxy(func(k string) string {
+		switch {
+		case k == "FAAS_WEB_PROXY_SECRET":
+			return secret
+		case k == "FAAS_WEB_PROXY_TRUST_LIMITS" && limits:
+			return "1"
+		}
+		return ""
+	}, s.log)
 }
 
 func (r pgHandlerEnv) DoSession(p0 *testing.T, p1, p2, p3 string, p4 any, p5 map[string]string) *httptest.ResponseRecorder {
