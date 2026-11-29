@@ -6,6 +6,7 @@ import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
+import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
@@ -142,6 +143,12 @@ export type Problem = {
    *
    */
   secret_findings?: Array<SecretFinding>;
+  /**
+   * High-severity tool safety scan findings. Populated by 422
+   * `code: mcp_tool_scan_blocked`.
+   *
+   */
+  tool_scan_findings?: Array<MCPToolScanFinding>;
   /**
    * Customer-facing remediation nudge attached to a
    * `code: secret_scan_strict` 422 envelope (e.g. "move

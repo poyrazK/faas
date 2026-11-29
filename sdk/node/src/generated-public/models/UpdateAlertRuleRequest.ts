@@ -31,13 +31,21 @@ export type UpdateAlertRuleRequest = {
    */
   mcp_for_minutes?: number;
   /**
-   * Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct with gt or gte and sufficient exact deployment telemetry qualifies.
+   * Change the completed-release recovery window. Omission preserves it and explicit 0 disables it. Positive values require action=rollback; only error_rate_pct or boot_failures with gt or gte and sufficient exact deployment evidence qualifies. A boot_failures rule with action=rollback needs a positive window.
    */
   post_deploy_rollback_window_seconds?: number;
   /**
    * Turn the webhook's alert.resolved events on or off. Turning them on requires the rule to have a webhook_url.
    */
   notify_resolved?: boolean;
+  /**
+   * Change a job_failures rule's job filter. Omission preserves it and an empty string clears it.
+   */
+  job_name?: string;
+  /**
+   * Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.
+   */
+  cron_id?: string;
   name?: string;
   enabled?: boolean;
   /**

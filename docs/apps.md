@@ -325,6 +325,11 @@ Gregale stores who started the session, the command and the exit code, never
 the terminal output.
 
 Interactive sessions are in preview and may not be enabled for your account.
+They are listed separately from app tasks as `interactive-app-sessions`, and
+`gregale feature list` shows whether they are available. `app exec -i`/`-t`,
+`app cp`, `app port-forward` and `postgres connect` need them; plain
+`app exec -- <command>` needs only `app-tasks`, so while sessions are
+unavailable `app exec -it` is refused with a pointer to the plain form.
 A deployment whose guest predates interactive sessions reports
 `interactive_unsupported`;
 redeploy it and retry. Attaching to an already-running serving instance is not
@@ -348,3 +353,64 @@ into a VM is not offered because the VM is discarded when the session ends.
 app's network, with its egress policy, private networks and service names, so
 you can reach internal services and managed databases from your laptop. All
 local connections share one session; stop it with Ctrl-C.
+
+### Run one command as several tasks
+
+`--count N` submits the command as N tasks (2 to 100), each in its own VM.
+`{index}` (0 to N-1) and `{count}` in the command are replaced per task, so
+each one can take its own shard:
+
+```sh
+gregale app exec my-api --count 4 -- bin/backfill --shard {index}/{count}
+gregale app exec my-api --count 4 --detach -- bin/backfill --shard {index}/{count}
+```
+
+The CLI waits for all of them, prints each task's output under an `[index]`
+header, and exits 0 only when every task succeeded, otherwise with the first
+failing task's exit code. Ctrl-C cancels the unfinished ones. Each task counts
+toward the account's limit on tasks queued or running at once; when a
+submission hits it, the CLI stops, lists the tasks it already started and
+exits non-zero, so choose a `--count` that fits your plan.
+
+### Task history
+
+Every `app exec`, release command and command cron leaves a task record with
+its status, exit code and the tail of its output. Read them back, for example
+after `app exec --detach`:
+
+```sh
+gregale app tasks my-api                         # newest first
+gregale app tasks my-api --offset 20             # older page
+gregale app tasks show my-api <task-id>          # status, exit code, output tail
+gregale app tasks show my-api <task-id> --follow # wait for a detached task, then print its result
+gregale app tasks cancel my-api <task-id>        # stop a queued or running task
+gregale app tasks retry my-api <task-id>         # run a finished task's command again
+```
+
+`retry` submits the same command, shell mode, timeout and output limit as a
+new task on the app's current live deployment, so it picks up the latest
+release and configuration. It works on finished `app exec` tasks; start an
+interactive session again with `app exec -it`.
+
+`--follow` reports each status change and, once the task finishes, prints
+its output and exits with the task's exit code, like an attached
+`app exec`. The output arrives when the command ends, not line by line.
+Ctrl-C stops following; the task keeps running.
+
+The app's dashboard page links to the same history under **View task
+history**. Only the tail of the output is kept, up to the task's
+`--max-output-bytes`; interactive sessions record the command and exit code,
+never the terminal output.
+
+Finished `app exec` and command-cron tasks are deleted, with their output,
+after 7 days on Free, 30 on Hobby, 90 on Pro and 180 on Scale. Release
+commands and `bindings verify` results are kept, since a deployment's
+history refers to them.
+
+Each task runs in its own VM of the app's size, so an account can have only
+so many queued or running at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on
+Scale, counted across all its apps. `app exec`, interactive sessions,
+`app cp` and `app port-forward` count; release commands, command crons and
+`bindings verify` probes do not. A task over the cap is refused with
+`429 plan_limit_app_tasks`, which names the limit and how many are active;
+wait for one to finish or cancel one with `gregale app tasks cancel`.

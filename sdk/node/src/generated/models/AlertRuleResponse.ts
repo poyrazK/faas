@@ -49,7 +49,7 @@ export type AlertRuleResponse = {
    */
   edge_rule_id?: string;
   /**
-   * Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct evidence, a gt or gte comparison, and recorded predecessor lineage.
+   * Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires deployment-specific error_rate_pct or boot_failures evidence, a gt or gte comparison, and recorded predecessor lineage.
    */
   post_deploy_rollback_window_seconds?: number;
   /**
@@ -90,6 +90,14 @@ export type AlertRuleResponse = {
    * The canonical log search filters a log_search_matches rule counts. Present only when metric is log_search_matches.
    */
   log_query?: string;
+  /**
+   * The job a job_failures rule counts; absent when it counts every job of the account.
+   */
+  job_name?: string;
+  /**
+   * The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the app.
+   */
+  cron_id?: string;
   /**
    * The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics.
    */

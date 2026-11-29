@@ -260,6 +260,9 @@ CREATE TABLE sandbox_sessions (
  task_output bytea,
  vcpu smallint,
  volume_gb integer,
+ fork_capture_id uuid,
+ fork_requested_at timestamptz,
+ fork_local_refused_at timestamptz,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -281,6 +284,8 @@ CREATE TABLE sandbox_session_captures (
  vmstate_bytes bigint NOT NULL DEFAULT 0,
  has_backing boolean NOT NULL DEFAULT false,
  volume_backup_id uuid,
+ purpose text NOT NULL DEFAULT 'pause',
+ uploaded_at timestamptz,
  state text NOT NULL DEFAULT 'live',
  created_at timestamptz NOT NULL DEFAULT now(),
  consumed_at timestamptz,
@@ -307,6 +312,16 @@ CREATE TABLE sandbox_volume_backups (
  uploaded_bytes bigint NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),
  deleted_at timestamptz
+);
+
+CREATE TABLE sandbox_storage_hours (
+ account_id uuid NOT NULL,
+ hour timestamptz NOT NULL,
+ paused_sessions integer NOT NULL CHECK (paused_sessions >= 0),
+ capture_bytes bigint NOT NULL CHECK (capture_bytes >= 0),
+ volume_bytes bigint NOT NULL CHECK (volume_bytes >= 0),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, hour)
 );
 CREATE TABLE agent_sandbox_task_calls (
  sandbox_id uuid PRIMARY KEY,

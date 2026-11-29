@@ -442,7 +442,7 @@ gregale alert create --app shop --name "Out of memory" \
 
 The rule needs an app and accepts every alert window and action.
 
-## Boot and job failures
+## Boot, job and cron failures
 
 `boot_failures` counts the times the app's instances failed to start within
 the window. An app that crashes on start (a missing secret, a bad config, a
@@ -453,12 +453,60 @@ app.
 
 `job_failures` counts the [job](jobs.md) runs in your account that finished
 `failed` or `dead_letter` within the window. Jobs belong to the account, not
-an app, so the rule counts every job whichever app you create it on.
+an app, so the rule counts every job whichever app you create it on. Add
+`--job <name>` (`job_name` in the API) to count only one job's runs, so a
+noisy job does not hide the others.
 
-Both support the webhook action only. A failed boot can also come from the
-node the instance landed on, so an automatic rollback could undo a healthy
-release; roll back yourself with `gregale rollback <app>` when the logs show
-the release is at fault.
+Failed [cron](crons.md) runs are counted by `failed_invocations` with
+`--failure-source cron`. Add `--cron <id>` (`cron_id`) to count only one
+cron of the app; `gregale cron list` shows the ids.
+
+```bash
+gregale alert create --app shop --name "Nightly export failed" \
+  --metric job_failures --job nightly-export \
+  --comparison gt --threshold 0 --window-spec 24h --channel OPS_SLACK_ID
+
+gregale alert create --app shop --name "Billing cron failing" \
+  --metric failed_invocations --failure-source cron --cron 3f2c9d1e-0b7a-4c55-9f1e-2d6a8b4c7e10 \
+  --comparison gte --threshold 2 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+`gregale alert update <id> --job other-job` changes the filter and
+`--job=` (or `--cron=`) removes it. The cron must fire in the rule's
+environment: a stage's cron needs a rule created with `--env`.
+
+A changed schedule or path in `gregale.yaml` replaces the cron with a new id.
+When the job or cron a rule names no longer exists, the rule shows
+`degraded` in `gregale alert list` instead of counting zero; point it at the
+new one with `--cron <id>` or `--job <name>`.
+
+When one of these rules fires, the notification lists the newest failures
+it counted, up to 5:
+
+- `boot_failures`: when each boot failed, the deployment and the node.
+- `job_failures`: the job, the run id, how many tasks failed and the first
+  failed task's error.
+- `failed_invocations`: the source and path, the cron, the number of
+  attempts and the last error.
+
+Errors are cut to one line of 200 bytes. They reach every channel the
+rule delivers to, so keep secrets out of your error messages.
+
+`job_failures` supports the webhook action only. `boot_failures` also takes
+`--action rollback` together with `--post-deploy-rollback-window`: it rolls
+back a release that already finished, judged only on that release's own
+boots. Its failed boots since the release went live must meet the rule, and
+it must not have started once. A failed boot counts only on a node that
+started other apps in the same window, so a broken node or a platform
+incident never rolls your release back. A release that crashes on start rolls
+back. A canary still in flight is never rolled back or demoted on this
+metric, and a release rolled back this way is not rolled back again.
+
+```bash
+gregale alert create --app shop --name "Crash on start" \
+  --metric boot_failures --comparison gte --threshold 3 --window-spec 15m \
+  --action rollback --post-deploy-rollback-window 30m --channel OPS_SLACK_ID
+```
 
 ```bash
 gregale alert preset enable boot_failing --app shop --channel OPS_SLACK_ID

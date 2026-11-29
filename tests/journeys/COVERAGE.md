@@ -38,6 +38,20 @@ checkout and upgrades (need a connected Stripe test account), the URL
 elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
 the management MCP tool for seller stats.
 
+Route resource peaks and route splits (ADR-20261121170000, dark behind the
+`route_resource_peaks` flag) are not a GA row. `TestRouteSplit` (full tier,
+about 25 minutes) skips when the account records no resource minutes. Over 12
+minutes the probe's `/grow` retains 256 MB in three of them while `/` is
+called in every one (`heavy_route_traffic`); then `app scale --suggest` names
+`/grow` (`suggests_the_heavy_route`), `--apply-split` reaches `done`
+(`apply_split`), `/grow` on the app's URL is served by the route's app, as its
+logs show (`route_served_by_the_route_app`), `/` stays (`other_paths_stay`),
+the route's app refuses requests on its own URL (`route_app_not_served_directly`),
+and `--undo-split` brings `/grow` back (`undo_split`, `route_back_on_the_app`)
+and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
+apps with bindings, the main app's resize, custom domains on the route's app,
+and the post-split rule guard.
+
 Flags, experiments and product analytics are not GA rows either: no
 capability registry entry lists them. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
@@ -67,6 +81,25 @@ channel and reads it back, creates a flag that expired yesterday, waits up to
 records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
+
+Sandbox sessions (ADR-20261027090013) are switched off in production, so they
+are not a GA row either. `TestSandboxes` (full tier) skips when the sandbox
+routes answer 404, `capacity_unavailable` or the plan's zero session limit.
+Through the public API with a `deploy:write` key and the session token, it
+creates a `codex` preset session, then checks commands as the guest user and
+as root (and `sudo`), exit status and streams, a background command's handle
+and output, workspace file write/read/list with paths and symlinks outside
+`/workspace` refused, `registries` egress (npm reachable, the open web not),
+an idle freeze and the thaw on the next command (logged, not yet budgeted),
+workspace persist and a second session started from it, a private preview
+port reachable with its token and 404 without it, and close revoking the data
+plane. On its own persistent session (ADR-20261122132055) it pauses, resumes
+with a file and a running process kept (not `resumed_cold`), and forks one
+ephemeral session that holds both. Persist, previews and persistent sessions
+skip when their switches are off (`sandbox_unsupported`,
+`sandbox_previews_off`) or the plan has none (`SandboxPersistentMax`,
+`SandboxForkMax`). The OpenAI Agents SDK client
+and the E2B shim are not driven here yet.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

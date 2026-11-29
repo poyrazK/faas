@@ -251,6 +251,10 @@ type RestoreSpec struct {
 	// session's workspace volume, bound in under the name its capture
 	// recorded.
 	SandboxVolume string
+	// sandboxSessionCapture marks a persistent session's restore from its
+	// own pause capture; vmmd loads it with dirty page tracking when diff
+	// captures are on (ADR-20261122132055).
+	sandboxSessionCapture bool
 	// Storage, when set, carries a sealed crash capture's memory, vmstate,
 	// private drive and backing identity (a crashcrypt.Backend decrypting
 	// on read). Those objects are copied into this instance's staging and
@@ -324,6 +328,10 @@ type SnapshotSpec struct {
 	// shared backend (ADR-733 sealed crash captures: a crashcrypt.Backend
 	// that stores only ciphertext). Local-path publication is disabled.
 	Storage storage.StorageBackend
+	// whilePaused runs once the snapshot files exist and before the guest
+	// resumes (a sandbox fork clones the session's volume there,
+	// ADR-20261122132055 §3). Its error fails the capture.
+	whilePaused func() error
 }
 
 // SnapshotInfo is the result of a snapshot create.

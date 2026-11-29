@@ -323,6 +323,9 @@ type App struct {
 	ConsumerAuthMode string
 	// PlatformTenantRequired gates app traffic on verified tenant attribution.
 	PlatformTenantRequired bool
+	// RouteOfAppID marks a route split's route app: it serves only requests
+	// its source app's route rule sends it (ADR-20261121170000 amendment 6).
+	RouteOfAppID string
 	// PublicAuth (issue #477 / ADR-079) is the per-app
 	// public-URL auth mode (open|bearer|basic|ip_allowlist|internal_only). When
 	// mode='open' (the pre-#477 default), ServeHTTP
@@ -3116,8 +3119,10 @@ func (h *Handler) applyEdgeRuleCORS(w http.ResponseWriter, r *http.Request, app 
 		rec.installHeaderOps(respOps)
 	}
 	if r.Method == http.MethodOptions {
-		// Preflight short-circuit: 204 + headers, no proxy.
-		for _, op := range respOps {
+		// Preflight short-circuit: 204 + headers, no proxy. The answer
+		// depends on Origin too, and it is written to w directly, so the
+		// recorder's Vary op never ran on it (prod hunt r80).
+		for _, op := range slices.Concat(respOps, corsVaryOps) {
 			applyHeaderOp(w.Header(), op)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -6539,6 +6544,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				delete(r.Header, name)
 			}
 		}
+		// The trigger delivery path is the platform's: a request it did not
+		// deliver could post records that look like a broker batch (prod hunt
+		// r80). Refused before app lookup, so it never wakes or bills an app.
+		if api.IsTriggerDeliveryPath(r.URL.Path) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
+				"Reserved path", "paths under "+api.TriggerDeliveryPathPrefix+" are reserved for Gregale trigger deliveries"))
+			return
+		}
 	}
 	// Direct HTTP calls do not have a scheduler invocation row. Give function
 	// adapters the same public-safe correlation id returned to the caller,
@@ -6652,7 +6665,15 @@ haveApp:
 	// ADR-732: a request addressed to a production fork never takes the
 	// serving path (no wake, no picker, no cache or edge rules).
 	if forkRequested(r) {
+		if h.refuseDirectRouteApp(w, r, app) {
+			h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+			return
+		}
 		h.serveFork(w, r, app)
+		return
+	}
+	if h.refuseDirectRouteAppEarly(w, r, app) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
 	if h.pinAppTrafficPolicy(w, r, &app) {
@@ -6763,6 +6784,10 @@ haveApp:
 	}
 	if routeProbe {
 		r = r.WithContext(withRouteProbe(r.Context(), probeDeploymentID, probeToken, h.routeProbeUnbilled(app, probeDeploymentID, probeToken)))
+	}
+	if !deploymentSmoke && !routeProbe && h.refuseDirectRouteApp(w, r, app) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
 	}
 	// Preserve the bounded classification across the gateway → schedd gRPC
 	// boundary. The scheduler includes it in wake.boot_started metadata.
@@ -6890,8 +6915,13 @@ haveApp:
 		if billingAttributed {
 			r = withBillingRoute(r, h.billingRouteSetFor(app.ID).admit(preLabel))
 			r = withPlanRoute(r, preLabel)
-		} else if jwtTenantPossible {
-			r = withBillingRouteCandidate(r, preLabel)
+		} else {
+			if jwtTenantPossible {
+				r = withBillingRouteCandidate(r, preLabel)
+			}
+			// An MCP OAuth caller becomes a consumer only in the JWT rule,
+			// after edge rewrites; keep the original path's label for it.
+			r = withUnattributedRoute(r, preLabel)
 		}
 		// A route earns one of the app's bounded labels only once the app
 		// answers it (ADR-20261026143210): until then the label is pending
@@ -7185,9 +7215,12 @@ haveApp:
 	// ADR-831 / kind=waf. Placed after the cheap rejections (limit, body
 	// cap, throttle) so rejected traffic is never inspected, and before
 	// validate so a schema 422 is still sampled. Warn and block rules check
-	// headers and URI in-path (~1 ms; block answers 403 here). Every rule
-	// records the body prefix as later stages read it and submits the
-	// sample when ServeHTTP returns, so bodies never delay the request.
+	// headers and URI in-path (~1 ms; block answers 403 here). Under
+	// edge_waf_strict_inspection and edge_waf_inline_body they first read
+	// the body's first 2 KiB, under upload admission's deadlines and only for
+	// a body admitRequestBody reads to the end anyway (ADR-831 amendment
+	// 22), and put it back. Every rule records the body prefix as later
+	// stages read it and submits the sample when ServeHTTP returns.
 	if blocked, submitWAF := h.applyEdgeRuleWAF(w, r, app, rec); blocked {
 		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})

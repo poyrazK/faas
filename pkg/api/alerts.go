@@ -370,8 +370,14 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricBootFailures || metric == AlertMetricJobFailures {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures {
 		return action == "" || action == "webhook"
+	}
+	if metric == AlertMetricBootFailures {
+		// Rollback only undoes a completed release inside its post-deploy
+		// window, on that release's own boots (ADR-605 amendment 2); an
+		// app-wide count never acts on an in-flight canary.
+		return action == "" || action == "webhook" || action == "rollback"
 	}
 	if metric == MetricMCPReadinessUnhealthy || IsMCPProtocolMetric(metric) || IsMCPConnectionHealthMetric(metric) || IsMCPCatalogMonitorMetric(metric) || IsMCPPolicyConvergenceMetric(metric) || metric == "mcp_tasks_oldest_age_seconds" || metric == "mcp_tasks_metrics_stale" || metric == "mcp_task_promotion_hold_age_seconds" {
 		return action == "" || action == "webhook"
@@ -406,6 +412,11 @@ type CreateAlertRuleRequest struct {
 	LogQuery           string            `json:"log_query,omitempty"`
 	SLOID              string            `json:"slo_id,omitempty"`
 	SyntheticCheckID   string            `json:"synthetic_check_id,omitempty"`
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure_source
+	// cron to one cron of the app (ADR-045 amendment 1).
+	JobName string `json:"job_name,omitempty"`
+	CronID  string `json:"cron_id,omitempty"`
 	// ChannelIDs are ADR-749 notification channels the rule delivers to.
 	// With at least one channel, webhook_url and webhook_secret may be omitted.
 	ChannelIDs                 []string `json:"channel_ids,omitempty"`
@@ -452,6 +463,10 @@ type UpdateAlertRuleRequest struct {
 	CooldownMinutes            *int      `json:"cooldown_minutes,omitempty"`
 	RecoveryConfirmationChecks *int      `json:"recovery_confirmation_checks,omitempty"`
 	NotifyResolved             *bool     `json:"notify_resolved,omitempty"`
+	// JobName and CronID change a failure rule's filter (ADR-045
+	// amendment 1); omitted keeps it, "" clears it.
+	JobName *string `json:"job_name,omitempty"`
+	CronID  *string `json:"cron_id,omitempty"`
 }
 
 // RotateAlertRuleSecretRequest carries a caller-supplied replacement. The
@@ -501,6 +516,8 @@ type AlertRuleResponse struct {
 	LogQuery                   string            `json:"log_query,omitempty"`
 	SLOID                      string            `json:"slo_id,omitempty"`
 	SyntheticCheckID           string            `json:"synthetic_check_id,omitempty"`
+	JobName                    string            `json:"job_name,omitempty"`
+	CronID                     string            `json:"cron_id,omitempty"`
 	ChannelIDs                 []string          `json:"channel_ids,omitempty"`
 	Action                     string            `json:"action"`
 	WebhookURL                 string            `json:"webhook_url"`
@@ -544,6 +561,7 @@ type AlertRuleRow struct {
 	LogQuery                        string
 	SLOID                           string
 	SyntheticCheckID                string
+	JobName, CronID                 string
 	Action                          string
 	WebhookURL                      string
 	NotifyResolved                  bool
@@ -587,6 +605,8 @@ func AlertRuleResponseFromRow(r AlertRuleRow) AlertRuleResponse {
 		LogQuery:                        r.LogQuery,
 		SLOID:                           r.SLOID,
 		SyntheticCheckID:                r.SyntheticCheckID,
+		JobName:                         r.JobName,
+		CronID:                          r.CronID,
 		Action:                          r.Action,
 		WebhookURL:                      r.WebhookURL,
 		WebhookSecretSealedMasked:       AlertRuleWebhookSecretMasked,
@@ -774,9 +794,11 @@ const AlertMetricOOMKills = "oom_kills"
 // runtime-state write failures. An app that crashes on start and scales to
 // zero between wakes answers some requests and never trips api_up; support
 // saw these as boot_failing attention signals with no alert a customer could
-// set. App-scoped. Webhook action only: a node fault also fails boots, and
-// the count is not tied to one deployment, so a rollback could undo a
-// healthy release, and fire again on the same failures after the cooldown.
+// set. App-scoped. Rollback needs a post-deploy rollback window and undoes
+// only a completed release, on that release's own evidence: its failed boots
+// on otherwise healthy nodes meet the rule and it has not started once since
+// cutover, so a node or fleet fault under a healthy release never rolls it
+// back. It never acts on an in-flight canary (ADR-605 amendment 2).
 const AlertMetricBootFailures = "boot_failures"
 
 // AlertMetricJobFailures counts the account's job runs that finished failed
@@ -856,9 +878,17 @@ func AlertMetricActionRestriction(metric string) string {
 	case AlertMetricAIBudgetAlerts:
 		return "AI budget alerts support webhook action only"
 	case AlertMetricBootFailures:
-		return "boot failure alerts support webhook action only"
+		return "boot failure alerts support webhook and rollback actions; rollback needs post_deploy_rollback_window_seconds"
 	case AlertMetricJobFailures:
 		return "job failure alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"
 }
+
+// AlertJobNameMaxBytes bounds a job_failures rule's job filter, like
+// alert_rules_job_name_chk (ADR-045 amendment 1).
+const AlertJobNameMaxBytes = 128
+
+// AlertFailureNotes caps how many failures one boot_failures, job_failures
+// or failed_invocations notification lists (ADR-045 amendment 1).
+const AlertFailureNotes = 5

@@ -974,6 +974,7 @@
       "cooldown_minutes",
       "created_at",
       "created_by_account_id",
+      "cron_id",
       "custom_metric_labels",
       "custom_metric_name",
       "edge_rule_id",
@@ -983,6 +984,7 @@
       "event_subscription_id",
       "failure_source",
       "id",
+      "job_name",
       "last_evaluated_at",
       "last_fired_at",
       "latest_anomaly_evaluation",
@@ -3529,6 +3531,7 @@
       "retry_policy",
       "root_dir",
       "route_metrics_enabled",
+      "route_of_app_id",
       "runtime",
       "sandbox_template",
       "scaling_policy",
@@ -6867,10 +6870,12 @@
     "columns": [
       "account_id",
       "app_id",
+      "blocked",
       "id",
       "instance_id",
       "node_name",
       "observed_at",
+      "protocol",
       "remote_ip",
       "remote_port"
     ],
@@ -12960,16 +12965,64 @@
     "kind": "operational"
   },
   {
+    "table": "mcp_contract_checks",
+    "columns": [
+      "accepted_at",
+      "account_id",
+      "app_id",
+      "baseline_sha256",
+      "candidate",
+      "candidate_sha256",
+      "changes",
+      "checked_at",
+      "deployment_id",
+      "live_at",
+      "override_id",
+      "tool_scan",
+      "tool_scan_high",
+      "tool_scan_new_high",
+      "tool_scan_override_id",
+      "tool_scan_reviewed",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "mcp_contract_overrides",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "created_by",
+      "deployment_id",
+      "expires_at",
+      "id",
+      "kind",
+      "reason",
+      "used_at",
+      "used_by_deployment"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "mcp_listings",
     "columns": [
       "account_id",
       "app_id",
+      "contract",
+      "contract_sha256",
       "endpoint",
+      "probe_secret",
       "published_at",
       "registry_name",
       "show_usage",
       "summary",
       "title",
+      "tool_scan",
+      "tool_scan_at",
+      "tool_scan_high",
+      "tool_scan_review",
+      "tool_scan_reviewed_by",
       "tools",
       "updated_at",
       "version"
@@ -18937,6 +18990,9 @@
       "egress_allow",
       "egress_deny",
       "expires_at",
+      "fork_capture_id",
+      "fork_local_refused_at",
+      "fork_requested_at",
       "forked_from",
       "id",
       "idle_timeout_sec",
@@ -18988,9 +19044,11 @@
       "id",
       "mem_bytes",
       "node_id",
+      "purpose",
       "session_id",
       "state",
       "storage_key",
+      "uploaded_at",
       "vmstate_bytes",
       "vmstate_storage_key",
       "volume_backup_id"
@@ -19024,6 +19082,18 @@
       "size_bytes",
       "state",
       "uploaded_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_hours",
+    "columns": [
+      "account_id",
+      "capture_bytes",
+      "created_at",
+      "hour",
+      "paused_sessions",
+      "volume_bytes"
     ],
     "kind": "operational"
   },
@@ -19098,6 +19168,23 @@
     "capabilities": [],
     "clone": {
       "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "static_egress_addresses",
+    "columns": [
+      "account_id",
+      "created_at",
+      "ip",
+      "node_id",
+      "note",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "platform",
       "strategy": "shared"
     }
   },
