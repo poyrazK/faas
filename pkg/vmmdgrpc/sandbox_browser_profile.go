@@ -282,6 +282,9 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity) {
 	tick := time.NewTicker(browserProfileHandbackEvery)
 	defer tick.Stop()
+	// pending: a hand-back was read (reading clears the guest's marker)
+	// but not saved yet, because a pause or another call held the session.
+	pending := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -290,12 +293,17 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 			return
 		case <-tick.C:
 		}
-		if act.closing.Load() || !s.handedBack(ctx, runner, wake) {
+		if act.closing.Load() {
 			continue
 		}
+		if !pending && !s.handedBack(ctx, runner, wake) {
+			continue
+		}
+		pending = true
 		if !act.tryBegin() {
 			continue
 		}
+		pending = false
 		saveCtx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
 		if _, err := act.saveProfile(saveCtx); err != nil {
 			s.log.Warn("sandbox: browser profile save after hand-back failed", "instance", wake.Instance, "err", err)

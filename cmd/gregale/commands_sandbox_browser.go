@@ -25,7 +25,7 @@ func cmdSandboxBrowser(args []string) int {
 		return 1
 	}
 	switch args[0] {
-	case "live":
+	case "watch", "live": // watch is the tree's verb, live the old name
 		return cmdSandboxBrowserLive(args[1:])
 	case "profiles":
 		return cmdSandboxBrowserProfiles(args[1:])
@@ -36,8 +36,8 @@ func cmdSandboxBrowser(args []string) int {
 
 func cmdSandboxBrowserLive(args []string) int {
 	flags, positional := splitArgsForFlags(args, "control")
-	fs := newFlagSet("sandbox browser live", flag.ContinueOnError)
-	control := fs.Bool("control", false, "let the person take over the browser; agent actions wait while they hold it")
+	fs := newFlagSet("sandbox browser watch", flag.ContinueOnError)
+	control := fs.Bool("control", false, "let the person take over the browser; agent actions are refused while they hold it")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}

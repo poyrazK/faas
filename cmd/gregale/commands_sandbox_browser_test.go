@@ -69,6 +69,9 @@ func TestSandboxBrowserLivePrintsTheLink(t *testing.T) {
 	if len(f.live) != 1 || !f.live[0].Control {
 		t.Fatalf("live requests %+v", f.live)
 	}
+	if code := main.Run([]string{"sandbox-browser", "watch", "sbx-1"}); code != 0 || len(f.live) != 2 || f.live[1].Control {
+		t.Fatalf("watch = %d, live requests %+v", code, f.live)
+	}
 	if code := main.Run([]string{"sandbox-browser", "live"}); code == 0 {
 		t.Fatal("live without a session id succeeded")
 	}

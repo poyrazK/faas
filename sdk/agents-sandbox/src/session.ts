@@ -757,8 +757,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   /**
    * Opens a live view of the session's browser for a person (ADR-20261128180713
-   * §1). With `control` they can take over; agent actions wait while they
-   * hold it. The URL carries a short-lived token: hand it to the person, not
+   * §1). With `control` they can take over; agent actions are refused
+   * (`browser_human_control`) while they hold it. The URL carries a short-lived token: hand it to the person, not
    * to a model.
    */
   async openLiveView(options: { control?: boolean } = {}): Promise<GregaleLiveView> {

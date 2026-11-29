@@ -5206,7 +5206,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
-				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions wait while they hold it", Bool: true}},
+				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
 			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each"},

@@ -1540,7 +1540,7 @@ main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;bor
 const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800};
 const status=()=>{const you=holder==='you';$('status').textContent=you?'You have control':holder==='someone'?'Someone else has control':'Watching';
 $('status').className=holder||'';$('take').hidden=mode!=='control'||you;$('release').hidden=!you;screen.className=you?'control':'';
-$('note').textContent=you?'Your clicks and keys go to the page. The agent waits until you hand back.':mode==='control'?'Take control to log in or fix something; the agent waits while you hold it.':'This link only watches.';};
+$('note').textContent=you?'Your clicks and keys go to the page. The agent's actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent's actions are refused while you hold it.':'This link only watches.';};
 const sendj=(m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 const at=(e)=>{const r=screen.getBoundingClientRect();return{x:(e.clientX-r.left)*size.width/r.width,y:(e.clientY-r.top)*size.height/r.height};};
 const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);

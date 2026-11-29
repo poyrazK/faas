@@ -139,14 +139,20 @@ func ValidSandboxLoopbackURL(raw string) bool {
 		return false
 	}
 	// The browser's own CDP, live view and guest-init's ports are not pages.
-	switch u.Port() {
-	case "", "80", "443":
+	// The port is compared as a number, and only in its canonical form:
+	// Chromium reads :09222 as 9222.
+	if u.Port() == "" {
 		return true
-	case strconv.Itoa(SandboxBrowserCDPPort), strconv.Itoa(SandboxBrowserCDPPort - 1), strconv.Itoa(SandboxBrowserLivePort):
-		return false
 	}
 	port, err := strconv.Atoi(u.Port())
-	return err == nil && port > 0 && port < 65536 && !slices.Contains(SandboxReservedPorts, port)
+	if err != nil || strconv.Itoa(port) != u.Port() || port <= 0 || port >= 65536 {
+		return false
+	}
+	switch port {
+	case SandboxBrowserCDPPort, SandboxBrowserCDPPort - 1, SandboxBrowserLivePort:
+		return false
+	}
+	return !slices.Contains(SandboxReservedPorts, port)
 }
 
 // ValidSandboxActionURL reports whether a browser action may load raw in a
