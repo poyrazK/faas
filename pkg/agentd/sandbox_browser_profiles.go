@@ -48,9 +48,11 @@ func (s *Sandboxes) profileStore() browserProfileStore {
 }
 
 // sessionBrowserProfile is the profile a claimed browser session holds,
-// for its start frame: nil when it holds none. Only a fresh boot loads
-// the archive; a resumed, reattached or forked session has its browser in
-// memory already, and keeps the profile only to save it.
+// for its start frame: nil when it holds none. Every boot of a new VM
+// loads the archive, a cold resume (no capture left) too, so its first save
+// never replaces the profile with an empty browser; a session restored from
+// a capture (resume or fork) or reattached has its browser in memory
+// already, and keeps the profile only to save it.
 func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.SandboxClaim) (*agentstore.SessionBrowserProfile, *scheddpb.SandboxBrowserProfile) {
 	store := s.profileStore()
 	if store == nil || !claim.Browser {
@@ -65,10 +67,16 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 	}
 	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode,
 		MaxBytes: int64(api.SandboxBrowserProfileMaxMB[api.Plan(claim.Plan).PlanIndex()]) << 20}
-	if claim.Reattach == nil && claim.Resume == nil && !claim.Resuming && claim.ForkOf == "" {
+	if bootsNewBrowser(claim) {
 		out.StorageKey, out.SealedKey = p.StorageKey, p.SealedKey
 	}
 	return &p, out
+}
+
+// bootsNewBrowser reports whether a claim starts a browser with nothing in
+// memory: no capture to restore and no running VM to take over.
+func bootsNewBrowser(claim agentstore.SandboxClaim) bool {
+	return claim.Reattach == nil && claim.Resume == nil
 }
 
 // grantProfileSave answers a profile save's persist request with a

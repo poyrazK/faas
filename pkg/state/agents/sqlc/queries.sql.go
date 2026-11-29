@@ -564,16 +564,19 @@ func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, acco
 
 const countSandboxPorts = `-- name: CountSandboxPorts :one
 SELECT count(*)::integer FROM sandbox_ports WHERE sandbox_id=$1::text::uuid AND port <> $2::integer
+  AND port <> $3::integer
 `
 
 type CountSandboxPortsParams struct {
 	SandboxID string
 	Port      int32
+	LivePort  int32
 }
 
 // ADR-20261027090013 §11: a session's other exposed ports, against SandboxExposedPortsMax.
+// The browser's live view port (ADR-20261128180713 §1) takes none of them.
 func (q *Queries) CountSandboxPorts(ctx context.Context, db DBTX, arg CountSandboxPortsParams) (int32, error) {
-	row := db.QueryRow(ctx, countSandboxPorts, arg.SandboxID, arg.Port)
+	row := db.QueryRow(ctx, countSandboxPorts, arg.SandboxID, arg.Port, arg.LivePort)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err

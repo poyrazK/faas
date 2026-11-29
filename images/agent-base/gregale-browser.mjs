@@ -1086,6 +1086,14 @@ function controlFile(dir = stateDir()) {
   return join(dir, 'control.json');
 }
 
+// mayTakeControl reports whether a control-mode viewer may take control:
+// nobody holds it, the viewer does, or its holder left (until is set) and
+// the grace keeps it only from the agent. A person who reloads the live
+// page reconnects as a new viewer and takes it straight back.
+export function mayTakeControl(control, viewerID) {
+  return !control || control.holder === viewerID || !!control.until;
+}
+
 // heldControl reports whether a person holds control: a holder recorded by
 // a live view server that is still running, inside its grace after the
 // holder left.
@@ -1364,7 +1372,7 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
         if (v.mode !== 'control') {
           return;
         }
-        if (!control || control.holder === v.id || (control.until && Date.now() >= control.until)) {
+        if (mayTakeControl(control, v.id)) {
           setControl({ holder: v.id, since: Date.now() });
         }
         return;
@@ -1572,11 +1580,14 @@ function profileArea() {
 }
 
 // copyProfile copies a profile directory without PROFILE_SKIP and without
-// anything but files and directories.
+// anything but files and directories. It counts the copy's file bytes, its
+// files, and its entries (files and directories under to), which the load
+// bounds.
 export function copyProfile(from, to) {
   mkdirSync(to, { recursive: true, mode: 0o700 });
   let bytes = 0;
   let files = 0;
+  let entries = 0;
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     if (PROFILE_SKIP.has(entry.name)) {
       continue;
@@ -1587,13 +1598,15 @@ export function copyProfile(from, to) {
       const sub = copyProfile(src, dst);
       bytes += sub.bytes;
       files += sub.files;
+      entries += sub.entries + 1;
     } else if (entry.isFile()) {
       cpSync(src, dst);
       bytes += statSync(dst).size;
       files++;
+      entries++;
     }
   }
-  return { bytes, files };
+  return { bytes, files, entries };
 }
 
 // browserCDP runs fn on a CDP session with the browser target.
@@ -1615,8 +1628,10 @@ async function profileSave() {
   rmSync(out, { recursive: true, force: true });
   const cookies = await browserCDP(async (cdp) => (await cdp.send('Storage.getCookies', {})).cookies || []);
   const copied = copyProfile(profileDir(), out);
-  writeFileSync(join(out, PROFILE_COOKIES), JSON.stringify(cookies), { mode: 0o600 });
-  process.stdout.write(JSON.stringify({ bytes: copied.bytes, files: copied.files + 1, cookies: cookies.length }) + '\n');
+  const cookieJSON = JSON.stringify(cookies);
+  writeFileSync(join(out, PROFILE_COOKIES), cookieJSON, { mode: 0o600 });
+  process.stdout.write(JSON.stringify({ bytes: copied.bytes + Buffer.byteLength(cookieJSON), files: copied.files + 1,
+    entries: copied.entries + 1, cookies: cookies.length }) + '\n');
 }
 
 // reloadProfile stops Chromium, replaces its profile with the area's load/,

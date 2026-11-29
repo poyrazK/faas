@@ -7,6 +7,7 @@ package vmmdgrpc_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -34,6 +35,8 @@ type profileVMM struct {
 	fleet *age.X25519Identity
 	mu    sync.Mutex
 	argv  [][]string
+	// copied is what profile-save prints; {} when empty.
+	copied string
 }
 
 func newProfileVMM(t *testing.T) *profileVMM {
@@ -51,6 +54,9 @@ func (v *profileVMM) RunSandboxTask(_ context.Context, _, _ string, argv []strin
 	v.mu.Unlock()
 	if slices.Contains(argv, "profile-handback") {
 		return fcvm.SandboxTaskResult{Output: []byte(`{"handback":false}`)}, nil
+	}
+	if slices.Contains(argv, "profile-save") && v.copied != "" {
+		return fcvm.SandboxTaskResult{Output: []byte(v.copied)}, nil
 	}
 	return fcvm.SandboxTaskResult{Output: []byte(`{}`)}, nil
 }
@@ -156,6 +162,33 @@ func TestBrowserProfileSaveIsSealedAndRecorded(t *testing.T) {
 	}
 	if got := vmm.commands(); len(got) != 1 || got[0] != "gregale-browser profile-save" {
 		t.Fatalf("guest commands %v", got)
+	}
+}
+
+// A copy the load could not unpack (over the plan's profile size or the
+// archive entry limit) is refused before any save is reserved.
+func TestOversizedProfileCopyIsNotSaved(t *testing.T) {
+	maxBytes := int64(api.SandboxBrowserProfileMaxMB[api.PlanPro.PlanIndex()]) << 20
+	for _, copied := range []string{
+		fmt.Sprintf(`{"bytes":%d,"entries":10}`, maxBytes+1),
+		fmt.Sprintf(`{"bytes":10,"entries":%d}`, api.SandboxArchiveEntriesMax+1),
+	} {
+		store := &memStorage{blob: map[string][]byte{}}
+		vmm := newProfileVMM(t)
+		vmm.copied = copied
+		cli := newWorkspaceClient(t, vmm, store)
+		if _, ev, err := openProfileSession(t, cli, profileStart("read_write", "", nil)); err != nil || ev.GetBooted() == nil {
+			t.Fatalf("first event = %v, %v", ev, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := cli.SaveSandboxBrowserProfile(ctx, &vmmdpb.SaveSandboxBrowserProfileRequest{Instance: "sbx-vm", SandboxId: "sbx-1"})
+		cancel()
+		if p, _ := grpcerr.FromStatus(err); p == nil || p.Code != api.CodeSandboxTooLarge {
+			t.Fatalf("copy %s: save = %v", copied, err)
+		}
+		if keys := store.keys(); len(keys) != 0 || len(vmm.archives) != 0 {
+			t.Fatalf("copy %s: stored %v, archived %v", copied, keys, vmm.archives)
+		}
 	}
 }
 

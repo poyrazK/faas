@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -233,8 +233,16 @@ test('a saved profile leaves out caches, locks and links', () => {
   symlinkSync('/etc/passwd', join(from, 'SingletonLock'));
   symlinkSync('/etc/passwd', join(from, 'Default', 'evil'));
   const got = copyProfile(from, join(dir, 'to'));
-  assert.deepEqual(got, { bytes: 'cookies'.length + 'ls'.length + 2, files: 3 });
+  assert.deepEqual(got, { bytes: 'cookies'.length + 'ls'.length + 2, files: 3, entries: 5 });
   assert.deepEqual(readdirSync(join(dir, 'to', 'Default')).sort(), ['Cookies', 'Local Storage']);
   assert.deepEqual(readdirSync(join(dir, 'to')).sort(), ['Default', 'Local State']);
   assert.ok(PROFILE_SKIP.has('Code Cache'));
+});
+
+test('a control viewer takes control back once its holder left', () => {
+  assert.equal(mayTakeControl(null, 2), true);
+  assert.equal(mayTakeControl({ holder: 2, since: 1 }, 2), true);
+  assert.equal(mayTakeControl({ holder: 1, since: 1 }, 2), false);
+  // The holder reloaded: its old socket left, the grace keeps the agent out.
+  assert.equal(mayTakeControl({ holder: 1, since: 1, until: Date.now() + 60_000 }, 2), true);
 });

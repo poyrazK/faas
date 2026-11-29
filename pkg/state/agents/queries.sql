@@ -1241,7 +1241,9 @@ SELECT id::text AS id, storage_key FROM sandbox_workspace_snapshots
 
 -- name: CountSandboxPorts :one
 -- ADR-20261027090013 §11: a session's other exposed ports, against SandboxExposedPortsMax.
-SELECT count(*)::integer FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND port <> sqlc.arg(port)::integer;
+-- The browser's live view port (ADR-20261128180713 §1) takes none of them.
+SELECT count(*)::integer FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND port <> sqlc.arg(port)::integer
+  AND port <> sqlc.arg(live_port)::integer;
 
 -- name: LockLiveSandboxSession :one
 -- Holds a live session's row while its ports change, so a port is never

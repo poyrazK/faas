@@ -11,7 +11,9 @@ package vmmdgrpc
 // sealed with a key of its own, to the reserved key.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -147,6 +149,31 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	return nil
 }
 
+// browserProfileCopy is what profile-save prints about its copy.
+type browserProfileCopy struct {
+	Bytes   int64 `json:"bytes"`
+	Entries int   `json:"entries"`
+}
+
+// browserProfileCopyTooLarge says why a profile copy is over what a load
+// unpacks (the plan's profile size, SandboxArchiveEntriesMax entries), or
+// "": a save the load would refuse is never recorded. A copy reported
+// without its counts passes; the archive's own cap still bounds it.
+func browserProfileCopyTooLarge(output []byte, plan api.Plan) string {
+	var c browserProfileCopy
+	if json.Unmarshal(bytes.TrimSpace(output), &c) != nil {
+		return ""
+	}
+	maxBytes := int64(api.SandboxBrowserProfileMaxMB[plan.PlanIndex()]) << 20
+	switch {
+	case c.Bytes > maxBytes:
+		return fmt.Sprintf("the browser profile is %d bytes unpacked, over the plan's %d (SandboxBrowserProfileMaxMB)", c.Bytes, maxBytes)
+	case c.Entries > api.SandboxArchiveEntriesMax:
+		return fmt.Sprintf("the browser profile has %d files and directories, over %d (SandboxArchiveEntriesMax)", c.Entries, api.SandboxArchiveEntriesMax)
+	}
+	return ""
+}
+
 // uploadArchive streams archive into an archive_extract request.
 func uploadArchive(ctx context.Context, conn net.Conn, req sandboxproto.Request, archive io.Reader) error {
 	client, err := sandboxproto.Start(ctx, conn, req)
@@ -212,6 +239,9 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 		s.log.Warn("sandbox: browser profile copy failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err)
 		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(browserProfileProblem(http.StatusServiceUnavailable,
 			"the browser profile could not be copied; save again"))
+	}
+	if problem := browserProfileCopyTooLarge(res.Output, wake.Plan); problem != "" {
+		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(sandboxproto.Problem(sandboxproto.ErrorFrame{Code: sandboxproto.CodeTooLarge, Message: problem}))
 	}
 	grant, err := s.persistGrantKind(ctx, act, persistKindBrowserProfile)
 	if err != nil {

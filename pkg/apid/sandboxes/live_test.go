@@ -115,3 +115,17 @@ func TestPortsRouteRefusesTheLivePort(t *testing.T) {
 		}
 	}
 }
+
+// The live port's token carries its mode, so only POST …/live mints one:
+// reading the port answers none (no control link without the live gates).
+func TestGetPortMintsNoLiveToken(t *testing.T) {
+	f := liveFixture(t)
+	if code, _, prob := f.live(t, pro(), "sbx-web", `{}`); code != http.StatusCreated {
+		t.Fatalf("live = %d %+v", code, prob)
+	}
+	var p api.SandboxPort
+	if code, prob := f.port(t, f.h.GetPort, pro(), http.MethodGet, "sbx-web", strconv.Itoa(api.SandboxBrowserLivePort), "", &p); code != http.StatusOK ||
+		p.PreviewToken != "" {
+		t.Fatalf("get live port = %d %+v %+v; want it without a token", code, p, prob)
+	}
+}

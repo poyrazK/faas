@@ -46,8 +46,9 @@ func (h *Handler) OpenLive(w http.ResponseWriter, r *http.Request, acct state.Ac
 			"the live view needs a session created with browser: true"))
 		return
 	}
-	// The live port does not take one of the plan's exposed ports. A
-	// session that ended or is closing is ErrSandboxNotLive.
+	// The live port takes none of the plan's exposed ports (the store
+	// leaves it out of the count). A session that ended or is closing is
+	// ErrSandboxNotLive.
 	if _, err := h.Store.ExposeSandboxPort(r.Context(), acct.ID, sb.ID, api.SandboxBrowserLivePort, api.SandboxPortPrivate,
 		api.SandboxExposedPortsMax[idx]+1); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.live", err))
