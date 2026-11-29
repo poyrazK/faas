@@ -99,6 +99,20 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its newest volume backup's data (ADR-20261122132055 §8).
 	StoredBytes int64
+	// SecretNames names the session's sealed secrets and Source is the
+	// repository it starts from (ADR-20261129120000).
+	SecretNames []string
+	Source      *SandboxSource
+}
+
+// SandboxSource is a GitHub repository a session starts from
+// (ADR-20261129120000 §2): the installation fixed at admission, and the
+// commit agentd fetched.
+type SandboxSource struct {
+	Repository     string
+	Ref            string
+	InstallationID int64
+	Commit         string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -141,6 +155,13 @@ type SandboxAdmission struct {
 	VCPU          int
 	VolumeGB      int
 	PersistentMax int
+	// SecretsSealed is the session's secrets as one runtime seal-domain
+	// envelope and SecretNames their names (ADR-20261129120000 §1).
+	SecretsSealed []byte
+	SecretNames   []string
+	// Source starts the session from a GitHub repository; an installation
+	// of 0 resolves to the account's most recent one.
+	Source *SandboxSource
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -178,6 +199,15 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", err
 		}
 	}
+	var source SandboxSource
+	if a.Source != nil {
+		installation, err := s.resolveInstallation(ctx, tx, a.AccountID, a.Source.InstallationID, ErrCheckoutUnavailable)
+		if err != nil {
+			return "", err
+		}
+		source = *a.Source
+		source.InstallationID = installation
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("count queued runs: %w", err)
@@ -203,6 +233,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB)}
+	if len(a.SecretsSealed) > 0 {
+		params.SecretsSealed, params.SecretNames = a.SecretsSealed, a.SecretNames
+	}
+	if a.Source != nil {
+		params.SourceRepository, params.SourceRef = optText(source.Repository), optText(source.Ref)
+		params.SourceInstallationID = pgtype.Int8{Int64: source.InstallationID, Valid: true}
+	}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
@@ -413,6 +450,13 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes}
+	if len(row.SecretNames) > 0 {
+		sb.SecretNames = row.SecretNames
+	}
+	if row.SourceRepository != "" {
+		sb.Source = &SandboxSource{Repository: row.SourceRepository, Ref: row.SourceRef, InstallationID: row.SourceInstallationID,
+			Commit: row.SourceCommit}
+	}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

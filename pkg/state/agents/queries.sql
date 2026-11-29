@@ -488,13 +488,15 @@ SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=sqlc.arg(account
 
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,
+  secrets_sealed,secret_names,source_repository,source_ref,source_installation_id)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
   sqlc.narg(template_id)::text::uuid,sqlc.arg(browser)::boolean,sqlc.narg(task_kind)::text,sqlc.narg(task_url)::text,
   sqlc.narg(task_max_chars)::integer,sqlc.narg(egress_allow)::text[],sqlc.narg(egress_deny)::text[],
-  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer)
+  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(secrets_sealed)::bytea,sqlc.narg(secret_names)::text[],
+  sqlc.narg(source_repository)::text,sqlc.narg(source_ref)::text,sqlc.narg(source_installation_id)::bigint)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -512,6 +514,9 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(secret_names, '{}')::text[] AS secret_names, coalesce(source_repository, '')::text AS source_repository,
+  coalesce(source_ref, '')::text AS source_ref, coalesce(source_installation_id, 0)::bigint AS source_installation_id,
+  coalesce(source_commit, '')::text AS source_commit,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -529,6 +534,9 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(secret_names, '{}')::text[] AS secret_names, coalesce(source_repository, '')::text AS source_repository,
+  coalesce(source_ref, '')::text AS source_ref, coalesce(source_installation_id, 0)::bigint AS source_installation_id,
+  coalesce(source_commit, '')::text AS source_commit,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -630,7 +638,12 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.fork_capture_id::text, '')::text AS fork_capture_id,
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
-  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded
+  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  -- ADR-20261129120000: whether vmmd opens secrets for the session, and the
+  -- repository it starts from.
+  (sb.secrets_sealed IS NOT NULL)::boolean AS has_secrets,
+  coalesce(sb.source_repository, '')::text AS source_repository, coalesce(sb.source_ref, '')::text AS source_ref,
+  coalesce(sb.source_installation_id, 0)::bigint AS source_installation_id
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
    OR (sb.fork_capture_id IS NULL AND cap.session_id=sb.id AND cap.state='live' AND cap.purpose='pause')
@@ -642,6 +655,40 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
    WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND d.status='live' AND d.rootfs_key <> ''
    ORDER BY d.created_at DESC, d.id DESC LIMIT 1) tpl ON true
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
+
+-- name: RecordSandboxSessionSourceCommit :execrows
+-- ADR-20261129120000 §2: the commit agentd fetched for the session's source.
+UPDATE sandbox_sessions SET source_commit=sqlc.arg(commit)::text, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting'
+ AND source_repository IS NOT NULL;
+
+-- name: UseSandboxSource :one
+-- ADR-20261129120000 §2: an account's stored archive of a commit, marked
+-- used now.
+UPDATE sandbox_sources SET last_used_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND installation_id=sqlc.arg(installation_id)::bigint
+ AND repository=sqlc.arg(repository)::text AND commit_sha=sqlc.arg(commit_sha)::text
+RETURNING storage_key, bytes;
+
+-- name: UpsertSandboxSource :exec
+INSERT INTO sandbox_sources (account_id, installation_id, repository, commit_sha, storage_key, bytes)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(installation_id)::bigint, sqlc.arg(repository)::text, sqlc.arg(commit_sha)::text,
+  sqlc.arg(storage_key)::text, sqlc.arg(bytes)::bigint)
+ON CONFLICT (account_id, installation_id, repository, commit_sha)
+DO UPDATE SET storage_key=EXCLUDED.storage_key, bytes=EXCLUDED.bytes, last_used_at=now();
+
+-- name: StaleSandboxSources :many
+-- Stored archives unused since the cutoff that no queued or starting
+-- session of the account names.
+SELECT src.id::text AS id, src.storage_key FROM sandbox_sources src
+ WHERE src.last_used_at < sqlc.arg(cutoff)::timestamptz
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.account_id=src.account_id
+   AND sb.source_repository=src.repository AND sb.source_installation_id=src.installation_id
+   AND sb.state IN ('queued','starting'))
+ ORDER BY src.last_used_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSandboxSource :execrows
+DELETE FROM sandbox_sources WHERE id=sqlc.arg(id)::text::uuid AND last_used_at < sqlc.arg(cutoff)::timestamptz;
 
 -- name: MarkSandboxSessionPlaced :execrows
 -- schedd placed the session (ADR-20261117190000): record the node before it
@@ -1060,10 +1107,12 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- A fork is a new session with its source's machine, network, image and
 -- volume size, queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id)
+  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,
+  secrets_sealed,secret_names)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid
+  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
+  src.secrets_sealed, src.secret_names
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 

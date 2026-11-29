@@ -293,6 +293,58 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Secrets are environment variables every command in the session gets
+	// (ADR-20261129120000 §1). They are stored sealed, delivered again after
+	// every resume and fork, and never returned: the session shows their
+	// names only.
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// Source starts an ephemeral session with a GitHub repository's files
+	// at a commit in /workspace, without history or credentials
+	// (ADR-20261129120000 §2).
+	Source *SandboxSource `json:"source,omitempty"`
+}
+
+// SandboxSource is a GitHub repository a session starts from. Ref is a
+// branch, tag or full commit SHA, the default branch when empty; the
+// installation is the account's named or most recent GitHub App
+// installation. Commit is the commit the session got, once fetched.
+type SandboxSource struct {
+	Repository     string `json:"repository"`
+	Ref            string `json:"ref,omitempty"`
+	InstallationID int64  `json:"installation_id,omitempty"`
+	Commit         string `json:"commit,omitempty"`
+}
+
+// SandboxUsage is what a session used so far (ADR-20261129120000 §3), from
+// vmmd's measured memory, cumulative over its resumes. Final is set once the
+// session's VM ended for good.
+type SandboxUsage struct {
+	MeasuredMS    int64 `json:"measured_ms"`
+	FrozenMS      int64 `json:"frozen_ms"`
+	BillableMBMS  int64 `json:"billable_mb_ms"`
+	PeakPrivateMB int64 `json:"peak_private_mb"`
+	StoredBytes   int64 `json:"stored_bytes"`
+	Final         bool  `json:"final"`
+	// Estimate prices BillableMBMS at SandboxEstimatedMillicentsPerGBHour.
+	Estimate SandboxUsageEstimate `json:"estimate"`
+}
+
+// SandboxUsageEstimate is an estimated compute cost in millicents. Basis is
+// "estimate": nothing bills sandboxes yet.
+type SandboxUsageEstimate struct {
+	ComputeMillicents int64  `json:"compute_millicents"`
+	Currency          string `json:"currency"`
+	Basis             string `json:"basis"`
+}
+
+// SandboxUsageEstimateFor prices billable MB-milliseconds at the
+// placeholder rate, rounding down, in integer arithmetic.
+func SandboxUsageEstimateFor(billableMBMS int64) SandboxUsageEstimate {
+	const mbMSPerGBHour = 1024 * 3_600_000
+	price := int64(SandboxEstimatedMillicentsPerGBHour)
+	gbHours, rest := billableMBMS/mbMSPerGBHour, billableMBMS%mbMSPerGBHour
+	cost := gbHours*price + rest*price/mbMSPerGBHour
+	return SandboxUsageEstimate{ComputeMillicents: max(cost, 0), Currency: "usd", Basis: "estimate"}
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -503,6 +555,14 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
+	// SecretNames names the secrets the session was created with; their
+	// values are never shown (ADR-20261129120000 §1).
+	SecretNames []string `json:"secret_names,omitempty"`
+	// Source is the repository the session started from.
+	Source *SandboxSource `json:"source,omitempty"`
+	// Usage is what the session used so far, once vmmd recorded any; only a
+	// single session's read carries it.
+	Usage *SandboxUsage `json:"usage,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

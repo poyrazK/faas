@@ -42,6 +42,9 @@ type SandboxAdmission struct {
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
+	// Secrets: vmmd delivers the session's secrets after it boots
+	// (ADR-20261129120000 §1).
+	Secrets bool
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -238,10 +241,12 @@ type SandboxSpec struct {
 	QuietPauseAfter time.Duration
 	Network         string
 	WorkspaceKey    string
-	ImageKey        string
-	StartCmd        string
-	ReadyCmd        string
-	ReadyTimeout    time.Duration
+	// Secrets: vmmd delivers the session's secrets (ADR-20261129120000).
+	Secrets      bool
+	ImageKey     string
+	StartCmd     string
+	ReadyCmd     string
+	ReadyTimeout time.Duration
 	// Browser has vmmd start the sandbox browser as the session's commands,
 	// and makes the warm snapshot the browser shape's (ADR-20261116182615).
 	Browser bool
@@ -496,7 +501,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
-		Persistent: a.Persistent && a.Task == nil}
+		Persistent: a.Persistent && a.Task == nil, Secrets: a.Secrets}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -664,7 +669,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		ReadyTimeoutMs: spec.ReadyTimeout.Milliseconds(), Snapshot: snapshotToProto(spec.Snapshot), Browser: spec.Browser,
 		Task:        sandboxTaskToProto(spec.Task),
 		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
-		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
+		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, Secrets: spec.Secrets,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,

@@ -304,6 +304,9 @@ type Server struct {
 	// sandboxStorage keeps persisted sandbox workspaces (ADR-20261027090013
 	// step 7); nil persists none. See WithSandboxWorkspaces.
 	sandboxStorage storage.StorageBackend
+	// sandboxSecrets opens sessions' secrets through secretd
+	// (ADR-20261129120000 §1); nil: a session with secrets fails to start.
+	sandboxSecrets SandboxSecretsOpener
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
 	sandboxVolumes       *fcvm.SandboxVolumes

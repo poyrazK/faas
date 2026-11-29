@@ -15489,7 +15489,13 @@ type RunSandboxStart struct {
 	Detachable bool `protobuf:"varint,29,opt,name=detachable,proto3" json:"detachable,omitempty"`
 	// reattach takes over a detached VM of this instance and session instead
 	// of booting one; vmmd answers NotFound when it has none.
-	Reattach      bool `protobuf:"varint,30,opt,name=reattach,proto3" json:"reattach,omitempty"`
+	Reattach bool `protobuf:"varint,30,opt,name=reattach,proto3" json:"reattach,omitempty"`
+	// secrets: the session was created with secrets (ADR-20261129120000 §1).
+	// After every boot, restore and fork, vmmd opens them through secretd's
+	// OpenSandboxSecrets and sends guest-init session_secrets before booted;
+	// a session whose secrets cannot be delivered fails to start. A reattach
+	// keeps the guest's.
+	Secrets       bool `protobuf:"varint,31,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15730,6 +15736,13 @@ func (x *RunSandboxStart) GetDetachable() bool {
 func (x *RunSandboxStart) GetReattach() bool {
 	if x != nil {
 		return x.Reattach
+	}
+	return false
+}
+
+func (x *RunSandboxStart) GetSecrets() bool {
+	if x != nil {
+		return x.Secrets
 	}
 	return false
 }
@@ -27116,7 +27129,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\"0\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
-	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\xda\b\n" +
+	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\xf4\b\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -27156,7 +27169,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"detachable\x18\x1d \x01(\bR\n" +
 	"detachable\x12\x1a\n" +
-	"\breattach\x18\x1e \x01(\bR\breattach\"\xc9\x02\n" +
+	"\breattach\x18\x1e \x01(\bR\breattach\x12\x18\n" +
+	"\asecrets\x18\x1f \x01(\bR\asecrets\"\xc9\x02\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +

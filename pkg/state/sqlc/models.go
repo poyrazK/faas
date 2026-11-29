@@ -17173,6 +17173,14 @@ type SandboxPort struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type SandboxSecretOpenAudit struct {
+	ID               int64
+	NodeID           pgtype.UUID
+	SandboxSessionID pgtype.UUID
+	Entries          int32
+	OpenedAt         pgtype.Timestamptz
+}
+
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.
 type SandboxSession struct {
 	ID                  pgtype.UUID
@@ -17212,22 +17220,28 @@ type SandboxSession struct {
 	TaskMaxChars pgtype.Int4
 	TaskExitCode pgtype.Int4
 	// ADR-20261116182615: the task command's standard output, capped at SandboxTaskOutputMaxBytes.
-	TaskOutput         []byte
-	EgressAllow        []string
-	EgressDeny         []string
-	PlacedNodeID       pgtype.Text
-	Vcpu               pgtype.Int2
-	VolumeGb           pgtype.Int4
-	PauseRequestedAt   pgtype.Timestamptz
-	ResumeRequestedAt  pgtype.Timestamptz
-	PausedAt           pgtype.Timestamptz
-	Durability         pgtype.Text
-	ResumedCold        bool
-	ForkedFrom         pgtype.UUID
-	ResumeNotBefore    pgtype.Timestamptz
-	ForkCaptureID      pgtype.UUID
-	ForkRequestedAt    pgtype.Timestamptz
-	ForkLocalRefusedAt pgtype.Timestamptz
+	TaskOutput           []byte
+	EgressAllow          []string
+	EgressDeny           []string
+	PlacedNodeID         pgtype.Text
+	Vcpu                 pgtype.Int2
+	VolumeGb             pgtype.Int4
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           pgtype.Text
+	ResumedCold          bool
+	ForkedFrom           pgtype.UUID
+	ResumeNotBefore      pgtype.Timestamptz
+	ForkCaptureID        pgtype.UUID
+	ForkRequestedAt      pgtype.Timestamptz
+	ForkLocalRefusedAt   pgtype.Timestamptz
+	SecretsSealed        []byte
+	SecretNames          []string
+	SourceRepository     pgtype.Text
+	SourceRef            pgtype.Text
+	SourceInstallationID pgtype.Int8
+	SourceCommit         pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -17285,6 +17299,18 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+type SandboxSource struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InstallationID int64
+	Repository     string
+	CommitSha      string
+	StorageKey     string
+	Bytes          int64
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {

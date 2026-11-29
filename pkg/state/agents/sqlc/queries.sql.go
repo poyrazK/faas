@@ -649,6 +649,23 @@ func (q *Queries) DeleteSandboxSnapshot(ctx context.Context, db DBTX, snapshotID
 	return result.RowsAffected(), nil
 }
 
+const deleteSandboxSource = `-- name: DeleteSandboxSource :execrows
+DELETE FROM sandbox_sources WHERE id=$1::text::uuid AND last_used_at < $2::timestamptz
+`
+
+type DeleteSandboxSourceParams struct {
+	ID     string
+	Cutoff pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteSandboxSource(ctx context.Context, db DBTX, arg DeleteSandboxSourceParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxSource, arg.ID, arg.Cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSandboxTemplate = `-- name: DeleteSandboxTemplate :one
 DELETE FROM sandbox_templates WHERE account_id=$1::text::uuid AND name=$2::text
 RETURNING app_id::text AS app_id
@@ -1675,6 +1692,9 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(secret_names, '{}')::text[] AS secret_names, coalesce(source_repository, '')::text AS source_repository,
+  coalesce(source_ref, '')::text AS source_ref, coalesce(source_installation_id, 0)::bigint AS source_installation_id,
+  coalesce(source_commit, '')::text AS source_commit,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -1690,40 +1710,45 @@ type GetSandboxSessionParams struct {
 }
 
 type GetSandboxSessionRow struct {
-	ID                  string
-	AccountID           string
-	TenantID            string
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	NodeID              string
-	InstanceID          string
-	WorkspaceSnapshotID string
-	ImageRef            string
-	Browser             bool
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                int32
-	VolumeGb            int32
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          string
-	ResumedCold         bool
-	ForkedFrom          string
-	StoredBytes         int64
+	ID                   string
+	AccountID            string
+	TenantID             string
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	State                string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	OutcomeCode          pgtype.Text
+	OutcomeMessage       pgtype.Text
+	CloseRequestedAt     pgtype.Timestamptz
+	LastActivityAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ClosedAt             pgtype.Timestamptz
+	NodeID               string
+	InstanceID           string
+	WorkspaceSnapshotID  string
+	ImageRef             string
+	Browser              bool
+	EgressAllow          []string
+	EgressDeny           []string
+	Vcpu                 int32
+	VolumeGb             int32
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           string
+	ResumedCold          bool
+	ForkedFrom           string
+	SecretNames          []string
+	SourceRepository     string
+	SourceRef            string
+	SourceInstallationID int64
+	SourceCommit         string
+	StoredBytes          int64
 }
 
 func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandboxSessionParams) (GetSandboxSessionRow, error) {
@@ -1763,6 +1788,11 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.Durability,
 		&i.ResumedCold,
 		&i.ForkedFrom,
+		&i.SecretNames,
+		&i.SourceRepository,
+		&i.SourceRef,
+		&i.SourceInstallationID,
+		&i.SourceCommit,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -1793,7 +1823,12 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.fork_capture_id::text, '')::text AS fork_capture_id,
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
-  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded
+  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  -- ADR-20261129120000: whether vmmd opens secrets for the session, and the
+  -- repository it starts from.
+  (sb.secrets_sealed IS NOT NULL)::boolean AS has_secrets,
+  coalesce(sb.source_repository, '')::text AS source_repository, coalesce(sb.source_ref, '')::text AS source_ref,
+  coalesce(sb.source_installation_id, 0)::bigint AS source_installation_id
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
    OR (sb.fork_capture_id IS NULL AND cap.session_id=sb.id AND cap.state='live' AND cap.purpose='pause')
@@ -1847,6 +1882,10 @@ type GetSandboxSessionClaimRow struct {
 	CaptureVolumeBackupID    string
 	CaptureSessionID         string
 	CaptureUploaded          bool
+	HasSecrets               bool
+	SourceRepository         string
+	SourceRef                string
+	SourceInstallationID     int64
 }
 
 // A session that starts from a persisted workspace carries its archive's
@@ -1894,6 +1933,10 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureVolumeBackupID,
 		&i.CaptureSessionID,
 		&i.CaptureUploaded,
+		&i.HasSecrets,
+		&i.SourceRepository,
+		&i.SourceRef,
+		&i.SourceInstallationID,
 	)
 	return i, err
 }
@@ -2515,10 +2558,12 @@ func (q *Queries) InsertSandboxAction(ctx context.Context, db DBTX, arg InsertSa
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id)
+  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,
+  secrets_sealed,secret_names)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid
+  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
+  src.secrets_sealed, src.secret_names
  FROM sandbox_sessions src WHERE src.id=$5::text::uuid AND src.account_id=$6::text::uuid
 RETURNING id::text AS id
 `
@@ -2550,38 +2595,45 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,
+  secrets_sealed,secret_names,source_repository,source_ref,source_installation_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
-  $20::smallint,$21::integer)
+  $20::smallint,$21::integer,$22::bytea,$23::text[],
+  $24::text,$25::text,$26::bigint)
 RETURNING id::text AS id
 `
 
 type InsertSandboxSessionParams struct {
-	AccountID           string
-	TenantID            pgtype.Text
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	WorkspaceSnapshotID pgtype.Text
-	ImageRef            pgtype.Text
-	ImageJobID          pgtype.Text
-	TemplateID          pgtype.Text
-	Browser             bool
-	TaskKind            pgtype.Text
-	TaskUrl             pgtype.Text
-	TaskMaxChars        pgtype.Int4
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                pgtype.Int2
-	VolumeGb            pgtype.Int4
+	AccountID            string
+	TenantID             pgtype.Text
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	WorkspaceSnapshotID  pgtype.Text
+	ImageRef             pgtype.Text
+	ImageJobID           pgtype.Text
+	TemplateID           pgtype.Text
+	Browser              bool
+	TaskKind             pgtype.Text
+	TaskUrl              pgtype.Text
+	TaskMaxChars         pgtype.Int4
+	EgressAllow          []string
+	EgressDeny           []string
+	Vcpu                 pgtype.Int2
+	VolumeGb             pgtype.Int4
+	SecretsSealed        []byte
+	SecretNames          []string
+	SourceRepository     pgtype.Text
+	SourceRef            pgtype.Text
+	SourceInstallationID pgtype.Int8
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -2607,6 +2659,11 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.EgressDeny,
 		arg.Vcpu,
 		arg.VolumeGb,
+		arg.SecretsSealed,
+		arg.SecretNames,
+		arg.SourceRepository,
+		arg.SourceRef,
+		arg.SourceInstallationID,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -3411,6 +3468,9 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(secret_names, '{}')::text[] AS secret_names, coalesce(source_repository, '')::text AS source_repository,
+  coalesce(source_ref, '')::text AS source_ref, coalesce(source_installation_id, 0)::bigint AS source_installation_id,
+  coalesce(source_commit, '')::text AS source_commit,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -3433,40 +3493,45 @@ type ListSandboxSessionsParams struct {
 }
 
 type ListSandboxSessionsRow struct {
-	ID                  string
-	AccountID           string
-	TenantID            string
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	NodeID              string
-	InstanceID          string
-	WorkspaceSnapshotID string
-	ImageRef            string
-	Browser             bool
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                int32
-	VolumeGb            int32
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          string
-	ResumedCold         bool
-	ForkedFrom          string
-	StoredBytes         int64
+	ID                   string
+	AccountID            string
+	TenantID             string
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	State                string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	OutcomeCode          pgtype.Text
+	OutcomeMessage       pgtype.Text
+	CloseRequestedAt     pgtype.Timestamptz
+	LastActivityAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ClosedAt             pgtype.Timestamptz
+	NodeID               string
+	InstanceID           string
+	WorkspaceSnapshotID  string
+	ImageRef             string
+	Browser              bool
+	EgressAllow          []string
+	EgressDeny           []string
+	Vcpu                 int32
+	VolumeGb             int32
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           string
+	ResumedCold          bool
+	ForkedFrom           string
+	SecretNames          []string
+	SourceRepository     string
+	SourceRef            string
+	SourceInstallationID int64
+	SourceCommit         string
+	StoredBytes          int64
 }
 
 // Newest first; a page continues before the (created_at, id) of the last row.
@@ -3519,6 +3584,11 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.Durability,
 			&i.ResumedCold,
 			&i.ForkedFrom,
+			&i.SecretNames,
+			&i.SourceRepository,
+			&i.SourceRef,
+			&i.SourceInstallationID,
+			&i.SourceCommit,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
@@ -4876,6 +4946,27 @@ func (q *Queries) RecordSandboxSessionFork(ctx context.Context, db DBTX, arg Rec
 	return forks, err
 }
 
+const recordSandboxSessionSourceCommit = `-- name: RecordSandboxSessionSourceCommit :execrows
+UPDATE sandbox_sessions SET source_commit=$1::text, updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text AND state='starting'
+ AND source_repository IS NOT NULL
+`
+
+type RecordSandboxSessionSourceCommitParams struct {
+	Commit     string
+	SessionID  string
+	LeaseToken string
+}
+
+// ADR-20261129120000 §2: the commit agentd fetched for the session's source.
+func (q *Queries) RecordSandboxSessionSourceCommit(ctx context.Context, db DBTX, arg RecordSandboxSessionSourceCommitParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxSessionSourceCommit, arg.Commit, arg.SessionID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSandboxSessionUsage = `-- name: RecordSandboxSessionUsage :execrows
 WITH prev AS (
   SELECT p.samples, p.expected_samples, p.measured_ms, p.paused_ms, p.frozen_ms, p.private_mb_ms, p.unpaused_private_mb_ms,
@@ -5603,6 +5694,47 @@ func (q *Queries) SettleCapturedEmailDeliveries(ctx context.Context, db DBTX) ([
 	return items, nil
 }
 
+const staleSandboxSources = `-- name: StaleSandboxSources :many
+SELECT src.id::text AS id, src.storage_key FROM sandbox_sources src
+ WHERE src.last_used_at < $1::timestamptz
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.account_id=src.account_id
+   AND sb.source_repository=src.repository AND sb.source_installation_id=src.installation_id
+   AND sb.state IN ('queued','starting'))
+ ORDER BY src.last_used_at LIMIT $2::integer
+`
+
+type StaleSandboxSourcesParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+type StaleSandboxSourcesRow struct {
+	ID         string
+	StorageKey string
+}
+
+// Stored archives unused since the cutoff that no queued or starting
+// session of the account names.
+func (q *Queries) StaleSandboxSources(ctx context.Context, db DBTX, arg StaleSandboxSourcesParams) ([]StaleSandboxSourcesRow, error) {
+	rows, err := db.Query(ctx, staleSandboxSources, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StaleSandboxSourcesRow{}
+	for rows.Next() {
+		var i StaleSandboxSourcesRow
+		if err := rows.Scan(&i.ID, &i.StorageKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const startAgentRun = `-- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), started_at=now(), updated_at=now()
@@ -5857,5 +5989,67 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 	)
 	var i UpsertSandboxPortRow
 	err := row.Scan(&i.Port, &i.Visibility, &i.CreatedAt)
+	return i, err
+}
+
+const upsertSandboxSource = `-- name: UpsertSandboxSource :exec
+INSERT INTO sandbox_sources (account_id, installation_id, repository, commit_sha, storage_key, bytes)
+VALUES ($1::text::uuid, $2::bigint, $3::text, $4::text,
+  $5::text, $6::bigint)
+ON CONFLICT (account_id, installation_id, repository, commit_sha)
+DO UPDATE SET storage_key=EXCLUDED.storage_key, bytes=EXCLUDED.bytes, last_used_at=now()
+`
+
+type UpsertSandboxSourceParams struct {
+	AccountID      string
+	InstallationID int64
+	Repository     string
+	CommitSha      string
+	StorageKey     string
+	Bytes          int64
+}
+
+func (q *Queries) UpsertSandboxSource(ctx context.Context, db DBTX, arg UpsertSandboxSourceParams) error {
+	_, err := db.Exec(ctx, upsertSandboxSource,
+		arg.AccountID,
+		arg.InstallationID,
+		arg.Repository,
+		arg.CommitSha,
+		arg.StorageKey,
+		arg.Bytes,
+	)
+	return err
+}
+
+const useSandboxSource = `-- name: UseSandboxSource :one
+UPDATE sandbox_sources SET last_used_at=now()
+ WHERE account_id=$1::text::uuid AND installation_id=$2::bigint
+ AND repository=$3::text AND commit_sha=$4::text
+RETURNING storage_key, bytes
+`
+
+type UseSandboxSourceParams struct {
+	AccountID      string
+	InstallationID int64
+	Repository     string
+	CommitSha      string
+}
+
+type UseSandboxSourceRow struct {
+	StorageKey string
+	Bytes      int64
+}
+
+// ADR-20261129120000 §2: an account's stored archive of a commit, marked
+// used now.
+func (q *Queries) UseSandboxSource(ctx context.Context, db DBTX, arg UseSandboxSourceParams) (UseSandboxSourceRow, error) {
+	row := db.QueryRow(ctx, useSandboxSource,
+		arg.AccountID,
+		arg.InstallationID,
+		arg.Repository,
+		arg.CommitSha,
+	)
+	var i UseSandboxSourceRow
+	err := row.Scan(&i.StorageKey, &i.Bytes)
 	return i, err
 }

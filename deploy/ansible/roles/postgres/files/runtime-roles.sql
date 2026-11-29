@@ -122,6 +122,11 @@ BEGIN
 		REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.secret_open_audit FROM faas_runtime;
 		GRANT SELECT, INSERT ON public.secret_open_audit TO faas_secretd;
 	END IF;
+	-- ADR-20261129120000: the same record for a sandbox session's secrets.
+	IF to_regclass('public.sandbox_secret_open_audit') IS NOT NULL THEN
+		REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.sandbox_secret_open_audit FROM faas_runtime;
+		GRANT SELECT, INSERT ON public.sandbox_secret_open_audit TO faas_secretd;
+	END IF;
 	-- ADR-20261117190000: storage_grant_audit names every tenant object
 	-- grant secretd signed for a node; compute must not erase it.
 	IF to_regclass('public.storage_grant_audit') IS NOT NULL THEN

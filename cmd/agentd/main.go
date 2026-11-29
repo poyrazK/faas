@@ -80,13 +80,25 @@ func run(ctx context.Context, log *slog.Logger) error {
 				return fmt.Errorf("agentd: artifact store for sandbox workspaces: %w", err)
 			}
 		}
+		// ADR-20261129120000 §2: git sources, off unless their own switch is
+		// on; vmmd unpacks them as persisted workspaces, so they need those.
+		if strings.TrimSpace(os.Getenv("FAAS_AGENTD_SANDBOX_SOURCES")) == "1" {
+			if scfg.Workspaces == nil {
+				return fmt.Errorf("agentd: FAAS_AGENTD_SANDBOX_SOURCES=1 needs FAAS_AGENTD_SANDBOX_WORKSPACES=1")
+			}
+			github, err := dialGithubd(ctx, os.Getenv)
+			if err != nil {
+				return err
+			}
+			scfg.Sources = &agentd.SandboxSources{Source: github, Storage: scfg.Workspaces, Store: store}
+		}
 		sandboxes := replica.NewSandboxes(store, scheddpb.NewScheddClient(conn), scfg)
 		go func() {
 			if err := sandboxes.Run(ctx); err != nil {
 				log.Error("agentd: sandbox sessions stopped", "err", err)
 			}
 		}()
-		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil)
+		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil, "sources", scfg.Sources != nil)
 	}
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)

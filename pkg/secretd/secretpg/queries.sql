@@ -163,6 +163,17 @@ SELECT EXISTS (
        AND status = 'running' AND started_at > sqlc.arg(since)::timestamptz
 ) AS builds;
 
+-- name: SandboxSecretsTarget :one
+-- ADR-20261129120000: a sandbox session's account, the nodes it is placed
+-- on, its state and its sealed secrets.
+SELECT account_id::text AS account_id, coalesce(node_id, '')::text AS node_id,
+       coalesce(placed_node_id, '')::text AS placed_node_id, state, secrets_sealed
+  FROM sandbox_sessions WHERE id = sqlc.arg(id)::uuid;
+
+-- name: InsertSandboxSecretOpenAudit :exec
+INSERT INTO sandbox_secret_open_audit (node_id, sandbox_session_id, entries)
+VALUES (sqlc.arg(node_id)::uuid, sqlc.arg(sandbox_session_id)::uuid, sqlc.arg(entries)::integer);
+
 -- name: NodeRunsSandboxOf :one
 -- A live sandbox session of the account placed on the node.
 SELECT EXISTS (

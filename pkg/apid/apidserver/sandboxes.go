@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -42,6 +44,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
+		// ADR-20261129120000 §2: git sources are on once agentd fetches
+		// them.
+		Source: strings.TrimSpace(getenv("FAAS_SANDBOX_SOURCE")) == "1",
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
@@ -49,6 +54,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	if pool != nil {
 		h.Store = agentstore.New(pool)
+	}
+	// ADR-20261129120000 §1: secrets are on once agentd, vmmd, secretd and
+	// guest-init deliver them.
+	if strings.TrimSpace(getenv("FAAS_SANDBOX_SECRETS")) == "1" {
+		h.SealSecrets = sealSandboxSecrets
 	}
 	h.EnsureImage = s.ensureSessionImage
 	h.TemplateApps = s.sandboxTemplateApps()
@@ -83,4 +93,19 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}
+}
+
+// sealSandboxSecrets seals a session's secrets as one runtime envelope,
+// always bound to the account: only secretd opens it, for the node the
+// session is placed on (ADR-20261129120000 §1).
+func sealSandboxSecrets(accountID string, secrets map[string]string) ([]byte, *api.Problem) {
+	recipient := runtimeSecretRecipient()
+	if recipient == nil {
+		return nil, api.ErrCapacity("session secrets cannot be sealed on this control-plane host")
+	}
+	sealed, err := secretbox.SealBound([]*age.X25519Recipient{recipient}, secretbox.Binding{AccountID: accountID}, secretbox.Envelope(secrets))
+	if err != nil {
+		return nil, api.ErrCapacity("session secrets could not be sealed")
+	}
+	return sealed, nil
 }

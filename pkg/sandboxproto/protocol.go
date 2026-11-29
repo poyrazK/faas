@@ -111,13 +111,21 @@ const (
 	// reseed_on_fork get SIGUSR2 to reseed their own PRNG state. Only vmmd
 	// sends it, once, right after the restore.
 	OpForked = "forked"
+	// OpSessionSecrets replaces the session's secrets (ADR-20261129120000
+	// §1): variables every later command gets, under the session env and
+	// its own request's env. guest-init keeps them in memory only and no op
+	// returns them; the result names them. Only vmmd sends it, after every
+	// boot, restore and fork, with what secretd opened.
+	OpSessionSecrets = "session_secrets"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
 const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
-func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked }
+func IsHostOnly(op string) bool {
+	return op == OpTemplateStart || op == OpForked || op == OpSessionSecrets
+}
 
 // Command users (ADR-20261027090013 §10).
 const (
@@ -192,9 +200,11 @@ type Request struct {
 	Op string `json:"op"`
 
 	// exec
-	Argv           []string          `json:"argv,omitempty"`
-	Workdir        string            `json:"workdir,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
+	Argv    []string          `json:"argv,omitempty"`
+	Workdir string            `json:"workdir,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// Secrets are session_secrets' variables (ADR-20261129120000 §1).
+	Secrets        map[string]string `json:"secrets,omitempty"`
 	TTY            bool              `json:"tty,omitempty"`
 	Rows           uint16            `json:"rows,omitempty"`
 	Cols           uint16            `json:"cols,omitempty"`
@@ -307,6 +317,8 @@ func (r Request) Validate() error {
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
 		}
+	case OpSessionSecrets:
+		err = validEnv(r.Secrets)
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

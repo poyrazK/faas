@@ -1457,6 +1457,10 @@ message SandboxRunStart {
   // books the VM there again and vmmd hands its stream to this one. The
   // machine fields above must match the session's.
   SandboxRunReattach reattach = 26;
+  // secrets says the session was created with secrets (ADR-20261129120000
+  // §1): vmmd opens them through secretd and delivers them to the guest
+  // after every boot. schedd passes it on.
+  bool secrets = 27;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

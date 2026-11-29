@@ -75,7 +75,12 @@ type SandboxClaim struct {
 	// ForkOf is a fork's source session (ADR-20261122132055 §3): Resume is
 	// the source's capture, which the shared store holds, and the volume
 	// restores from the source's backup VolumeBackupID.
-	ForkOf     string
+	ForkOf string
+	// HasSecrets: vmmd opens the session's secrets through secretd and
+	// delivers them after every boot; Source is the repository its
+	// workspace starts from (ADR-20261129120000).
+	HasSecrets bool
+	Source     *SandboxSource
 	LeaseToken string
 	SandboxLease
 }
@@ -211,7 +216,11 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+	var source *SandboxSource
+	if row.SourceRepository != "" {
+		source = &SandboxSource{Repository: row.SourceRepository, Ref: row.SourceRef, InstallationID: row.SourceInstallationID}
+	}
+	return SandboxClaim{HasSecrets: row.HasSecrets, Source: source, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,

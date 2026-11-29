@@ -122,6 +122,9 @@ type SandboxConfig struct {
 	// (ADR-20261027090013 step 7); the sweep deletes their archives from
 	// it. Without it sessions persist nothing.
 	Workspaces storage.StorageBackend
+	// Sources fetches sessions' git sources (ADR-20261129120000 §2);
+	// without it a session with a source fails to start.
+	Sources *SandboxSources
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -277,7 +280,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx), s.sweepSources(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -384,6 +387,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeImage, "the image the session boots was deleted before it started"})
 		return
 	}
+	if !s.prepareSource(ctx, &claim) {
+		return
+	}
 	persistent := claim.Kind == agentstore.SandboxPersistent
 	vcpu := api.AgentRunVCPUMax[plan.PlanIndex()]
 	// A fork restores its source's machine, vCPUs included
@@ -411,7 +417,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
-		Persistent: persistent,
+		Persistent: persistent, Secrets: claim.HasSecrets,
 	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
@@ -428,6 +434,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// The VM runs on: take it over instead of booting one
 		// (ADR-20261122132055 §7).
 		start.Reattach = &scheddpb.SandboxRunReattach{NodeId: r.NodeID, Instance: r.InstanceID}
+		// Its guest holds its secrets already.
+		start.Secrets = false
 		start.WorkspaceKey, start.VolumeGb, start.VolumeBackupId, start.VolumeSourceSandboxId = "", 0, "", ""
 		start.VolumeBackupIntervalMs = 0
 	}
@@ -535,6 +543,10 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
 	case code == codes.DataLoss:
+		if claim.Source != nil && claim.WorkspaceKey != "" {
+			s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeSource, "the session's repository could not be unpacked into its workspace"})
+			break
+		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeRejected, "the session is outside the account's plan"})

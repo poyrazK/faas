@@ -35,6 +35,7 @@ const (
 	Secretd_MintWorkflowIdentity_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
 	Secretd_GrantStorageObjects_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
 	Secretd_OpenVerificationSecrets_FullMethodName  = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_OpenSandboxSecrets_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenSandboxSecrets"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -111,6 +112,12 @@ type SecretdClient interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(ctx context.Context, in *OpenVerificationSecretsRequest, opts ...grpc.CallOption) (*OpenVerificationSecretsResponse, error)
+	// OpenSandboxSecrets opens a sandbox session's secrets by reference
+	// (ADR-20261129120000 §1): secretd reads sandbox_sessions.secrets_sealed
+	// itself and answers only the node the session is placed on while it is
+	// starting, ready, frozen or resuming. The envelope must be bound to the
+	// session's account.
+	OpenSandboxSecrets(ctx context.Context, in *OpenSandboxSecretsRequest, opts ...grpc.CallOption) (*OpenSandboxSecretsResponse, error)
 }
 
 type secretdClient struct {
@@ -260,6 +267,16 @@ func (c *secretdClient) OpenVerificationSecrets(ctx context.Context, in *OpenVer
 	return out, nil
 }
 
+func (c *secretdClient) OpenSandboxSecrets(ctx context.Context, in *OpenSandboxSecretsRequest, opts ...grpc.CallOption) (*OpenSandboxSecretsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenSandboxSecretsResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenSandboxSecrets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -334,6 +351,12 @@ type SecretdServer interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error)
+	// OpenSandboxSecrets opens a sandbox session's secrets by reference
+	// (ADR-20261129120000 §1): secretd reads sandbox_sessions.secrets_sealed
+	// itself and answers only the node the session is placed on while it is
+	// starting, ready, frozen or resuming. The envelope must be bound to the
+	// session's account.
+	OpenSandboxSecrets(context.Context, *OpenSandboxSecretsRequest) (*OpenSandboxSecretsResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -382,6 +405,9 @@ func (UnimplementedSecretdServer) GrantStorageObjects(context.Context, *GrantSto
 }
 func (UnimplementedSecretdServer) OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenVerificationSecrets not implemented")
+}
+func (UnimplementedSecretdServer) OpenSandboxSecrets(context.Context, *OpenSandboxSecretsRequest) (*OpenSandboxSecretsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenSandboxSecrets not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -631,6 +657,24 @@ func _Secretd_OpenVerificationSecrets_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenSandboxSecrets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenSandboxSecretsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenSandboxSecrets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenSandboxSecrets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenSandboxSecrets(ctx, req.(*OpenSandboxSecretsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -685,6 +729,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenVerificationSecrets",
 			Handler:    _Secretd_OpenVerificationSecrets_Handler,
+		},
+		{
+			MethodName: "OpenSandboxSecrets",
+			Handler:    _Secretd_OpenSandboxSecrets_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

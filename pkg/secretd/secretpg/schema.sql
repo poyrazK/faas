@@ -179,7 +179,17 @@ CREATE TABLE sandbox_sessions (
     placed_node_id text,
     state      text NOT NULL,
     template_id  uuid,
-    image_job_id uuid
+    image_job_id uuid,
+    secrets_sealed bytea
+);
+
+-- ADR-20261129120000: every open of a sandbox session's secrets.
+CREATE TABLE sandbox_secret_open_audit (
+    id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    node_id            uuid        NOT NULL,
+    sandbox_session_id uuid        NOT NULL,
+    entries            integer     NOT NULL,
+    opened_at          timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE sandbox_templates (

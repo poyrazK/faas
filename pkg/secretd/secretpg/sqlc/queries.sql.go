@@ -147,6 +147,22 @@ func (q *Queries) InsertJobSecretOpenAudit(ctx context.Context, db DBTX, arg Ins
 	return err
 }
 
+const insertSandboxSecretOpenAudit = `-- name: InsertSandboxSecretOpenAudit :exec
+INSERT INTO sandbox_secret_open_audit (node_id, sandbox_session_id, entries)
+VALUES ($1::uuid, $2::uuid, $3::integer)
+`
+
+type InsertSandboxSecretOpenAuditParams struct {
+	NodeID           pgtype.UUID
+	SandboxSessionID pgtype.UUID
+	Entries          int32
+}
+
+func (q *Queries) InsertSandboxSecretOpenAudit(ctx context.Context, db DBTX, arg InsertSandboxSecretOpenAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxSecretOpenAudit, arg.NodeID, arg.SandboxSessionID, arg.Entries)
+	return err
+}
+
 const insertSecretOpenAudit = `-- name: InsertSecretOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, app_id, via, entries)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::integer)
@@ -495,6 +511,35 @@ func (q *Queries) RegistryCredentialSealed(ctx context.Context, db DBTX, arg Reg
 	row := db.QueryRow(ctx, registryCredentialSealed, arg.AppID, arg.Registry)
 	var i RegistryCredentialSealedRow
 	err := row.Scan(&i.Username, &i.PasswordEncrypted)
+	return i, err
+}
+
+const sandboxSecretsTarget = `-- name: SandboxSecretsTarget :one
+SELECT account_id::text AS account_id, coalesce(node_id, '')::text AS node_id,
+       coalesce(placed_node_id, '')::text AS placed_node_id, state, secrets_sealed
+  FROM sandbox_sessions WHERE id = $1::uuid
+`
+
+type SandboxSecretsTargetRow struct {
+	AccountID     string
+	NodeID        string
+	PlacedNodeID  string
+	State         string
+	SecretsSealed []byte
+}
+
+// ADR-20261129120000: a sandbox session's account, the nodes it is placed
+// on, its state and its sealed secrets.
+func (q *Queries) SandboxSecretsTarget(ctx context.Context, db DBTX, id pgtype.UUID) (SandboxSecretsTargetRow, error) {
+	row := db.QueryRow(ctx, sandboxSecretsTarget, id)
+	var i SandboxSecretsTargetRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.NodeID,
+		&i.PlacedNodeID,
+		&i.State,
+		&i.SecretsSealed,
+	)
 	return i, err
 }
 

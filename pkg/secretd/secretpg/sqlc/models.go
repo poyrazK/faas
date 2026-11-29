@@ -148,14 +148,23 @@ type McpListing struct {
 	ProbeSecret string
 }
 
+type SandboxSecretOpenAudit struct {
+	ID               int64
+	NodeID           pgtype.UUID
+	SandboxSessionID pgtype.UUID
+	Entries          int32
+	OpenedAt         pgtype.Timestamptz
+}
+
 type SandboxSession struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	NodeID       pgtype.Text
-	PlacedNodeID pgtype.Text
-	State        string
-	TemplateID   pgtype.UUID
-	ImageJobID   pgtype.UUID
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	NodeID        pgtype.Text
+	PlacedNodeID  pgtype.Text
+	State         string
+	TemplateID    pgtype.UUID
+	ImageJobID    pgtype.UUID
+	SecretsSealed []byte
 }
 
 type SandboxTemplate struct {

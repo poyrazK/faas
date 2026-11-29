@@ -269,8 +269,28 @@ CREATE TABLE sandbox_sessions (
  durability text,
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
- resume_not_before timestamptz
+ resume_not_before timestamptz,
+ secrets_sealed bytea,
+ secret_names text[],
+ source_repository text,
+ source_ref text,
+ source_installation_id bigint,
+ source_commit text
 );
+
+CREATE TABLE sandbox_sources (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    installation_id bigint NOT NULL CHECK (installation_id > 0),
+    repository text NOT NULL CHECK (char_length(repository) BETWEEN 3 AND 140),
+    commit_sha text NOT NULL CHECK (commit_sha ~ '^[0-9a-f]{40}$'),
+    storage_key text NOT NULL CHECK (char_length(storage_key) BETWEEN 1 AND 512),
+    bytes bigint NOT NULL CHECK (bytes > 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (account_id, installation_id, repository, commit_sha)
+);
+CREATE INDEX sandbox_sources_last_used_idx ON sandbox_sources (last_used_at);
 
 CREATE TABLE sandbox_session_captures (
  id uuid PRIMARY KEY,

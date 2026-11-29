@@ -33,7 +33,7 @@ var notYet = []struct {
 	detail string
 }{
 	{"manifest", func(b createBody) json.RawMessage { return b.Manifest }, "manifests are not available yet; write files once the session is ready"},
-	{"env", func(b createBody) json.RawMessage { return b.Env }, "session environment is not available yet"},
+	{"env", func(b createBody) json.RawMessage { return b.Env }, "create takes no env; pass secrets, or set the environment with PUT /v1/sandboxes/{id}/env once the session runs"},
 }
 
 // admission checks a create request against the plan and returns the
@@ -68,6 +68,8 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
+		func() *api.Problem { return h.validSource(&a, in.Source) },
+		func() *api.Problem { return h.validSecrets(acct.ID, &a, in.Secrets) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {

@@ -3696,6 +3696,12 @@ message RunSandboxStart {
   // reattach takes over a detached VM of this instance and session instead
   // of booting one; vmmd answers NotFound when it has none.
   bool reattach = 30;
+  // secrets: the session was created with secrets (ADR-20261129120000 §1).
+  // After every boot, restore and fork, vmmd opens them through secretd's
+  // OpenSandboxSecrets and sends guest-init session_secrets before booted;
+  // a session whose secrets cannot be delivered fails to start. A reattach
+  // keeps the guest's.
+  bool secrets = 31;
 }
 
 // RunSandboxAction is one browser action on a live session

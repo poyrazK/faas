@@ -3723,7 +3723,11 @@ type SandboxRunStart struct {
 	// its stream ended (ADR-20261122132055 §7): schedd routes to node_id,
 	// books the VM there again and vmmd hands its stream to this one. The
 	// machine fields above must match the session's.
-	Reattach      *SandboxRunReattach `protobuf:"bytes,26,opt,name=reattach,proto3" json:"reattach,omitempty"`
+	Reattach *SandboxRunReattach `protobuf:"bytes,26,opt,name=reattach,proto3" json:"reattach,omitempty"`
+	// secrets says the session was created with secrets (ADR-20261129120000
+	// §1): vmmd opens them through secretd and delivers them to the guest
+	// after every boot. schedd passes it on.
+	Secrets       bool `protobuf:"varint,27,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3938,6 +3942,13 @@ func (x *SandboxRunStart) GetReattach() *SandboxRunReattach {
 		return x.Reattach
 	}
 	return nil
+}
+
+func (x *SandboxRunStart) GetSecrets() bool {
+	if x != nil {
+		return x.Secrets
+	}
+	return false
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -11330,7 +11341,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\frequire_node\x18\x06 \x01(\bR\vrequireNode\x12\x12\n" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
-	"forkedFrom\"\xfd\a\n" +
+	"forkedFrom\"\x97\b\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -11363,7 +11374,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0evolume_node_id\x18\x17 \x01(\tR\fvolumeNodeId\x125\n" +
 	"\x17volume_stored_backup_id\x18\x18 \x01(\tR\x14volumeStoredBackupId\x127\n" +
 	"\x18volume_source_sandbox_id\x18\x19 \x01(\tR\x15volumeSourceSandboxId\x12E\n" +
-	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\"\x9c\x01\n" +
+	"\breattach\x18\x1a \x01(\v2).onebox.faas.schedd.v1.SandboxRunReattachR\breattach\x12\x18\n" +
+	"\asecrets\x18\x1b \x01(\bR\asecrets\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +

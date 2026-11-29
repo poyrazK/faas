@@ -12340,6 +12340,22 @@ var (
 	SandboxSnapshotPendingSec = 3600
 	// SandboxPersistTimeoutSec bounds one workspace:persist call.
 	SandboxPersistTimeoutSec = 1800
+	// SandboxSecretsMax, SandboxSecretValueMaxBytes and
+	// SandboxSecretsTotalMaxBytes bound the secrets a session is created
+	// with (ADR-20261129120000 §1): names, one value, and every name and
+	// value together.
+	SandboxSecretsMax           = 32
+	SandboxSecretValueMaxBytes  = 4096
+	SandboxSecretsTotalMaxBytes = 8192
+	// SandboxSourceRetentionDays is how long agentd keeps a session's
+	// fetched git source archive once no queued or starting session names
+	// it (ADR-20261129120000 §2).
+	SandboxSourceRetentionDays = 7
+	// SandboxEstimatedMillicentsPerGBHour is the placeholder price a
+	// session's usage view estimates its compute cost with
+	// (ADR-20261129120000 §3). Nothing bills sandboxes yet; it changes when
+	// billing lands. It is the app overage rate, $0.05 per GB-hour.
+	SandboxEstimatedMillicentsPerGBHour = 5000
 
 	// Persistent sessions (ADR-20261122132055 §6; proposed values, confirmed
 	// with the storage price). SandboxPersistentMax bounds an account's

@@ -63422,6 +63422,34 @@ COMMENT ON TABLE public.sandbox_ports IS 'ADR-20261027090013 §11 exposed sandbo
 
 
 --
+-- Name: sandbox_secret_open_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_secret_open_audit (
+    id bigint NOT NULL,
+    node_id uuid NOT NULL,
+    sandbox_session_id uuid NOT NULL,
+    entries integer NOT NULL,
+    opened_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_secret_open_audit_entries_check CHECK ((entries >= 0))
+);
+
+
+--
+-- Name: sandbox_secret_open_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_secret_open_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_secret_open_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_session_captures; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63580,6 +63608,12 @@ CREATE TABLE public.sandbox_sessions (
     fork_capture_id uuid,
     fork_requested_at timestamp with time zone,
     fork_local_refused_at timestamp with time zone,
+    secrets_sealed bytea,
+    secret_names text[],
+    source_repository text,
+    source_ref text,
+    source_installation_id bigint,
+    source_commit text,
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
@@ -63597,6 +63631,8 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_paused_check CHECK (((state = 'paused'::text) <= ((paused_at IS NOT NULL) AND (kind = 'persistent'::text)))),
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),
+    CONSTRAINT sandbox_sessions_secrets_chk CHECK ((((secrets_sealed IS NULL) = (secret_names IS NULL)) AND ((secrets_sealed IS NULL) OR ((octet_length(secrets_sealed) >= 1) AND (octet_length(secrets_sealed) <= 65536))) AND ((secret_names IS NULL) OR ((cardinality(secret_names) >= 1) AND (cardinality(secret_names) <= 32))))),
+    CONSTRAINT sandbox_sessions_source_chk CHECK ((((source_repository IS NULL) = (source_installation_id IS NULL)) AND ((source_repository IS NULL) OR ((char_length(source_repository) >= 3) AND (char_length(source_repository) <= 140))) AND ((source_ref IS NULL) OR ((source_repository IS NOT NULL) AND ((char_length(source_ref) >= 1) AND (char_length(source_ref) <= 255)))) AND ((source_installation_id IS NULL) OR (source_installation_id > 0)) AND ((source_commit IS NULL) OR ((source_repository IS NOT NULL) AND (source_commit ~ '^[0-9a-f]{40}$'::text))))),
     CONSTRAINT sandbox_sessions_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'pausing'::text, 'paused'::text, 'resuming'::text, 'closed'::text, 'expired'::text, 'failed'::text]))),
     CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
     CONSTRAINT sandbox_sessions_volume_gb_v2_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
@@ -63643,6 +63679,28 @@ COMMENT ON COLUMN public.sandbox_sessions.task_kind IS 'ADR-20261116182615: the 
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: the task command''s standard output, capped at SandboxTaskOutputMaxBytes.';
+
+
+--
+-- Name: sandbox_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_sources (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    installation_id bigint NOT NULL,
+    repository text NOT NULL,
+    commit_sha text NOT NULL,
+    storage_key text NOT NULL,
+    bytes bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_sources_bytes_check CHECK ((bytes > 0)),
+    CONSTRAINT sandbox_sources_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT sandbox_sources_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_sources_repository_check CHECK (((char_length(repository) >= 3) AND (char_length(repository) <= 140))),
+    CONSTRAINT sandbox_sources_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
 
 
 --
@@ -80876,6 +80934,14 @@ ALTER TABLE ONLY public.sandbox_ports
 
 
 --
+-- Name: sandbox_secret_open_audit sandbox_secret_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_secret_open_audit
+    ADD CONSTRAINT sandbox_secret_open_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_session_captures sandbox_session_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -80969,6 +81035,22 @@ ALTER TABLE public.sandbox_sessions
 
 ALTER TABLE public.sandbox_sessions
     ADD CONSTRAINT sandbox_sessions_task_url_check CHECK (((task_url IS NULL) OR ((char_length(task_url) >= 1) AND (char_length(task_url) <= 2048)))) NOT VALID;
+
+
+--
+-- Name: sandbox_sources sandbox_sources_account_id_installation_id_repository_commi_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_sources
+    ADD CONSTRAINT sandbox_sources_account_id_installation_id_repository_commi_key UNIQUE (account_id, installation_id, repository, commit_sha);
+
+
+--
+-- Name: sandbox_sources sandbox_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_sources
+    ADD CONSTRAINT sandbox_sources_pkey PRIMARY KEY (id);
 
 
 --
@@ -93617,6 +93699,20 @@ CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btr
 
 
 --
+-- Name: sandbox_secret_open_audit_node_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_secret_open_audit_node_idx ON public.sandbox_secret_open_audit USING btree (node_id, opened_at);
+
+
+--
+-- Name: sandbox_secret_open_audit_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_secret_open_audit_session_idx ON public.sandbox_secret_open_audit USING btree (sandbox_session_id, opened_at);
+
+
+--
 -- Name: sandbox_session_captures_consumed; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93684,6 +93780,13 @@ CREATE INDEX sandbox_sessions_persistent_idx ON public.sandbox_sessions USING bt
 --
 
 CREATE INDEX sandbox_sessions_queue_idx ON public.sandbox_sessions USING btree (created_at, id) WHERE (state = 'queued'::text);
+
+
+--
+-- Name: sandbox_sources_last_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sources_last_used_idx ON public.sandbox_sources USING btree (last_used_at);
 
 
 --
@@ -119867,6 +119970,14 @@ ALTER TABLE ONLY public.sandbox_sessions
 
 ALTER TABLE ONLY public.sandbox_sessions
     ADD CONSTRAINT sandbox_sessions_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_sources sandbox_sources_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_sources
+    ADD CONSTRAINT sandbox_sources_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -2248,6 +2248,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if edgeHeaderSecrets != nil {
 		impl.WithEdgeHeaderSecrets(edgeHeaderSecrets)
 	}
+	// ADR-20261129120000 §1: sandbox sessions' secrets open here, for the
+	// sessions placed on this node, through the control plane's secretd.
+	sandboxSecrets, closeSandboxSecrets, err := sandboxSecretOpenerFromEnv(ctx, os.Getenv, log)
+	if err != nil {
+		return err
+	}
+	defer closeSandboxSecrets()
+	if sandboxSecrets != nil {
+		impl.WithSandboxSecrets(sandboxSecrets)
+	}
 	if err := vmmdgrpc.FenceStaleStreamBridges(ctx); err != nil {
 		return fmt.Errorf("vmmd: fence previous HTTP forwarding owner: %w", err)
 	}

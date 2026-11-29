@@ -112,6 +112,9 @@ type sandboxServer struct {
 	// env is the session's environment (session_env), in memory only.
 	envMu sync.Mutex
 	env   map[string]string
+	// secrets are the session's secrets (session_secrets,
+	// ADR-20261129120000 §1), in memory only, under env.
+	secrets map[string]string
 	// forkedFrom is the source session when this session is a fork
 	// (forked); its commands get it as GREGALE_FORKED_FROM.
 	forkedFrom string
@@ -163,6 +166,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
 		return s.forked(req.ForkedFrom), nil
+	case sandboxproto.OpSessionSecrets:
+		return s.setSessionSecrets(req.Secrets), nil
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:

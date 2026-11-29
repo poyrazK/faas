@@ -86,6 +86,12 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// SealSecrets seals a session's secrets (ADR-20261129120000 §1); it is
+	// set with FAAS_SANDBOX_SECRETS. Nil: secrets is sandbox_unsupported.
+	SealSecrets SealSecrets
+	// Source is FAAS_SANDBOX_SOURCE: it admits a git source
+	// (ADR-20261129120000 §2). Off, source is sandbox_unsupported.
+	Source bool
 }
 
 // codeInterpreter turns preset code-interpreter into an image session of
@@ -105,8 +111,9 @@ func (h *Handler) codeInterpreter(body *createBody) *api.Problem {
 	return nil
 }
 
-// requestMaxBytes bounds a create or change request.
-const requestMaxBytes = 16 << 10
+// requestMaxBytes bounds a create or change request; it holds
+// SandboxSecretsTotalMaxBytes of secrets escaped.
+const requestMaxBytes = 32 << 10
 
 // Create handles POST /v1/sandboxes.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -217,7 +224,11 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+	out := h.view(acct, sb, true)
+	if usage, prob := h.usage(r.Context(), acct, sb); prob == nil {
+		out.Usage = usage
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout
@@ -397,7 +408,11 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
+		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes,
+		SecretNames: sb.SecretNames}
+	if src := sb.Source; src != nil {
+		out.Source = &api.SandboxSource{Repository: src.Repository, Ref: src.Ref, InstallationID: src.InstallationID, Commit: src.Commit}
+	}
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {
@@ -464,7 +479,15 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 
 func (h *Handler) audit(ctx context.Context, action string, sb agentstore.Sandbox) {
 	if h.Audit != nil {
-		h.Audit(ctx, action, sb.AccountID, map[string]any{"sandbox_id": sb.ID, "tenant_id": sb.TenantID, "preset": sb.Preset})
+		fields := map[string]any{"sandbox_id": sb.ID, "tenant_id": sb.TenantID, "preset": sb.Preset}
+		if len(sb.SecretNames) > 0 {
+			// Names only (ADR-20261129120000 §1).
+			fields["secret_names"] = sb.SecretNames
+		}
+		if sb.Source != nil {
+			fields["source_repository"] = sb.Source.Repository
+		}
+		h.Audit(ctx, action, sb.AccountID, fields)
 	}
 }
 

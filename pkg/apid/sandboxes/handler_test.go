@@ -58,6 +58,8 @@ type fakeStore struct {
 	domains map[string][]agentstore.SandboxDomain
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
+	// usage is sessions' recorded usage by session.
+	usage map[string]agentstore.SandboxUsage
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {
@@ -94,7 +96,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
 		IdleTimeoutSec: a.IdleTimeoutSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
-		VCPU: a.VCPU, VolumeGB: a.VolumeGB}
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB, SecretNames: a.SecretNames, Source: a.Source}
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {

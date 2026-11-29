@@ -322,54 +322,60 @@ type SandboxPort struct {
 }
 
 type SandboxSession struct {
-	ID                  pgtype.UUID
-	AccountID           pgtype.UUID
-	TenantID            pgtype.UUID
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	LeaseOwner          pgtype.Text
-	LeaseToken          pgtype.Text
-	LeaseExpiresAt      pgtype.Timestamptz
-	NodeID              pgtype.Text
-	PlacedNodeID        pgtype.Text
-	InstanceID          pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	WorkspaceSnapshotID pgtype.UUID
-	TemplateID          pgtype.UUID
-	ImageRef            pgtype.Text
-	ImageJobID          pgtype.UUID
-	EgressAllow         []string
-	EgressDeny          []string
-	Browser             bool
-	TaskKind            pgtype.Text
-	TaskUrl             pgtype.Text
-	TaskMaxChars        pgtype.Int4
-	TaskExitCode        pgtype.Int4
-	TaskOutput          []byte
-	Vcpu                pgtype.Int2
-	VolumeGb            pgtype.Int4
-	ForkCaptureID       pgtype.UUID
-	ForkRequestedAt     pgtype.Timestamptz
-	ForkLocalRefusedAt  pgtype.Timestamptz
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          pgtype.Text
-	ResumedCold         bool
-	ForkedFrom          pgtype.UUID
-	ResumeNotBefore     pgtype.Timestamptz
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	TenantID             pgtype.UUID
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	State                string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	OutcomeCode          pgtype.Text
+	OutcomeMessage       pgtype.Text
+	LeaseOwner           pgtype.Text
+	LeaseToken           pgtype.Text
+	LeaseExpiresAt       pgtype.Timestamptz
+	NodeID               pgtype.Text
+	PlacedNodeID         pgtype.Text
+	InstanceID           pgtype.Text
+	CloseRequestedAt     pgtype.Timestamptz
+	LastActivityAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ClosedAt             pgtype.Timestamptz
+	WorkspaceSnapshotID  pgtype.UUID
+	TemplateID           pgtype.UUID
+	ImageRef             pgtype.Text
+	ImageJobID           pgtype.UUID
+	EgressAllow          []string
+	EgressDeny           []string
+	Browser              bool
+	TaskKind             pgtype.Text
+	TaskUrl              pgtype.Text
+	TaskMaxChars         pgtype.Int4
+	TaskExitCode         pgtype.Int4
+	TaskOutput           []byte
+	Vcpu                 pgtype.Int2
+	VolumeGb             pgtype.Int4
+	ForkCaptureID        pgtype.UUID
+	ForkRequestedAt      pgtype.Timestamptz
+	ForkLocalRefusedAt   pgtype.Timestamptz
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           pgtype.Text
+	ResumedCold          bool
+	ForkedFrom           pgtype.UUID
+	ResumeNotBefore      pgtype.Timestamptz
+	SecretsSealed        []byte
+	SecretNames          []string
+	SourceRepository     pgtype.Text
+	SourceRef            pgtype.Text
+	SourceInstallationID pgtype.Int8
+	SourceCommit         pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -425,6 +431,18 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+type SandboxSource struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InstallationID int64
+	Repository     string
+	CommitSha      string
+	StorageKey     string
+	Bytes          int64
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {

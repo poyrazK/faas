@@ -254,6 +254,14 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return grpcerr.ToStatus(problem)
 		}
 	}
+	// A session with secrets runs only once its guest holds them, after a
+	// cold boot, a restore or a fork alike.
+	if first.GetStart().GetSecrets() {
+		if problem := s.deliverSandboxSecrets(ctx, wake); problem != nil {
+			opErr = problem
+			return grpcerr.ToStatus(problem)
+		}
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
