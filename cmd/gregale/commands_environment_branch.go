@@ -178,7 +178,7 @@ func renderProjectEnvironmentBranch(environment api.ProjectEnvironmentResponse) 
 		for _, w := range b.Workloads {
 			switch {
 			case w.SourceDeployment != "":
-				_, _ = fmt.Fprintf(osStdout, "  %s: deployment %s from %s (starts on first request)\n", w.Workload, w.DeploymentID, w.SourceDeployment)
+				_, _ = fmt.Fprintf(osStdout, "  %s: deployment %s from %s (starts once the branch is ready)\n", w.Workload, w.DeploymentID, w.SourceDeployment)
 			case w.DeploymentID != "":
 				_, _ = fmt.Fprintf(osStdout, "  %s: deployment %s (%s)\n", w.Workload, w.DeploymentID, w.Status)
 			default:

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.binding_check_report import BindingCheckReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
+    from ..models.mcp_tool_scan_finding import MCPToolScanFinding
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
     from ..models.release_restore_point import ReleaseRestorePoint
@@ -134,6 +135,10 @@ class Problem:
     is shared with the on-disk `SecretScanResult` so a
     programmatic consumer can render the same UI for both
     rejection paths. Optional + omitempty.
+    """
+    tool_scan_findings: list[MCPToolScanFinding] | Unset = UNSET
+    """High-severity tool safety scan findings. Populated by 422
+    `code: mcp_tool_scan_blocked`.
     """
     secret_hint: str | Unset = UNSET
     """Customer-facing remediation nudge attached to a
@@ -319,6 +324,13 @@ class Problem:
                 secret_findings_item = secret_findings_item_data.to_dict()
                 secret_findings.append(secret_findings_item)
 
+        tool_scan_findings: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.tool_scan_findings, Unset):
+            tool_scan_findings = []
+            for tool_scan_findings_item_data in self.tool_scan_findings:
+                tool_scan_findings_item = tool_scan_findings_item_data.to_dict()
+                tool_scan_findings.append(tool_scan_findings_item)
+
         secret_hint = self.secret_hint
 
         hint = self.hint
@@ -417,6 +429,8 @@ class Problem:
             field_dict["errors"] = errors
         if secret_findings is not UNSET:
             field_dict["secret_findings"] = secret_findings
+        if tool_scan_findings is not UNSET:
+            field_dict["tool_scan_findings"] = tool_scan_findings
         if secret_hint is not UNSET:
             field_dict["secret_hint"] = secret_hint
         if hint is not UNSET:
@@ -440,6 +454,7 @@ class Problem:
         from ..models.binding_check_report import BindingCheckReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
+        from ..models.mcp_tool_scan_finding import MCPToolScanFinding
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
         from ..models.release_restore_point import ReleaseRestorePoint
@@ -610,6 +625,15 @@ class Problem:
 
                 secret_findings.append(secret_findings_item)
 
+        _tool_scan_findings = d.pop("tool_scan_findings", UNSET)
+        tool_scan_findings: list[MCPToolScanFinding] | Unset = UNSET
+        if _tool_scan_findings is not UNSET:
+            tool_scan_findings = []
+            for tool_scan_findings_item_data in _tool_scan_findings:
+                tool_scan_findings_item = MCPToolScanFinding.from_dict(tool_scan_findings_item_data)
+
+                tool_scan_findings.append(tool_scan_findings_item)
+
         secret_hint = d.pop("secret_hint", UNSET)
 
         hint = d.pop("hint", UNSET)
@@ -669,6 +693,7 @@ class Problem:
             tx_id=tx_id,
             errors=errors,
             secret_findings=secret_findings,
+            tool_scan_findings=tool_scan_findings,
             secret_hint=secret_hint,
             hint=hint,
             why=why,

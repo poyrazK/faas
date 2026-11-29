@@ -103,7 +103,8 @@ func (s *server) branchProjectEnvironment(ctx context.Context, store state.Proje
 	limits := api.MustLimitsFor(acct.Plan)
 	env, branch, _, err := store.CreateProjectEnvironmentBranch(ctx, state.ProjectEnvironmentBranchCreate{
 		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: spec.parent, Slug: spec.slug,
-		ExpiresAt: time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
+		BranchPointLag: environmentBranchPointLag,
+		ExpiresAt:      time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
 		PullRequestNumber: spec.pullRequest,
 		MaxDepth:          api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
 		ContainedObjects: s.environmentBranchContainedObjectsEnabled,

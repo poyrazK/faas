@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -137,7 +138,11 @@ func roleIdentifier(name string) string { return pgx.Identifier{name}.Sanitize()
 
 func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgres.CredentialMaterial, role credentialRole) (err error) {
 	defer func() { err = credentialSQLError(err) }()
+	// Connecting starts the branch's compute when it is suspended, so it is
+	// timed apart from the SQL.
+	connectStarted := time.Now()
 	conn, err := m.connection(ctx, material)
+	managedpostgres.TimeStage(ctx, "role_connect", connectStarted)
 	if err != nil {
 		return err
 	}

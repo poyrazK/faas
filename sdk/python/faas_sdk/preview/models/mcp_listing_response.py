@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.mcp_listing_tool import MCPListingTool
+    from ..models.mcp_tool_scan import MCPToolScan
 
 
 T = TypeVar("T", bound="MCPListingResponse")
@@ -39,6 +40,8 @@ class MCPListingResponse:
     """The published tool contract's digest; absent when the listing is not gated."""
     probe_secret: str | Unset = UNSET
     """The app secret the gate sends as a bearer token."""
+    tool_scan: MCPToolScan | Unset = UNSET
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +74,10 @@ class MCPListingResponse:
 
         probe_secret = self.probe_secret
 
+        tool_scan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.tool_scan, Unset):
+            tool_scan = self.tool_scan.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -94,12 +101,15 @@ class MCPListingResponse:
             field_dict["contract_sha256"] = contract_sha256
         if probe_secret is not UNSET:
             field_dict["probe_secret"] = probe_secret
+        if tool_scan is not UNSET:
+            field_dict["tool_scan"] = tool_scan
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.mcp_listing_tool import MCPListingTool
+        from ..models.mcp_tool_scan import MCPToolScan
 
         d = dict(src_dict)
         app = d.pop("app")
@@ -133,6 +143,13 @@ class MCPListingResponse:
 
         probe_secret = d.pop("probe_secret", UNSET)
 
+        _tool_scan = d.pop("tool_scan", UNSET)
+        tool_scan: MCPToolScan | Unset
+        if isinstance(_tool_scan, Unset):
+            tool_scan = UNSET
+        else:
+            tool_scan = MCPToolScan.from_dict(_tool_scan)
+
         mcp_listing_response = cls(
             app=app,
             title=title,
@@ -147,6 +164,7 @@ class MCPListingResponse:
             server_json_url=server_json_url,
             contract_sha256=contract_sha256,
             probe_secret=probe_secret,
+            tool_scan=tool_scan,
         )
 
         mcp_listing_response.additional_properties = d
