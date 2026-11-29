@@ -175,7 +175,7 @@ func cmdAppCopy(slug string, args []string) int {
 		if errors.As(err, &apiErr) && apiErr.Problem.Title == api.InteractiveSessionsUnavailableTitle {
 			fallback := "gregale app exec " + quoteCLIArg(slug) + " -- cat " + quoteCLIArg(remote)
 			if local != "-" {
-				fallback += " > " + quoteCLIArg(local)
+				fallback += " > " + quoteCLIArg(appCopyFallbackDest(local, remote))
 			}
 			return printErr("Could not start the copy", fmt.Errorf("app cp needs an interactive session, which this installation does not offer; a text file can be read without one: %s", fallback))
 		}

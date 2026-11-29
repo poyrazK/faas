@@ -472,7 +472,7 @@ func cmdPostgresList(args []string) int {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tNAME\tREGION\tCLASS\tSTATE\tSTORAGE")
 	for _, database := range resp.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, database.State, formatPostgresStorage(database.StorageLimitBytes))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, postgresDisplayState(database), formatPostgresStorage(database.StorageLimitBytes))
 	}
 	_ = tw.Flush()
 	for _, database := range resp.Items {
@@ -1022,7 +1022,7 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 	}
 	_, _ = fmt.Fprintf(w, "  storage_limit:    %s\n", formatPostgresStorage(database.StorageLimitBytes))
 	_, _ = fmt.Fprintf(w, "  restore_window:   %s\n", formatPostgresDuration(database.RestoreWindowSeconds))
-	_, _ = fmt.Fprintf(w, "  state:            %s\n", database.State)
+	_, _ = fmt.Fprintf(w, "  state:            %s\n", postgresDisplayState(database))
 	if database.RestorableUntil != "" {
 		_, _ = fmt.Fprintf(w, "  restorable_until: %s (gregale postgres recover %s)\n", database.RestorableUntil, database.Name)
 	}

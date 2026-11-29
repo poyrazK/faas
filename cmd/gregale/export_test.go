@@ -519,6 +519,8 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
 var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
 var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
 var RenderPostgresActivity = renderPostgresActivity

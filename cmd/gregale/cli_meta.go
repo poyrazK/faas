@@ -4287,7 +4287,8 @@ var cliCommands = []cliCommand{
 			{Name: "trace", Short: "Simulate composed edge-rule outcomes and request policies", Notes: []string{"Covers budget, throttle, retry, circuit-breaker and async-route policy. --config loads reusable JSON scenarios; see the edge-rule-trace docs."}, Flags: []cliFlag{
 				{Name: "config", Short: "load a versioned JSON scenario (headers array; body or body_base64); - reads stdin and is exclusive with request flags", Value: "file|-"},
 				{Name: "app", Short: "app slug (required unless --config is used)", Value: "slug"},
-				{Name: "url", Short: "absolute HTTP(S) request URL (required unless --config is used)", Value: "URL"},
+				{Name: "url", Short: "absolute HTTP(S) request URL (required unless --config or --path is used)", Value: "URL"},
+				{Name: "path", Short: "request path (and query) on the app's own URL, instead of --url", Value: "/path"},
 				{Name: "method", Short: "request method (default GET)", Value: "method"},
 				{Name: "client-ip", Short: "simulated client IP for kind=ip rules", Value: "IP"},
 				{Name: "country", Short: "simulated ISO alpha-2 country for kind=geo rules", Value: "CC"},

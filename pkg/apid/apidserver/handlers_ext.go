@@ -1055,6 +1055,11 @@ func egressAllowlistBlockedRange(p netip.Prefix) (netip.Prefix, bool) {
 			return d, true
 		}
 	}
+	// The service address block (ADR-576) is reached through bindings,
+	// never the allowlist (prod hunt r93).
+	if svc := api.ServiceAddressCIDR(); p.Addr().Is4() && svc.Bits() <= p.Bits() && svc.Contains(p.Addr()) {
+		return svc, true
+	}
 	return netip.Prefix{}, false
 }
 
