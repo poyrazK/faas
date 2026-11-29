@@ -6878,7 +6878,8 @@
       "observed_at",
       "protocol",
       "remote_ip",
-      "remote_port"
+      "remote_port",
+      "source_ip"
     ],
     "kind": "operational"
   },

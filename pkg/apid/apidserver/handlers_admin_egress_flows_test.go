@@ -40,7 +40,11 @@ func TestParseEgressFlowFilter(t *testing.T) {
 		f.Remote != netip.MustParsePrefix("198.51.100.0/24") || f.AccountID != "acct-1" || f.Limit != 5 {
 		t.Fatalf("cidr + account + limit = %+v, %v", f, prob)
 	}
+	if f, prob = parse("source=192.0.2.42"); prob != nil || f.Source != netip.MustParseAddr("192.0.2.42") {
+		t.Fatalf("source = %v, %v", f.Source, prob)
+	}
 	for _, bad := range []string{
+		"source=192.0.2.0/24", "source=2001:db8::1",
 		"remote=not-an-ip", "from=yesterday", "from=2026-09-29T13:00:00Z",
 		"from=2026-07-01T00:00:00Z", "limit=0", "limit=1001", "verdict=dropped",
 	} {
@@ -136,4 +140,31 @@ func TestAdminEgressFlows_NonOperatorForbidden(t *testing.T) {
 	rec := httptest.NewRecorder()
 	(*e.S()).RequireOperator((*e.S()).ListEgressFlows)(rec, httptest.NewRequest(http.MethodGet, "/v1/admin/egress-flows", nil), (*e.Acct()))
 	apidserver.AssertProblem(t, rec, http.StatusForbidden, "admin_required")
+}
+
+// The source filter answers "who used static egress address X" from the
+// flows that left from it (ADR-20261128090000).
+func TestAdminEgressFlows_LookupBySource(t *testing.T) {
+	e := apidserver.NewIssueCreditEnv(t, api.ScopesAdminOnly, "ops@example.com", "ops@example.com")
+	mem := (*e.Store())
+	at := (*apidserver.TimeNow)().UTC().Add(-time.Hour)
+	if err := mem.InsertEgressFlows(context.Background(), []state.EgressFlowRecord{
+		{ObservedAt: at, NodeName: "bhs-2", AccountID: "acct-1", AppID: "app-1", InstanceID: "i-1",
+			RemoteIP: netip.MustParseAddr("198.51.100.10"), RemotePort: 443, SourceIP: netip.MustParseAddr("192.0.2.42")},
+		{ObservedAt: at, NodeName: "bhs-2", AccountID: "acct-2", AppID: "app-2", InstanceID: "i-2",
+			RemoteIP: netip.MustParseAddr("198.51.100.10"), RemotePort: 443},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/admin/egress-flows?source=192.0.2.42", nil)
+	e.AddAdminSession(t, req)
+	rec := httptest.NewRecorder()
+	(*e.H()).ServeHTTP(rec, req)
+	var resp api.EgressFlowLogResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if len(resp.Flows) != 1 || resp.Flows[0].AppID != "app-1" || resp.Flows[0].SourceIP != "192.0.2.42" {
+		t.Fatalf("response = %+v, want the one app-1 flow from 192.0.2.42", resp)
+	}
 }
