@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
 from .code import CodeInterpreter, Context, Execution
@@ -22,7 +22,7 @@ import time
 
 from .connection import PAUSED, Connection, parse_time
 from .errors import InvalidArgumentException, NotFoundException, SandboxNotFoundException, TimeoutException, UnsupportedException
-from .filesystem import Filesystem
+from .filesystem import WORKSPACE, Filesystem, workspace_relative
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter"}
@@ -456,6 +456,26 @@ class Sandbox:
         """The preview token a private port's requests need (bearer or ?gregale_preview_token=)."""
         view = self._ports.get(port)
         return view.get("preview_token") if view else None
+
+    def download_url(self, path: str, use_signature_expiration: Optional[int] = None) -> str:
+        """A short-lived URL that downloads one file in /workspace with no API
+        key or session token. use_signature_expiration is its lifetime in
+        seconds (default 900, at most 86400); it stops working when the
+        session ends."""
+        return self._file_link("download_url", path, "read", use_signature_expiration)
+
+    def upload_url(self, path: str, use_signature_expiration: Optional[int] = None) -> str:
+        """A short-lived URL that writes one file in /workspace: PUT the
+        bytes, or POST them raw or as a multipart form's file. Parent
+        directories are created."""
+        return self._file_link("upload_url", path, "write", use_signature_expiration)
+
+    def _file_link(self, call: str, path: str, op: str, expires_in_s: Optional[int]) -> str:
+        rel = workspace_relative(path)
+        if rel is None or rel == ".":
+            raise UnsupportedException(f"{call}({path})", f"links reach one file inside {WORKSPACE}; copy the file there first")
+        link = self._conn.control("POST", "/file-links", json_body={"path": rel, "op": op, "expires_in_s": expires_in_s})
+        return urljoin(self._conn.api.api_base + "/", link["url"])
 
     def _list_ports(self) -> List[Dict[str, Any]]:
         try:

@@ -26,6 +26,10 @@ func (f fakeResumeClient) ResumeSandboxForPreview(context.Context, string) (stri
 	return f.state, "node-b", "vm-2", f.err
 }
 
+func (f fakeResumeClient) ResumeSandboxForFileLink(context.Context, string) (string, string, string, error) {
+	return f.state, "node-c", "vm-3", f.err
+}
+
 // adr: 20261122132055 §1 — apid's codes for an implicit resume map to the
 // data-plane handler's errors: NotFound ends the call as 404, and an apid
 // that cannot resume (persistent sessions off, or a release before implicit

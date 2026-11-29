@@ -98,7 +98,14 @@ service Auth {
   // answers the session's placement once it runs, never a session token: a
   // preview token grants one port, not the data plane. Public ports do not
   // resume. Errors as ResumeSandboxForCall.
-  rpc ResumeSandboxForPreview(ResumeSandboxForPreviewRequest) returns (ResumeSandboxForPreviewResponse);
+  rpc ResumeSandboxForPreview(ResumeSandboxForPreviewRequest) returns (SandboxResumePlacement);
+
+  // ResumeSandboxForFileLink serves a request on a sandbox file link
+  // (ADR-20261027090013 amendment "file links"): apid verifies the link's
+  // token and answers where the session runs, resuming a paused one as for
+  // a call. A gateway asks on each use, since a link names no placement.
+  // Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForFileLink(ResumeSandboxForFileLinkRequest) returns (SandboxResumePlacement);
 
   // DecideAgentRequest runs the agent approval gate for a gateway
   // (ADR-20261111150000): apid is the only writer of approval requests, so
@@ -272,7 +279,14 @@ message ResumeSandboxForPreviewRequest {
   string preview_token = 1;
 }
 
-message ResumeSandboxForPreviewResponse {
+message ResumeSandboxForFileLinkRequest {
+  // file_token is the link's token (its gregale_file_token parameter).
+  string file_token = 1;
+}
+
+// SandboxResumePlacement is where a session stands for a preview request or
+// a file link.
+message SandboxResumePlacement {
   // state is the session's state, as in ResumeSandboxForCallResponse.
   string state = 1;
   // node_id and instance_id are set once the session runs on a VM.

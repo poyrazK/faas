@@ -44,6 +44,16 @@ func (r *fakeResumer) ResumeForCall(_ context.Context, token string) (sandboxdat
 	return sandboxdata.Resumed{State: "ready", Token: r.fresh}, nil
 }
 
+// ResumeForFileLink answers like ResumeForCall, with the placement of the
+// fresh token's claims (placed: node-a, vm-1).
+func (r *fakeResumer) ResumeForFileLink(ctx context.Context, token string) (sandboxdata.Resumed, error) {
+	res, err := r.ResumeForCall(ctx, token)
+	if err == nil && res.Token != "" {
+		res.Token, res.NodeID, res.InstanceID = "", "node-a", "vm-1"
+	}
+	return res, err
+}
+
 func (r *fakeResumer) asked() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

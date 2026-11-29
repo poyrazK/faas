@@ -28,12 +28,19 @@ type Resumer interface {
 	// off, or an apid from before implicit resume). ErrResumePlan: the
 	// account's plan has no persistent sessions.
 	ResumeForCall(ctx context.Context, token string) (Resumed, error)
+	// ResumeForFileLink answers where a file link's session runs (NodeID
+	// and InstanceID, once it runs), resuming a paused one; errors as
+	// ResumeForCall.
+	ResumeForFileLink(ctx context.Context, fileToken string) (Resumed, error)
 }
 
-// Resumed is apid's answer.
+// Resumed is apid's answer: a fresh session token for a call, or the
+// placement for a file link.
 type Resumed struct {
-	State string
-	Token string
+	State      string
+	Token      string
+	NodeID     string
+	InstanceID string
 }
 
 var (
@@ -55,10 +62,12 @@ const (
 )
 
 // callState is one request's token, kept so a call can resume its session
-// and later calls of the same request use the fresh token.
+// and later calls of the same request use the fresh token. link is a file
+// link's token, which asks apid for the placement instead.
 type callState struct {
 	w      http.ResponseWriter
 	token  string
+	link   string
 	claims *sandboxtoken.Claims
 }
 
@@ -78,7 +87,7 @@ func callStateFrom(ctx context.Context) *callState {
 
 // canResume reports whether a call that missed its VM may ask apid.
 func (h *Handler) canResume(st *callState) bool {
-	return h.Resumer != nil && st != nil && st.token != ""
+	return h.Resumer != nil && st != nil && (st.token != "" || st.link != "")
 }
 
 // resume waits for the call's session to run on a VM other than old's and
@@ -90,7 +99,13 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 	}
 	deadline := h.now().Add(time.Duration(api.SandboxResumeWaitSec) * time.Second)
 	for {
-		res, err := h.Resumer.ResumeForCall(ctx, st.token)
+		var res Resumed
+		var err error
+		if st.link != "" {
+			res, err = h.Resumer.ResumeForFileLink(ctx, st.link)
+		} else {
+			res, err = h.Resumer.ResumeForCall(ctx, st.token)
+		}
 		switch {
 		case errors.Is(err, ErrResumeGone):
 			return sandboxtoken.Claims{}, api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found",
@@ -105,7 +120,16 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 			}
 			return sandboxtoken.Claims{}, missed
 		}
-		if res.Token != "" {
+		if st.link != "" && res.NodeID != "" && res.InstanceID != "" {
+			if res.NodeID == old.NodeID && res.InstanceID == old.InstanceID {
+				return sandboxtoken.Claims{}, missed
+			}
+			c := old
+			c.NodeID, c.InstanceID = res.NodeID, res.InstanceID
+			st.claims = &c
+			return c, nil
+		}
+		if st.link == "" && res.Token != "" {
 			c, err := h.Tokens.Verify(res.Token, h.now())
 			if err != nil || !c.Placed() || c.SandboxID != old.SandboxID {
 				return sandboxtoken.Claims{}, missed

@@ -38,6 +38,7 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 type sandboxResumeClient interface {
 	ResumeSandboxForCall(ctx context.Context, token string) (state, fresh string, err error)
 	ResumeSandboxForPreview(ctx context.Context, previewToken string) (state, nodeID, instanceID string, err error)
+	ResumeSandboxForFileLink(ctx context.Context, fileToken string) (state, nodeID, instanceID string, err error)
 }
 
 // sandboxResumer resumes a data-plane call's session through apid
@@ -49,16 +50,30 @@ func (r sandboxResumer) ResumeForCall(ctx context.Context, token string) (sandbo
 	if err == nil {
 		return sandboxdata.Resumed{State: st, Token: fresh}, nil
 	}
+	return sandboxdata.Resumed{}, resumeError(err)
+}
+
+// ResumeForFileLink answers where a file link's session runs.
+func (r sandboxResumer) ResumeForFileLink(ctx context.Context, fileToken string) (sandboxdata.Resumed, error) {
+	st, node, instance, err := r.client.ResumeSandboxForFileLink(ctx, fileToken)
+	if err == nil {
+		return sandboxdata.Resumed{State: st, NodeID: node, InstanceID: instance}, nil
+	}
+	return sandboxdata.Resumed{}, resumeError(err)
+}
+
+// resumeError maps apid's codes for a resume to the data plane's errors.
+func resumeError(err error) error {
 	switch status.Code(err) {
 	case codes.NotFound:
-		return sandboxdata.Resumed{}, sandboxdata.ErrResumeGone
+		return sandboxdata.ErrResumeGone
 	case codes.PermissionDenied:
-		return sandboxdata.Resumed{}, sandboxdata.ErrResumePlan
+		return sandboxdata.ErrResumePlan
 	case codes.FailedPrecondition, codes.Unimplemented:
 		// Persistent sessions are off, or apid predates implicit resume.
-		return sandboxdata.Resumed{}, sandboxdata.ErrResumeUnavailable
+		return sandboxdata.ErrResumeUnavailable
 	}
-	return sandboxdata.Resumed{}, err
+	return err
 }
 
 // sandboxPreviewResumer resumes a private preview's paused session through

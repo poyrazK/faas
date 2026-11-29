@@ -598,6 +598,39 @@ func IsSandboxDataPath(p string) bool {
 	return false
 }
 
+// File links (ADR-20261027090013 amendment "file links"): a short-lived
+// signed URL that reads or writes one workspace path without the session
+// token, for a browser, a CI job or an end user.
+
+// SandboxFileLinkTokenParam is the query parameter a file link carries its
+// token in.
+const SandboxFileLinkTokenParam = "gregale_file_token"
+
+// A file link's direction.
+const (
+	SandboxFileLinkRead  = "read"
+	SandboxFileLinkWrite = "write"
+)
+
+// CreateSandboxFileLinkRequest asks for a link to one workspace path. Op is
+// read (the default) or write; ExpiresInSec defaults to
+// SandboxFileLinkDefaultSec and is at most SandboxFileLinkMaxSec.
+type CreateSandboxFileLinkRequest struct {
+	Path         string `json:"path"`
+	Op           string `json:"op,omitempty"`
+	ExpiresInSec int    `json:"expires_in_s,omitempty"`
+}
+
+// SandboxFileLink is a file link. URL is relative to the API's origin: GET
+// it for a read link; PUT the bytes, or POST them raw or as a
+// multipart/form-data file, for a write link.
+type SandboxFileLink struct {
+	Path      string    `json:"path"`
+	Op        string    `json:"op"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Exposed ports and previews (ADR-20261027090013 §11).
 
 // Port visibilities. A private port answers only requests carrying its

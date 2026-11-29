@@ -12375,6 +12375,14 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxFileLinkDefaultSec is a sandbox file link's lifetime when none
+	// is asked for, and SandboxFileLinkMaxSec the longest one may ask for
+	// (ADR-20261027090013 amendment "file links"); a link also stops working
+	// when its session ends. SandboxFileLinkMaxPathBytes bounds the
+	// workspace path a link names, which rides in the link.
+	SandboxFileLinkDefaultSec   = 900
+	SandboxFileLinkMaxSec       = 86_400
+	SandboxFileLinkMaxPathBytes = 512
 	// SandboxReattachGraceSec is how long vmmd keeps a persistent session's VM
 	// running after its stream ended without a close or a pause, for agentd
 	// to take it over again (§7: schedd and agentd restarts).

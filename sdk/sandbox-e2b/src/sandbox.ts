@@ -7,7 +7,7 @@ import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from 
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
-import { Filesystem } from './filesystem.js';
+import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 
 /** The harness presets a template name may be. */
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter']);
@@ -401,6 +401,33 @@ export class Sandbox {
   /** The preview token a private port's requests need (bearer or ?gregale_preview_token=). */
   previewToken(port: number): string | undefined {
     return this.#ports.get(port)?.preview_token;
+  }
+
+  /**
+   * A short-lived URL that downloads one file in /workspace with no API key
+   * or session token. useSignatureExpiration is its lifetime in seconds
+   * (default 900, at most 86400); it stops working when the session ends.
+   */
+  async downloadUrl(path: string, opts: { useSignatureExpiration?: number } = {}): Promise<string> {
+    return await this.#fileLink('downloadUrl', path, 'read', opts.useSignatureExpiration);
+  }
+
+  /**
+   * A short-lived URL that writes one file in /workspace: PUT the bytes, or
+   * POST them raw or as a multipart form's file. Parent directories are
+   * created. useSignatureExpiration as for downloadUrl.
+   */
+  async uploadUrl(path: string, opts: { useSignatureExpiration?: number } = {}): Promise<string> {
+    return await this.#fileLink('uploadUrl', path, 'write', opts.useSignatureExpiration);
+  }
+
+  async #fileLink(call: string, path: string, op: 'read' | 'write', expiresInS?: number): Promise<string> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new UnsupportedError(`${call}(${path})`, `links reach one file inside ${WORKSPACE}; copy the file there first`);
+    }
+    const link = await this.#conn.control<{ url: string }>('POST', '/file-links', { json: { path: rel, op, expires_in_s: expiresInS } });
+    return new URL(link.url, `${this.#conn.api.apiBase}/`).toString();
   }
 
   async #listPorts(): Promise<PortView[]> {

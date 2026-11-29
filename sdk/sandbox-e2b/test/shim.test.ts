@@ -42,6 +42,7 @@ class FakeGregale {
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
   code: Record<string, unknown>[] = [];
+  links: Record<string, unknown>[] = [];
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -92,6 +93,12 @@ class FakeGregale {
         return json(201, { port: req.port, url: `https://${req.port}-${ID}.preview.test`, ...(req.visibility === 'private' ? { preview_token: 'sbxp1.tok' } : {}) });
       }
       if (method === 'GET' && path === `${base}/ports`) return json(200, { items: [{ port: 8080, url: `https://8080-${ID}.preview.test` }] });
+      if (method === 'POST' && path === `${base}/file-links`) {
+        const req = JSON.parse(text);
+        this.links.push(req);
+        const route = req.op === 'write' ? 'files:upload' : 'files:download';
+        return json(201, { path: req.path, op: req.op, url: `${base}/${route}?gregale_file_token=sbxf1.tok`, expires_at: '2026-11-05T01:00:00Z' });
+      }
     }
     if (auth !== 'Bearer sbx-1' || !path.startsWith(base)) return new Response('404 page not found', { status: 404 });
     const sub = path.slice(base.length);
@@ -473,4 +480,16 @@ test('a fresh token from the data plane is used for the next calls', async () =>
   await sbx.files.write('notes/b.txt', 'hi');
   assert.deepEqual(seen.slice(2), ['sbx-2', 'sbx-2']);
   assert.equal(reads, before, 'the retry read the session');
+});
+
+// adr: 20261027090013 amendment "file links" — downloadUrl and uploadUrl
+// give an absolute link to one /workspace file; other paths are refused.
+test('downloadUrl and uploadUrl link one workspace file', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create('base', opts);
+  assert.equal(await sbx.downloadUrl('/workspace/out/report.pdf'), `${API}/v1/sandboxes/${ID}/files:download?gregale_file_token=sbxf1.tok`);
+  assert.equal(await sbx.uploadUrl('in/data.csv', { useSignatureExpiration: 60 }), `${API}/v1/sandboxes/${ID}/files:upload?gregale_file_token=sbxf1.tok`);
+  assert.deepEqual(fake.links, [{ path: 'out/report.pdf', op: 'read' }, { path: 'in/data.csv', op: 'write', expires_in_s: 60 }]);
+  await assert.rejects(sbx.downloadUrl('/etc/passwd'), UnsupportedError);
+  await assert.rejects(sbx.uploadUrl('/workspace'), UnsupportedError);
 });

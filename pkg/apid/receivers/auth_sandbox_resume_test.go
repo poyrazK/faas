@@ -14,7 +14,7 @@ import (
 
 type fakeSandboxResumer struct {
 	st  SandboxCallState
-	pl  SandboxPreviewPlacement
+	pl  SandboxResumePlacement
 	err error
 }
 
@@ -22,7 +22,11 @@ func (f fakeSandboxResumer) ResumeForCall(context.Context, string) (SandboxCallS
 	return f.st, f.err
 }
 
-func (f fakeSandboxResumer) ResumeForPreview(context.Context, string) (SandboxPreviewPlacement, error) {
+func (f fakeSandboxResumer) ResumeForPreview(context.Context, string) (SandboxResumePlacement, error) {
+	return f.pl, f.err
+}
+
+func (f fakeSandboxResumer) ResumeForFileLink(context.Context, string) (SandboxResumePlacement, error) {
 	return f.pl, f.err
 }
 
@@ -70,7 +74,7 @@ func TestAuthReceiverResumeSandboxForCall(t *testing.T) {
 // a call.
 func TestAuthReceiverResumeSandboxForPreview(t *testing.T) {
 	r := &authReceiver{}
-	WithSandboxResumer(fakeSandboxResumer{pl: SandboxPreviewPlacement{State: "ready", NodeID: "node-b", InstanceID: "vm-2"}})(r)
+	WithSandboxResumer(fakeSandboxResumer{pl: SandboxResumePlacement{State: "ready", NodeID: "node-b", InstanceID: "vm-2"}})(r)
 	resp, err := r.ResumeSandboxForPreview(t.Context(), &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: "p1"})
 	if err != nil || resp.GetState() != "ready" || resp.GetNodeId() != "node-b" || resp.GetInstanceId() != "vm-2" {
 		t.Fatalf("resp = %+v, %v", resp, err)
@@ -81,5 +85,23 @@ func TestAuthReceiverResumeSandboxForPreview(t *testing.T) {
 	WithSandboxResumer(fakeSandboxResumer{err: ErrSandboxResumePlan})(r)
 	if _, err := r.ResumeSandboxForPreview(t.Context(), &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: "p1"}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("downgraded: %v", err)
+	}
+}
+
+// adr: 20261027090013 amendment "file links" — a file link's request gets
+// its session's placement, resuming a paused one.
+func TestAuthReceiverResumeSandboxForFileLink(t *testing.T) {
+	r := &authReceiver{}
+	WithSandboxResumer(fakeSandboxResumer{pl: SandboxResumePlacement{State: "ready", NodeID: "node-b", InstanceID: "vm-2"}})(r)
+	resp, err := r.ResumeSandboxForFileLink(t.Context(), &apidpb.ResumeSandboxForFileLinkRequest{FileToken: "f1"})
+	if err != nil || resp.GetNodeId() != "node-b" || resp.GetInstanceId() != "vm-2" {
+		t.Fatalf("resp = %+v, %v", resp, err)
+	}
+	if _, err := r.ResumeSandboxForFileLink(t.Context(), &apidpb.ResumeSandboxForFileLinkRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("no token: %v", err)
+	}
+	WithSandboxResumer(fakeSandboxResumer{err: ErrSandboxCallGone})(r)
+	if _, err := r.ResumeSandboxForFileLink(t.Context(), &apidpb.ResumeSandboxForFileLinkRequest{FileToken: "f1"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("gone: %v", err)
 	}
 }

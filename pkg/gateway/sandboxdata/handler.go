@@ -40,6 +40,7 @@ type Nodes interface {
 // TokenVerifier checks session tokens; *sandboxtoken.Verifier implements it.
 type TokenVerifier interface {
 	Verify(token string, now time.Time) (sandboxtoken.Claims, error)
+	VerifyFile(token string, now time.Time) (sandboxtoken.FileClaims, error)
 }
 
 // Handler serves the data-plane routes. Now is time.Now unless set.
@@ -85,6 +86,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/code/contexts/{context}", withCallState(h.codeContextAction(sandboxproto.CodeActionRemove)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files", withCallState(h.fileRead))
 	mux.HandleFunc("PUT /v1/sandboxes/{id}/files", withCallState(h.fileWrite))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:download", withCallState(h.linkDownload))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/files:upload", withCallState(h.linkUpload))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:upload", withCallState(h.linkUpload))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:list", withCallState(h.fileList))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:stat", withCallState(h.fileStat))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:remove", withCallState(h.fileChange(sandboxproto.OpFileRemove)))
@@ -159,8 +163,12 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 	if upload != nil {
 		// The upload went to the old VM's stream and cannot be replayed.
 		st.w.Header().Set("Retry-After", "0")
+		again := "send the upload again with the token in " + api.SandboxTokenHeader
+		if st.link != "" {
+			again = "send the upload to the same link again"
+		}
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resumed",
-			"the session resumed on another VM; send the upload again with the token in "+api.SandboxTokenHeader)
+			"the session resumed on another VM; "+again)
 	}
 	raw, prob, _ = h.callOnce(ctx, resumed, req, nil, onFrame)
 	return raw, prob

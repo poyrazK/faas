@@ -58,6 +58,7 @@ class FakeGregale:
     def __init__(self) -> None:
         self.state = "queued"
         self.kind = "ephemeral"
+        self.links: List[Dict[str, Any]] = []
         self.controls: List[str] = []
         self.fork_req: Optional[Dict[str, Any]] = None
         self.created: Optional[Dict[str, Any]] = None
@@ -142,6 +143,11 @@ class FakeGregale:
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
                 return js(200, {"items": [{"port": 8080, "url": f"https://8080-{ID}.preview.test"}]})
+            if method == "POST" and path == f"{base}/file-links":
+                req = json.loads(text)
+                self.links.append(req)
+                route = "files:upload" if req["op"] == "write" else "files:download"
+                return js(201, {**req, "url": f"{base}/{route}?gregale_file_token=sbxf1.tok", "expires_at": "2026-11-05T01:00:00Z"})
         if auth != "Bearer sbx-1" or not path.startswith(base):
             return FakeResponse(404, b"404 page not found", "text/plain")
         sub = path[len(base):]
@@ -420,6 +426,18 @@ class ShimTest(unittest.TestCase):
         sbx.files.write("notes/b.txt", "hi")
         self.assertEqual(seen[2:], ["sbx-2", "sbx-2"])
         self.assertEqual(reads[0], before, "the retry read the session")
+
+    # adr: 20261027090013 amendment "file links" — download_url and upload_url
+    # give an absolute link to one /workspace file; other paths are refused.
+    def test_download_url_and_upload_url_link_one_workspace_file(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        self.assertEqual(sbx.download_url("/workspace/out/report.pdf"), f"{API}/v1/sandboxes/{ID}/files:download?gregale_file_token=sbxf1.tok")
+        self.assertEqual(sbx.upload_url("in/data.csv", use_signature_expiration=60), f"{API}/v1/sandboxes/{ID}/files:upload?gregale_file_token=sbxf1.tok")
+        self.assertEqual(self.fake.links, [{"path": "out/report.pdf", "op": "read"}, {"path": "in/data.csv", "op": "write", "expires_in_s": 60}])
+        with self.assertRaises(UnsupportedException):
+            sbx.download_url("/etc/passwd")
+        with self.assertRaises(UnsupportedException):
+            sbx.upload_url("/workspace")
 
     def test_a_terminal_is_driven_through_its_input(self) -> None:
         sbx = Sandbox.create(**self.opts)

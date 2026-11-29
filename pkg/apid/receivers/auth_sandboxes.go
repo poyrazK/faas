@@ -24,12 +24,15 @@ type SandboxResumer interface {
 	// ResumeForPreview is ResumeForCall for a private preview request: it
 	// verifies a preview token and answers the session's placement, never a
 	// session token.
-	ResumeForPreview(ctx context.Context, previewToken string) (SandboxPreviewPlacement, error)
+	ResumeForPreview(ctx context.Context, previewToken string) (SandboxResumePlacement, error)
+	// ResumeForFileLink is ResumeForPreview for a file link's token.
+	ResumeForFileLink(ctx context.Context, fileToken string) (SandboxResumePlacement, error)
 }
 
-// SandboxPreviewPlacement is where a session stands for a preview request:
+// SandboxResumePlacement is where a session stands for a preview request or
+// a file link:
 // its state and, once it runs, its node and instance.
-type SandboxPreviewPlacement struct {
+type SandboxResumePlacement struct {
 	State      string
 	NodeID     string
 	InstanceID string
@@ -81,7 +84,7 @@ func (r *authReceiver) ResumeSandboxForCall(ctx context.Context, req *apidpb.Res
 
 // ResumeSandboxForPreview serves a private preview request to a paused
 // session; it answers a placement, never a session token.
-func (r *authReceiver) ResumeSandboxForPreview(ctx context.Context, req *apidpb.ResumeSandboxForPreviewRequest) (*apidpb.ResumeSandboxForPreviewResponse, error) {
+func (r *authReceiver) ResumeSandboxForPreview(ctx context.Context, req *apidpb.ResumeSandboxForPreviewRequest) (*apidpb.SandboxResumePlacement, error) {
 	if r.sandboxResumer == nil {
 		return nil, status.Error(codes.Unavailable, "sandbox sessions are not configured")
 	}
@@ -92,7 +95,26 @@ func (r *authReceiver) ResumeSandboxForPreview(ctx context.Context, req *apidpb.
 	if err != nil {
 		return nil, sandboxResumeStatus(err)
 	}
-	return &apidpb.ResumeSandboxForPreviewResponse{State: p.State, NodeId: p.NodeID, InstanceId: p.InstanceID}, nil
+	return placementResponse(p), nil
+}
+
+// ResumeSandboxForFileLink serves a request on a sandbox file link.
+func (r *authReceiver) ResumeSandboxForFileLink(ctx context.Context, req *apidpb.ResumeSandboxForFileLinkRequest) (*apidpb.SandboxResumePlacement, error) {
+	if r.sandboxResumer == nil {
+		return nil, status.Error(codes.Unavailable, "sandbox sessions are not configured")
+	}
+	if req.GetFileToken() == "" {
+		return nil, status.Error(codes.InvalidArgument, "file_token is required")
+	}
+	p, err := r.sandboxResumer.ResumeForFileLink(ctx, req.GetFileToken())
+	if err != nil {
+		return nil, sandboxResumeStatus(err)
+	}
+	return placementResponse(p), nil
+}
+
+func placementResponse(p SandboxResumePlacement) *apidpb.SandboxResumePlacement {
+	return &apidpb.SandboxResumePlacement{State: p.State, NodeId: p.NodeID, InstanceId: p.InstanceID}
 }
 
 // sandboxResumeStatus is a resume refusal's gRPC status.

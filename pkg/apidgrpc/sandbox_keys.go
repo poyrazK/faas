@@ -101,3 +101,18 @@ func (c *AuthClientImpl) ResumeSandboxForPreview(ctx context.Context, previewTok
 	}
 	return resp.GetState(), resp.GetNodeId(), resp.GetInstanceId(), nil
 }
+
+// ResumeSandboxForFileLink asks apid where a file link's session runs,
+// resuming a paused one. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForFileLink(ctx context.Context, fileToken string) (state, nodeID, instanceID string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForFileLink(ctx, &apidpb.ResumeSandboxForFileLinkRequest{FileToken: fileToken})
+	if err != nil {
+		return "", "", "", fmt.Errorf("apidgrpc: ResumeSandboxForFileLink: %w", err)
+	}
+	return resp.GetState(), resp.GetNodeId(), resp.GetInstanceId(), nil
+}

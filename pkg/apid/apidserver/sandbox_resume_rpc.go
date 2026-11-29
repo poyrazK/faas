@@ -50,16 +50,30 @@ func (r sandboxResumerForGateways) ResumeForCall(ctx context.Context, token stri
 // ResumeForPreview verifies a preview token and resumes its session for a
 // private preview request. It answers the placement only: the preview
 // token's holder gets no session token.
-func (r sandboxResumerForGateways) ResumeForPreview(ctx context.Context, previewToken string) (receivers.SandboxPreviewPlacement, error) {
+func (r sandboxResumerForGateways) ResumeForPreview(ctx context.Context, previewToken string) (receivers.SandboxResumePlacement, error) {
 	c, err := r.tokens.VerifyPreview(previewToken, r.now())
 	if err != nil {
-		return receivers.SandboxPreviewPlacement{}, receivers.ErrSandboxCallGone
+		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
 	}
 	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
 	if err != nil {
-		return receivers.SandboxPreviewPlacement{}, err
+		return receivers.SandboxResumePlacement{}, err
 	}
-	return receivers.SandboxPreviewPlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
+	return receivers.SandboxResumePlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
+}
+
+// ResumeForFileLink verifies a file link's token and answers where its
+// session runs, resuming a paused one.
+func (r sandboxResumerForGateways) ResumeForFileLink(ctx context.Context, fileToken string) (receivers.SandboxResumePlacement, error) {
+	c, err := r.tokens.VerifyFile(fileToken, r.now())
+	if err != nil {
+		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
+	}
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
+	if err != nil {
+		return receivers.SandboxResumePlacement{}, err
+	}
+	return receivers.SandboxResumePlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
 }
 
 // resume resumes an account's session. A suspended or deleting account's
