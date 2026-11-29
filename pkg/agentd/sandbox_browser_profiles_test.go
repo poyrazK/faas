@@ -73,9 +73,11 @@ func TestBrowserProfileSavesAreRecorded(t *testing.T) {
 	start := fake.starts[0]
 	first, second := fake.persists[0], fake.persists[1]
 	fake.mu.Unlock()
-	pro := api.PlanPro.PlanIndex()
+	// A load is bounded by the largest plan's profile size (a downgrade
+	// never makes a saved profile unloadable).
+	scale := api.PlanScale.PlanIndex()
 	if p := start.GetBrowserProfile(); p == nil || p.GetMode() != agentstore.BrowserProfileReadWrite || p.GetStorageKey() != "" ||
-		p.GetMaxBytes() != int64(api.SandboxBrowserProfileMaxMB[pro])<<20 {
+		p.GetMaxBytes() != int64(api.SandboxBrowserProfileMaxMB[scale])<<20 {
 		t.Fatalf("start's profile %v; want a read_write profile never saved", p)
 	}
 	prof, err := store.SessionBrowserProfile(context.Background(), id)

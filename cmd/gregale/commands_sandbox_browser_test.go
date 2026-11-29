@@ -90,3 +90,14 @@ func TestSandboxBrowserProfilesListAndRm(t *testing.T) {
 		t.Fatalf("rm exit %d, deleted %v", code, f.deleted)
 	}
 }
+
+func TestSandboxBrowserProfilesListJSON(t *testing.T) {
+	f := &fakeBrowserAPI{}
+	f.serve(t)
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"--json", "sandbox-browser", "profiles", "list"})
+	restore()
+	if code != 0 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "shop") {
+		t.Fatalf("exit %d, output:\n%s", code, out)
+	}
+}
