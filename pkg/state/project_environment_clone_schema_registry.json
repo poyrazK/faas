@@ -38,6 +38,14 @@
     "kind": "account_identity"
   },
   {
+    "table": "response_cache_check_grants",
+    "columns": [
+      "digest",
+      "expires_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_wake_refill_observations",
     "columns": [
       "fresh_until",

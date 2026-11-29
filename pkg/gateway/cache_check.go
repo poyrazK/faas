@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 )
@@ -11,9 +13,32 @@ type cacheCheck struct {
 	nonce, ruleID, matchedRuleID string
 }
 
-func takeCacheCheck(r *http.Request) *cacheCheck {
+type cacheCheckVerifier struct {
+	consume func(context.Context, string, string, string, string, string) (bool, error)
+	slots   chan struct{}
+}
+
+func (h *Handler) WithCacheCheckVerifier(consume func(context.Context, string, string, string, string, string) (bool, error)) {
+	h.cacheCheckVerifier = &cacheCheckVerifier{consume: consume, slots: make(chan struct{}, 8)}
+}
+
+func (h *Handler) takeCacheCheck(r *http.Request) *cacheCheck {
 	nonce, id := routeprobe.TakeCacheCheck(r.Header)
-	if nonce == "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+	verifier := h.cacheCheckVerifier
+	if nonce == "" || verifier == nil || verifier.consume == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return nil
+	}
+	// Refuse diagnostic treatment when the verifier is busy or unavailable.
+	// Unverified requests continue through normal routing and accounting.
+	select {
+	case verifier.slots <- struct{}{}:
+		defer func() { <-verifier.slots }()
+	default:
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 250*time.Millisecond)
+	defer cancel()
+	if authorized, err := verifier.consume(ctx, nonce, id, r.Host, r.Method, r.URL.RequestURI()); err != nil || !authorized {
 		return nil
 	}
 	return &cacheCheck{nonce: nonce, ruleID: id}

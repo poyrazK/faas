@@ -3823,6 +3823,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.pgStore != nil && deps.responseCache != nil {
 		handler.WithCacheStageLoader(deps.pgStore.ReadCommittedCacheStage)
+		handler.WithCacheCheckVerifier(deps.pgStore.ConsumeCacheCheck)
 		go watchCachePublications(ctx, deps.pgStore, handler, log)
 		if deps.trafficSession != nil {
 			go watchCacheStages(ctx, deps.pgStore, deps.responseCache, deps.trafficSession, log)

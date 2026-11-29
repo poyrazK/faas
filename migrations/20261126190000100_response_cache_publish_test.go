@@ -117,8 +117,17 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 	if err != nil || !found || string(payload) != "prepared" {
 		t.Fatalf("replay = %v %q %v", found, payload, err)
 	}
-	for i, gateway := range []state.GatewayTrafficEpoch{first, second} {
+	for _, gateway := range []state.GatewayTrafficEpoch{first, second} {
 		if err := store.ReportGatewayPolicyProgress(ctx, gateway, state.GatewayPolicyCachePurge, published.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ReportCachePublicationSupport(ctx, gateway); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("publishing")
+	for i, gateway := range []state.GatewayTrafficEpoch{first, second} {
+		if err := store.ReportGatewayPolicyProgress(ctx, gateway, state.GatewayPolicyCachePublication, published.Revision); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ReportCachePublicationSupport(ctx, gateway); err != nil {
@@ -209,6 +218,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 		if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, group.Revision); err != nil {
 			t.Fatal(err)
 		}
+		if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, group.Revision); err != nil {
+			t.Fatal(err)
+		}
 		if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
 			t.Fatal(err)
 		}
@@ -297,6 +309,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			t.Helper()
 			for _, peer := range []state.GatewayTrafficEpoch{first, second} {
 				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, p.Revision); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, p.Revision); err != nil {
 					t.Fatal(err)
 				}
 				if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -597,6 +612,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, receipt.Revision); err != nil {
 				t.Fatal(err)
 			}
+			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, receipt.Revision); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
 				t.Fatal(err)
 			}
@@ -630,6 +648,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 		}
 		for _, peer := range []state.GatewayTrafficEpoch{first, second} {
 			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, replacementReceipt.Revision); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, replacementReceipt.Revision); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -696,6 +717,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			}
 			for _, peer := range []state.GatewayTrafficEpoch{first, second} {
 				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, prepared.Revision); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, prepared.Revision); err != nil {
 					t.Fatal(err)
 				}
 				if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -1724,6 +1748,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 						t.Fatal(err)
 					}
 					if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, revision); err != nil {
+						t.Fatal(err)
+					}
+					if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, revision); err != nil {
 						t.Fatal(err)
 					}
 					if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {

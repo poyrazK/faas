@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -126,34 +127,43 @@ func watchCachePublications(ctx context.Context, store cachePublicationWorkerSto
 }
 
 type cachePublicationReplayStore interface {
-	CachePublicationForRevision(context.Context, int64) (bool, []byte, error)
 	ListLiveCachePublications(context.Context, int64, int64) ([]state.CachePublicationReplay, error)
+	UpsertGatewayResponseCachePublicationWatermark(context.Context, string, int64) error
 }
 
 type cachePublicationApplier interface {
 	ApplyResponseCachePublication(string, int64, []byte) error
 }
 
-func restoreCachePublications(ctx context.Context, store responseCachePurgeRepairStore, inv responseCachePurgeRepairInvalidator, through int64) error {
-	reader, ok := store.(cachePublicationReplayStore)
-	applier, apply := inv.(cachePublicationApplier)
-	if !ok || !apply {
+// Replay a bounded page only through the purge cursor. Failed publications stay
+// pending here, so unrelated invalidations can advance on subsequent ticks.
+func replayCachePublications(ctx context.Context, store cachePublicationReplayStore, applier cachePublicationApplier, lastID *int64, through int64) error {
+	if *lastID >= through {
 		return nil
 	}
-	var after int64
-	for after < through {
-		rows, err := reader.ListLiveCachePublications(ctx, after, through)
-		if err != nil || len(rows) == 0 {
+	rows, err := store.ListLiveCachePublications(ctx, *lastID, through)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		// Revisions through this snapshot have no replayable publication.
+		// Future publications allocate a newer revision.
+		*lastID = through
+		return nil
+	}
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, row := range rows {
-			if len(row.Payload) > 0 {
-				if err := applier.ApplyResponseCachePublication(row.AppID, row.Revision, row.Payload); err != nil {
-					return err
-				}
+		if len(row.Payload) > 0 {
+			if applier == nil {
+				return fmt.Errorf("gateway cannot apply response cache publication %d", row.Revision)
 			}
-			after = row.Revision
+			if err := applier.ApplyResponseCachePublication(row.AppID, row.Revision, row.Payload); err != nil {
+				return fmt.Errorf("apply response cache publication %d: %w", row.Revision, err)
+			}
 		}
+		*lastID = row.Revision
 	}
 	return nil
 }

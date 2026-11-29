@@ -12,6 +12,7 @@ import (
 
 func TestCacheCheckUsesOneScopedAnonymousRequest(t *testing.T) {
 	var calls atomic.Int32
+	var issued atomic.Value
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Host != "pricing.example.com" || r.Method != http.MethodGet ||
@@ -23,7 +24,7 @@ func TestCacheCheckUsesOneScopedAnonymousRequest(t *testing.T) {
 			t.Error("cache check carried credentials or deployment pinning")
 		}
 		nonce, rule := TakeCacheCheck(r.Header)
-		if nonce == "" || rule != "cache-rule" {
+		if nonce == "" || nonce != issued.Load() || rule != "cache-rule" {
 			t.Error("missing cache challenge")
 		}
 		w.Header().Set(CacheCheckProofHeader, nonce+" hit - 7")
@@ -34,7 +35,20 @@ func TestCacheCheckUsesOneScopedAnonymousRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := Client{BaseURL: gateway.URL, AppsDomain: "apps.example.com", HTTP: &http.Client{Timeout: time.Second}}
+	unconfigured := Client{BaseURL: gateway.URL, AppsDomain: "apps.example.com"}
+	if _, err := unconfigured.CheckCache(t.Context(), "pricing.example.com", "cache-rule", http.MethodGet, target); err == nil || calls.Load() != 0 {
+		t.Fatalf("check without a grant reached the gateway, calls %d, error %v", calls.Load(), err)
+	}
+	client := Client{
+		BaseURL: gateway.URL, AppsDomain: "apps.example.com", HTTP: &http.Client{Timeout: time.Second},
+		AuthorizeCacheCheck: func(_ context.Context, nonce, rule, host, method, uri string) error {
+			if rule != "cache-rule" || host != "pricing.example.com" || method != http.MethodGet || uri != target.RequestURI() {
+				t.Fatalf("grant bound to %s %s %s %s", rule, host, method, uri)
+			}
+			issued.Store(nonce)
+			return nil
+		},
+	}
 	out, err := client.CheckCache(context.Background(), "pricing.example.com", "cache-rule", http.MethodGet, target)
 	if err != nil || out.Outcome != "hit" || out.Status != http.StatusFound ||
 		out.AgeSeconds == nil || *out.AgeSeconds != 7 || calls.Load() != 1 {

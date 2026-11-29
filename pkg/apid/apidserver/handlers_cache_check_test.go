@@ -1,6 +1,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,10 @@ func TestCacheCheckLimitsRequestsToOwnedRuleAndHost(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer gateway.Close()
-	(*env.S()).WithRouteProbes(routeprobe.Client{BaseURL: gateway.URL, AppsDomain: "apps.gregale.dev"})
+	(*env.S()).WithRouteProbes(routeprobe.Client{
+		BaseURL: gateway.URL, AppsDomain: "apps.gregale.dev",
+		AuthorizeCacheCheck: func(context.Context, string, string, string, string, string) error { return nil },
+	})
 
 	base := "/v1/apps/shop/edge-rules/" + rule.ID + "/cache-check"
 	for _, test := range []struct {

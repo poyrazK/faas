@@ -91,6 +91,11 @@ func TestCacheStageServesFirstEligibleRequestBeforePublicationReplay(t *testing.
 		if hit, _ := serve(h, "", 100); hit || reads != 0 {
 			t.Fatal("attempted a lookup without a committed stage")
 		}
+		request := httptest.NewRequest(http.MethodGet, "https://"+host+path, nil)
+		key := responseCacheKeyForRequest(request, app.ID, candidate.DeploymentID, &rule)
+		if !h.responseCache.PutWithDeployment(key, http.StatusOK, nil, []byte("previous pricing"), until, until, until, nil, nil, candidate.DeploymentID) {
+			t.Fatal("could not seed the ordinary candidate cache")
+		}
 		for i := 0; i < 2; i++ {
 			if hit, body := serve(h, id, 100); !hit || body != "prepared pricing" || reads != 1 {
 				t.Fatalf("recovery = %v %q reads=%d", hit, body, reads)

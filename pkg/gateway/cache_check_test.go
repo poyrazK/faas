@@ -3,6 +3,7 @@ package gateway
 // adr: 20261126190000
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,9 @@ func TestCacheCheckReportsLiveOutcome(t *testing.T) {
 		ID: "cache-pricing", PathGlob: "/api/pricing", MaxAgeSeconds: 60,
 	})
 	const nonce = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	h.WithCacheCheckVerifier(func(_ context.Context, token, _ string, host, method, uri string) (bool, error) {
+		return token == nonce && host == backend.host && method == http.MethodGet && uri == "/api/pricing", nil
+	})
 	request := func(ruleID string, withCookie bool) []string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "http://"+backend.host+"/api/pricing", nil)

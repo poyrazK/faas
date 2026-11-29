@@ -45,8 +45,11 @@ func CacheWakeRefillPauseImpact(ctx context.Context, client *promql.Client, appI
 		canonical := id.String()
 		return canonical + "|" + strings.ReplaceAll(canonical, "-", "")
 	}
-	query := fmt.Sprintf(`sum by (outcome) (increase(gateway_response_cache_cutover_total{app=~%q,host=%q,rule=~%q,outcome=~"eligible|wake|wake_refill_origin"}[24h]))`,
+	series := fmt.Sprintf(`gateway_response_cache_cutover_total{app=~%q,host=%q,rule=~%q,outcome=~"eligible|wake|wake_refill_origin"}`,
 		bothUUIDs(app), plan.Host, bothUUIDs(rule))
+	// Include events observed in the first scrape of a series born inside
+	// the window. Existing series still use reset-aware counter increases.
+	query := fmt.Sprintf(`sum by (outcome) ((max_over_time(%[1]s[24h]) unless count_over_time(%[1]s[5m] offset 24h)) or increase(%[1]s[24h]))`, series)
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	before, err := client.QueryVectorStrictAt(bounded, query, beforeEnd)

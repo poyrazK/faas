@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -50,7 +51,7 @@ func (c Client) AppHost(slug string) string {
 // is a routing header only and must be selected from the app's registry.
 func (c Client) CheckCache(ctx context.Context, host, ruleID, method string, target *url.URL) (CacheCheckResult, error) {
 	origin, err := url.Parse(c.BaseURL)
-	if !c.Configured() || err != nil || origin.Host == "" || origin.User != nil ||
+	if !c.Configured() || c.AuthorizeCacheCheck == nil || err != nil || origin.Host == "" || origin.User != nil ||
 		(origin.Scheme != "http" && origin.Scheme != "https") {
 		return CacheCheckResult{}, errors.New("cache checks are unavailable")
 	}
@@ -68,6 +69,9 @@ func (c Client) CheckCache(ctx context.Context, host, ruleID, method string, tar
 		return CacheCheckResult{}, err
 	}
 	req.Host = host
+	if err := c.AuthorizeCacheCheck(ctx, nonce, ruleID, req.Host, req.Method, req.URL.RequestURI()); err != nil {
+		return CacheCheckResult{}, fmt.Errorf("authorize cache check: %w", err)
+	}
 	req.Header.Set(CacheCheckHeader, nonce+" "+ruleID)
 	req.Header.Set("User-Agent", "gregale-cache-check/1")
 	client := c.HTTP

@@ -369,7 +369,11 @@ func (s *PgStore) PruneResponseCachePublications(ctx context.Context) error {
 	if err := q.PruneCachePublicationReceipts(ctx, s.pool); err != nil {
 		return err
 	}
-	return q.PruneCacheWakeRefillObservations(ctx, s.pool)
+	if err := q.PruneCacheWakeRefillObservations(ctx, s.pool); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM response_cache_check_grants WHERE expires_at <= clock_timestamp()`)
+	return err
 }
 
 const (

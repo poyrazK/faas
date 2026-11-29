@@ -2212,7 +2212,7 @@ SELECT coalesce(bool_and(coalesce(
     coalesce(min(CASE WHEN p.observed_at BETWEEN now() - make_interval(secs => $1::double precision)
         AND now() THEN p.last_change_id ELSE 0 END), 0)::bigint AS applied
 FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
-LEFT JOIN gateway_traffic_policy_observations p ON p.node_name = n.name AND p.policy_kind = 'cache_purge'
+LEFT JOIN gateway_traffic_policy_observations p ON p.node_name = n.name AND p.policy_kind = 'cache_publication'
     AND p.generation = o.generation AND p.boot_id = o.boot_id
 WHERE n.active AND n.role IN ('compute-only', 'compute-node')
     AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''

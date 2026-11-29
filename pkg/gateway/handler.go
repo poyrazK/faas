@@ -1427,8 +1427,9 @@ type Handler struct {
 	// cacheRefreshing holds the keys with a refresh in flight, so a stale
 	// hit for one neither clones its request nor parks a goroutine in
 	// cacheRefresh.Do (bug hunt 2026-10-28 O15).
-	cacheRefreshing  sync.Map
-	cacheWakeRefills *cacheWakeRefills
+	cacheRefreshing    sync.Map
+	cacheWakeRefills   *cacheWakeRefills
+	cacheCheckVerifier *cacheCheckVerifier
 	// publicAuthUnsealer turns an APP_BASIC_AUTH secretbox
 	// sealed blob into the username/password pair the
 	// request header carries. nil = unseal disabled (unit
@@ -6390,7 +6391,7 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
-	check := takeCacheCheck(r)
+	check := h.takeCacheCheck(r)
 	w, finishGRPC := wrapGRPCPlatformErrors(w, r)
 	defer finishGRPC()
 	// One request copy per group of context values below: each WithContext

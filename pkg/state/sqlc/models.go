@@ -16450,6 +16450,11 @@ type ResourceNamespace struct {
 	ID pgtype.UUID
 }
 
+type ResponseCacheCheckGrant struct {
+	Digest    []byte
+	ExpiresAt pgtype.Timestamptz
+}
+
 type ResponseCacheCommittedEdgeStage struct {
 	AppID        pgtype.UUID
 	DeploymentID pgtype.UUID

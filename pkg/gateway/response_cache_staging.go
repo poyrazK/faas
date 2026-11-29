@@ -128,9 +128,8 @@ func (h *Handler) lookupCacheWithStage(ctx context.Context, key CacheKey, produc
 	if staged != nil {
 		return "fresh", staged
 	}
-	outcome, entry := cache.get(key, productionHost)
-	if entry != nil || known || h.cacheStageLoader == nil {
-		return outcome, entry
+	if known || h.cacheStageLoader == nil {
+		return cache.get(key, productionHost)
 	}
 	// A newly entered or restarted gateway can recover a committed group
 	// without waking the origin. Share the bounded read across requests.

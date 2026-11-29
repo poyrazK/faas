@@ -35,6 +35,11 @@ func TestCacheWakeRefillPauseImpactUsesSettledEqualWindows(t *testing.T) {
 			!strings.Contains(query.Get("query"), "[24h]") {
 			t.Errorf("query leaked its comparison scope: %s", r.URL)
 		}
+		if expression := query.Get("query"); !strings.Contains(expression, "max_over_time(") ||
+			!strings.Contains(expression, "unless count_over_time(") || !strings.Contains(expression, "[5m] offset 24h") ||
+			!strings.Contains(expression, "or increase(") {
+			t.Errorf("query does not distinguish new and previously scraped counters: %s", expression)
+		}
 		until, wakes, origin := beforeEnd, 4, 25
 		if reads > 0 {
 			until, wakes, origin = afterEnd, 8, 0

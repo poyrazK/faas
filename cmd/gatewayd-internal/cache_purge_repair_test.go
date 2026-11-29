@@ -112,3 +112,78 @@ func TestRepairDurableResponseCachePurgesRejectsMalformedEntry(t *testing.T) {
 		t.Fatalf("cursor %d invalidations=%+v; malformed entry must not apply or advance", lastID, inv)
 	}
 }
+
+type cacheReplayStoreFake struct {
+	responseCachePurgeRepairStoreFake
+	publications []state.CachePublicationReplay
+}
+
+func (f *cacheReplayStoreFake) ListLiveCachePublications(_ context.Context, after, through int64) ([]state.CachePublicationReplay, error) {
+	var rows []state.CachePublicationReplay
+	for _, row := range f.publications {
+		if row.Revision > after && row.Revision <= through {
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+
+func (*cacheReplayStoreFake) UpsertGatewayResponseCachePublicationWatermark(context.Context, string, int64) error {
+	return nil
+}
+
+type cacheReplayInvalidatorFake struct {
+	responseCachePurgeRepairInvalidatorFake
+	rejectRevision int64
+	applied        []int64
+}
+
+func (f *cacheReplayInvalidatorFake) ApplyResponseCachePublication(_ string, revision int64, _ []byte) error {
+	if revision == f.rejectRevision {
+		return errors.New("publication write refused")
+	}
+	f.applied = append(f.applied, revision)
+	return nil
+}
+
+func TestFailedCachePublicationDoesNotBlockLaterPurges(t *testing.T) {
+	ctx := t.Context()
+	store := &cacheReplayStoreFake{
+		responseCachePurgeRepairStoreFake: responseCachePurgeRepairStoreFake{changes: []state.ResponseCachePurgeChange{
+			{ID: 1, AppID: "shop", PathGlob: "/inventory", Publication: true},
+			{ID: 2, AppID: "shop", PathGlob: "/pricing", Publication: true},
+			{ID: 3, AppID: "other-app", PathGlob: "/catalog"},
+		}},
+		publications: []state.CachePublicationReplay{
+			{Revision: 1, AppID: "shop", Payload: []byte("inventory")},
+			{Revision: 2, AppID: "shop", Payload: []byte("pricing")},
+		},
+	}
+	inv := &cacheReplayInvalidatorFake{rejectRevision: 2}
+	var purgeID, publicationID int64
+	if _, err := repairDurableResponseCachePurges(ctx, store, inv, &purgeID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if purgeID != 3 || len(inv.paths) != 1 || inv.paths[0] != "other-app:/catalog" {
+		t.Fatalf("purge progress %d, invalidations %v", purgeID, inv.paths)
+	}
+	if err := replayCachePublications(ctx, store, inv, &publicationID, purgeID); err == nil ||
+		publicationID != 1 || len(inv.applied) != 1 || inv.applied[0] != 1 {
+		t.Fatalf("failed revision advanced publication progress to %d, writes %v, error %v", publicationID, inv.applied, err)
+	}
+
+	store.changes = append(store.changes, state.ResponseCachePurgeChange{ID: 4, AppID: "another-app", Tag: "news"})
+	if _, err := repairDurableResponseCachePurges(ctx, store, inv, &purgeID, nil); err != nil ||
+		purgeID != 4 || len(inv.tags) != 1 || inv.tags[0] != "another-app:news" {
+		t.Fatalf("next purge progress %d, invalidations %v, error %v", purgeID, inv.tags, err)
+	}
+	inv.rejectRevision = 0
+	if err := replayCachePublications(ctx, store, inv, &publicationID, purgeID); err != nil ||
+		publicationID != 2 || len(inv.applied) != 2 || inv.applied[1] != 2 {
+		t.Fatalf("publication retry progress %d, writes %v, error %v", publicationID, inv.applied, err)
+	}
+	if err := replayCachePublications(ctx, store, inv, &publicationID, purgeID); err != nil ||
+		publicationID != purgeID || len(inv.applied) != 2 {
+		t.Fatalf("empty page progress %d, writes %v, error %v", publicationID, inv.applied, err)
+	}
+}

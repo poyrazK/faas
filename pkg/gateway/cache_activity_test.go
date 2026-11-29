@@ -3,8 +3,10 @@ package gateway
 // adr: 20261126190000
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/routeprobe"
@@ -19,7 +21,11 @@ func TestCacheActivitySeparatesResponsesAndDispatches(t *testing.T) {
 		ID: rule, PathGlob: "/api/pricing", MaxAgeSeconds: 60,
 	})
 
-	request := func(path, cookie, check string) {
+	const issued = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	h.WithCacheCheckVerifier(func(_ context.Context, token, ruleID, host, method, uri string) (bool, error) {
+		return token == issued && ruleID == rule && host == backend.host && method == http.MethodGet && uri == "/api/pricing", nil
+	})
+	request := func(path, cookie, check string) http.Header {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "http://"+backend.host+path, nil)
 		if cookie != "" {
@@ -30,21 +36,28 @@ func TestCacheActivitySeparatesResponsesAndDispatches(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: status %d", path, rec.Code)
+		if rec.Code != http.StatusOK || req.Header.Get(routeprobe.CacheCheckHeader) != "" {
+			t.Fatalf("GET %s: status %d, headers %v", path, rec.Code, req.Header)
 		}
+		return rec.Header()
 	}
 	request("/api/pricing", "", "")
 	request("/api/pricing", "", "")
 	request("/api/pricing", "session=fixture", "")
 	request("/api/other", "", "")
-	request("/api/pricing", "", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "+rule)
+	if header := request("/api/pricing", "", issued+" "+rule); header.Get(routeprobe.CacheCheckProofHeader) == "" {
+		t.Fatal("authorized cache check did not receive a proof")
+	}
+	if header := request("/api/pricing", "", strings.Repeat("0", 64)+" "+rule); header.Get(routeprobe.CacheCheckProofHeader) != "" ||
+		header.Get("Cache-Control") == "no-store" {
+		t.Fatalf("unverified request received diagnostic treatment: %v", header)
+	}
 
 	for _, want := range []struct {
 		outcome string
 		count   float64
 	}{
-		{cacheActivityEdgeResponse, 1},
+		{cacheActivityEdgeResponse, 2},
 		{cacheActivityOriginRequest, 2},
 		{cacheActivityRefreshWake, 0},
 		{cacheActivityBypassCredentials, 1},

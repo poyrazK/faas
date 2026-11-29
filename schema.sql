@@ -45913,7 +45913,7 @@ CREATE TABLE public.gateway_traffic_policy_observations (
     observed_at timestamp with time zone NOT NULL,
     CONSTRAINT gateway_traffic_policy_observations_generation_check CHECK ((generation > 0)),
     CONSTRAINT gateway_traffic_policy_observations_last_change_id_check CHECK ((last_change_id >= 0)),
-    CONSTRAINT gateway_traffic_policy_observations_policy_kind_check CHECK ((policy_kind = ANY (ARRAY['control_plane'::text, 'edge_rules'::text, 'cors_presets'::text, 'cache_purge'::text])))
+    CONSTRAINT gateway_traffic_policy_observations_policy_kind_check CHECK ((policy_kind = ANY (ARRAY['control_plane'::text, 'edge_rules'::text, 'cors_presets'::text, 'cache_purge'::text, 'cache_publication'::text])))
 );
 
 
@@ -62036,6 +62036,17 @@ CREATE TABLE public.reserved_ip_leases (
 
 CREATE TABLE public.resource_namespaces (
     id uuid NOT NULL
+);
+
+
+--
+-- Name: response_cache_check_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_check_grants (
+    digest bytea NOT NULL,
+    expires_at timestamp with time zone DEFAULT (clock_timestamp() + '00:00:30'::interval) NOT NULL,
+    CONSTRAINT response_cache_check_grants_digest_check CHECK ((octet_length(digest) = 32))
 );
 
 
@@ -80697,6 +80708,14 @@ ALTER TABLE ONLY public.resource_namespaces
 
 
 --
+-- Name: response_cache_check_grants response_cache_check_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_check_grants
+    ADD CONSTRAINT response_cache_check_grants_pkey PRIMARY KEY (digest);
+
+
+--
 -- Name: response_cache_deploy_plans response_cache_deploy_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -93874,6 +93893,13 @@ CREATE INDEX reserved_ip_leases_account_region_idx ON public.reserved_ip_leases 
 --
 
 CREATE UNIQUE INDEX reserved_ip_leases_app_key ON public.reserved_ip_leases USING btree (app_id) WHERE (app_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_check_grants_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_check_grants_expiry_idx ON public.response_cache_check_grants USING btree (expires_at);
 
 
 --
