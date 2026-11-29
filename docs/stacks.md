@@ -18,7 +18,7 @@ covers them once for every stack.
 | --- | --- | --- |
 | Express, Fastify, Hono, NestJS | [Deploy an Express app](deploy-express.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
 | Next.js | [Deploy a Next.js app](deploy-nextjs.md) | [nextjs-postgres-starter](https://github.com/gregale-dev/nextjs-postgres-starter) |
-| Nuxt | [Deploy a Nuxt app](deploy-nuxt.md) | |
+| Nuxt | [Deploy a Nuxt app](deploy-nuxt.md) | [nuxt-postgres](https://github.com/gregale-dev/nuxt-postgres) |
 | SvelteKit | [Deploy a SvelteKit app](deploy-sveltekit.md) | [sveltekit-postgres](https://github.com/gregale-dev/sveltekit-postgres) |
 | Bun | [Deploy a Bun app](deploy-bun.md) | [bun-hono-postgres-starter](https://github.com/gregale-dev/bun-hono-postgres-starter) |
 
@@ -27,8 +27,8 @@ covers them once for every stack.
 | Stack | Guide | Example repository |
 | --- | --- | --- |
 | FastAPI | [Deploy a FastAPI app](deploy-fastapi.md) | [fastapi-postgres-jobs](https://github.com/gregale-dev/fastapi-postgres-jobs) |
-| Django | [Deploy a Django app](deploy-django.md) | |
-| Flask | [Deploy a Flask app](deploy-flask.md) | |
+| Django | [Deploy a Django app](deploy-django.md) | [django-postgres](https://github.com/gregale-dev/django-postgres) |
+| Flask | [Deploy a Flask app](deploy-flask.md) | [flask-postgres](https://github.com/gregale-dev/flask-postgres) |
 | AI agent behind an HTTP API | [Deploy an AI agent API](deploy-ai-agent.md) | [ai-agent-api](https://github.com/gregale-dev/ai-agent-api) |
 | Streamlit | [Host a Streamlit app without sleeping](https://gregale.dev/articles/host-streamlit-app-without-sleeping) | |
 
@@ -36,11 +36,11 @@ covers them once for every stack.
 
 | Stack | Guide | Example repository |
 | --- | --- | --- |
-| Go (`net/http`, Gin) | [Deploy a Go app](deploy-go.md) | |
+| Go (`net/http`, Gin) | [Deploy a Go app](deploy-go.md) | [go-postgres](https://github.com/gregale-dev/go-postgres) |
 | Rust (Axum, Actix Web) | [Deploy a Rust app](deploy-rust.md) | [rust-axum-postgres](https://github.com/gregale-dev/rust-axum-postgres) |
 | PHP (Laravel) | [Deploy a Laravel app](deploy-laravel.md) | [laravel-postgres](https://github.com/gregale-dev/laravel-postgres) |
 | Java (Spring Boot) | [Deploy a Spring Boot app](deploy-spring-boot.md) | [spring-boot-postgres](https://github.com/gregale-dev/spring-boot-postgres) |
-| Ruby on Rails | [Deploy Rails with PostgreSQL](https://gregale.dev/articles/deploy-rails-postgres) | |
+| Ruby on Rails | [Deploy Rails with PostgreSQL](https://gregale.dev/articles/deploy-rails-postgres) | [rails-postgres](https://github.com/gregale-dev/rails-postgres) |
 | Anything with a `Dockerfile` | [Container compatibility](container-compatibility.md) | |
 
 Gregale builds Node, Python and Go from source with no `Dockerfile`. Every
