@@ -11522,22 +11522,31 @@ SELECT (count(*) FILTER (WHERE status IN ('pending', 'running'))
   + CASE WHEN $1::text = '' THEN greatest(0, count(*) FILTER (WHERE status = 'awaiting_event') - $2::bigint)
          ELSE count(*) FILTER (WHERE status = 'awaiting_event') END)::bigint
 FROM workflow_runs
-WHERE app_id = $3 AND status IN ('pending', 'running', 'awaiting_event')
-  AND ($1::text = '' OR workflow_name = $1)
+WHERE workflow_runs.app_id = $3 AND workflow_runs.status IN ('pending', 'running', 'awaiting_event')
+  AND ($1::text = '' OR (workflow_runs.workflow_name = $1
+    AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'') = coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=$4::uuid),'')))
 `
 
 type CountActiveWorkflowRunsForAdmissionParams struct {
-	WorkflowName string
-	ParkedMax    int64
-	AppID        pgtype.UUID
+	WorkflowName     string
+	ParkedMax        int64
+	AppID            pgtype.UUID
+	LaneDeploymentID pgtype.UUID
 }
 
 // ADR-20261023215834: the app-wide count (no workflow name) counts runs
 // parked on an event only beyond the plan's parked allowance. A named count
 // decides schedule overlap, where a parked run is still in progress, so it
-// counts every unfinished run of that workflow.
+// counts every unfinished run of that workflow in one environment: the
+// lane of lane_deployment_id (none is production), since a stage may reuse a
+// production workflow name (ADR-20261104120000 amendment 2026-11-29).
 func (q *Queries) CountActiveWorkflowRunsForAdmission(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForAdmissionParams) (int64, error) {
-	row := db.QueryRow(ctx, countActiveWorkflowRunsForAdmission, arg.WorkflowName, arg.ParkedMax, arg.AppID)
+	row := db.QueryRow(ctx, countActiveWorkflowRunsForAdmission,
+		arg.WorkflowName,
+		arg.ParkedMax,
+		arg.AppID,
+		arg.LaneDeploymentID,
+	)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -12184,6 +12193,19 @@ func (q *Queries) CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Contex
 	return column_1, err
 }
 
+const countProjectEnvironmentCloneAppStoredWorkflows = `-- name: CountProjectEnvironmentCloneAppStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows WHERE app_id = $1::uuid
+`
+
+// Every environment's stored workflows of an app: the per-app plan limit
+// counts them all.
+func (q *Queries) CountProjectEnvironmentCloneAppStoredWorkflows(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppStoredWorkflows, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectEnvironmentCloneDatabaseAccount = `-- name: CountProjectEnvironmentCloneDatabaseAccount :one
 SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(d.org_id,d.account_id)=$1::uuid AND d.state<>'deleted')
@@ -12375,6 +12397,28 @@ type CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams struct {
 // does not copy.
 func (q *Queries) CountProjectEnvironmentCloneUncapturedEventSubscriptions(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams) (int64, error) {
 	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedEventSubscriptions, arg.ProjectID, arg.Scope, arg.AppIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneUncapturedStoredWorkflows = `-- name: CountProjectEnvironmentCloneUncapturedStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows w JOIN apps a ON a.id = w.app_id
+WHERE a.project_id = $1::uuid AND a.status <> 'deleted'
+  AND w.environment_id IS NOT DISTINCT FROM $2::uuid
+  AND NOT (w.app_id = ANY($3::uuid[]))
+`
+
+type CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams struct {
+	ProjectID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AppIds        []pgtype.UUID
+}
+
+// Stored workflows of the source environment on project apps the clone does
+// not copy.
+func (q *Queries) CountProjectEnvironmentCloneUncapturedStoredWorkflows(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedStoredWorkflows, arg.ProjectID, arg.EnvironmentID, arg.AppIds)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -16709,16 +16753,18 @@ func (q *Queries) DeleteReadinessSubscription(ctx context.Context, db DBTX, arg 
 }
 
 const deleteStageWorkflowScheduleCursor = `-- name: DeleteStageWorkflowScheduleCursor :exec
-DELETE FROM stage_workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2
+DELETE FROM stage_workflow_schedule_cursors WHERE environment_id = $1::uuid AND workflow_name = $2::text
 `
 
 type DeleteStageWorkflowScheduleCursorParams struct {
-	AppID        pgtype.UUID
-	WorkflowName string
+	EnvironmentID pgtype.UUID
+	WorkflowName  string
 }
 
+// One stage's cursor: a stage may reuse another environment's workflow name
+// (ADR-20261104120000 amendment 2026-11-29).
 func (q *Queries) DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error {
-	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.AppID, arg.WorkflowName)
+	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.EnvironmentID, arg.WorkflowName)
 	return err
 }
 
@@ -31401,7 +31447,9 @@ SELECT count(*)::bigint AS run_count,
            ORDER BY (EXTRACT(EPOCH FROM (finished_at-started_at))*1000)::double precision
        ) FILTER (WHERE started_at IS NOT NULL AND finished_at >= started_at AND status IN ('succeeded','failed','dead')))::numeric)::bigint, 0)::bigint AS p95_duration_ms
 FROM workflow_runs
-WHERE app_id=$1::uuid AND workflow_name=$2::text
+WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+  -- Health is production's workflow's; a stage may reuse its name.
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
   AND created_at >= $3::timestamptz
   AND created_at <= $4::timestamptz
 `
@@ -31450,7 +31498,7 @@ func (q *Queries) GetStoredWorkflowHealthSummary(ctx context.Context, db DBTX, a
 }
 
 const getStoredWorkflowPublishDraftVersion = `-- name: GetStoredWorkflowPublishDraftVersion :one
-SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2
+SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL
 `
 
 type GetStoredWorkflowPublishDraftVersionParams struct {
@@ -31458,6 +31506,7 @@ type GetStoredWorkflowPublishDraftVersionParams struct {
 	Name  string
 }
 
+// Publish checks run on production's workflows (ADR-20261104120000).
 func (q *Queries) GetStoredWorkflowPublishDraftVersion(ctx context.Context, db DBTX, arg GetStoredWorkflowPublishDraftVersionParams) (int64, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowPublishDraftVersion, arg.AppID, arg.Name)
 	var version int64
@@ -31519,6 +31568,7 @@ const getStoredWorkflowQueueHealth = `-- name: GetStoredWorkflowQueueHealth :one
 WITH clock AS MATERIALIZED (SELECT now() AS at),
 app_runs AS MATERIALIZED (
  SELECT r.id,r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,r.scheduled_for,r.created_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  coalesce((r.definition_snapshot->>'max_concurrent_runs')::integer,0) AS run_limit,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond'))>clock.at) AS live,
  coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond')) AS recovery_at
@@ -31533,9 +31583,9 @@ tenant_claims AS (
  WHERE live AND operation_id IS NULL GROUP BY platform_tenant_id
 ),
 workflow_claims AS (
- SELECT workflow_name,count(*)::bigint AS active FROM app_runs
+ SELECT workflow_name,lane,count(*)::bigint AS active FROM app_runs
  WHERE live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)
- GROUP BY workflow_name
+ GROUP BY workflow_name,lane
 ),
 classified AS MATERIALIZED (
  SELECT r.id,r.status,r.created_at,
@@ -31554,14 +31604,14 @@ classified AS MATERIALIZED (
  ELSE 'ready' END::text AS reason
  FROM app_runs r CROSS JOIN clock CROSS JOIN app_claims
  LEFT JOIN tenant_claims ON tenant_claims.platform_tenant_id=r.platform_tenant_id
- LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name
- WHERE r.workflow_name=$1::text AND r.operation_id IS NULL
+ LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name AND workflow_claims.lane=r.lane
+ WHERE r.workflow_name=$1::text AND r.lane='' AND r.operation_id IS NULL
  AND (r.status IN ('pending','awaiting_event') OR (r.status='running' AND NOT r.live))
 )
 SELECT clock.at::timestamptz AS observed_at,app_claims.running AS app_running_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND lane='' AND
   (status IN ('running','awaiting_event') OR (status='pending' AND started_at IS NOT NULL)))::bigint AS active_run_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
+ (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND lane='' AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
  (SELECT count(*) FROM classified)::bigint AS waiting_run_count,
  (SELECT count(*) FROM classified WHERE due)::bigint AS due_run_count,
  (SELECT count(*) FROM classified WHERE status='running')::bigint AS stale_run_count,
@@ -31634,7 +31684,7 @@ func (q *Queries) GetStoredWorkflowQueueHealth(ctx context.Context, db DBTX, arg
 }
 
 const getStoredWorkflowRevision = `-- name: GetStoredWorkflowRevision :one
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
 `
 
 type GetStoredWorkflowRevisionParams struct {
@@ -31643,6 +31693,8 @@ type GetStoredWorkflowRevisionParams struct {
 	Version int64
 }
 
+// Versions come from one sequence, so (app, name, version) is one revision
+// even when a stage reuses a production name; apid checks its environment.
 func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg GetStoredWorkflowRevisionParams) (StoredWorkflowRevision, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowRevision, arg.AppID, arg.Name, arg.Version)
 	var i StoredWorkflowRevision
@@ -31657,6 +31709,7 @@ func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg Ge
 		&i.PublishedByApiKeyID,
 		&i.CheckEvidence,
 		&i.EnvironmentID,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -31907,6 +31960,7 @@ const getWorkflowRecoveryTarget = `-- name: GetWorkflowRecoveryTarget :one
 WITH current_run AS (SELECT id, app_id, workflow_name, status, current_step, input, output, definition_snapshot, scheduled_for, started_at, finished_at, last_error, created_at, updated_at, lease_until, operation_id, resume_count, cancelled_at, platform_tenant_id, create_idempotency_key, create_request_fingerprint, deployment_id FROM workflow_runs WHERE id=$1::uuid),
 app_runs AS MATERIALIZED (
  SELECT r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond'))>now()) AS live
  FROM workflow_runs r JOIN current_run selected ON selected.app_id=r.app_id
  WHERE r.status IN ('pending','running','awaiting_event')
@@ -31924,7 +31978,7 @@ SELECT now()::timestamptz AS observed_at,ac.plan,
  (SELECT count(*) FROM app_runs WHERE status='awaiting_event')::bigint AS parked_runs,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL)::bigint AS app_running,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL AND platform_tenant_id=selected.platform_tenant_id)::bigint AS tenant_running,
- (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND lane=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=selected.deployment_id),'') AND
   (live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)))::bigint AS workflow_active
 FROM current_run selected JOIN apps a ON a.id=selected.app_id JOIN app_resource_accounts ac ON ac.app_id = a.id
 `
@@ -59202,7 +59256,7 @@ func (q *Queries) ListSoonestExpiringCustomDomainCerts(ctx context.Context, db D
 }
 
 const listStageStoredWorkflows = `-- name: ListStageStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
 `
 
 type ListStageStoredWorkflowsParams struct {
@@ -59231,6 +59285,7 @@ func (q *Queries) ListStageStoredWorkflows(ctx context.Context, db DBTX, arg Lis
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59447,6 +59502,7 @@ SELECT COALESCE(s.foreach_parent, s.step_name) AS step_name,
 FROM workflow_runs r
 JOIN workflow_steps s ON s.run_id=r.id
 WHERE r.app_id=$1::uuid AND r.workflow_name=$2::text
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'')=''
   AND r.created_at >= $3::timestamptz
   AND r.created_at <= $4::timestamptz
   AND r.status IN ('failed','dead') AND s.status IN ('failed','dead')
@@ -59499,21 +59555,24 @@ const listStoredWorkflowHealthRecentRuns = `-- name: ListStoredWorkflowHealthRec
 WITH recent AS (
     (SELECT 'latest'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'success'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz AND status='succeeded'
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'failure'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz AND status IN ('failed','dead')
      ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -59600,7 +59659,7 @@ func (q *Queries) ListStoredWorkflowNamesOutsideEnvironment(ctx context.Context,
 }
 
 const listStoredWorkflowRevisions = `-- name: ListStoredWorkflowRevisions :many
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions
 WHERE app_id=$1 AND name=$2
   AND environment_id IS NOT DISTINCT FROM $3::uuid
 ORDER BY version DESC
@@ -59643,6 +59702,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 			&i.PublishedByApiKeyID,
 			&i.CheckEvidence,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59655,7 +59715,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 }
 
 const listStoredWorkflows = `-- name: ListStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
 `
 
 // Production's workflows; a stage's are read by ListStageStoredWorkflows
@@ -59681,6 +59741,7 @@ func (q *Queries) ListStoredWorkflows(ctx context.Context, db DBTX, appID pgtype
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -69651,6 +69712,7 @@ AND (
 AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
  (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
  AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+ AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
  AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
  OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+($1::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0))
 ORDER BY app_cursor.last_claimed_at ASC NULLS FIRST,scope_cursor.last_claimed_at ASC NULLS FIRST,
@@ -94984,6 +95046,52 @@ func (q *Queries) ReadProjectEnvironmentCloneSourceRelease(ctx context.Context, 
 	return release_id, err
 }
 
+const readProjectEnvironmentCloneStoredWorkflows = `-- name: ReadProjectEnvironmentCloneStoredWorkflows :many
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows
+WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
+ORDER BY name
+`
+
+type ReadProjectEnvironmentCloneStoredWorkflowsParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+// One environment's stored workflows of an app (NULL is production), which a
+// full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
+func (q *Queries) ReadProjectEnvironmentCloneStoredWorkflows(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneStoredWorkflowsParams) ([]StoredWorkflow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneStoredWorkflows, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StoredWorkflow{}
+	for rows.Next() {
+		var i StoredWorkflow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Name,
+			&i.Version,
+			&i.Draft,
+			&i.Published,
+			&i.PublishedVersion,
+			&i.Enabled,
+			&i.UpdatedAt,
+			&i.TestSuite,
+			&i.TestReport,
+			&i.EnvironmentID,
+			&i.EnvironmentKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readProjectEnvironmentCloneTargetArtifact = `-- name: ReadProjectEnvironmentCloneTargetArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
 FROM deployments d WHERE d.id = $1::uuid
@@ -112217,7 +112325,7 @@ func (q *Queries) SaveStoredWorkflow(ctx context.Context, db DBTX, arg SaveStore
 
 const saveStoredWorkflowTestReport = `-- name: SaveStoredWorkflowTestReport :execrows
 UPDATE stored_workflows SET test_report=$4
-WHERE app_id=$1 AND name=$2 AND version=$3
+WHERE app_id=$1 AND name=$2 AND version=$3 AND environment_id IS NULL
 `
 
 type SaveStoredWorkflowTestReportParams struct {
@@ -114857,22 +114965,35 @@ func (q *Queries) StopUncertainCustomerOperationWorkflow(ctx context.Context, db
 	return err
 }
 
-const storedWorkflowEnvironmentByName = `-- name: StoredWorkflowEnvironmentByName :one
-SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2
+const storedWorkflowEnvironmentsByName = `-- name: StoredWorkflowEnvironmentsByName :many
+SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2 ORDER BY environment_id NULLS FIRST
 `
 
-type StoredWorkflowEnvironmentByNameParams struct {
+type StoredWorkflowEnvironmentsByNameParams struct {
 	AppID pgtype.UUID
 	Name  string
 }
 
-// Names are unique per app until the contract release, so a name finds its
-// workflow's environment (NULL is production).
-func (q *Queries) StoredWorkflowEnvironmentByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentByNameParams) (pgtype.UUID, error) {
-	row := db.QueryRow(ctx, storedWorkflowEnvironmentByName, arg.AppID, arg.Name)
-	var environment_id pgtype.UUID
-	err := row.Scan(&environment_id)
-	return environment_id, err
+// Every environment holding the app's workflow name (NULL is production):
+// after the contract release a stage may reuse a production name.
+func (q *Queries) StoredWorkflowEnvironmentsByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentsByNameParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, storedWorkflowEnvironmentsByName, arg.AppID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var environment_id pgtype.UUID
+		if err := rows.Scan(&environment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, environment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const storedWorkflowFailurePaused = `-- name: StoredWorkflowFailurePaused :one
@@ -120233,6 +120354,7 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs candidate WHERE candidate.id=$1::uuid 
  AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
   (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
    AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+   AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
    AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
     OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+($2::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)))::boolean
 `

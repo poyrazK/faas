@@ -245,7 +245,7 @@ func (m *MemStore) copyCapturedAlertRulesLocked(clone ProjectEnvironmentClone, t
 }
 
 func (m *MemStore) verifyCloneAlertRulePublicationLocked(op ProjectEnvironmentCloneOperation, records []projectCloneWorkloadRecord) error {
-	environmentID, err := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	environmentID, err := m.cloneTargetEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
 	if err != nil {
 		return err
 	}
