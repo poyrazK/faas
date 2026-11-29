@@ -337,6 +337,10 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, prob)
 		return
 	}
+	// Replacing a sealed value revokes it, so it takes the secret-write gate.
+	if replaceKind && !s.allowSecretWrite(w, r, acct, app) {
+		return
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	if prob := req.Validate(limits.EnvValueMaxBytes); prob != nil {
 		api.WriteProblem(w, prob)

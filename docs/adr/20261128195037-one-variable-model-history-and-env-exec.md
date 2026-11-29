@@ -171,8 +171,10 @@ gregale env exec --app api --env staging -- python manage.py shell
    `OpenAppSecretsForDeveloper` RPC that re-checks scope protection against
    the database, so the open stays on the control plane
    (ADR-20261110210000). The plain values are the project environment's
-   configuration (ADR-1136) with the app's variables over it, as at runtime;
-   a PR preview inherits none. Project shared secrets (ADR-1139) are not
+   configuration (ADR-1136), the app's default-scope plain variables
+   (ADR-090 D4) and the scope's own variables over them, as at runtime; a PR
+   preview inherits no project configuration. Default-scope sealed values
+   are production's and stay closed. Project shared secrets (ADR-1139) are not
    opened: they are a separate grant, out of scope here.
 5. **Audit:** `secrets.exec_opened` with the app, scope, key names (never
    values), session and client IP; the account's security log shows it.
@@ -228,3 +230,20 @@ gregale env exec --app api --env staging -- python manage.py shell
 4. ~~Guard restore uses version history; `app_config_guard_secrets` retired.~~
    Dropped (amendment to §2.8).
 5. `env exec`: permission, route, secretd RPC, CLI, docs.
+
+## Amendment (2026-11-29, review round 3)
+
+- Writes that remove or restore sealed values through plain-variable routes
+  take the secret-write gate (MFA, a secrets-write scope and
+  `org.manage_app_secrets`): `PUT /env/{key}?replace_kind=true` over a sealed
+  key, and a config rollback whose plan restores or removes sealed values.
+  An env-only key gets 403 and changes nothing.
+- `POST /env/batch` cannot change a key's kind: a batch that sets a sealed
+  key answers 409 `env_key_kind_conflict` and writes nothing.
+- A rollback to a revision that held a key in both kinds keeps the sealed
+  value (what ran then) and does not re-create the plain copy.
+- Re-creating removed sealed keys by rollback or undo counts against the
+  plan's `SecretCountMax`.
+- History limits (`SecretVersionRetentionDays`, `SecretVersionsPerKey`) and
+  `EnvExecOpensPerHour` live in `pkg/api/limits.go`; a test pins the SQL
+  literals to them.

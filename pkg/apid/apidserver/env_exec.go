@@ -219,9 +219,11 @@ func scopeOrDefault(scope string) string {
 
 // envExecPlainValues returns the scope's readable values in runtime order
 // (ADR-20261128195037 §3.1): the project environment's configuration
-// (ADR-1136), then the app's plain variables over it. A PR preview inherits
-// nothing, as at runtime. The project environment's shared secrets
-// (ADR-1139) are not opened by env exec.
+// (ADR-1136), then the app's default-scope plain variables (ADR-090 D4: the
+// default scope layers under every scope), then the scope's own. A PR
+// preview inherits no project configuration, as at runtime. Sealed
+// default-scope values are production's and stay closed, as do the project
+// environment's shared secrets (ADR-1139).
 func (s *server) envExecPlainValues(ctx context.Context, app state.App, scope string) (map[string]string, error) {
 	out := map[string]string{}
 	if app.ProjectID != "" && app.PreviewOfSlug == "" {
@@ -239,12 +241,14 @@ func (s *server) envExecPlainValues(ctx context.Context, app state.App, scope st
 			}
 		}
 	}
-	rows, err := s.store.ListAppEnvInScope(ctx, app.AccountID, app.ID, scope)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		out[row.Key] = row.Value
+	for _, layer := range []string{"default", scope} {
+		rows, err := s.store.ListAppEnvInScope(ctx, app.AccountID, app.ID, layer)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.Key] = row.Value
+		}
 	}
 	return out, nil
 }

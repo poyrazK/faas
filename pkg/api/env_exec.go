@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -74,7 +75,7 @@ func ErrEnvExecUnavailable() *Problem {
 // ErrEnvExecRateLimited answers after EnvExecOpensPerHour opens.
 func ErrEnvExecRateLimited() *Problem {
 	return NewProblem(http.StatusTooManyRequests, CodeEnvExecRateLimited, "Too many env exec opens",
-		"You opened environment values 30 times in the last hour; the limit is 30 per hour.").
+		fmt.Sprintf("You opened environment values %d times in the last hour; the limit is %d per hour.", EnvExecOpensPerHour, EnvExecOpensPerHour)).
 		WithLimit(EnvExecOpensPerHour, EnvExecOpensPerHour).
 		WithDocs(docsBase + "/env")
 }

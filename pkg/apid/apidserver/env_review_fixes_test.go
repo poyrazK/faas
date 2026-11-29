@@ -98,7 +98,8 @@ func TestSecretPurgeOfRemovedKey(t *testing.T) {
 }
 
 // ADR-20261128195037 §3.1: env exec sets what the app sees at runtime: the
-// project environment's configuration, then the app's own values over it.
+// project environment's configuration, then the app's default-scope plain
+// values, then the scope's own values over them.
 func TestEnvExecIncludesProjectEnvironmentConfig(t *testing.T) {
 	env := apidserver.Setup(t, api.PlanPro)
 	ctx := context.Background()
@@ -118,6 +119,12 @@ func TestEnvExecIncludesProjectEnvironmentConfig(t *testing.T) {
 	if rec := env.Do(t, http.MethodPut, "/v1/projects/"+project.Slug+"/environments/staging/config",
 		api.UpdateProjectEnvironmentConfigRequest{Values: json.RawMessage(`{"FEATURE":"on","REGION":"eu","region":"doc-only"}`)}, nil); rec.Code != http.StatusOK {
 		t.Fatalf("project config = %d %s", rec.Code, rec.Body.String())
+	}
+	// Default-scope plain values layer under every scope (ADR-090 D4).
+	for k, v := range map[string]string{"PORT": "8080", "REGION": "default-region"} {
+		if err := store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, "default", k, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, "staging", "REGION", "us"); err != nil {
 		t.Fatal(err)
@@ -142,7 +149,7 @@ func TestEnvExecIncludesProjectEnvironmentConfig(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"FEATURE": "on", "REGION": "us", "API_TOKEN": "tok-staging", "LOG_LEVEL": "sealed-wins"}
+	want := map[string]string{"FEATURE": "on", "PORT": "8080", "REGION": "us", "API_TOKEN": "tok-staging", "LOG_LEVEL": "sealed-wins"}
 	if len(out.Variables) != len(want) {
 		t.Fatalf("variables = %v, want %v", out.Variables, want)
 	}

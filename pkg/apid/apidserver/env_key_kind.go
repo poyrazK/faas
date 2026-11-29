@@ -3,9 +3,12 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -89,7 +92,20 @@ func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app stat
 // plain variable, and a restored plain variable removes the key's sealed
 // value unless a managed resource owns it. variables and secrets are the
 // scope's current state.
-func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope string, restore *state.ConfigRestore, variables map[string]string, secrets map[string]state.ConfigSecretFingerprint) error {
+//
+// target holds the sealed keys of the revision being restored (nil for an
+// undo). A revision from before one kind per key may hold a key in both
+// kinds; the sealed value is what ran then, so its plain value is not
+// restored and the sealed value is kept.
+func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope string, restore *state.ConfigRestore, variables map[string]string, secrets, target map[string]state.ConfigSecretFingerprint) error {
+	kept := restore.Variables[:0]
+	for _, v := range restore.Variables {
+		if _, sealed := target[v.Key]; sealed && !v.Delete {
+			continue
+		}
+		kept = append(kept, v)
+	}
+	restore.Variables = kept
 	touchedVar := map[string]bool{}
 	for _, v := range restore.Variables {
 		touchedVar[v.Key] = true
@@ -115,6 +131,69 @@ func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope 
 		if other {
 			restore.Secrets = append(restore.Secrets, state.ConfigGuardSecret{Key: v.Key})
 			touchedSecret[v.Key] = true
+		}
+	}
+	return nil
+}
+
+// allowSecretWrite applies the sealed-value write gate (MFA, a secrets-write
+// scope and org.manage_app_secrets, as on DELETE /secrets/{key}) to a request
+// on a route gated for plain variables, when it would write or remove sealed
+// values. It writes the refusal itself.
+func (s *server) allowSecretWrite(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) bool {
+	passed := false
+	s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(func(http.ResponseWriter, *http.Request, state.Account) {
+		passed = true
+	}))(w, r, acct)
+	if !passed {
+		return false
+	}
+	if _, problem := appaccess.AuthorizeRoute(r, s.store, loadOrgAuditFrom(s.audit), actorAccount(r, acct), app, "DELETE /v1/apps/{slug}/secrets/{key}"); problem != nil {
+		api.WriteProblem(w, problem)
+		return false
+	}
+	return true
+}
+
+// restoreSecretQuota refuses a rollback or undo that would re-create sealed
+// keys beyond the plan's SecretCountMax, as setting them would.
+func (s *server) restoreSecretQuota(ctx context.Context, acct state.Account, app state.App, restore state.ConfigRestore, current map[string]state.ConfigSecretFingerprint) *api.Problem {
+	net := 0
+	for _, sec := range restore.Secrets {
+		_, exists := current[sec.Key]
+		switch {
+		case sec.Existed && !exists:
+			net++
+		case !sec.Existed && exists:
+			net--
+		}
+	}
+	if net <= 0 {
+		return nil
+	}
+	limits := api.MustLimitsFor(acct.Plan)
+	n, err := s.store.CountAppSecrets(ctx, acct.ID, app.ID)
+	if err != nil {
+		return api.ErrCapacity("could not count secrets")
+	}
+	if n+net > limits.SecretCountMax {
+		return api.ErrPlanLimitSecrets(limits, n+net)
+	}
+	return nil
+}
+
+// envBatchKindCheck refuses a batch that sets a key held sealed: a batch
+// cannot change a key's kind (ADR-20261128195037 §1.3); use the single-key
+// route with replace_kind=true.
+func (s *server) envBatchKindCheck(r *http.Request, app state.App, scope string, request api.EnvBatchRequest) *api.Problem {
+	keys := slices.Sorted(maps.Keys(request.Values))
+	for _, key := range keys {
+		sealed, err := s.envKeyKindOther(r.Context(), app.AccountID, app.ID, scope, key, true)
+		if err != nil {
+			return api.ErrCapacity("could not read config")
+		}
+		if sealed {
+			return api.ErrEnvKeyKindConflict(key, true)
 		}
 	}
 	return nil

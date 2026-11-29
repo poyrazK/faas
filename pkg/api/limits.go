@@ -43,6 +43,15 @@ const (
 // rows.
 const EnvExecOpensPerHour = 30
 
+// Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
+// removed value is kept at most SecretVersionRetentionDays, and at most
+// SecretVersionsPerKey per key. The app_secrets version trigger and the
+// retained-versions query carry the same numbers; pkg/state tests pin them.
+const (
+	SecretVersionRetentionDays = 30
+	SecretVersionsPerKey       = 10
+)
+
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
 	ExecutionPipelineProgressRetained   = 256

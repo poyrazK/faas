@@ -190,9 +190,11 @@ so there is no `.env` file to copy around or leak.
   hour.
 - The command's exit code is `env exec`'s exit code.
 - It sets what the app sees at runtime from its own configuration: the
-  project environment's configuration, then the app's variables and sealed
-  values over it. A project environment's shared secrets are not opened; set
-  them yourself if the command needs them.
+  project environment's configuration, then the app's default-scope plain
+  variables, then the environment's own variables and sealed values over
+  them. Sealed default-scope values (they are production's) and a project
+  environment's shared secrets are not opened; set them yourself if the
+  command needs them.
 
 ## Config guard
 

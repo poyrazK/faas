@@ -260,23 +260,29 @@ func environmentEnvUnset(args []string) int {
 		}
 		return environmentEnvUnsetJSON(keys, false)
 	}
-	removed, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
-		changed := false
+	var missing string
+	_, err = editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+		// Every key must be a plain variable before anything is removed, so
+		// a typo removes nothing; document-only entries are not variables.
+		missing = ""
 		for _, key := range keys {
-			if _, ok := doc[key]; ok {
-				delete(doc, key)
-				changed = true
+			if _, ok := doc[key]; !ok || !api.ProjectEnvironmentConfigEnvKey(key) {
+				missing = key
+				return false
 			}
 		}
-		return changed
+		for _, key := range keys {
+			delete(doc, key)
+		}
+		return true
 	})
 	if err != nil {
 		return printErr("Could not remove plain variables", err)
 	}
+	if missing != "" {
+		return printErr("No plain variable "+missing, fmt.Errorf("%s/%s has no plain %s, so nothing was removed; without --plain, unset removes sealed variables", project, environment, missing))
+	}
 	for _, key := range keys {
-		if !removed[key] {
-			return printErr("No plain variable "+key, fmt.Errorf("%s/%s has no plain %s; without --plain, unset removes sealed variables", project, environment, key))
-		}
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStdout, "Removed %s (plain) from %s/%s. Services stop receiving it at their next boot.\n", key, project, environment)
 		}

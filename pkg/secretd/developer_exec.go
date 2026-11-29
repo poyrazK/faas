@@ -2,6 +2,7 @@ package secretd
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -76,7 +77,7 @@ func (s *Server) OpenAppSecretsForDeveloper(ctx context.Context, req *secretdpb.
 		return nil, rpcErr(codes.Unavailable, "secretd could not count the person's opens")
 	}
 	if opens >= api.EnvExecOpensPerHour {
-		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, "env exec allows 30 opens per person per hour")
+		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, fmt.Sprintf("env exec allows %d opens per person per hour", api.EnvExecOpensPerHour))
 	}
 	target, err := s.store.AppTarget(ctx, appID)
 	if err != nil {
@@ -103,7 +104,7 @@ func (s *Server) OpenAppSecretsForDeveloper(ctx context.Context, req *secretdpb.
 	}
 	if !recorded {
 		clear(values)
-		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, "env exec allows 30 opens per person per hour")
+		return refuse(ReasonBudgetExhausted, codes.ResourceExhausted, fmt.Sprintf("env exec allows %d opens per person per hour", api.EnvExecOpensPerHour))
 	}
 	s.metrics.open(rpcOpenAppSecretsForDeveloper, "developer")
 	return &secretdpb.OpenAppSecretsForDeveloperResponse{Values: values}, nil

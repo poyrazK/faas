@@ -41,8 +41,12 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 		Source: state.ConfigSourceRollback, RestoredRevision: restored},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Secrets: []state.ConfigGuardSecret{pick.GuardSecret()}}
-	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets); err != nil {
+	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets, nil); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
+		return
+	}
+	if problem := s.restoreSecretQuota(r.Context(), acct, app, restore, secrets); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	if !s.applyConfigRollback(w, r, acct, app, restore, &out) {

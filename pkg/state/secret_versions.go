@@ -5,15 +5,16 @@ import (
 	"context"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-// SecretVersionRetention bounds how long a replaced sealed value is kept
-// (ADR-20261128195037 §2). The per-key count bound (SecretVersionsPerKey) is
-// enforced by the recording trigger.
+// SecretVersionRetention and SecretVersionsPerKey are the history limits of
+// pkg/api/limits.go (ADR-20261128195037 §2); the recording trigger enforces
+// the per-key bound.
 const (
-	SecretVersionRetention = 30 * 24 * time.Hour
-	SecretVersionsPerKey   = 10
+	SecretVersionRetention = api.SecretVersionRetentionDays * 24 * time.Hour
+	SecretVersionsPerKey   = api.SecretVersionsPerKey
 )
 
 // SecretVersion is a retained previous sealed value of one app secret: the

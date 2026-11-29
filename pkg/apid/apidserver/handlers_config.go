@@ -184,6 +184,10 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, problem)
 		return
 	}
+	// Restoring or removing sealed values takes the secret-write gate.
+	if len(restore.Secrets) > 0 && !s.allowSecretWrite(w, r, acct, app) {
+		return
+	}
 	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
 		return
 	}
@@ -228,8 +232,11 @@ func (s *server) planConfigRollback(ctx context.Context, acct state.Account, app
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets); err != nil {
+	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
 		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read config")
+	}
+	if problem := s.restoreSecretQuota(ctx, acct, app, restore, secrets); problem != nil {
+		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, problem
 	}
 	return restore, out, nil
 }
