@@ -110,6 +110,9 @@ type PatchOrgRequest struct {
 type InviteMemberRequest struct {
 	Email string `json:"email"`
 	Role  string `json:"role"`
+	// SendEmail false skips mailing the invitee; the token is returned
+	// either way. Absent means true (ADR-20261129120000).
+	SendEmail *bool `json:"send_email,omitempty"`
 }
 
 // ChangeRoleRequest is the PATCH /v1/orgs/{slug}/members/{user_id}
@@ -362,6 +365,9 @@ type OrgInvitationRow struct {
 type InvitationWithTokenResponse struct {
 	OrgInvitationResponse
 	Token string `json:"token"`
+	// Emailed reports that the invitee is being mailed the invitation link
+	// (ADR-20261129120000).
+	Emailed bool `json:"emailed,omitempty"`
 }
 
 // OrgInvitationWithToken is the historic name; renamed to

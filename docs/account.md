@@ -206,11 +206,14 @@ role. An action your role does not allow fails with `403 org_role_forbidden`.
 
 ### Invitations
 
-`gregale org members invite` prints a single-use invitation token once. Gregale
-does not email it: send it to the person yourself. They run
+`gregale org members invite` emails the person a link to accept and prints a
+single-use invitation token once. They open the link and sign in with the
+invited email address (someone without an account signs up with that
+address first, then opens the link again), or run
 `gregale org invitation peek TOKEN` to see the organization and role, then
 `gregale org invitation accept TOKEN` while signed in as the invited email
-address. An invitation expires after 14 days. Accepting an expired, revoked
+address. `--no-email` skips the mail, for you to send the token yourself; past
+20 invitation mails in an hour the invitation is still created but not mailed. An invitation expires after 14 days. Accepting an expired, revoked
 or already used token fails with `410 org_invitation_invalid`; send a new
 invitation.
 

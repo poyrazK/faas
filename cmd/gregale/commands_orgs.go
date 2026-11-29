@@ -463,6 +463,7 @@ func cmdOrgsMembersInvite(args []string) int {
 	slug := fs.String("org", "", "org slug (required)")
 	email := fs.String("email", "", "invitee email (required)")
 	role := fs.String("role", "developer", "role: admin|developer|viewer|billing (owner is rejected)")
+	noEmail := fs.Bool("no-email", false, "do not email the invitee; send them the printed token yourself")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -470,7 +471,7 @@ func cmdOrgsMembersInvite(args []string) int {
 		return 1
 	}
 	if *slug == "" || *email == "" {
-		PrintUsage(os.Stderr, "usage: gregale org members invite --org <slug> --email <addr> [--role admin|developer|viewer|billing]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale org members invite --org <slug> --email <addr> [--role admin|developer|viewer|billing] [--no-email]", "orgs")
 		return 1
 	}
 	if !strInSlice(*role, orgRoleForInviteVocab) {
@@ -480,7 +481,11 @@ func cmdOrgsMembersInvite(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.InviteOrgMember(context.Background(), *slug, api.InviteMemberRequest{Email: *email, Role: *role})
+	req := api.InviteMemberRequest{Email: *email, Role: *role}
+	if *noEmail {
+		req.SendEmail = new(false)
+	}
+	resp, err := client.InviteOrgMember(context.Background(), *slug, req)
 	if err != nil {
 		return printErr("Could not create invitation", err)
 	}
@@ -492,7 +497,11 @@ func cmdOrgsMembersInvite(args []string) int {
 	PrintOK(osStdout, "Invitation created for %s (role=%s)", *email, *role)
 	PrintProgress(osStdout, "token: %s", resp.Token)
 	PrintProgress(osStdout, "expires_at: %s", resp.ExpiresAt)
-	PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
+	if resp.Emailed {
+		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale invitations accept <token>", *email)
+	} else {
+		PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
+	}
 	return 0
 }
 
