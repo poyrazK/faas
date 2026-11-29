@@ -1,0 +1,90 @@
+# ADR-20261129091127 · `gregale auth dev` and test users
+
+- **Status:** accepted
+- **Date:** 2026-11-29
+- **Amends:** ADR-1190 (application Auth).
+
+## Context
+
+Building against Gregale Auth today needs a deployed Auth app: a managed
+database, an app on the plan, and the application_auth flag. Local work and
+CI either wake that app or hand-write a fake. The local trial of `gregale
+auth init` (2026-11-29) did the latter for every framework. End-to-end tests
+also need a real inbox or phone to sign in, so most teams skip the sign-in
+flow in CI or call admin endpoints by hand.
+
+The owner chose (2026-11-29): a local emulator built into the CLI, covering
+core sign-in, the authenticator-app second step and organizations; test
+users that work in the emulator always and on real Auth apps only outside
+production; both fixed codes and a session API.
+
+## Decision
+
+### `gregale auth dev`
+
+1. `gregale auth dev [--port 9999] [--state FILE] [--reset] [--site-url URL]
+   [--redirect-url URL]... [--test-code CODE] [--org-claims on|off]` runs an
+   Auth app emulator in the CLI process on `http://localhost:PORT`. It needs
+   no Docker, database or account and works offline.
+2. It serves the Auth app's own hosted pages (`templates/auth/ui`, embedded in
+   the CLI) and the subset of the GoTrue and `/authz/v1` APIs those pages and
+   `@gregale/auth` use: password, email-code and phone-code sign-up and
+   sign-in, magic, recovery and email-change links, refresh, `/user`, logout, the authenticator-app (TOTP)
+   factor, sessions, organizations, members, invitations, the active
+   organization, `authorize`, `/settings/v1`, `/auth/v1/settings` and the
+   JWKS. Anything else answers `501 not_in_emulator` naming the feature, so a
+   missing piece is obvious rather than silently different.
+3. Tokens have production's shape: ES256 with a `kid`, issuer
+   `http://localhost:PORT/auth/v1`, audience `authenticated`, `aal`, `amr`,
+   `session_id`, and the `org_*` claims when organization claims are on (the
+   default in the emulator). The SDK verifiers already accept http on
+   loopback, so backends verify emulator tokens unchanged.
+4. Nothing is sent. Every email or text the Auth app would send (codes, magic
+   links, recovery links, invitations) is printed to the terminal instead.
+5. State (the signing key, users, sessions, organizations) is kept in
+   `.gregale/auth-dev/state.json` in the project, so sessions survive a
+   restart; `--reset` starts empty. That directory gets its own `.gitignore`
+   (`*`), because the rest of `.gregale` is usually committed. Passwords are
+   stored as bcrypt hashes and the file is written mode 0600. The emulator
+   listens on 127.0.0.1 only and answers CORS only for loopback origins.
+   `gregale auth init --local` wires a project to it without an account.
+6. Roles are the Auth app's defaults (owner `*`, admin `members:manage` and
+   `org:read`, member `org:read`). `authorize` reads the same authorization
+   file as `gregale auth authz` when one is given with `--authz FILE`.
+
+### Test users
+
+7. A test address is an email address under the reserved `.test` top-level
+   domain (RFC 6761: it can never receive mail), such as `ann@shop.test`, or a
+   phone number in +1 555 0100 to 0199 (reserved for fiction). Messages to
+   test addresses are never sent. A code sent to one is the app's test code
+   (`--test-code`, six to ten digits), so UI tests type a known code through
+   the real pages. In the emulator a test user's test code also completes the
+   authenticator-app step, so tests need not compute TOTP; real Auth apps do
+   not extend it to second steps.
+8. A test session is minted for a test address without any message: `POST
+   /settings/v1/test-sessions {"email"|"phone"}` with an admin key on a real
+   Auth app, without one on the emulator. It creates the user if needed and
+   returns GoTrue's session JSON. `gregale auth test-session APP|--local
+   ADDRESS` prints it, and `createTestSession` in `@gregale/auth/server` calls
+   it, for API tests that skip the sign-in pages.
+9. On real Auth apps test users are off unless turned on with `gregale auth
+   config APP --test-users on --test-code CODE`, and allowed only outside
+   production: automatically in any scope other than `default` (staging, PR
+   previews, environment branches), and in the default scope only for an app
+   marked `--test-app on`. A test app says so in `gregale auth status` and
+   `/settings/v1`. The CLI refuses the setting otherwise; the Auth app checks
+   the same condition from its own configuration at start, so a test code set
+   by hand on a production app stays inert. Each test sign-in and test
+   session is a security event (`auth.test_user.signed_in`).
+
+## Consequences
+
+- Local development and CI need no Auth app, database or flag; the emulator
+  is close enough for the SDK, the hosted pages and backend verification, but
+  it is not GoTrue: providers, passkeys, phone sign-in, SSO, SCIM, the OAuth
+  server, CAPTCHA, hooks and rate limits are not emulated (501).
+- Test codes and sessions never exist on production apps by default, and
+  test addresses cannot belong to real people.
+- The emulator ships in slice 1; test users on real Auth apps (front, CLI
+  config, `test-session`, SDK helper) in slice 2.

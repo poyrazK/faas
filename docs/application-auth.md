@@ -56,6 +56,52 @@ If the Auth app's keys cannot be fetched (it is waking), the generated Next.js
 middleware answers 503 instead of sending a signed-in visitor to `/sign-in`. `gregale_auth_status`
 and `gregale_get_auth_config` read an Auth app's status and running settings.
 
+## Local development
+
+`gregale auth dev` runs an Auth app on your machine, with no account,
+database or Docker:
+
+```sh
+gregale auth init --local   # wire the project to http://localhost:9999
+gregale auth dev            # in another terminal
+```
+
+It serves the same hosted pages (`/ui/sign-in`, `/ui/sign-up`, `/ui/account`,
+`/ui/invitation`, ...) and the API that they and `@gregale/auth` use:
+password, email-code and phone-code sign-in, magic and reset links, refresh
+and sign-out, the authenticator-app second step, sessions, organizations,
+members, invitations, the active organization and `authorize`. Tokens look
+like a deployed app's (ES256, the `org_*` claims, ten minutes), and the
+backend verifiers accept them, because they allow `http://localhost`.
+
+Nothing is sent: every email and text, with its code or link, is printed in
+the terminal. Users, sessions, organizations and the signing key are kept in
+`.gregale/auth-dev/state.json`, which has its own `.gitignore`; `--reset`
+starts over. Sign-ins return to the framework's dev URL unless you pass
+`--site-url`, and `--redirect-url` allows more. `--authz FILE` loads the
+roles and policies you give `gregale auth create --authz`, and `--org-claims
+off` leaves the active organization out of tokens.
+
+Anything else (sign-in providers, passkeys, SSO, SCIM, the OAuth server,
+CAPTCHA, hooks, rate limits, the admin API) answers `501 not_in_emulator`, so
+you know to try it on a deployed Auth app.
+
+### Test users
+
+Email addresses ending in `.test` (`ann@shop.test`) and the phone numbers
++1 555 0100 to 0199 are test users: they can never belong to a real person.
+Their sign-in code is the test code (`424242`, or `--test-code`), so end-to-end
+tests type it into the real pages. In `gregale auth dev` it also completes the
+authenticator-app step. To skip the pages, sign a test user in directly; the
+user is created if needed:
+
+```sh
+curl -X POST http://localhost:9999/settings/v1/test-sessions -d '{"email":"ci@shop.test"}'
+```
+
+The answer is the session JSON (`access_token`, `refresh_token`, ...). Store
+it the way the SDK does, or send the access token to your API.
+
 ## Create it
 
 Start with a ready managed database whose backend advertises the `auth`

@@ -1,0 +1,47 @@
+package main_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
+)
+
+func TestAuthInitLocalWiresTheProjectToAuthDev(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"vite":"6","react":"19"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	previous := *main.OsStdout
+	*main.OsStdout = &out
+	t.Cleanup(func() { *main.OsStdout = previous })
+	if code := main.Run([]string{"auth", "init", "--local", "--dir", dir}); code != 0 {
+		t.Fatalf("auth init --local: exit %d\n%s", code, out.String())
+	}
+	env, err := os.ReadFile(filepath.Join(dir, ".env.local"))
+	if err != nil || !strings.Contains(string(env), "VITE_GREGALE_AUTH_URL=http://localhost:9999") {
+		t.Fatalf(".env.local: %q %v", env, err)
+	}
+	if !strings.Contains(out.String(), "gregale auth dev") {
+		t.Errorf("next steps do not say to start gregale auth dev:\n%s", out.String())
+	}
+	for _, args := range [][]string{{"auth", "init", "--local", "--yes", "--dir", dir}, {"auth", "init", "--local", "--database", "db", "--dir", dir}} {
+		if code := main.Run(args); code == 0 {
+			t.Errorf("%v: --local with a provisioning flag was accepted", args)
+		}
+	}
+}
+
+func TestAuthDevRefusesBadFlags(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	for _, args := range [][]string{{"--port", "0"}, {"--org-claims", "maybe"}, {"extra"}, {"--test-code", "12"}} {
+		if code := main.Run(append([]string{"auth", "dev", "--dir", t.TempDir()}, args...)); code == 0 {
+			t.Errorf("auth dev %v was accepted", args)
+		}
+	}
+}

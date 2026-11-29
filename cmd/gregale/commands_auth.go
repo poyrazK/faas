@@ -43,6 +43,8 @@ func cmdAuth(args []string) int {
 		return cmdAuthKeys(args[1:])
 	case "init":
 		return cmdAuthInit(args[1:])
+	case "dev":
+		return cmdAuthDev(args[1:])
 	case "create":
 		return cmdAuthCreate(args[1:])
 	case "status":
