@@ -904,14 +904,7 @@ type LiveEgressInstance struct {
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 	// Same lock order as the host policy render: the pin map, then m.mu.
-	m.perAppStaticIPMu.RLock()
-	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
-	for appID, ip := range m.perAppStaticIP {
-		if ip != nil && !m.perAppStaticBlocked[appID] {
-			pins[appID] = *ip
-		}
-	}
-	m.perAppStaticIPMu.RUnlock()
+	pins := m.staticEgressPins()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -919,14 +912,32 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
-		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
-			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
-			entry.StaticEgressIP = ip
-		}
-		out[instance] = entry
+		out[instance] = liveEgressEntry(live, pins)
 	}
 	return out
+}
+
+// staticEgressPins copies the apps that leave from a static egress address.
+func (m *Manager) staticEgressPins() map[string]netip.Addr {
+	m.perAppStaticIPMu.RLock()
+	defer m.perAppStaticIPMu.RUnlock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	return pins
+}
+
+// liveEgressEntry is one instance's egress view. The caller holds m.mu.
+func liveEgressEntry(live *Instance, pins map[string]netip.Addr) LiveEgressInstance {
+	entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+	if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+		live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+		entry.StaticEgressIP = ip
+	}
+	return entry
 }
 
 // DiskPressure is the bounded operator signal derived from one guest disk
@@ -1432,6 +1443,9 @@ type Manager struct {
 	// vmmd's OpsMetrics and builderd's / schedd's handles hold
 	// their own (no cross-daemon sharing).
 	wakeFailureMetrics *wire.OpsMetrics
+	// egressDrain reads an instance's egress sets once at teardown, before
+	// its namespace goes (egress_drain.go). nil disables it.
+	egressDrain EgressDrainFunc
 	// advisoryClient is the vmmd-side forwarder that ships
 	// guest-init fanotify batches to apid (Wave 0 PR-C /
 	// ADR-047). nil means "no apid.sock to dial" —
@@ -2337,7 +2351,7 @@ func (m *Manager) processExited(instance string, exitCode int, generation *uint6
 	if !ok {
 		return
 	}
-	cleanupErr = m.cleanup(context.WithoutCancel(lifecycle), inst.Lease, inst.Net, inst.WorkloadNames)
+	cleanupErr = m.cleanupInstance(context.WithoutCancel(lifecycle), inst)
 	if cleanupErr != nil {
 		m.retainUncertainInstance(inst)
 		m.log.Warn("process exit cleanup uncertain", "instance", instance, "err", cleanupErr)
@@ -7052,7 +7066,7 @@ func (m *Manager) parkCapture(ctx context.Context, instance string, spec Snapsho
 		cleanupCtx, cancel = context.WithTimeout(cleanupCtx, api.OperatorParkCleanupTimeout)
 		defer cancel()
 	}
-	cleanupErr := m.cleanup(cleanupCtx, inst.Lease, inst.Net, inst.WorkloadNames)
+	cleanupErr := m.cleanupInstance(cleanupCtx, inst)
 	phases.mark("cleanup", time.Now())
 	if err := errors.Join(snapshotErr, cleanupErr); err != nil {
 		return SnapshotInfo{}, cleanupErr == nil, fmt.Errorf("park %s: %w", instance, err)
@@ -7478,7 +7492,7 @@ func (m *Manager) SignalAndKill(ctx context.Context, instance string, signal sys
 	} else {
 		killSignalSent, exitCode, err = m.vmm.SignalAndKill(ctx, inst.Lease, signal, grace)
 	}
-	cleanupErr := m.cleanup(context.WithoutCancel(ctx), inst.Lease, inst.Net, inst.WorkloadNames)
+	cleanupErr := m.cleanupInstance(context.WithoutCancel(ctx), inst)
 	return killSignalSent, exitCode, errors.Join(err, cleanupErr)
 }
 
@@ -7542,7 +7556,7 @@ func (m *Manager) destroyWithReservation(ctx, cleanupCtx context.Context, instan
 	m.mu.Lock()
 	inst.awaitingExit = false // Teardown proper refuses grants from here.
 	m.mu.Unlock()
-	cleanupErr := m.cleanup(cleanupCtx, inst.Lease, inst.Net, inst.WorkloadNames)
+	cleanupErr := m.cleanupInstance(cleanupCtx, inst)
 	if err = errors.Join(destroyErr, cleanupErr); err != nil {
 		return exitCode, err
 	}

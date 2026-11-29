@@ -151,7 +151,7 @@ func (m *Manager) stopOperatorPark(ctx context.Context, t state.OperatorParkTarg
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.OperatorParkCleanupTimeout)
 	defer cancel()
-	cleanupErr = m.cleanup(cleanupCtx, expected.Lease, expected.Net, expected.WorkloadNames)
+	cleanupErr = m.cleanupInstance(cleanupCtx, expected)
 	if cleanupErr != nil {
 		return state.OperatorParkReceipt{}, cleanupErr
 	}
