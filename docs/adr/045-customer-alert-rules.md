@@ -187,3 +187,35 @@ PR 4 as the operator-visible artifact.
 - `faas-frontend` issue for the console Alerts page.
 - `POST /v1/alert-rules/{id}/test` — synthetic delivery for
   first-time setup.
+
+## Amendment 2 (2026-11-29): missed cron runs
+
+- **Signal.** `cron_missed_runs` is a dead-man switch for crons: the
+  number of a cron's scheduled times since its last successful run. A
+  failing cron is already visible through `failed_invocations`; a cron that
+  stops running is not. Crons stop silently when schedd pauses them after
+  failing runs (`suspended_reason` `failing`), while the app has no live
+  deployment, under a strict budget hold, or when runs never start. Counting
+  from the last success covers all of these, failures included, so one rule
+  answers "did my cron do its job".
+- **Counting.** The count starts at the latest of the cron's creation, its
+  schedule anchor (a schedule change, an enable or a lifted suspension) and
+  the scheduled time of its newest successful run: a completed HTTP
+  invocation (`invocations.due_at`) or a succeeded command task
+  (`app_tasks.scheduled_for`). A scheduled time counts once
+  `CronMissedRunGrace` (15 minutes, plus a command cron's timeout) has
+  passed. The count stops at `CronMissedRunsMax` (1,000), which also bounds
+  the threshold. Both live in `pkg/api/limits.go`.
+- **Scope.** A rule is on an app. `cron_id` (amendment 1's filter, widened
+  in `alert_rules_cron_id_chk`) narrows it to one cron; without it the rule
+  watches every enabled production cron and reports the maximum, and the
+  notification names the late crons. A cron the customer disabled, a
+  clone's paused copy and a deleted app's crons are not watched; crons
+  Gregale stopped are. Production only for now: stage crons fire in their
+  own environment and need the stage rule plumbing
+  (`alert_rules_environment_enabled_chk`).
+- **Shape.** `alert_rules_cron_missed_runs_chk`: webhook action, an app, no
+  environment, `gt` or `gte`. The rule's window is not used. A rollback on
+  a cron's misses would undo releases for reasons outside the release.
+- **Preset.** `cron_missed`: `gte 3`, 60-minute cooldown, Hobby and up
+  (Free has no crons).

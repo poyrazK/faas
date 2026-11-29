@@ -1,11 +1,11 @@
--- filename: 20261129193329800_sandbox_storage_hours_browser_profiles_validate.sql
+-- filename: 20261129213334800_sandbox_storage_hours_browser_profiles_validate.sql
 -- migration-compat: expand
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 -- ADR-20261128180713 §2: the metered profile bytes check, added NOT VALID
--- by 20261129193329700_sandbox_storage_hours_browser_profiles.
+-- by 20261129213334700_sandbox_storage_hours_browser_profiles.
 ALTER TABLE sandbox_storage_hours VALIDATE CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check;
 -- +goose StatementEnd
 

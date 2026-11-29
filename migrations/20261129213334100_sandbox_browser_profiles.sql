@@ -1,4 +1,4 @@
--- filename: 20261129193329100_sandbox_browser_profiles.sql
+-- filename: 20261129213334100_sandbox_browser_profiles.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -59,7 +59,7 @@ COMMENT ON TABLE sandbox_browser_profile_saves IS
 -- session holds.
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_id uuid;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_mode text;
--- Validated by 20261129193329600_sandbox_browser_profiles_validate.
+-- Validated by 20261129213334600_sandbox_browser_profiles_validate.
 -- Guarded so a replay over an already-applied schema succeeds.
 DO $profiles$
 BEGIN

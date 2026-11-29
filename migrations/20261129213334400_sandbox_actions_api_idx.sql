@@ -1,4 +1,4 @@
--- filename: 20261129193329400_sandbox_actions_api_idx.sql
+-- filename: 20261129213334400_sandbox_actions_api_idx.sql
 -- migration-compat: expand
 -- ADR-20261128180713 §3: an HTTP API action is recorded once per session
 -- and Idempotency-Key. Built concurrently so sandbox_actions writes never
