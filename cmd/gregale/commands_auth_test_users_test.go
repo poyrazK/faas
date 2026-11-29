@@ -135,10 +135,18 @@ func TestAuthConfigTestUsersRefusedInAProtectedEnvironment(t *testing.T) {
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_x")
 	captureAuthStdout(t)
+	var stderr bytes.Buffer
+	old := *main.OsStderr
+	*main.OsStderr = &stderr
+	t.Cleanup(func() { *main.OsStderr = old })
 	// "live" is not named production, but the project protects it.
 	// --env is the spelling the refusal hints give.
 	if code := main.Run([]string{"auth", "config", "shop-auth", "--env", "live", "--test-users", "on", "--test-code", "424242"}); code == 0 || writes != 0 {
 		t.Fatalf("protected environment accepted: exit %d, %d writes", code, writes)
+	}
+	// Refused by the environment check, not by an earlier error.
+	if !strings.Contains(stderr.String(), "may serve real users") {
+		t.Fatalf("not refused by the environment check:\n%s", stderr.String())
 	}
 	// An environment the project does not register is not production.
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--scope", "qa", "--test-users", "on", "--test-code", "424242"}); code != 0 || writes == 0 {
@@ -149,6 +157,9 @@ func TestAuthConfigTestUsersRefusedInAProtectedEnvironment(t *testing.T) {
 	before := writes
 	if code := main.Run([]string{"auth", "config", "shop-auth", "--env", "live", "--test-app", "off"}); code == 0 || writes != before {
 		t.Fatalf("--test-app off alone accepted: exit %d, %d writes", code, writes-before)
+	}
+	if !strings.Contains(stderr.String(), "--test-app off needs") {
+		t.Fatalf("not refused for leaving test users unsaid:\n%s", stderr.String())
 	}
 }
 

@@ -68,6 +68,9 @@ test('a test email address exchanges the test code for a generated link', async 
   assert.equal(await testVerifyBody({ testUsers: on, admin }, Buffer.from('not json')), null)
   assert.equal(await testVerifyBody({ testUsers: null, admin }, body), null)
   assert.equal(calls.length, 2)
+  // Only an existing user: the admin API would make one past the sign-up policy.
+  assert.equal(await testVerifyBody({ testUsers: on, admin, exists: async email => email !== 'ann@shop.test' }, body), null)
+  assert.equal(calls.length, 2)
 })
 
 test('a test session makes and signs in a test user without a message', async () => {
@@ -152,6 +155,9 @@ test('the front swaps a test code on /verify, records the sign-in and spends no 
   await post('/auth/v1/verify', { type: 'sms', phone: '+15555550100', token: '424242' })
   assert.deepEqual(JSON.parse(seen[2].body), { type: 'sms', phone: '+15555550100', token: '424242' })
   assert.deepEqual(events.map(([kind, entry]) => [kind, entry.detail.method]), [['test_user_signed_in', 'email_code'], ['test_user_signed_in', 'phone_code']])
+  // GoTrue reads field names without regard to case; so does the record.
+  await post('/auth/v1/verify', { type: 'sms', Phone: '+15555550100', token: '424242' })
+  assert.equal(events.length, 3)
   await post('/auth/v1/otp', { email: 'ann@shop.test' })
   assert.deepEqual(taken, [['email:bob@shop.com']])
 })
@@ -210,7 +216,7 @@ test('a test number never becomes a phone second step or an existing user\'s num
   const port = await listen(front)
   t.after(() => { front.close(); upstream.close() })
   const call = (method, path, body) => fetch(`http://127.0.0.1:${port}/auth/v1${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  for (const [method, path, body] of [['POST', '/factors', { factor_type: 'phone', phone: '+1 555 555 0100' }], ['PUT', '/user', { Phone: '15555550142' }]]) {
+  for (const [method, path, body] of [['POST', '/factors', { factor_type: 'phone', phone: '+1 555 555 0100' }], ['POST', '/factors', { factor_type: 'phone', phone: '+15555550100', PHONE: '+15555550100' }], ['PUT', '/user', { Phone: '15555550142' }]]) {
     const refused = await call(method, path, body)
     assert.equal(refused.status, 422, path)
     assert.equal((await refused.json()).code, 'test_number_refused')

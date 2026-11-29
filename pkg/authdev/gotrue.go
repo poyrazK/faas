@@ -17,12 +17,12 @@ import (
 
 const (
 	// otpTTL is GoTrue's default for codes and links.
-	otpTTL = time.Hour
+	otpTTL = api.AuthOTPTTLSeconds * time.Second
 	// recentSignIn is how fresh a sign-in must be to change a password
 	// without the current one, or to delete the account (as the Auth app).
 	recentSignIn = api.AuthReauthenticationSeconds * time.Second
 	// refreshReuse is GoTrue's default refresh-token reuse interval.
-	refreshReuse = 10 * time.Second
+	refreshReuse = api.AuthRefreshReuseSeconds * time.Second
 	minPassword  = api.AuthPasswordMinLengthFloor
 )
 
@@ -238,11 +238,11 @@ func (s *Server) refreshGrant(req *request) (int, any) {
 func (s *Server) newCode(u *user, kind, address string, now time.Time, test bool) (code, link string) {
 	code = s.opts.TestCode
 	if !test {
-		n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+		n, err := rand.Int(rand.Reader, new(big.Int).Exp(big.NewInt(10), big.NewInt(api.AuthOTPDigits), nil))
 		if err != nil {
 			panic(err)
 		}
-		code = fmt.Sprintf("%06d", n.Int64())
+		code = fmt.Sprintf("%0*d", api.AuthOTPDigits, n.Int64())
 	}
 	link = randomHex(20)
 	s.st.OTPs[link] = &sentCode{UserID: u.ID, Kind: kind, Code: code, Address: address, ExpiresAt: now.Add(otpTTL)}

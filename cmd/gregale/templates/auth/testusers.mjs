@@ -97,13 +97,18 @@ const emailVerifyTypes = { email: 'magiclink', magiclink: 'magiclink', signup: '
 // exchanged for a link GoTrue's admin API generates. It returns null for
 // any other request, which goes to GoTrue unchanged. Test phone numbers
 // need no exchange: GoTrue itself answers them with the test code.
-export async function testVerifyBody({ testUsers, admin }, body) {
+export async function testVerifyBody({ testUsers, admin, exists = null }, body) {
   if (!testUsers) return null
   let request
   try { request = JSON.parse(body.toString('utf8')) } catch { return null }
   const linkType = emailVerifyTypes[request?.type]
   if (!linkType || !testEmail(request.email) || !matchesTestCode(testUsers, request.token)) return null
-  const link = await admin('POST', '/admin/generate_link', { type: linkType, email: request.email.trim().toLowerCase() })
+  const email = request.email.trim().toLowerCase()
+  // GoTrue's admin API would make a missing user, past disable_signup and
+  // the sign-up restrictions; the test code signs in existing users only
+  // (a sign-up page's /otp or /signup makes them, under the app's policy).
+  if (exists && !(await exists(email))) return null
+  const link = await admin('POST', '/admin/generate_link', { type: linkType, email })
   if (link.status !== 200) {
     // GoTrue then refuses the test code itself; say why here.
     console.error(JSON.stringify({ level: 'warning', event: 'test_code_link_failed', status: link.status, code: typeof link.data?.error_code === 'string' ? link.data.error_code : null }))

@@ -6,12 +6,13 @@ import (
 	"image/png"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
 
 // challengeTTL matches GoTrue's MFA challenge expiry.
-const challengeTTL = 5 * time.Minute
+const challengeTTL = api.AuthMFAChallengeTTLSeconds * time.Second
 
 // enrollFactor starts an authenticator app (TOTP) factor; it is verified by
 // a challenge and code, as on a real Auth app.

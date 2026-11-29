@@ -100,7 +100,10 @@ production; both fixed codes and a session API.
    email address the front drops the email GoTrue asks it to send, and when
    `/verify` brings the test code it exchanges it for a link GoTrue's admin
    API generates (`/admin/generate_link`), so GoTrue verifies a code of its
-   own. A test session for a number does not go through `/otp`, which
+   own. It does so only for an existing user: the admin API would create a
+   missing one past the app's sign-up policy, so a test address first signs
+   up (or asks for a code) the ordinary way. A test sign-in neither trusts
+   its network nor triggers a new-device alert. A test session for a number does not go through `/otp`, which
    allows one code a minute per number: the front sets the user's password
    to a fresh random one through the admin API and signs in with it. GoTrue
    is not patched.

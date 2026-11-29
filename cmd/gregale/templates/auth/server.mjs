@@ -183,7 +183,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testUserExists = null } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -250,21 +250,21 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
         })
       })
     }
-    // Password sign-ins and second-step codes spend failed-attempt budgets
-    // the instances share (attempts.mjs).
-    // A test address's test code is exchanged for a real one (testusers.mjs).
-    // Nor a phone second step: the shared code would answer its challenges.
+    // A test number never becomes a phone second step: GoTrue would answer
+    // its challenges with the shared test code. Any other number takes the
+    // usual path: the SMS country allowlist and the message budgets.
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/factors') {
-      // Any other number takes the usual path: the SMS country allowlist and
-      // the message budgets (forwardSend).
       const send = sends ? sendRoute(req.method, path) : null
       const sms = smsCountries !== null && smsSendPath(req.method, req.url)
-      return readBody(req, res, bodyBytes, body => testPhoneBody(body) ? problem(res, 422, 'test_number_refused')
+      return readBody(req, res, bodyBytes, body => namesTestPhone(body) ? problem(res, 422, 'test_number_refused')
         : forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers }))
     }
+    // A test address's test code is exchanged for a real one (testusers.mjs).
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
-      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }))
+      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testUserExists, signIns, securityLog, attempts }))
     }
+    // Password sign-ins and second-step codes spend failed-attempt budgets
+    // the instances share (attempts.mjs).
     const guarded = attempts ? guardedPath(req.method, path) : null
     if (guarded) return readBody(req, res, bodyBytes, body => guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind: guarded, bearer, signIns, signedIn, captcha, securityLog }))
     // A request that may send a message is read whole, checked against the
@@ -396,8 +396,19 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(body.length) }, { oauth, observe, signedIn, onError: giveBack }).end(body)
 }
 
-// testPhoneBody reports whether a request is for a test number, which is
-// never texted, so the SMS country allowlist does not apply to it.
+// namesTestPhone reports whether any field GoTrue may read as the phone
+// (names match without regard to case) holds a test number; refusals use it,
+// so naming the field twice cannot slip one past.
+function namesTestPhone(body) {
+  let request
+  try { request = JSON.parse(body.toString('utf8')) } catch { return false }
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false
+  return Object.entries(request).some(([key, value]) => key.toLowerCase() === 'phone' && testPhone(value))
+}
+
+// testPhoneBody reports whether a request is for a test number alone (one
+// phone field), which is never texted, so the SMS country allowlist does not
+// apply to it.
 function testPhoneBody(body) {
   try { return testPhone(bodyField(JSON.parse(body.toString('utf8')), 'phone')) } catch { return false }
 }
@@ -409,7 +420,7 @@ async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn
   // GoTrue answers a test number with the test code for any text, so one
   // never becomes an existing user's number (PUT /user), whose account the
   // shared code would then open.
-  if (testUsers && req.method === 'PUT' && testPhoneBody(body)) return problem(res, 422, 'test_number_refused')
+  if (testUsers && req.method === 'PUT' && namesTestPhone(body)) return problem(res, 422, 'test_number_refused')
   if (smsCountries && !bodyAllowed(body, smsCountries) && !(testUsers && testPhoneBody(body))) return problem(res, 422, 'sms_country_not_allowed')
   let taken = [], passes = []
   if (send) {
@@ -463,7 +474,7 @@ function testRecipient(recipient) {
 // session it hands over: a test sign-in is a security event. Every test
 // address shares the one code, so wrong codes for test addresses spend a
 // per-network budget (budgets.secondStep) before the code can be guessed.
-async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }) {
+async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testUserExists = null, signIns, securityLog, attempts }) {
   let request = null
   try { request = JSON.parse(body.toString('utf8')) } catch { /* GoTrue answers a body it cannot read */ }
   const guarded = attempts && testAddressRequest(request) ? [{ key: budgetKey('test-code', addressBucket(clientAddress(req))), budget: budgets.secondStep }] : []
@@ -473,12 +484,12 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
       const wait = await attempts.check(guarded)
       if (wait > 0) return limited(res, 'too_many_attempts', budgets.secondStep, budgets.secondStep.limit, wait, { error_code: 'too_many_attempts' })
     }
-    exchanged = await testVerifyBody({ testUsers, admin: goTrue }, body)
+    exchanged = await testVerifyBody({ testUsers, admin: goTrue, exists: testUserExists }, body)
   } catch (err) {
     logFailure('test_code_exchange_failed')(err)
     return problem(res, 503, 'auth_unavailable')
   }
-  const test = exchanged !== null || (request?.type === 'sms' && testPhone(request?.phone) && matchesTestCode(testUsers, request?.token))
+  const test = exchanged !== null || (bodyField(request, 'type') === 'sms' && testPhone(bodyField(request, 'phone')) && matchesTestCode(testUsers, bodyField(request, 'token')))
   // The right code is never a guess, even when its exchange failed.
   const rightCode = guarded.length > 0 && matchesTestCode(testUsers, bodyField(request, 'token'))
   const sent = exchanged ?? body
@@ -493,7 +504,9 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
     }
     const session = sessionFromAnswer(answer)
     if (test) securityLog?.record('test_user_signed_in', { userId: session?.userId ?? null, address: clientAddress(req), detail: { method: request?.type === 'sms' ? 'phone_code' : 'email_code' } })
-    if (signIns) signedIn(req, session)
+    // A test sign-in neither trusts its network nor alerts: anyone with the
+    // shared code could otherwise earn a network trusted status.
+    if (signIns) signedIn(req, session, test ? { alert: false, trust: false } : undefined)
   }
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(sent.length) }, { oauth, observe, signedIn }).end(sent)
 }
@@ -670,7 +683,10 @@ export function start(env = process.env) {
     // Trusted networks and new-device alerts, and message budgets.
     signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog,
     // Test addresses' codes and sessions (testusers.mjs), outside production.
-    testUsers: config.testUsers, goTrue })
+    testUsers: config.testUsers, goTrue,
+    // The test code signs in only an existing test user: generate_link would
+    // create one past the app's sign-up policy.
+    testUserExists: async email => (await pool.query('SELECT 1 FROM auth.users WHERE lower(email) = $1 AND is_sso_user = false LIMIT 1', [email])).rowCount > 0 })
   // Lifecycle events publish after requests that may change users, and
   // once at startup for anything recorded while the app was parked.
   const lifecycle = lifecycleConfig(env)
