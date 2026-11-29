@@ -94,7 +94,9 @@ func TestMetalSandboxStartBench(t *testing.T) {
 			_ = m.Destroy(ctx, req.Instance)
 			t.Fatalf("%s: woke by %s, want %s: %q (%s)", c.Name, inst.Method, wantMethod, inst.RestoreError, inst.RestoreFallbackReason)
 		}
-		if out, code := userExec(t, m, req.Instance, req.SandboxID, "id -un"); code != 0 || strings.TrimSpace(out) == "" {
+		// id -u, not -un: a seller image need not name the session's uid.
+		if out, code := userExec(t, m, req.Instance, req.SandboxID, "id -u"); code != 0 || strings.TrimSpace(out) == "" {
+			_ = m.Destroy(ctx, req.Instance)
 			t.Fatalf("%s: first command: %q exit %d", c.Name, out, code)
 		}
 		first := time.Since(begun)
