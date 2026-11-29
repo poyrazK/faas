@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ObjectLifecycleVersionPreview")
 
 @_attrs_define
 class ObjectLifecycleVersionPreview:
+    """A noncurrent data version evaluated for expiration and observed protection."""
+
     key: str
     last_modified: datetime.datetime
     size_bytes: int

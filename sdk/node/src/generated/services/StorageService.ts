@@ -708,7 +708,13 @@ export class StorageService {
     slug,
     bucket,
   }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
     slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
     bucket: string,
   }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -1940,7 +1946,13 @@ export class StorageService {
     bucket,
     requestBody,
   }: {
+    /**
+     * Slug of the application whose bucket rules are being previewed.
+     */
     slug: string,
+    /**
+     * Identifier of the bucket used to evaluate the draft rules.
+     */
     bucket: string,
     requestBody: ObjectBucketLifecycleRequest,
   }): CancelablePromise<ObjectLifecyclePreview | Problem> {
@@ -1976,6 +1988,9 @@ export class StorageService {
      * Bucket requesting due lifecycle discovery.
      */
     bucket: string,
+    /**
+     * Maximum number of scan summaries in a page.
+     */
     limit?: number,
     /**
      * Use next_cursor from this bucket's previous page.
@@ -2075,14 +2090,29 @@ export class StorageService {
     limit = 10,
     cursor,
   }: {
+    /**
+     * Slug of the application that owns the recorded lifecycle scan.
+     */
     slug: string,
+    /**
+     * Identifier of the bucket whose deletion receipts are requested.
+     */
     bucket: string,
+    /**
+     * Identifier of the scan that recorded the deletion receipts.
+     */
     scan: string,
     /**
      * Literal key prefix of at most 1024 UTF-8 bytes.
      */
     prefix?: string,
+    /**
+     * Return only deletion receipts in the specified state.
+     */
     outcome?: 'pending' | 'deferred' | 'completed' | 'failed',
+    /**
+     * Maximum number of deletion receipts in a page.
+     */
     limit?: number,
     /**
      * Use next_cursor from the previous page with the same scan and filters.
@@ -3188,10 +3218,10 @@ export class StorageService {
     });
   }
   /**
-   * Read the available upload capacity for a bucket
-   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
-   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
-   * @returns Problem Bucket unavailable or access denied
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
    * @throws ApiError
    */
   public static getOrgObjectBucketUploadCapacity({
@@ -3199,8 +3229,17 @@ export class StorageService {
     slug,
     bucket,
   }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
     organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
     slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
     bucket: string,
   }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {

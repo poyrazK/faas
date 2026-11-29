@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ObjectMultipartDownloadPart")
 
 @_attrs_define
 class ObjectMultipartDownloadPart:
+    """Part number, length and SHA-256 checksum for one part of a verified multipart download."""
+
     part_number: int
     size_bytes: int
     checksum_sha256: str

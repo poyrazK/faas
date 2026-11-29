@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ObjectVersionInventoryBreakdown } from './ObjectVersionInventoryBreakdown.js';
+/**
+ * Upload admission and inventory snapshot for a bucket and its billing scope.
+ */
 export type ObjectBucketUploadCapacity = {
   fresh: boolean;
   billing_scope: 'account' | 'organization';

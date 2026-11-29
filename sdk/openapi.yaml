@@ -3090,8 +3090,8 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
-      - {name: slug, in: path, required: true, schema: {type: string}}
-      - {name: bucket, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: slug, description: Slug of the application that owns the bucket., in: path, required: true, schema: {type: string}}
+      - {name: bucket, description: Identifier of the bucket to check for available capacity., in: path, required: true, schema: {type: string, format: uuid}}
     get:
       operationId: getObjectBucketUploadCapacity
       summary: Read the available upload capacity for a bucket
@@ -28218,22 +28218,22 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
-      - {name: organization, in: path, required: true, schema: {type: string}}
-      - {name: slug, in: path, required: true, schema: {type: string}}
-      - {name: bucket, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: {type: string}}
+      - {name: slug, description: Slug of the organization application that owns the bucket., in: path, required: true, schema: {type: string}}
+      - {name: bucket, description: Identifier of the organization bucket whose upload capacity is requested., in: path, required: true, schema: {type: string, format: uuid}}
     get:
       operationId: getOrgObjectBucketUploadCapacity
-      summary: Read the available upload capacity for a bucket
-      description: Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+      summary: Read the upload capacity of an organization bucket
+      description: Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
       tags: [storage]
       responses:
         '200':
-          description: Upload capacity snapshot with Cache-Control no-store
+          description: Organization bucket capacity snapshot with Cache-Control no-store
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ObjectBucketUploadCapacity'}
         default:
-          description: Bucket unavailable or access denied
+          description: Organization bucket unavailable or caller lacks access
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -35048,6 +35048,7 @@ components:
         total_millicents: {type: integer, format: int64, minimum: 0}
     ObjectBucketUploadCapacity:
       type: object
+      description: Upload admission and inventory snapshot for a bucket and its billing scope.
       required: [fresh, billing_scope, unfinished_uploads]
       properties:
         fresh: {type: boolean}
@@ -35163,6 +35164,7 @@ components:
           items: {$ref: '#/components/schemas/ObjectMultipartDownloadPart'}
     ObjectMultipartDownloadPart:
       type: object
+      description: Part number, length and SHA-256 checksum for one part of a verified multipart download.
       required: [part_number, size_bytes, checksum_sha256]
       properties:
         part_number: {type: integer, minimum: 1, maximum: 10000}

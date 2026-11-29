@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ObjectLifecycleDeletionList")
 
 @_attrs_define
 class ObjectLifecycleDeletionList:
+    """One page of retained object and version deletion receipts for a lifecycle scan."""
+
     items: list[ObjectLifecycleDeletionEntry]
     next_cursor: UUID | Unset = UNSET
 

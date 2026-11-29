@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A current delete marker evaluated for expiration using observed version history.
+ */
 export type ObjectLifecycleDeleteMarkerPreview = {
   key: string;
   last_modified: string;

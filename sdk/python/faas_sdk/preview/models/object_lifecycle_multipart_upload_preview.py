@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ObjectLifecycleMultipartUploadPreview")
 
 @_attrs_define
 class ObjectLifecycleMultipartUploadPreview:
+    """An active multipart upload evaluated against a draft abort rule."""
+
     upload_id: UUID
     """Gregale multipart session ID."""
     key: str

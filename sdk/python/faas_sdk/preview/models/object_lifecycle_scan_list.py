@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ObjectLifecycleScanList")
 
 @_attrs_define
 class ObjectLifecycleScanList:
+    """One page of retained lifecycle scan summaries ordered newest first."""
+
     items: list[ObjectLifecycleScanSummary]
     next_cursor: UUID | Unset = UNSET
 

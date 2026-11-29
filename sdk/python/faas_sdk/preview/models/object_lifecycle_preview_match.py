@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ObjectLifecyclePreviewMatch")
 
 @_attrs_define
 class ObjectLifecyclePreviewMatch:
+    """A current data object and the expected effect of its matching expiration rule."""
+
     key: str
     rule_id: str
     action: ObjectLifecyclePreviewMatchAction

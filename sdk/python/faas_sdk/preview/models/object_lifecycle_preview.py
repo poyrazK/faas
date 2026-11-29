@@ -20,6 +20,8 @@ T = TypeVar("T", bound="ObjectLifecyclePreview")
 
 @_attrs_define
 class ObjectLifecyclePreview:
+    """Bounded evaluation of draft lifecycle rules against stored objects, versions and active multipart uploads."""
+
     evaluated_at: datetime.datetime
     scanned_objects: int
     """Current data objects evaluated within the bounded version listing."""

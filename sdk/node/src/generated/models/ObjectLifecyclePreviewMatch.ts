@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A current data object and the expected effect of its matching expiration rule.
+ */
 export type ObjectLifecyclePreviewMatch = {
   key: string;
   rule_id: string;

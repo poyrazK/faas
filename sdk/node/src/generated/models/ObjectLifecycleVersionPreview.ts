@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A noncurrent data version evaluated for expiration and observed protection.
+ */
 export type ObjectLifecycleVersionPreview = {
   key: string;
   last_modified: string;

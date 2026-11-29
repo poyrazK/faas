@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An active multipart upload evaluated against a draft abort rule.
+ */
 export type ObjectLifecycleMultipartUploadPreview = {
   /**
    * Gregale multipart session ID.

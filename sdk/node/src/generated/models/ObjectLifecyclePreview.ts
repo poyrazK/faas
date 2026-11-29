@@ -6,6 +6,9 @@ import type { ObjectLifecycleDeleteMarkerPreview } from './ObjectLifecycleDelete
 import type { ObjectLifecycleMultipartUploadPreview } from './ObjectLifecycleMultipartUploadPreview.js';
 import type { ObjectLifecyclePreviewMatch } from './ObjectLifecyclePreviewMatch.js';
 import type { ObjectLifecycleVersionPreview } from './ObjectLifecycleVersionPreview.js';
+/**
+ * Bounded evaluation of draft lifecycle rules against stored objects, versions and active multipart uploads.
+ */
 export type ObjectLifecyclePreview = {
   evaluated_at: string;
   /**

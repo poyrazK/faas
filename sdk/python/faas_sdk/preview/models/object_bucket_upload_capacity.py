@@ -22,6 +22,8 @@ T = TypeVar("T", bound="ObjectBucketUploadCapacity")
 
 @_attrs_define
 class ObjectBucketUploadCapacity:
+    """Upload admission and inventory snapshot for a bucket and its billing scope."""
+
     fresh: bool
     billing_scope: ObjectBucketUploadCapacityBillingScope
     unfinished_uploads: int

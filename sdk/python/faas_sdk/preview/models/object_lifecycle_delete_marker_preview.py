@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ObjectLifecycleDeleteMarkerPreview")
 
 @_attrs_define
 class ObjectLifecycleDeleteMarkerPreview:
+    """A current delete marker evaluated for expiration using observed version history."""
+
     key: str
     last_modified: datetime.datetime
     status: ObjectLifecycleDeleteMarkerPreviewStatus

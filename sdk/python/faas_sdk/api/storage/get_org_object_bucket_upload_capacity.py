@@ -60,11 +60,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ObjectBucketUploadCapacity | Problem]:
-    """Read the available upload capacity for a bucket
+    """Read the upload capacity of an organization bucket
 
-     Requires storage write authority and a matching bucket write grant. Reads the admission ledger
-    without reserving capacity or consuming an object transfer authorization. Capacity figures include
-    reservations and are omitted when accounting is stale.
+     Reads the admission ledger for an organization bucket. Requires storage write authority and a
+    matching bucket write grant. The check leaves reservations and transfer authorizations unchanged.
+    Capacity reflects live reservations and is omitted when accounting is stale.
 
     Args:
         organization (str):
@@ -99,11 +99,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ObjectBucketUploadCapacity | Problem | None:
-    """Read the available upload capacity for a bucket
+    """Read the upload capacity of an organization bucket
 
-     Requires storage write authority and a matching bucket write grant. Reads the admission ledger
-    without reserving capacity or consuming an object transfer authorization. Capacity figures include
-    reservations and are omitted when accounting is stale.
+     Reads the admission ledger for an organization bucket. Requires storage write authority and a
+    matching bucket write grant. The check leaves reservations and transfer authorizations unchanged.
+    Capacity reflects live reservations and is omitted when accounting is stale.
 
     Args:
         organization (str):
@@ -133,11 +133,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ObjectBucketUploadCapacity | Problem]:
-    """Read the available upload capacity for a bucket
+    """Read the upload capacity of an organization bucket
 
-     Requires storage write authority and a matching bucket write grant. Reads the admission ledger
-    without reserving capacity or consuming an object transfer authorization. Capacity figures include
-    reservations and are omitted when accounting is stale.
+     Reads the admission ledger for an organization bucket. Requires storage write authority and a
+    matching bucket write grant. The check leaves reservations and transfer authorizations unchanged.
+    Capacity reflects live reservations and is omitted when accounting is stale.
 
     Args:
         organization (str):
@@ -170,11 +170,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ObjectBucketUploadCapacity | Problem | None:
-    """Read the available upload capacity for a bucket
+    """Read the upload capacity of an organization bucket
 
-     Requires storage write authority and a matching bucket write grant. Reads the admission ledger
-    without reserving capacity or consuming an object transfer authorization. Capacity figures include
-    reservations and are omitted when accounting is stale.
+     Reads the admission ledger for an organization bucket. Requires storage write authority and a
+    matching bucket write grant. The check leaves reservations and transfer authorizations unchanged.
+    Capacity reflects live reservations and is omitted when accounting is stale.
 
     Args:
         organization (str):

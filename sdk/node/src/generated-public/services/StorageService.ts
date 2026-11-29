@@ -578,7 +578,13 @@ export class StorageService {
     slug,
     bucket,
   }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
     slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
     bucket: string,
   }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -1904,10 +1910,10 @@ export class StorageService {
     });
   }
   /**
-   * Read the available upload capacity for a bucket
-   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
-   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
-   * @returns Problem Bucket unavailable or access denied
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
    * @throws ApiError
    */
   public static getOrgObjectBucketUploadCapacity({
@@ -1915,8 +1921,17 @@ export class StorageService {
     slug,
     bucket,
   }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
     organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
     slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
     bucket: string,
   }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
