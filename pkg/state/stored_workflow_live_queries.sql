@@ -1,5 +1,6 @@
 -- name: GetStoredWorkflowForLiveVerification :one
-SELECT * FROM stored_workflows WHERE app_id=$1 AND name=$2;
+-- Live verification is production's (ADR-20261104120000).
+SELECT * FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL;
 
 -- name: InsertStoredWorkflowLiveVerification :one
 INSERT INTO stored_workflow_live_verifications
@@ -63,7 +64,7 @@ SELECT id FROM deployments WHERE app_id=$1 AND status='live' AND scope='default'
 ORDER BY (traffic_percent>0) DESC,created_at DESC,id DESC LIMIT 1;
 
 -- name: LockStoredWorkflowForLiveSuite :one
-SELECT * FROM stored_workflows WHERE app_id=$1 AND name=$2 FOR SHARE;
+SELECT * FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL FOR SHARE;
 
 -- name: CountProtectedStoredWorkflowLiveSuites :one
 SELECT count(*) FROM stored_workflow_live_suites AS history WHERE history.app_id=sqlc.arg(app_id)::uuid AND history.name=sqlc.arg(name)::text AND (EXISTS (SELECT 1 FROM stored_workflow_live_baseline_promotions AS pin WHERE pin.app_id=history.app_id AND pin.name=history.name AND pin.suite_id=history.id AND NOT EXISTS (SELECT 1 FROM stored_workflow_live_baseline_retirements AS retired WHERE retired.app_id=pin.app_id AND retired.name=pin.name AND retired.baseline_name=pin.baseline_name) AND pin.revision=(SELECT max(head.revision) FROM stored_workflow_live_baseline_promotions AS head WHERE head.app_id=pin.app_id AND head.name=pin.name AND head.baseline_name=pin.baseline_name)) OR (history.managed AND history.created_at>sqlc.arg(protected_since)::timestamptz));
@@ -105,4 +106,4 @@ SELECT count(DISTINCT baseline_name) FROM stored_workflow_live_baseline_promotio
 -- name: FenceStoredWorkflowLiveBaselineMutation :exec
 -- Create a row version so repeatable-read writers waiting on admission locks
 -- cannot commit promotion/retirement decisions from an older snapshot.
-UPDATE stored_workflows SET updated_at=updated_at WHERE app_id=$1 AND name=$2;
+UPDATE stored_workflows SET updated_at=updated_at WHERE app_id=$1 AND name=$2 AND environment_id IS NULL;
