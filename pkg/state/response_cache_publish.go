@@ -377,6 +377,8 @@ func (s *PgStore) PruneResponseCachePublications(ctx context.Context) error {
 }
 
 const (
+	CachePublicationRecordVersion           = 1
+	CachePublicationProductionRecordVersion = 2
 	ResponseCachePublicationMaxBytes        = 128 << 10
 	ResponseCachePublicationMaxPayloadBytes = 192 << 10
 	CachePublicationBatchMaxPayloadBytes    = api.CacheRefreshMaxRoutes*ResponseCachePublicationMaxPayloadBytes + (8 << 10)

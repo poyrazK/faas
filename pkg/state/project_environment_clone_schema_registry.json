@@ -19836,6 +19836,7 @@
       "app_id",
       "created_at",
       "id",
+      "is_publication",
       "path_glob",
       "tag"
     ],

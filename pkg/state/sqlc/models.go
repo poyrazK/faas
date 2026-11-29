@@ -16580,11 +16580,12 @@ type ResponseCachePublicationUndo struct {
 }
 
 type ResponseCachePurgeChangeLog struct {
-	ID        int64
-	AppID     pgtype.UUID
-	PathGlob  string
-	Tag       string
-	CreatedAt pgtype.Timestamptz
+	ID            int64
+	AppID         pgtype.UUID
+	PathGlob      string
+	Tag           string
+	CreatedAt     pgtype.Timestamptz
+	IsPublication bool
 }
 
 type ResponseCacheRollbackTarget struct {

@@ -114,6 +114,96 @@ func TestCachePublicationRejectsDifferentAppBeforeWake(t *testing.T) {
 	}
 }
 
+type pausedPublicationStore struct {
+	memorySharedResponseCache
+	writing, release chan struct{}
+}
+
+func (s *pausedPublicationStore) Put(entry *cacheEntry) error {
+	close(s.writing)
+	<-s.release
+	return s.memorySharedResponseCache.Put(entry)
+}
+
+func TestCachePublicationSharedWriteAllowsHitsAndHonorsPurge(t *testing.T) {
+	for _, name := range []string{"publish", "purge before activation"} {
+		t.Run(name, func(t *testing.T) {
+			cache := NewResponseCache()
+			other := CacheKey{AppID: "catalog", Method: http.MethodGet, NormalizedPath: "/stock", RuleID: "stock"}
+			expiry := time.Now().Add(time.Minute)
+			rule := &state.EdgeRuleCacheAction{MaxAgeSeconds: 60}
+			if !cache.PutWithWindowsAndTags(other, http.StatusOK, nil, []byte("in stock"), expiry, expiry, expiry, rule, nil) {
+				t.Fatal("failed to seed an in-memory hit")
+			}
+			shared := &pausedPublicationStore{
+				memorySharedResponseCache: memorySharedResponseCache{entries: make(map[string]*cacheEntry)},
+				writing:                   make(chan struct{}),
+				release:                   make(chan struct{}),
+			}
+			cache.WithSharedStore(shared)
+			key := CacheKey{AppID: "shop", Method: http.MethodGet, NormalizedPath: "/pricing", RuleID: "pricing"}
+			payload, err := json.Marshal(redisResponseCacheRecord{
+				Version: redisResponseCacheVersion, Key: key, StatusCode: http.StatusOK, Body: []byte("pricing"),
+				FreshUntil: expiry, RevalidateUntil: expiry, ErrorUntil: expiry, RuleAction: rule,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied := make(chan error, 1)
+			go func() { applied <- cache.ApplyPublication(key.AppID, 7, payload) }()
+			defer func() {
+				select {
+				case <-shared.release:
+				default:
+					close(shared.release)
+				}
+			}()
+			select {
+			case <-shared.writing:
+			case err := <-applied:
+				t.Fatalf("publication finished before the shared write: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("publication never started the shared write")
+			}
+			hit := make(chan string, 1)
+			go func() {
+				result, _ := cache.Get(other)
+				hit <- result
+			}()
+			select {
+			case result := <-hit:
+				if result != "fresh" {
+					t.Fatalf("unrelated in-memory lookup = %q, want fresh", result)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("the shared write blocked an unrelated in-memory lookup")
+			}
+			want := "fresh"
+			purged := name == "purge before activation"
+			if purged {
+				purge := make(chan error, 1)
+				go func() { purge <- cache.InvalidateByAppPath(key.AppID, key.NormalizedPath) }()
+				select {
+				case err := <-purge:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("purge did not finish while the new revision was invisible")
+				}
+				want = ""
+			}
+			close(shared.release)
+			if err := <-applied; (err != nil) != purged {
+				t.Fatalf("publication error = %v, purge = %t", err, purged)
+			}
+			if result, _ := cache.Get(key); result != want {
+				t.Fatalf("lookup = %q after publication, want %q", result, want)
+			}
+		})
+	}
+}
+
 type partialPublicationStore struct {
 	memorySharedResponseCache
 	failPath string

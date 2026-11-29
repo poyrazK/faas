@@ -412,15 +412,15 @@ SELECT EXISTS (SELECT 1 FROM edge_rules WHERE id = sqlc.arg(rule_id)::uuid AND a
 AND NOT EXISTS (
     SELECT 1 FROM response_cache_purge_change_log c LEFT JOIN response_cache_publications newer ON newer.revision = c.id
     WHERE c.app_id = sqlc.arg(app_id)::uuid AND c.id > sqlc.arg(baseline_revision)::bigint
-        AND (newer.id IS NULL OR (newer.host = sqlc.arg(host)::text AND EXISTS (
+        AND ((NOT c.is_publication AND newer.id IS NULL) OR (newer.host = sqlc.arg(host)::text AND EXISTS (
             SELECT 1 FROM response_cache_publication_members m
             WHERE m.publication_id = newer.id AND m.request_path = sqlc.arg(request_path)::text
         )))
 ) AS is_current;
 
 -- name: AllocateCachePublicationRevision :one
-INSERT INTO response_cache_purge_change_log (app_id, path_glob)
-VALUES (sqlc.arg(app_id)::uuid, sqlc.arg(path_glob)) RETURNING id;
+INSERT INTO response_cache_purge_change_log (app_id, path_glob, is_publication)
+VALUES (sqlc.arg(app_id)::uuid, sqlc.arg(path_glob), true) RETURNING id;
 
 -- name: CompleteCachePublication :execrows
 UPDATE response_cache_publications SET state = 'publishing', revision = sqlc.arg(revision)::bigint,
@@ -805,7 +805,7 @@ WHERE plan.retain_previous AND src.deploy_plan_updated_at = plan.updated_at AND 
         SELECT 1 FROM response_cache_purge_change_log c
         LEFT JOIN response_cache_publications newer ON newer.revision = c.id
         WHERE c.app_id = src.app_id AND c.id > src.revision
-          AND (newer.id IS NULL OR (newer.target_deployment_id IS NULL AND newer.host = src.host AND EXISTS (
+          AND ((NOT c.is_publication AND newer.id IS NULL) OR (newer.target_deployment_id IS NULL AND newer.host = src.host AND EXISTS (
               SELECT 1 FROM response_cache_publication_members m JOIN response_cache_publication_members n
                 ON m.request_path = n.request_path
               WHERE m.publication_id = src.id AND n.publication_id = newer.id

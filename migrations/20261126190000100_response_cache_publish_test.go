@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -1810,7 +1811,14 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			return
 		}
 		if !t.Run("rollback restores only its exact fresh snapshot then falls back after purge", func(t *testing.T) {
-			rule := makeCacheRule("/api/rollback-pricing")
+			const maxAge = api.ResponseCacheMaxAgeMaxSeconds
+			rule, err := store.CreateEdgeRule(ctx, state.CreateEdgeRuleParams{
+				AppID: appID, AccountID: accountID, MatchHost: "@app", MatchPath: "/api/rollback-pricing", Enabled: true,
+				Kind: state.EdgeRuleKindCache, Action: state.EdgeRuleAction{Cache: &state.EdgeRuleCacheAction{MaxAgeSeconds: maxAge}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			routes := []state.ResponseCachePublicationRoute{{RuleID: rule.ID, Path: rule.MatchPath, RuleUpdatedAt: rule.UpdatedAt}}
 			plan := api.CacheDeployPlan{Enabled: true, Host: initial.Host, RetainPrevious: true}
 			if err := store.SaveCacheDeployPlan(ctx, appID, plan, routes); err != nil {
@@ -1833,22 +1841,33 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 					}
 				}
 			}
-			publish := func(deployment string) (state.ResponseCachePublication, time.Time) {
+			publish := func(deployment string, prepared bool) (state.ResponseCachePublication, time.Time) {
 				t.Helper()
 				queue()
 				p, err := store.ClaimResponseCachePublication(ctx)
 				if err != nil || p.TargetDeploymentID != deployment {
 					t.Fatalf("queued release = %+v, %v", p, err)
 				}
-				expires := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
+				captured := time.Now().UTC().Truncate(time.Microsecond)
+				expires := captured.Add(time.Duration(maxAge) * time.Second)
+				version, productionHost := state.CachePublicationRecordVersion, ""
+				if prepared {
+					expires = captured.Add(time.Minute)
+					version, productionHost = state.CachePublicationProductionRecordVersion, plan.Host
+				}
 				data, err := json.Marshal(map[string]any{
-					"version": 2, "status_code": 200, "served_deployment_id": deployment, "fresh_until": expires,
-					"rule_action": state.EdgeRuleCacheAction{MaxAgeSeconds: 60},
+					"version": version, "stored_at": captured, "production_host": productionHost, "status_code": 200, "served_deployment_id": deployment, "fresh_until": expires,
+					"revalidate_until": expires, "error_until": expires, "body": []byte("pricing"),
+					"rule_action": state.EdgeRuleCacheAction{MaxAgeSeconds: maxAge},
 					"key": map[string]string{"AppID": appID, "DeploymentID": deployment, "RuleID": rule.ID,
 						"Method": "GET", "NormalizedPath": rule.MatchPath},
 				})
 				if err != nil {
 					t.Fatal(err)
+				}
+				cache := gateway.NewResponseCache()
+				if err := cache.ApplyPublication(appID, 1, data); err != nil || cache.Len() != 1 {
+					t.Fatalf("source record must be acceptable to the gateway before rollback: %v", err)
 				}
 				if err := store.CompleteResponseCachePublication(ctx, p, data, expires, expires, false); err != nil {
 					t.Fatal(err)
@@ -1870,9 +1889,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			report(latest)
 			target, newer := newDeployment("production", 0, "rolling_out"), newDeployment("production", 0, "rolling_out")
 			promote(replacement, target)
-			source, originalExpiry := publish(target)
+			source, originalExpiry := publish(target, false)
 			promote(target, newer)
-			replaced, _ := publish(newer)
+			replaced, preparedExpiry := publish(newer, true)
 			rollback := func(from string) state.RollbackRecord {
 				t.Helper()
 				op, err := store.RecordRollbackRequest(ctx, state.RollbackRecord{AccountID: accountID, AppID: appID,
@@ -1908,6 +1927,9 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if err != nil || !isPublication || json.Unmarshal(data, &record) != nil || record.Deployment != target || record.Host != plan.Host {
 				t.Fatalf("restored record = %+v, %v, %s", record, err, data)
 			}
+			if err := gateway.NewResponseCache().ApplyPublication(appID, p.Revision, data); err != nil {
+				t.Errorf("gateway could not apply the ordinary publication restored by rollback: %v", err)
+			}
 			report(p.Revision)
 			confirmed, _, err := store.GetRollbackCachePublication(ctx, appID, op.ID)
 			if err != nil || confirmed.ID != p.ID || confirmed.State != "active" {
@@ -1934,10 +1956,31 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 				VALUES ($1,$2,'production',$3,$4,'complete',$5)`, checkedID, appID, newer, target, checkReceipt); err != nil {
 				t.Fatal(err)
 			}
+			unrelated := makeCacheRule("/api/rollback-catalog")
+			request, err := store.CreateResponseCachePublication(ctx, state.ResponseCachePublication{
+				AppID: appID, RuleID: unrelated.ID, RuleUpdatedAt: unrelated.UpdatedAt, Host: plan.Host, Path: unrelated.MatchPath,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			independent, err := store.ClaimResponseCachePublication(ctx)
+			if err != nil || independent.ID != request.ID {
+				t.Fatalf("claimed an unexpected publication: %+v, %v", independent, err)
+			}
 			queue()
 			staged, applies, err := store.GetRollbackCachePublication(ctx, appID, checkedID)
 			if err != nil || !applies || staged.State != "publishing" || staged.RestoredFromReceiptID != replaced.ID {
 				t.Fatalf("checked rollback cache = %+v, %v, %v", staged, applies, err)
+			}
+			_, restoredPrepared, err := store.CachePublicationForRevision(ctx, staged.Revision)
+			var restoredRecord struct {
+				StoredAt time.Time `json:"stored_at"`
+			}
+			if err != nil || json.Unmarshal(restoredPrepared, &restoredRecord) != nil {
+				t.Fatalf("read restored prepared record: %v", err)
+			}
+			if want := preparedExpiry.Add(-time.Minute); !restoredRecord.StoredAt.Equal(want) {
+				t.Errorf("rollback changed the prepared response's capture time from %s to %s", want, restoredRecord.StoredAt)
 			}
 			if _, err := pool.Exec(ctx, `UPDATE response_cache_publications
 				SET fresh_until = now() - interval '1 second' WHERE id = $1`, staged.ID); err != nil {
@@ -1948,6 +1991,14 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if err != nil || !applies || refresh.ID != staged.ID || refresh.State != "queued" || refresh.Revision != 0 ||
 				refresh.RestoredFromReceiptID != "" || refresh.AllowWake {
 				t.Fatalf("expired restore fallback = %+v, %v, %v", refresh, applies, err)
+			}
+			changes, err := store.ListResponseCachePurgesAfter(ctx, staged.Revision-1, 8)
+			if err != nil || len(changes) < 1 || changes[0].ID != staged.Revision || !changes[0].Publication {
+				t.Errorf("expired rollback revision lost its publication marker: %+v, %v", changes, err)
+			}
+			deadline := time.Now().Add(time.Minute)
+			if err := store.CompleteResponseCachePublication(ctx, independent, []byte("catalog"), deadline, deadline, false); err != nil {
+				t.Fatalf("the expired rollback invalidated an unrelated publication: %v", err)
 			}
 			expired, err := store.ClaimResponseCachePublication(ctx)
 			if err != nil || expired.ID != refresh.ID || expired.TargetDeploymentID != newer {

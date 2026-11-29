@@ -137,7 +137,7 @@ func (s *PgStore) ListResponseCachePurgesAfter(ctx context.Context, afterID int6
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.app_id::text, c.path_glob, c.tag, c.created_at,
-		       EXISTS (SELECT 1 FROM response_cache_publications p WHERE p.revision = c.id)
+		       c.is_publication OR EXISTS (SELECT 1 FROM response_cache_publications p WHERE p.revision = c.id)
 		FROM response_cache_purge_change_log c
 		WHERE c.id > $1
 		ORDER BY c.id

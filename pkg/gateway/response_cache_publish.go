@@ -101,69 +101,32 @@ func (c *ResponseCache) ApplyPublication(appID string, revision int64, payload [
 		return err
 	}
 
-	c.fillMu.Lock()
-	defer c.fillMu.Unlock()
-	now := c.now()
-	additions, bytes := 0, 0
-	staged := entries[:0]
-	for _, entry := range entries {
-		if group && !recovery && !entry.freshUntil.After(now) {
-			return errors.New("group freshness expired before activation")
-		}
-		if !entry.staleUntil.After(now) {
-			continue
-		}
-		if existing, ok := c.publications[entry.key]; ok {
-			if group && !recovery && existing.revision > revision {
-				return nil
-			}
-			if existing.revision >= revision {
-				continue
-			}
-		} else {
-			additions++
-		}
-		entry.key.PublicationRevision = revision
-		entry.encodedKey = entry.key.String()
-		bytes += responseCacheEntryBytes(entry)
-		staged = append(staged, entry)
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+
+	atomicGroup := group && !recovery
+	staged, generation, err := c.planPublication(entries, revision, atomicGroup)
+	if err != nil || len(staged) == 0 {
+		return err
 	}
-	if len(staged) == 0 {
-		return nil
-	}
-	if len(c.publications)+additions > api.RouteMetricsMaxRoutesPerGateway {
-		for key, value := range c.publications {
-			if !value.expiresAt.After(now) {
-				delete(c.publications, key)
-			}
-		}
-		additions = 0
+	// These revision keys remain invisible while the shared writes run.
+	if c.shared != nil {
 		for _, entry := range staged {
-			key := entry.key
-			key.PublicationRevision = 0
-			if _, exists := c.publications[key]; !exists {
-				additions++
-			}
-		}
-		if len(c.publications)+additions > api.RouteMetricsMaxRoutesPerGateway {
-			return errors.New("cache publication key budget exhausted")
-		}
-	}
-	if bytes > c.appShareBytes() {
-		return errors.New("cache publication exceeds cache capacity")
-	}
-	// Shared entries use an invisible versioned key until every member has
-	// staged. The fill lock keeps readers from seeing a partial local switch.
-	for _, entry := range staged {
-		if c.shared != nil {
 			if err := c.shared.Put(entry); err != nil {
 				return err
 			}
 		}
 	}
-	if group && !recovery {
+
+	c.fillMu.Lock()
+	defer c.fillMu.Unlock()
+	if c.generation != generation {
+		return errors.New("cache invalidated while staging publication")
+	}
+	if atomicGroup {
+		now := c.now()
 		for _, entry := range staged {
-			if !entry.freshUntil.After(c.now()) {
+			if !entry.freshUntil.After(now) {
 				return errors.New("group freshness expired before activation")
 			}
 		}
@@ -182,6 +145,61 @@ func (c *ResponseCache) ApplyPublication(appID string, revision int64, payload [
 		c.publications[key] = responseCachePublicationKey{revision: revision, expiresAt: entry.staleUntil.Add(maxOldLifetime), productionHost: entry.productionHost, preparedUntil: entry.freshUntil}
 	}
 	return nil
+}
+
+func (c *ResponseCache) planPublication(entries []*cacheEntry, revision int64, atomicGroup bool) ([]*cacheEntry, uint64, error) {
+	c.fillMu.Lock()
+	defer c.fillMu.Unlock()
+	now := c.now()
+	additions, bytes := 0, 0
+	staged := entries[:0]
+	for _, entry := range entries {
+		if atomicGroup && !entry.freshUntil.After(now) {
+			return nil, 0, errors.New("group freshness expired before activation")
+		}
+		if !entry.staleUntil.After(now) {
+			continue
+		}
+		if existing, ok := c.publications[entry.key]; ok {
+			if atomicGroup && existing.revision > revision {
+				return nil, 0, nil
+			}
+			if existing.revision >= revision {
+				continue
+			}
+		} else {
+			additions++
+		}
+		entry.key.PublicationRevision = revision
+		entry.encodedKey = entry.key.String()
+		bytes += responseCacheEntryBytes(entry)
+		staged = append(staged, entry)
+	}
+	if len(staged) == 0 {
+		return nil, 0, nil
+	}
+	if len(c.publications)+additions > api.RouteMetricsMaxRoutesPerGateway {
+		for key, value := range c.publications {
+			if !value.expiresAt.After(now) {
+				delete(c.publications, key)
+			}
+		}
+		additions = 0
+		for _, entry := range staged {
+			key := entry.key
+			key.PublicationRevision = 0
+			if _, exists := c.publications[key]; !exists {
+				additions++
+			}
+		}
+		if len(c.publications)+additions > api.RouteMetricsMaxRoutesPerGateway {
+			return nil, 0, errors.New("cache publication key budget exhausted")
+		}
+	}
+	if bytes > c.appShareBytes() {
+		return nil, 0, errors.New("cache publication exceeds cache capacity")
+	}
+	return staged, c.generation, nil
 }
 
 func (b *PGBackend) ApplyResponseCachePublication(appID string, revision int64, payload []byte) error {

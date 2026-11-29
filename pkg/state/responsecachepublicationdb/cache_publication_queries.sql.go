@@ -146,8 +146,8 @@ func (q *Queries) ActivateRollbackCacheSnapshot(ctx context.Context, db DBTX, ar
 }
 
 const allocateCachePublicationRevision = `-- name: AllocateCachePublicationRevision :one
-INSERT INTO response_cache_purge_change_log (app_id, path_glob)
-VALUES ($1::uuid, $2) RETURNING id
+INSERT INTO response_cache_purge_change_log (app_id, path_glob, is_publication)
+VALUES ($1::uuid, $2, true) RETURNING id
 `
 
 type AllocateCachePublicationRevisionParams struct {
@@ -288,7 +288,7 @@ SELECT EXISTS (SELECT 1 FROM edge_rules WHERE id = $1::uuid AND app_id = $2::uui
 AND NOT EXISTS (
     SELECT 1 FROM response_cache_purge_change_log c LEFT JOIN response_cache_publications newer ON newer.revision = c.id
     WHERE c.app_id = $2::uuid AND c.id > $4::bigint
-        AND (newer.id IS NULL OR (newer.host = $5::text AND EXISTS (
+        AND ((NOT c.is_publication AND newer.id IS NULL) OR (newer.host = $5::text AND EXISTS (
             SELECT 1 FROM response_cache_publication_members m
             WHERE m.publication_id = newer.id AND m.request_path = $6::text
         )))
@@ -2747,7 +2747,7 @@ WHERE plan.retain_previous AND src.deploy_plan_updated_at = plan.updated_at AND 
         SELECT 1 FROM response_cache_purge_change_log c
         LEFT JOIN response_cache_publications newer ON newer.revision = c.id
         WHERE c.app_id = src.app_id AND c.id > src.revision
-          AND (newer.id IS NULL OR (newer.target_deployment_id IS NULL AND newer.host = src.host AND EXISTS (
+          AND ((NOT c.is_publication AND newer.id IS NULL) OR (newer.target_deployment_id IS NULL AND newer.host = src.host AND EXISTS (
               SELECT 1 FROM response_cache_publication_members m JOIN response_cache_publication_members n
                 ON m.request_path = n.request_path
               WHERE m.publication_id = src.id AND n.publication_id = newer.id

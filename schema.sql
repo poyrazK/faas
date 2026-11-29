@@ -62236,6 +62236,7 @@ CREATE TABLE public.response_cache_purge_change_log (
     path_glob text DEFAULT ''::text NOT NULL,
     tag text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    is_publication boolean DEFAULT false NOT NULL,
     CONSTRAINT response_cache_purge_change_log_check CHECK (((path_glob = ''::text) OR (tag = ''::text))),
     CONSTRAINT response_cache_purge_change_log_path_glob_check CHECK ((octet_length(path_glob) <= 1024)),
     CONSTRAINT response_cache_purge_change_log_tag_check CHECK (((tag = ''::text) OR (tag ~ '^[A-Za-z0-9._:/-]{1,128}$'::text)))
@@ -62259,7 +62260,7 @@ CREATE VIEW public.response_cache_publication_current_members AS
           WHERE ((t.app_id = p.app_id) AND (t.deployment_id = COALESCE(p.target_deployment_id, anchor.target_deployment_id)) AND (t.updated_at = COALESCE(p.deploy_plan_updated_at, anchor.deploy_plan_updated_at)))))) AND (p.payload IS NOT NULL) AND (p.retain_until > now()) AND r.enabled AND (r.mode = 'enforce'::text) AND (r.kind = 'cache'::text) AND ((r.expires_at IS NULL) OR (r.expires_at > now())) AND (NOT (EXISTS ( SELECT 1
            FROM (public.response_cache_purge_change_log c
              LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
-          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND ((newer.id IS NULL) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND (((NOT c.is_publication) AND (newer.id IS NULL)) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
                    FROM public.response_cache_publication_members n
                   WHERE ((n.publication_id = newer.id) AND (n.request_path = m.request_path)))))))))));
 
@@ -62327,7 +62328,7 @@ CREATE VIEW public.response_cache_publication_available_undo AS
           WHERE ((m.publication_id = p.id) AND ((r.id IS NULL) OR (r.updated_at <> m.rule_updated_at) OR (NOT r.enabled) OR (r.mode <> 'enforce'::text) OR (r.kind <> 'cache'::text) OR (r.expires_at <= now())))))) AND (NOT (EXISTS ( SELECT 1
            FROM (public.response_cache_purge_change_log c
              LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
-          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND ((newer.id IS NULL) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND (((NOT c.is_publication) AND (newer.id IS NULL)) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
                    FROM (public.response_cache_publication_members m
                      JOIN public.response_cache_publication_members n ON ((n.request_path = m.request_path)))
                   WHERE ((m.publication_id = p.id) AND (n.publication_id = newer.id)))))))))));

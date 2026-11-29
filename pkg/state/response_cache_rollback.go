@@ -57,7 +57,8 @@ func activateRollbackCacheSnapshot(ctx context.Context, q *publishdb.Queries, tx
 
 func rollbackCacheRecordMatches(member CachePublicationBatchMember, fields map[string]json.RawMessage, p ResponseCachePublication, routes map[string]ResponseCachePublicationRoute, group bool) bool {
 	var record struct {
-		Key struct {
+		Version int `json:"version"`
+		Key     struct {
 			AppID, DeploymentID, RuleID, Method, NormalizedPath string
 			PublicationRevision                                 int64
 		} `json:"key"`
@@ -65,6 +66,7 @@ func rollbackCacheRecordMatches(member CachePublicationBatchMember, fields map[s
 		ServedDeploymentID string `json:"served_deployment_id"`
 	}
 	if json.Unmarshal(member.Response, &record) != nil || record.Key.Method != http.MethodGet ||
+		(record.Version != CachePublicationRecordVersion && record.Version != CachePublicationProductionRecordVersion) ||
 		record.StatusCode != http.StatusOK || record.Key.PublicationRevision != 0 ||
 		group && member.Path != record.Key.NormalizedPath {
 		return false
@@ -85,6 +87,7 @@ func rollbackCacheRecordMatches(member CachePublicationBatchMember, fields map[s
 	}
 	delete(routes, record.Key.NormalizedPath)
 	fields["production_host"], _ = json.Marshal(p.Host)
+	fields["version"], _ = json.Marshal(CachePublicationProductionRecordVersion)
 	return true
 }
 

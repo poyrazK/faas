@@ -54,14 +54,17 @@ type ResponseCache struct {
 	// first lookup and the complete fallback when the shared store is absent or
 	// unavailable.
 	shared SharedResponseCacheStore
-	// Fills hold a read lock through both tiers; purges advance the
-	// generation and wait for earlier publications before acknowledging.
-	fillMu       sync.RWMutex
-	generation   uint64
-	publications map[CacheKey]responseCachePublicationKey
-	stages       map[cacheStageKey]stagedCacheResponses
-	stageBytes   int
-	mu           sync.Mutex
+	// Fills hold a read lock through both tiers. Purges advance the generation,
+	// invalidating publication plans whose shared writes are still in flight.
+	fillMu     sync.RWMutex
+	generation uint64
+	// Serialize shared writes for publications so concurrent retries cannot
+	// write into a revision that another attempt has already made visible.
+	publicationMu sync.Mutex
+	publications  map[CacheKey]responseCachePublicationKey
+	stages        map[cacheStageKey]stagedCacheResponses
+	stageBytes    int
+	mu            sync.Mutex
 	// data maps CacheKey → *list.Element holding *cacheEntry.
 	// list is the LRU; Front = most recently used, Back = LRU.
 	data map[string]*list.Element

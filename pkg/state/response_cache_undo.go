@@ -148,6 +148,7 @@ func replayCachePublicationPayload(payload []byte, routeCount int, now, deadline
 	for i, member := range batch.Members {
 		var window struct {
 			FreshUntil time.Time           `json:"fresh_until"`
+			StoredAt   time.Time           `json:"stored_at"`
 			RuleAction EdgeRuleCacheAction `json:"rule_action"`
 		}
 		if json.Unmarshal(member.Response, &records[i]) != nil || json.Unmarshal(member.Response, &window) != nil ||
@@ -162,11 +163,13 @@ func replayCachePublicationPayload(payload []byte, routeCount int, now, deadline
 		}
 		ttl := time.Duration(window.RuleAction.MaxAgeSeconds) * time.Second
 		deadline = minTime(deadline, now.Add(ttl))
-		stored, err := window.FreshUntil.Add(-ttl).MarshalJSON()
-		if err != nil {
-			return nil, time.Time{}, err
+		if window.StoredAt.IsZero() {
+			stored, err := window.FreshUntil.Add(-ttl).MarshalJSON()
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+			records[i]["stored_at"] = stored
 		}
-		records[i]["stored_at"] = stored
 	}
 	if !deadline.After(now) {
 		return nil, time.Time{}, ErrConflict

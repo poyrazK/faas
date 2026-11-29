@@ -18,7 +18,7 @@ import (
 
 const (
 	redisResponseCachePrefix       = "gregale:response-cache:v1"
-	redisResponseCacheVersion      = 1
+	redisResponseCacheVersion      = state.CachePublicationRecordVersion
 	redisResponseCacheIOTimeout    = 100 * time.Millisecond
 	redisResponseCacheAdminTimeout = 2 * time.Second
 )
@@ -30,7 +30,7 @@ type RedisResponseCache struct {
 	client redis.UniversalClient
 }
 
-const redisPreparedResponseCacheVersion = 2
+const redisPreparedResponseCacheVersion = state.CachePublicationProductionRecordVersion
 
 type redisResponseCacheRecord struct {
 	WakeRefillID       string                     `json:"wake_refill_id,omitempty"`
