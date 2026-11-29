@@ -4637,7 +4637,8 @@
       "acceptance_test": "pkg/routemonitor/monitor_test.go::TestProductionRouteMonitorBudgets",
       "routes": [
         "/dashboard/apps/{}/route-monitor",
-        "/v1/apps/{}/route-monitor"
+        "/v1/apps/{}/route-monitor",
+        "/v1/analytics/route-regressions"
       ],
       "cli": [
         "routes monitor"

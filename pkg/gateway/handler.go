@@ -7650,6 +7650,9 @@ haveApp:
 		err        error
 	)
 
+	var wakeExecution requestExecution
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, &wakeExecution))
+
 	// PickWarm is the combined warm-path decision for the production backend. A
 	// routable target proves that no wake is needed, so avoid the previous
 	// HealthyCount → ensureCapacity → Pick sequence and its extra target-cache
@@ -7783,6 +7786,9 @@ haveApp:
 				}
 			} else {
 				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withStartupOOMRecorder(r.Context(), &startupOOM), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
+				if admitErr == nil && !atCapacity {
+					wakeExecution.addWake(admittedWakeID, method, time.Since(platformWakeStart))
+				}
 			}
 			settled := false
 			if admitErr == nil && atCapacity {
@@ -8024,7 +8030,8 @@ haveApp:
 			attribute.String("deployment_id", pick.ColdBucket),
 		)
 		//nolint:contextcheck // request ctx at handler boundary; this is the wake-fan-out retry branch.
-		bucketWakeID, bucketMethod, _, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
+		admitStart := time.Now()
+		bucketWakeID, bucketMethod, atCapacity, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
 		fanoutSpan.SetAttributes(
 			attribute.String("wake_id", bucketWakeID),
 			attribute.String("wake_method", bucketMethod.String()),
@@ -8043,6 +8050,11 @@ haveApp:
 		} else if bucketWakeID != "" {
 			cold, wakeID, wakeMethod = true, bucketWakeID, bucketMethod
 		}
+		if bucketErr == nil && !atCapacity {
+			wakeExecution.addWake(bucketWakeID, bucketMethod, time.Since(admitStart))
+		} else {
+			wakeExecution.ambiguous = true
+		}
 		pick = h.pickAfterCapacity(app, preferredInstanceID, versionKey)
 	}
 	if !pick.OK {
@@ -8050,6 +8062,7 @@ haveApp:
 		// capacity for instances this gateway cannot route to yet, or every
 		// cached instance was evicted since. Only a true count of live
 		// instances is the customer's limit (#5709).
+		wakeExecution.ambiguous = true
 		var wakeErr error
 		pick, wakeErr = h.settleAtCapacity(r.Context(), app, "", limits, effectiveAppConcurrencyLimit(app, limits.MaxConcurrency), func() PickResult {
 			return h.pickAfterCapacity(app, preferredInstanceID, versionKey)
@@ -8163,6 +8176,11 @@ haveApp:
 		return
 	}
 	servedDeploymentID = target.DeploymentID
+	if waitedForBurst {
+		wakeExecution.ambiguous = true
+	}
+	execution := wakeExecution.finish(cold || !platformWakeStart.IsZero())
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, execution))
 	r = h.applyDeploymentRouteLifecycle(w, r, app, target.DeploymentID, declaredPath, declaredMethod)
 	if !deploymentSmoke && app.RevisionPinTTLSeconds > 0 && target.DeploymentID != "" {
 		w.Header().Set(api.RevisionHeader, target.DeploymentID)
@@ -9039,6 +9057,10 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// W3C trace id so cross-service lookup is unambiguous.
 				requestTraceID = telemetryTraceID(requestID)
 			}
+			execution, _ := r.Context().Value(requestExecutionKey{}).(requestExecution)
+			if execution.path == "" {
+				execution.path = "unknown"
+			}
 			row := RequestTelemetryRow{
 				EventID:                              uuid.New(),
 				AccountID:                            acctUUID,
@@ -9052,6 +9074,9 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				TraceID:                              requestTraceID,
 				ReceivedAt:                           time.Now(),
 				WakeID:                               target.WakeID,
+				ExecutionPath:                        execution.path,
+				ExecutionWakeID:                      execution.wakeID,
+				WakeWaitMS:                           int(execution.wait.Milliseconds()),
 				InstanceID:                           target.InstanceID,
 				UAFamily:                             uaFamily,
 				ReferrerHost:                         referrerHost,
@@ -10303,6 +10328,9 @@ func (h *Handler) coldStart(ctx context.Context, appID, accountID, scope string,
 				// fails before an ID is returned, discard any page visits
 				// so a later retry cannot attach them to a different wake.
 				h.finishWakePageCycle(ctx, appID, "")
+			}
+			if admitErr == nil && cold {
+				recordWakeResult(ctx, admittedWakeID, method)
 			}
 			if admitErr == nil && cold && method == WakeMethodSnapshotRestore && h.burstPressure != nil {
 				h.burstPressure.state(appID).settlingUntil.Store(time.Now().Add(burstInitialRestoreSettlingWindow).UnixNano())

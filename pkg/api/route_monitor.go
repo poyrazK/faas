@@ -1,6 +1,18 @@
 package api
 
-import "time"
+import (
+	"net/url"
+	"time"
+)
+
+// RouteMonitorDashboardPath opens an authorized incident investigation in Analytics.
+func RouteMonitorDashboardPath(slug, incidentID string) string {
+	search := url.Values{
+		"tab": {"Metrics"}, "inspect": {"p95"},
+		"inspectApp": {slug}, "inspectIncident": {incidentID},
+	}
+	return "/dashboard/apps/" + url.PathEscape(slug) + "?" + search.Encode()
+}
 
 // RouteMonitorRoute selects an exact gateway-normalized route and absolute budgets.
 // A nil error budget disables that signal; zero permits no sustained 5xx errors.
@@ -63,22 +75,23 @@ type RouteMonitorFinding struct {
 
 // Monitoring describes stored observations, not a complete capture or an SLO.
 type RouteMonitorReport struct {
-	CustomerGroupBy        string                      `json:"customer_group_by,omitempty"`
-	Customers              *RouteMonitorCustomerReport `json:"customers,omitempty"`
-	Version                int                         `json:"version"`
-	AppID                  string                      `json:"app_id"`
-	Enabled                bool                        `json:"enabled"`
-	Revision               int64                       `json:"revision"`
-	DeploymentID           string                      `json:"deployment_id,omitempty"`
-	CommitSHA              string                      `json:"commit_sha,omitempty"`
-	CheckedAt              time.Time                   `json:"checked_at"`
-	ObservationAnchor      *time.Time                  `json:"observation_anchor,omitempty"`
-	Coverage               string                      `json:"coverage"`
-	Status                 string                      `json:"status"`
-	Reason                 string                      `json:"reason"`
-	MinimumRequests        int64                       `json:"minimum_requests"`
-	MinimumLatencyRequests int64                       `json:"minimum_latency_requests"`
-	Routes                 []RouteMonitorFinding       `json:"routes"`
+	RegressionShadow       *RouteMonitorRegressionShadow `json:"regression_shadow,omitempty"`
+	CustomerGroupBy        string                        `json:"customer_group_by,omitempty"`
+	Customers              *RouteMonitorCustomerReport   `json:"customers,omitempty"`
+	Version                int                           `json:"version"`
+	AppID                  string                        `json:"app_id"`
+	Enabled                bool                          `json:"enabled"`
+	Revision               int64                         `json:"revision"`
+	DeploymentID           string                        `json:"deployment_id,omitempty"`
+	CommitSHA              string                        `json:"commit_sha,omitempty"`
+	CheckedAt              time.Time                     `json:"checked_at"`
+	ObservationAnchor      *time.Time                    `json:"observation_anchor,omitempty"`
+	Coverage               string                        `json:"coverage"`
+	Status                 string                        `json:"status"`
+	Reason                 string                        `json:"reason"`
+	MinimumRequests        int64                         `json:"minimum_requests"`
+	MinimumLatencyRequests int64                         `json:"minimum_latency_requests"`
+	Routes                 []RouteMonitorFinding         `json:"routes"`
 }
 
 // RouteMonitorPreview pairs a read-only evaluation of proposed budgets with
@@ -218,6 +231,7 @@ type RouteMonitorWebhookPayload struct {
 	Status         string                         `json:"status"`
 	CheckedAt      time.Time                      `json:"checked_at"`
 	IncidentPath   string                         `json:"incident_path"`
+	DashboardPath  string                         `json:"dashboard_path,omitempty"`
 }
 
 // RouteMonitorWebhookEscalation summarizes newly violated route signals in an

@@ -7123,15 +7123,177 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/analytics/slow-routes:
+    get:
+      tags: [apps]
+      operationId: getSlowRoutes
+      summary: Rank routes by requests over the latency budget.
+      description: |
+        Surveys named production routes in the personal or active workspace
+        for up to six hours. The ranking counts represented requests, including
+        weighted telemetry aggregates. Aggregate latencies use bucket upper
+        bounds. Each app contributes up to 5,000 of its newest retained
+        aggregates and the workspace contributes up to 50,000. Returns up to 25
+        routes by approximate breach count. Shared wakes are counted once per
+        route among requests that exceeded the budget and waited on that wake.
+        Regression impact compares the last two settled 24-hour windows from
+        hourly rollups. Routes are ranked by the minimum estimated increase
+        in over-budget requests after adjusting for traffic volume.
+      parameters:
+        - name: view
+          in: query
+          description: Select recent sampled breaches or regression impact from settled rollups.
+          schema: {type: string, enum: [recent, regression_impact], default: recent}
+        - name: since
+          in: query
+          description: Lookback duration or RFC3339 start timestamp for the recent view. Defaults to 6h.
+          schema: {type: string}
+        - name: until
+          in: query
+          description: Exclusive end time for the recent view. Defaults to the current server time.
+          schema: {type: string, format: date-time}
+        - name: budget_ms
+          in: query
+          description: End-to-end latency budget in milliseconds.
+          schema: {type: integer, minimum: 1, maximum: 86400000, default: 500}
+        - name: org
+          in: query
+          description: Workspace slug. X-Active-Org takes precedence when present.
+          schema: {type: string, maxLength: 63}
+        - name: project
+          in: query
+          description: Limit to the project slug or _standalone for apps outside projects.
+          schema: {type: string, maxLength: 63}
+      x-since: 2026-11
+      responses:
+        '200':
+          description: Slow routes with sample coverage or a settled regression impact ranking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlowRoutesResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/analytics/execution-path-history:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppExecutionPathHistory
+      summary: Hourly latency and traffic by execution path for a route.
+      description: |
+        Returns up to seven days of settled UTC hours within plan retention
+        and compares the latest 24 hours with the previous 24 hours. Histogram
+        percentiles interpolate within buckets. Budget counts are bounded when
+        the selected budget falls inside a bucket. Path coverage is reconciled
+        with ordinary route rollups, and the 24-hour windows also report
+        the platform's telemetry coverage when it can be verified.
+      parameters:
+        - name: route
+          in: query
+          required: true
+          description: Exact analytics route label.
+          schema: {type: string, maxLength: 256}
+        - name: method
+          in: query
+          required: true
+          description: Exact HTTP method.
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+        - name: until
+          in: query
+          description: Settled UTC hour ending the comparison. Defaults to the latest settled hour.
+          schema: {type: string, format: date-time}
+        - name: budget_ms
+          in: query
+          description: End-to-end latency budget in milliseconds.
+          schema: {type: integer, minimum: 1, maximum: 86400000, default: 500}
+      x-since: 2026-11
+      responses:
+        '200':
+          description: Hourly execution-path trends and two equal comparison windows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionPathHistoryResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/analytics/execution-paths:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRequestExecutionPaths
+      summary: Latency by request execution path.
+      description: |
+        Summarizes retained, ordinary requests over the selected half-open window,
+        limited to six hours and the newest 50,000 stored aggregates. Counts and
+        percentiles weight each aggregate by its number of requests. Aggregated
+        latency values use bucket upper bounds, including for budget comparisons.
+        Older requests lacking execution evidence are counted as unknown. Observed
+        wakes are distinct wake IDs shared by requests that waited for them.
+      parameters:
+        - name: since
+          in: query
+          description: Lookback duration or RFC3339 start timestamp.
+          schema: {type: string}
+        - name: until
+          in: query
+          description: Exclusive end timestamp. Defaults to the current server time.
+          schema: {type: string, format: date-time}
+        - name: route
+          in: query
+          description: Exact analytics route label. Requires method.
+          schema: {type: string, maxLength: 256}
+        - name: method
+          in: query
+          description: Exact HTTP method. Requires route.
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+        - name: deployment_id
+          in: query
+          description: Limit retained requests to this deployment UUID within the app.
+          schema: {type: string, format: uuid}
+        - name: matched_minute
+          in: query
+          description: Limit the exact route, method, and deployment to these whole UTC minutes within the window.
+          schema:
+            type: array
+            maxItems: 30
+            items: {type: string, format: date-time}
+        - name: budget_ms
+          in: query
+          description: End-to-end latency budget in milliseconds.
+          schema: {type: integer, minimum: 1, maximum: 86400000, default: 500}
+      x-since: 2026-11
+      responses:
+        '200':
+          description: Execution paths in the retained request window.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestExecutionPathsResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/analytics/timeseries:
     parameters:
       - $ref: '#/components/parameters/Slug'
     get:
       tags: [apps]
       operationId: getAppRequestAnalyticsTimeseries
-      summary: Request analytics time series by hour.
+      summary: Request analytics time series.
       description: |
-        Returns zero-filled UTC hourly buckets for customer request analytics.
+        Returns zero-filled UTC buckets for customer request analytics.
         Each bucket contains request and error counts, error rate, cold boots,
         and weighted p50/p95/p99 latency. The window is half-open [since, until)
         and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -7143,6 +7305,10 @@ paths:
         Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
         receive zero-filled series for the top 50 groups plus `__other__`.
       parameters:
+        - name: bucket
+          in: query
+          schema: {type: string, enum: [1h, 5m], default: 1h}
+          description: "Request 5m for an ungrouped window of at most six hours within minute retention. Otherwise the server returns 1h."
         - name: since
           in: query
           required: false
@@ -31208,6 +31374,7 @@ components:
         status: {"type": "string", "enum": ["open", "recovered"]}
         checked_at: {"type": "string", "format": "date-time"}
         incident_path: {"type": "string"}
+        dashboard_path: {"type": "string", "description": "Dashboard path opening this saved incident in Analytics. Shared by opening and recovery notifications."}
         customer_impact: {"$ref": "#/components/schemas/RouteMonitorCustomerImpact"}
         escalation: {"$ref": "#/components/schemas/RouteMonitorWebhookEscalation"}
     RouteMonitorWebhookEscalation:
@@ -52365,10 +52532,193 @@ components:
         points:
           type: array
           items: {$ref: '#/components/schemas/RequestAnalyticsTimeseriesPoint'}
+    ExecutionPathHistoryStats:
+      type: object
+      required: [requests, over_budget_min, over_budget_max]
+      properties:
+        requests: {type: integer, format: int64, minimum: 0}
+        p95_ms:
+          type: integer
+          minimum: 0
+          description: Estimated 95th-percentile latency. Omitted when the histogram is empty.
+        over_budget_min: {type: integer, format: int64, minimum: 0}
+        over_budget_max: {type: integer, format: int64, minimum: 0}
+    ExecutionPathHistoryCohort:
+      type: object
+      required: [path, requests, over_budget_min, over_budget_max]
+      properties:
+        path: {type: string, enum: [warm, snapshot_restore, fresh_boot, unknown]}
+        requests: {type: integer, format: int64, minimum: 0}
+        p95_ms:
+          type: integer
+          minimum: 0
+          description: Estimated 95th-percentile latency. Omitted when the histogram is empty.
+        over_budget_min: {type: integer, format: int64, minimum: 0}
+        over_budget_max: {type: integer, format: int64, minimum: 0}
+    ExecutionPathHistoryWindow:
+      type: object
+      required: [from, until, total, paths, path_requests, path_coverage_complete]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        total:
+          $ref: '#/components/schemas/ExecutionPathHistoryStats'
+        paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionPathHistoryCohort'
+        path_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests with execution-path evidence, including explicit unknown classifications.
+        path_coverage_complete:
+          type: boolean
+          description: Path request counts reconcile with the route total in every hour of the window.
+        telemetry_complete:
+          type: boolean
+          description: Platform telemetry completeness for a comparison window, when known.
+    ExecutionPathHistoryResponse:
+      type: object
+      required: [from, until, budget_ms, hours, previous, current]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        first_observed_hour:
+          type: string
+          format: date-time
+          description: First hour in this response with recorded execution-path data.
+        budget_ms: {type: integer}
+        hours:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionPathHistoryWindow'
+        previous:
+          $ref: '#/components/schemas/ExecutionPathHistoryWindow'
+        current:
+          $ref: '#/components/schemas/ExecutionPathHistoryWindow'
+    RequestExecutionPathsResponse:
+      type: object
+      required: [from, until, window_clamped, budget_ms, truncated, cohorts]
+      properties:
+        matched_minutes:
+          type: array
+          description: Echoes the explicit minute subset when supplied.
+          items: {type: string, format: date-time}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        deployment_id: {type: string, format: uuid, description: Echoes the deployment filter when supplied.}
+        window_clamped: {type: boolean}
+        budget_ms: {type: integer}
+        truncated: {type: boolean}
+        cohorts:
+          type: array
+          items: {$ref: '#/components/schemas/RequestExecutionCohort'}
+        telemetry_complete: {type: boolean}
+        telemetry_gaps:
+          type: array
+          items: {type: string}
+    SlowRoutesResponse:
+      type: object
+      required: [from, until, window_clamped, budget_ms, ingestion_pending, sample_truncated, more_routes, represented_requests, routes]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        window_clamped: {type: boolean}
+        budget_ms: {type: integer}
+        ingestion_pending: {type: boolean}
+        sample_truncated: {type: boolean}
+        more_routes: {type: boolean}
+        represented_requests: {type: integer, format: int64}
+        routes:
+          type: array
+          items: {$ref: '#/components/schemas/SlowRoute'}
+        regression_impact:
+          $ref: '#/components/schemas/RegressionImpactResponse'
+    RegressionImpactRoute:
+      type: object
+      required: [app, route, method, status, previous, current]
+      properties:
+        app: {type: string}
+        route: {type: string}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+        status:
+          type: string
+          enum: [regression, uncertain, insufficient_baseline, incomplete_telemetry]
+        previous:
+          $ref: '#/components/schemas/ExecutionPathHistoryStats'
+        current:
+          $ref: '#/components/schemas/ExecutionPathHistoryStats'
+    RegressionImpactResponse:
+      type: object
+      required: [previous_from, current_from, until, compared_routes, insufficient_baselines, incomplete_telemetry, more_routes, routes]
+      properties:
+        previous_from: {type: string, format: date-time}
+        current_from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        compared_routes: {type: integer, format: int64, minimum: 0}
+        insufficient_baselines: {type: integer, format: int64, minimum: 0}
+        incomplete_telemetry: {type: integer, format: int64, minimum: 0}
+        more_routes: {type: boolean}
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegressionImpactRoute'
+    SlowRoute:
+      type: object
+      required: [app, route, method, requests, over_budget, breach_rate_pct, over_budget_after_wake, over_budget_unknown, observed_wakes]
+      properties:
+        app: {type: string}
+        route: {type: string}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+        requests: {type: integer, format: int64}
+        over_budget: {type: integer, format: int64}
+        breach_rate_pct: {type: number}
+        over_budget_after_wake: {type: integer, format: int64}
+        over_budget_unknown:
+          type: integer
+          format: int64
+          description: Over-budget requests without reliable execution-path evidence.
+        observed_wakes: {type: integer, format: int64}
+    RequestExecutionCohort:
+      type: object
+      required: [path, requests, over_budget, p95_ms, observed_wakes]
+      properties:
+        path: {type: string, enum: [warm, snapshot_restore, fresh_boot, unknown]}
+        requests: {type: integer, format: int64}
+        over_budget: {type: integer, format: int64}
+        p95_ms: {type: integer}
+        p95_wake_wait_ms:
+          type: integer
+          description: Per-request admission wait p95. Present for observed wake cohorts.
+        observed_wakes: {type: integer, format: int64}
+        example_wake_id: {type: string, format: uuid}
+        wake_wait: {$ref: '#/components/schemas/RequestExecutionTiming'}
+        guest_execution: {$ref: '#/components/schemas/RequestExecutionTiming'}
+    RequestExecutionTiming:
+      type: object
+      description: Weighted p95 and coverage for requests with this measured stage.
+      required: [p95_ms, measured_requests, example_request_id]
+      properties:
+        p95_ms: {type: integer}
+        measured_requests: {type: integer, format: int64}
+        example_request_id: {type: string, format: uuid, description: Retained request row with a measured duration nearest this stage p95.}
+    RequestAnalyticsWindowTotals:
+      type: object
+      description: Whole-window totals for the selected route and method. Percentiles are computed over the combined request population.
+      required: [requests, error_requests, error_rate_pct, cold_boots, p50_ms, p95_ms, p99_ms]
+      properties:
+        requests: {type: integer, format: int64}
+        error_requests: {type: integer, format: int64}
+        error_rate_pct: {type: number, format: double}
+        cold_boots: {type: integer, format: int64}
+        p50_ms: {type: integer}
+        p95_ms: {type: integer}
+        p99_ms: {type: integer}
     RequestAnalyticsTimeseriesResponse:
       type: object
       description: |
-        Zero-filled UTC hourly request analytics for
+        Zero-filled UTC request analytics for
         `GET /v1/apps/{slug}/analytics/timeseries`. The effective window is
         half-open [from, until) and bounded by plan retention.
       required: [slug, since, from, until, window_clamped, bucket, points, as_of]
@@ -52377,13 +52727,16 @@ components:
         route: {type: string, maxLength: 256, description: "Exact bounded route-label filter when a route-level series was requested."}
         method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER], description: "Exact method filter when a route-level series was requested."}
         since: {type: string, description: "Effective series lookback after retention clamping."}
-        from: {type: string, format: date-time, description: "First instant represented by the hourly series."}
-        until: {type: string, format: date-time, description: "Exclusive end instant represented by the hourly series."}
+        from: {type: string, format: date-time, description: "First instant represented by the series."}
+        until: {type: string, format: date-time, description: "Exclusive end instant represented by the series."}
         window_clamped: {type: boolean, description: "Indicates the series start was limited by plan retention."}
-        bucket: {type: string, enum: [1h], description: "UTC bucket size."}
+        bucket: {type: string, enum: [1h, 5m], description: "UTC bucket size."}
         points:
           type: array
           items: {$ref: '#/components/schemas/RequestAnalyticsTimeseriesPoint'}
+        window_totals:
+          description: Included for an ungrouped series filtered to an exact route and method.
+          $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id]}
         series:
           type: array

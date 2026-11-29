@@ -1168,6 +1168,11 @@ var (
 	ObjectUploadGrantLookups = objectUploadGrantLookups
 )
 
+// EvaluateRouteMonitorAtForTest drives the worker at a settled replay timestamp.
+func (s *PgStore) EvaluateRouteMonitorAtForTest(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, now)
+}
+
 // BeginTrafficBindingForTest opens the app binding transaction a deploy uses,
 // so a test can time its analysis bound (Hunt 31 H31-11).
 func (s *PgStore) BeginTrafficBindingForTest(ctx context.Context, account, appID string) (pgx.Tx, error) {

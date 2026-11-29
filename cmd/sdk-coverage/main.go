@@ -1371,10 +1371,12 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/route-monitor/preview":                                       "PreviewRouteMonitor",
 	"GET /v1/apps/{slug}/route-monitor/report":                                         "GetRouteMonitorReport",
 	"GET /v1/apps/{slug}/route-monitor/incidents":                                      "ListRouteMonitorIncidents",
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}":                         "GetRouteRegressionEvidence",
 	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":                           "GetRouteMonitorIncident",
 	"GET /v1/apps/{slug}/route-health/gate":                                            "GetRouteHealthGate",
 	"PUT /v1/apps/{slug}/route-health/gate":                                            "SetRouteHealthGate",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}":                        "GetRouteHealthReport",
+	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/impact":                 "GetCanaryImpact",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/investigation":          "GetRouteHealthInvestigation",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history":                "ListRouteHealthHistory",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history/{decision_id}":  "GetRouteHealthHistoryEntry",
@@ -2882,13 +2884,17 @@ var methodRouteMap = map[string]string{
 	// to match the sibling per-app family (GetAppMetrics,
 	// GetAppSLO, GetAppRoutes) and use the DTO type name
 	// (AppUsageSummary) for the noun.
-	"GET /v1/apps/{slug}/wake-timeline":             "GetAppWakeTimeline",
-	"GET /v1/apps/{slug}/usage":                     "GetAppUsageSummary",
-	"GET /v1/apps/{slug}/analytics":                 "GetAppRequestAnalytics",
-	"GET /v1/apps/{slug}/analytics/timeseries":      "GetAppRequestAnalyticsTimeseries",
-	"GET /v1/apps/{slug}/analytics/route-customers": "GetAppRouteCustomerUsage",
-	"GET /v1/apps/{slug}/analytics/route-resources": "GetAppRouteResources",
-	"GET /v1/apps/{slug}/mcp-tool-insights":         "GetMCPToolInsights",
+	"GET /v1/apps/{slug}/wake-timeline":                    "GetAppWakeTimeline",
+	"GET /v1/apps/{slug}/usage":                            "GetAppUsageSummary",
+	"GET /v1/apps/{slug}/analytics":                        "GetAppRequestAnalytics",
+	"GET /v1/analytics/route-regressions":                  "ListWorkspaceRouteRegressions",
+	"GET /v1/analytics/slow-routes":                        "GetSlowRoutes",
+	"GET /v1/apps/{slug}/analytics/execution-paths":        "GetAppRequestExecutionPaths",
+	"GET /v1/apps/{slug}/analytics/execution-path-history": "GetAppExecutionPathHistory",
+	"GET /v1/apps/{slug}/analytics/timeseries":             "GetAppRequestAnalyticsTimeseries",
+	"GET /v1/apps/{slug}/analytics/route-customers":        "GetAppRouteCustomerUsage",
+	"GET /v1/apps/{slug}/analytics/route-resources":        "GetAppRouteResources",
+	"GET /v1/apps/{slug}/mcp-tool-insights":                "GetMCPToolInsights",
 
 	// ADR-127 / PR-A — production debugger data plane. The
 	// auto-derivation would produce GetAppsSlugDebugRequests

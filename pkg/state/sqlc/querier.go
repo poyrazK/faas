@@ -4608,6 +4608,7 @@ type Querier interface {
 	// ADR-847: apps whose route health gate opts a selector into probes and that
 	// have exactly one in-flight canary candidate in the default scope.
 	ListRouteProbeTargets(ctx context.Context, db DBTX, batchLimit int32) ([]ListRouteProbeTargetsRow, error)
+	ListRouteRegressionRollbackEvidence(ctx context.Context, db DBTX, arg ListRouteRegressionRollbackEvidenceParams) ([]ListRouteRegressionRollbackEvidenceRow, error)
 	// Rules with no webhook whose only channel is this one: deleting it would
 	// leave them no destination (ADR-20261029203000).
 	ListRulesOnlyNotifyingChannel(ctx context.Context, db DBTX, arg ListRulesOnlyNotifyingChannelParams) ([]ListRulesOnlyNotifyingChannelRow, error)
@@ -4742,6 +4743,10 @@ type Querier interface {
 	ListWorkflowScheduleCandidates(ctx context.Context, db DBTX, arg ListWorkflowScheduleCandidatesParams) ([]ListWorkflowScheduleCandidatesRow, error)
 	ListWorkflowScheduleCursors(ctx context.Context, db DBTX, appID pgtype.UUID) ([]WorkflowScheduleCursor, error)
 	ListWorkflowScheduleOccurrences(ctx context.Context, db DBTX, arg ListWorkflowScheduleOccurrencesParams) ([]WorkflowScheduleOccurrence, error)
+	// Both IDs in each scope row come from app-level authorization. The
+	// history uses retained comparisons and never scans request telemetry.
+	ListWorkspaceRouteRegressionHistory(ctx context.Context, db DBTX, arg ListWorkspaceRouteRegressionHistoryParams) ([]ListWorkspaceRouteRegressionHistoryRow, error)
+	ListWorkspaceRouteRegressions(ctx context.Context, db DBTX, arg ListWorkspaceRouteRegressionsParams) ([]ListWorkspaceRouteRegressionsRow, error)
 	LiveEnvironmentWorkloadDeploymentsForServing(ctx context.Context, db DBTX, arg LiveEnvironmentWorkloadDeploymentsForServingParams) ([]LiveEnvironmentWorkloadDeploymentsForServingRow, error)
 	// Collapse deployment overlap before limiting distinct app owners. Two release
 	// identities from one app must not hide a different owner of the same source.
@@ -5154,6 +5159,7 @@ type Querier interface {
 	LockRouteHealthRecoveryLease(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	LockRouteHealthRecoverySiblings(ctx context.Context, db DBTX, arg LockRouteHealthRecoverySiblingsParams) ([]LockRouteHealthRecoverySiblingsRow, error)
 	LockRouteMonitor(ctx context.Context, db DBTX, arg LockRouteMonitorParams) (LockRouteMonitorRow, error)
+	LockRouteMonitorRegressionShadow(ctx context.Context, db DBTX, arg LockRouteMonitorRegressionShadowParams) ([]byte, error)
 	// ADR-845: waits for an in-flight evaluation instead of skipping it, so the
 	// claim reads the incident that evaluation committed.
 	LockRouteMonitorRollbackIncident(ctx context.Context, db DBTX, arg LockRouteMonitorRollbackIncidentParams) (LockRouteMonitorRollbackIncidentRow, error)
@@ -6524,6 +6530,7 @@ type Querier interface {
 	PruneRouteMonitorIncidents(ctx context.Context, db DBTX, arg PruneRouteMonitorIncidentsParams) error
 	PruneRouteProbeObservations(ctx context.Context, db DBTX, before pgtype.Timestamptz) error
 	PruneRouteProbeRounds(ctx context.Context, db DBTX, before pgtype.Timestamptz) error
+	PruneRouteRegressionEvidence(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	PruneRuntimeUpgradeGatewayDrains(ctx context.Context, db DBTX, limit int32) (int64, error)
 	PruneRuntimeUpgradeGatewayReceipts(ctx context.Context, db DBTX, arg PruneRuntimeUpgradeGatewayReceiptsParams) error
 	PruneStoredWorkflowLiveBaselineHistory(ctx context.Context, db DBTX, arg PruneStoredWorkflowLiveBaselineHistoryParams) error
@@ -7233,6 +7240,12 @@ type Querier interface {
 	// are not production work and keep their own caps.
 	ReadQueueReplayAdmission(ctx context.Context, db DBTX, id pgtype.UUID) (ReadQueueReplayAdmissionRow, error)
 	ReadReleaseAdditionApp(ctx context.Context, db DBTX, appID string) (ReadReleaseAdditionAppRow, error)
+	// Ownership comes from the app-scoped instance link. Check coverage
+	// independently: a missing usage row in an uncovered minute is not zero.
+	ReadReleaseEfficiencyCompute(ctx context.Context, db DBTX, arg ReadReleaseEfficiencyComputeParams) (ReadReleaseEfficiencyComputeRow, error)
+	ReadReleaseEfficiencyTarget(ctx context.Context, db DBTX, arg ReadReleaseEfficiencyTargetParams) (ReadReleaseEfficiencyTargetRow, error)
+	// Limit retained rows, then weight the aggregated rows by their request count.
+	ReadReleaseEfficiencyTraffic(ctx context.Context, db DBTX, arg ReadReleaseEfficiencyTrafficParams) (ReadReleaseEfficiencyTrafficRow, error)
 	ReadReleaseReview(ctx context.Context, db DBTX, arg ReadReleaseReviewParams) (ReadReleaseReviewRow, error)
 	ReadReleaseWorkerRunningProof(ctx context.Context, db DBTX, deploymentID string) ([]ReadReleaseWorkerRunningProofRow, error)
 	ReadRetainedDeploymentOpenAPISnapshot(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (ReadRetainedDeploymentOpenAPISnapshotRow, error)
@@ -7240,6 +7253,7 @@ type Querier interface {
 	ReadRouteCheckHistoryEntry(ctx context.Context, db DBTX, arg ReadRouteCheckHistoryEntryParams) ([]byte, error)
 	ReadRouteHealthDeployment(ctx context.Context, db DBTX, arg ReadRouteHealthDeploymentParams) (ReadRouteHealthDeploymentRow, error)
 	ReadRouteHealthGate(ctx context.Context, db DBTX, arg ReadRouteHealthGateParams) ([]byte, error)
+	ReadRouteHealthHistoryByKey(ctx context.Context, db DBTX, arg ReadRouteHealthHistoryByKeyParams) ([]byte, error)
 	ReadRouteHealthHistoryEntry(ctx context.Context, db DBTX, arg ReadRouteHealthHistoryEntryParams) ([]byte, error)
 	// updated_at is when the status began; a hold keeps its first blocking
 	// decision's time while its context lasts (ADR-20261028110044).
@@ -7248,6 +7262,7 @@ type Querier interface {
 	ReadRouteMonitorConfig(ctx context.Context, db DBTX, arg ReadRouteMonitorConfigParams) (string, error)
 	ReadRouteMonitorIncident(ctx context.Context, db DBTX, arg ReadRouteMonitorIncidentParams) ([]byte, error)
 	ReadRouteMonitorRecoveryCustomers(ctx context.Context, db DBTX, arg ReadRouteMonitorRecoveryCustomersParams) ([]byte, error)
+	ReadRouteMonitorRegressionShadow(ctx context.Context, db DBTX, arg ReadRouteMonitorRegressionShadowParams) ([]byte, error)
 	// Route policy snapshots, locked batches, and receipts (ADR-438).
 	ReadRoutePolicyAccount(ctx context.Context, db DBTX, arg ReadRoutePolicyAccountParams) ([]byte, error)
 	ReadRoutePolicyApp(ctx context.Context, db DBTX, arg ReadRoutePolicyAppParams) ([]byte, error)
@@ -7257,6 +7272,12 @@ type Querier interface {
 	ReadRoutePolicyReceipt(ctx context.Context, db DBTX, arg ReadRoutePolicyReceiptParams) ([]byte, error)
 	ReadRoutePolicyReceiptByKey(ctx context.Context, db DBTX, arg ReadRoutePolicyReceiptByKeyParams) (ReadRoutePolicyReceiptByKeyRow, error)
 	ReadRoutePolicyRules(ctx context.Context, db DBTX, appID string) ([][]byte, error)
+	ReadRouteRegressionEvidence(ctx context.Context, db DBTX, arg ReadRouteRegressionEvidenceParams) ([]byte, error)
+	ReadRouteRegressionEvidenceBatch(ctx context.Context, db DBTX, arg ReadRouteRegressionEvidenceBatchParams) ([]ReadRouteRegressionEvidenceBatchRow, error)
+	// A plain rollback settles at the deployment's recorded cutover. Checked
+	// rollback receipts also carry the operation's DB write time and an app-clock
+	// completion; both must describe the current activation of the target.
+	ReadRouteRegressionRollbackCutover(ctx context.Context, db DBTX, arg ReadRouteRegressionRollbackCutoverParams) (ReadRouteRegressionRollbackCutoverRow, error)
 	ReadRuntimeAppEnvForDeployment(ctx context.Context, db DBTX, arg ReadRuntimeAppEnvForDeploymentParams) (ReadRuntimeAppEnvForDeploymentRow, error)
 	ReadRuntimeAppValuesForDeployment(ctx context.Context, db DBTX, arg ReadRuntimeAppValuesForDeploymentParams) (ReadRuntimeAppValuesForDeploymentRow, error)
 	ReadRuntimeInstanceConfigProof(ctx context.Context, db DBTX, arg ReadRuntimeInstanceConfigProofParams) (ReadRuntimeInstanceConfigProofRow, error)
@@ -7289,6 +7310,9 @@ type Querier interface {
 	ReadRuntimeUpgradePublicEdgeWithdrawalReceipt(ctx context.Context, db DBTX, withdrawalID pgtype.UUID) (RuntimeUpgradePublicEdgeWithdrawalReceipt, error)
 	// Saved route intent is read with the same app ownership filters (ADR-448).
 	ReadSavedRouteRequirements(ctx context.Context, db DBTX, arg ReadSavedRouteRequirementsParams) ([]byte, error)
+	// The run owns the live developer session, and the deployment existed before
+	// sampling began. A production app cannot be selected by these identifiers.
+	ReadScenarioEfficiencyApp(ctx context.Context, db DBTX, arg ReadScenarioEfficiencyAppParams) (pgtype.UUID, error)
 	ReadScheduledStartDeployment(ctx context.Context, db DBTX, id pgtype.UUID) (ReadScheduledStartDeploymentRow, error)
 	ReadSecretEncryptionKeyUsage(ctx context.Context, db DBTX, kid string) (ReadSecretEncryptionKeyUsageRow, error)
 	ReadSecretKeyRetirementFence(ctx context.Context, db DBTX) (int64, error)
@@ -7684,6 +7708,7 @@ type Querier interface {
 	ReleaseDetachedPrivateNetworkServiceAddress(ctx context.Context, db DBTX, arg ReleaseDetachedPrivateNetworkServiceAddressParams) error
 	ReleaseEdgeRuleAccountMutationLock(ctx context.Context, db DBTX, accountID string) (bool, error)
 	ReleaseEdgeRuleMutationLock(ctx context.Context, db DBTX, appID string) (bool, error)
+	ReleaseEfficiencyBaselineServed(ctx context.Context, db DBTX, arg ReleaseEfficiencyBaselineServedParams) (bool, error)
 	ReleaseEnvironmentGitOpsField(ctx context.Context, db DBTX, arg ReleaseEnvironmentGitOpsFieldParams) error
 	ReleaseEnvironmentGitOpsLease(ctx context.Context, db DBTX, arg ReleaseEnvironmentGitOpsLeaseParams) (int64, error)
 	ReleaseEnvironmentGitSourceOverrides(ctx context.Context, db DBTX, sourceID pgtype.UUID) error
@@ -7797,7 +7822,13 @@ type Querier interface {
 	RequestAnalyticsCountedRequests(ctx context.Context, db DBTX, arg RequestAnalyticsCountedRequestsParams) (RequestAnalyticsCountedRequestsRow, error)
 	// Prefer independent gateway counting proof for rollups, while raw responses
 	// require raw delivery proof. Later heartbeats never rewrite historical proof.
-	RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg RequestAnalyticsCoverageGapsParams) ([]string, error)
+	RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg RequestAnalyticsCoverageGapsParams) ([]RequestAnalyticsCoverageGapsRow, error)
+	// Read the route denominator and the bounded path cohorts from one snapshot.
+	// Merge both histogram representations while old writers remain in service.
+	RequestAnalyticsExecutionPathHours(ctx context.Context, db DBTX, arg RequestAnalyticsExecutionPathHoursParams) ([]RequestAnalyticsExecutionPathHoursRow, error)
+	// Score both settled periods across the authorized app/owner pairs. Budget
+	// ordinals come from the same histogram boundaries as execution path history.
+	RequestAnalyticsRegressionImpact(ctx context.Context, db DBTX, arg RequestAnalyticsRegressionImpactParams) ([]RequestAnalyticsRegressionImpactRow, error)
 	RequestAnalyticsRollupByDeployment(ctx context.Context, db DBTX, arg RequestAnalyticsRollupByDeploymentParams) ([]RequestAnalyticsRollupByDeploymentRow, error)
 	// Per-route deployment split for the customer analytics window. Routes are
 	// bounded to the same top-N surface as route analytics, and each route keeps
@@ -7810,7 +7841,7 @@ type Querier interface {
 	// either side from the minute tier (amendment 2); callers pass an empty
 	// hour range to read minutes only. Groups are (dimension, method) over the
 	// window, top sqlc.arg(group_limit) by requests, the rest folded into one
-	// __other__ group; with hourly they are also split by UTC hour (callers
+	// __other__ group; with hourly they are also split by UTC bucket (callers
 	// zero-fill). group_by 'status' groups the route rows by HTTP status. The
 	// route/method filter applies to route rows only, so callers pass group_by
 	// 'route' or 'status' with it. A bucket counts when it starts inside the
@@ -7828,6 +7859,9 @@ type Querier interface {
 	RequestAnalyticsRollupRouteDeployments(ctx context.Context, db DBTX, arg RequestAnalyticsRollupRouteDeploymentsParams) ([]RequestAnalyticsRollupRouteDeploymentsRow, error)
 	RequestEnvironmentGitOpsRuntimeRefresh(ctx context.Context, db DBTX, arg RequestEnvironmentGitOpsRuntimeRefreshParams) error
 	RequestEventExecutionReconciliation(ctx context.Context, db DBTX, arg RequestEventExecutionReconciliationParams) error
+	// Only an hourly source that started before the baseline can prove the
+	// historical comparison. Delivery evidence is checked for each window.
+	RequestExecutionPathHourlyCoverage(ctx context.Context, db DBTX, arg RequestExecutionPathHourlyCoverageParams) ([]pgtype.UUID, error)
 	// gatewayd-internal, after a serving instance answered 5xx. Succeeds only
 	// when the app opted in, the instance is a running non-fork instance of the
 	// app, nothing is in flight and the cooldown has passed.
@@ -7881,9 +7915,10 @@ type Querier interface {
 	// request. Latency representatives are conservative within the bucket
 	// width documented by requestTelemetryLatencyBucketUpperBound.
 	RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsSummaryParams) (RequestTelemetryAnalyticsSummaryRow, error)
-	// Zero-filled UTC hourly request analytics for customer charts. The
+	// Zero-filled UTC time bucket request analytics for customer charts. The
 	// recorder collapses rows by count, so all totals and percentile ranks
 	// expand that weight rather than counting stored rows.
+	// The null bucket carries whole-window ranks from the same filtered rows.
 	RequestTelemetryAnalyticsTimeseries(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsTimeseriesParams) ([]RequestTelemetryAnalyticsTimeseriesRow, error)
 	// Zero-filled hourly series for a bounded top-N analytics dimension. The
 	// group set is selected over the whole window, then every selected group is
@@ -7912,6 +7947,9 @@ type Querier interface {
 	// aggregate-row totals. Uses request_telemetry_app_dep_received_idx.
 	// $6 is the regression view (see RequestTelemetryBaselineP95ByRoute).
 	RequestTelemetryByDeployment(ctx context.Context, db DBTX, arg RequestTelemetryByDeploymentParams) ([]RequestTelemetryByDeploymentRow, error)
+	// Use the indexed app/deployment time bounds. Window scores are suppressed
+	// when the capped sample omits eligible rows on either deployment.
+	RequestTelemetryCanaryImpact(ctx context.Context, db DBTX, arg RequestTelemetryCanaryImpactParams) ([]RequestTelemetryCanaryImpactRow, error)
 	// Bounded candidate/stable health summary for the deployment circuit breaker.
 	// `count` weights collapsed telemetry rows; compute request and 5xx totals,
 	// overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
@@ -7951,6 +7989,9 @@ type Querier interface {
 	// the platform's own refusals and requests pinned to a deployment are not
 	// the deployment's errors.
 	RequestTelemetryErrorsByRoute(ctx context.Context, db DBTX, arg RequestTelemetryErrorsByRouteParams) ([]RequestTelemetryErrorsByRouteRow, error)
+	// Keep the newest retained aggregates and explicitly report when the row
+	// budget excludes older aggregates. Weights preserve the gateway's Counts.
+	RequestTelemetryExecutionPaths(ctx context.Context, db DBTX, arg RequestTelemetryExecutionPathsParams) ([]RequestTelemetryExecutionPathsRow, error)
 	// Whether the app has raw telemetry received in [window_from, window_until).
 	// Analytics backdates a rollup tier's coverage over a span with none
 	// (ADR-20261103113952 amendment 4).
@@ -7978,6 +8019,9 @@ type Querier interface {
 	// percentiles as in RequestTelemetryCircuitBreakerSummary. Both windows use
 	// request_telemetry_app_dep_received_idx.
 	RequestTelemetrySharedRouteLatency(ctx context.Context, db DBTX, arg RequestTelemetrySharedRouteLatencyParams) (RequestTelemetrySharedRouteLatencyRow, error)
+	// Scope pairs are selected by authorization, not caller-supplied app IDs.
+	// Bound how much each app can contribute before ranking the workspace.
+	RequestTelemetrySlowRoutes(ctx context.Context, db DBTX, arg RequestTelemetrySlowRoutesParams) ([]RequestTelemetrySlowRoutesRow, error)
 	RequeueFailedWorkflowStepForRetry(ctx context.Context, db DBTX, arg RequeueFailedWorkflowStepForRetryParams) (int64, error)
 	RequeueFireNowRequest(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	// Returns a running claim to the queue after a borrowed slot gave its memory
@@ -8270,6 +8314,9 @@ type Querier interface {
 	// first, for the route_monitor_incidents alert metric. total counts every
 	// match, not only the rows returned.
 	RouteMonitorIncidentsSince(ctx context.Context, db DBTX, arg RouteMonitorIncidentsSinceParams) ([]RouteMonitorIncidentsSinceRow, error)
+	// The route join preserves the exact normalized method and path of the
+	// production route monitor. Probe with one extra row to reject a partial read.
+	RouteMonitorRegressionObservations(ctx context.Context, db DBTX, arg RouteMonitorRegressionObservationsParams) ([]RouteMonitorRegressionObservationsRow, error)
 	// The app's production routing lane (state.ProductionRoutingDeployments): a
 	// project's named production scope once it carries traffic, or while the
 	// legacy default lane is dark; otherwise the default scope
@@ -8279,6 +8326,12 @@ type Querier interface {
 	// ADR-1446: probe totals per deployment over a canary stage, for meterd's
 	// circuit breaker.
 	RouteProbeTotalsByDeployment(ctx context.Context, db DBTX, arg RouteProbeTotalsByDeploymentParams) ([]RouteProbeTotalsByDeploymentRow, error)
+	// Compare exactly the request population saved by the route evaluator.
+	// Identity ownership is checked from the ID recorded with each request.
+	RouteRegressionCustomerSamples(ctx context.Context, db DBTX, arg RouteRegressionCustomerSamplesParams) ([]RouteRegressionCustomerSamplesRow, error)
+	// Read only exact production route windows. If the batch exceeds the
+	// retained-row budget, the receipt still keeps its proven route totals.
+	RouteRegressionEvidencePaths(ctx context.Context, db DBTX, arg RouteRegressionEvidencePathsParams) ([]RouteRegressionEvidencePathsRow, error)
 	// ADR-20261028110044 amendment 6: the captured contract of the deployment an
 	// app's route removal policy holds as its baseline. The gateway labels
 	// requests with its templates when the app's current document no longer
@@ -9384,7 +9437,9 @@ type Querier interface {
 	WriteRouteHealthNotificationState(ctx context.Context, db DBTX, arg WriteRouteHealthNotificationStateParams) error
 	WriteRouteMonitorConfig(ctx context.Context, db DBTX, arg WriteRouteMonitorConfigParams) error
 	WriteRouteMonitorIncident(ctx context.Context, db DBTX, arg WriteRouteMonitorIncidentParams) error
+	WriteRouteMonitorRegressionShadow(ctx context.Context, db DBTX, arg WriteRouteMonitorRegressionShadowParams) error
 	WriteRouteMonitorState(ctx context.Context, db DBTX, arg WriteRouteMonitorStateParams) error
+	WriteRouteRegressionEvidence(ctx context.Context, db DBTX, arg WriteRouteRegressionEvidenceParams) error
 	WriteRuntimeScalingState(ctx context.Context, db DBTX, arg WriteRuntimeScalingStateParams) error
 	// Serialized by the owned app row lock, including the first insert.
 	WriteSavedRouteRequirements(ctx context.Context, db DBTX, arg WriteSavedRouteRequirementsParams) error

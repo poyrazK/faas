@@ -32510,6 +32510,13 @@ func (s *PgStore) RequestTelemetryAnalyticsByRouteDeployment(ctx context.Context
 	})
 }
 
+// RequestTelemetryExecutionPaths reads the bounded retained execution cohorts.
+func (s *PgStore) RequestTelemetryExecutionPaths(ctx context.Context, arg sqlc.RequestTelemetryExecutionPathsParams) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+		return s.appErrorsQueries().RequestTelemetryExecutionPaths(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryAnalyticsTimeseries backs the zero-filled hourly customer
 // analytics chart. The SQL query weights collapsed telemetry rows by count.
 func (s *PgStore) RequestTelemetryAnalyticsTimeseries(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {

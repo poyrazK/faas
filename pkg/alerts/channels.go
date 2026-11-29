@@ -197,6 +197,17 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 	}
 	if msg.AppSlug = e.appSlug(ctx, rule.AppID); msg.AppSlug != "" && e.dashboardBaseURL != "" {
 		msg.DashboardURL = e.dashboardBaseURL + "/dashboard/apps/" + msg.AppSlug
+		if rule.Metric == state.AlertMetricRouteMonitorIncidents {
+			firedAt := now
+			if event == alertchannels.EventResolve {
+				firedAt = rule.LastFiredAt
+			}
+			if !firedAt.After(now) {
+				if path := e.routeMonitorAlertPath(ctx, rule, msg.AppSlug, firedAt); path != "" {
+					msg.DashboardURL = e.dashboardBaseURL + path
+				}
+			}
+		}
 	}
 	if event == alertchannels.EventFire {
 		if lc, ok := e.readLogContext(ctx, rule, msg.AppSlug, now); ok {

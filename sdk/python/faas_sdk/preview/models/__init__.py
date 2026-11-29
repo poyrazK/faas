@@ -698,6 +698,12 @@ from .bulk_issue_action_response import BulkIssueActionResponse
 from .bulk_issue_lifecycle_action import BulkIssueLifecycleAction
 from .bulk_issue_lifecycle_action_action import BulkIssueLifecycleActionAction
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_impact_range import CanaryImpactRange
+from .canary_impact_response import CanaryImpactResponse
+from .canary_impact_response_status import CanaryImpactResponseStatus
+from .canary_impact_route import CanaryImpactRoute
+from .canary_impact_route_method import CanaryImpactRouteMethod
+from .canary_impact_route_status import CanaryImpactRouteStatus
 from .canary_preset_spec import CanaryPresetSpec
 from .canary_preset_spec_preset import CanaryPresetSpecPreset
 from .canary_profile_signal import CanaryProfileSignal
@@ -1368,6 +1374,7 @@ from .debug_suspected_dependency import DebugSuspectedDependency
 from .debug_suspected_dependency_reason import DebugSuspectedDependencyReason
 from .debug_suspected_dependency_type import DebugSuspectedDependencyType
 from .debug_telemetry_list_filters import DebugTelemetryListFilters
+from .debug_telemetry_list_filters_method import DebugTelemetryListFiltersMethod
 from .debug_telemetry_list_response import DebugTelemetryListResponse
 from .debug_telemetry_request_item import DebugTelemetryRequestItem
 from .debug_telemetry_request_item_evidence_status import DebugTelemetryRequestItemEvidenceStatus
@@ -2205,6 +2212,11 @@ from .execution_limit_request_memory_mb import ExecutionLimitRequestMemoryMb
 from .execution_list_response import ExecutionListResponse
 from .execution_network_policy import ExecutionNetworkPolicy
 from .execution_network_policy_mode import ExecutionNetworkPolicyMode
+from .execution_path_history_cohort import ExecutionPathHistoryCohort
+from .execution_path_history_cohort_path import ExecutionPathHistoryCohortPath
+from .execution_path_history_response import ExecutionPathHistoryResponse
+from .execution_path_history_stats import ExecutionPathHistoryStats
+from .execution_path_history_window import ExecutionPathHistoryWindow
 from .execution_pipeline_artifact_ref import ExecutionPipelineArtifactRef
 from .execution_pipeline_attempt_response import ExecutionPipelineAttemptResponse
 from .execution_pipeline_attempt_response_status import ExecutionPipelineAttemptResponseStatus
@@ -2258,6 +2270,7 @@ from .execution_workflow_response import ExecutionWorkflowResponse
 from .execution_workflow_status_counts import ExecutionWorkflowStatusCounts
 from .execution_workflow_usage import ExecutionWorkflowUsage
 from .export_app_debug_requests_format import ExportAppDebugRequestsFormat
+from .export_app_debug_requests_method import ExportAppDebugRequestsMethod
 from .export_focus_invoices_format import ExportFOCUSInvoicesFormat
 from .export_outbound_ai_tag_usage_format import ExportOutboundAITagUsageFormat
 from .export_outbound_integration_ai_user_usage_format import ExportOutboundIntegrationAIUserUsageFormat
@@ -2439,6 +2452,7 @@ from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
 from .get_account_slo_window import GetAccountSLOWindow
 from .get_app_data_api_usage_granularity import GetAppDataAPIUsageGranularity
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
+from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
 from .get_app_log_event_facets_source import GetAppLogEventFacetsSource
 from .get_app_metrics_range import GetAppMetricsRange
@@ -2448,8 +2462,10 @@ from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_operational_summary_scope import GetAppOperationalSummaryScope
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
+from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
+from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
 from .get_app_routes_scope import GetAppRoutesScope
 from .get_app_slo_window import GetAppSLOWindow
@@ -2493,6 +2509,7 @@ from .get_route_health_investigation_status_code import GetRouteHealthInvestigat
 from .get_route_health_report_customer_group_by import GetRouteHealthReportCustomerGroupBy
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
 from .get_service_map_range import GetServiceMapRange
+from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .get_workflow_operation_execution_control_x_gregale_operation_execution_kind import (
     GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind,
@@ -2833,6 +2850,7 @@ from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflow
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
+from .list_app_debug_requests_method import ListAppDebugRequestsMethod
 from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
 from .list_billing_run_items_outcome import ListBillingRunItemsOutcome
@@ -2972,6 +2990,8 @@ from .list_workflow_schedules_response import ListWorkflowSchedulesResponse
 from .list_workflow_schedules_response_unavailable_reason import ListWorkflowSchedulesResponseUnavailableReason
 from .list_workflow_step_attempts_response import ListWorkflowStepAttemptsResponse
 from .list_workflow_steps_response import ListWorkflowStepsResponse
+from .list_workspace_route_regressions_outcome import ListWorkspaceRouteRegressionsOutcome
+from .list_workspace_route_regressions_view import ListWorkspaceRouteRegressionsView
 from .log_event_facets_response import LogEventFacetsResponse
 from .log_events_response import LogEventsResponse
 from .log_excerpt import LogExcerpt
@@ -5770,6 +5790,10 @@ from .register_scenario_test_response_network_mode import RegisterScenarioTestRe
 from .register_scenario_test_response_policy_version import RegisterScenarioTestResponsePolicyVersion
 from .register_scenario_test_response_recorder_version import RegisterScenarioTestResponseRecorderVersion
 from .register_scenario_test_response_webhook_mode import RegisterScenarioTestResponseWebhookMode
+from .regression_impact_response import RegressionImpactResponse
+from .regression_impact_route import RegressionImpactRoute
+from .regression_impact_route_method import RegressionImpactRouteMethod
+from .regression_impact_route_status import RegressionImpactRouteStatus
 from .rekey_progress import RekeyProgress
 from .release_approval_decision import ReleaseApprovalDecision
 from .release_approval_decision_decision import ReleaseApprovalDecisionDecision
@@ -5848,11 +5872,16 @@ from .request_analytics_timeseries_response_group_by import RequestAnalyticsTime
 from .request_analytics_timeseries_response_method import RequestAnalyticsTimeseriesResponseMethod
 from .request_analytics_timeseries_series import RequestAnalyticsTimeseriesSeries
 from .request_analytics_timeseries_series_method import RequestAnalyticsTimeseriesSeriesMethod
+from .request_analytics_window_totals import RequestAnalyticsWindowTotals
 from .request_audit_list_response import RequestAuditListResponse
 from .request_audit_record import RequestAuditRecord
 from .request_data_connection_check import RequestDataConnectionCheck
 from .request_data_connection_check_mode import RequestDataConnectionCheckMode
 from .request_event_execution_lineage_case_backfill_request import RequestEventExecutionLineageCaseBackfillRequest
+from .request_execution_cohort import RequestExecutionCohort
+from .request_execution_cohort_path import RequestExecutionCohortPath
+from .request_execution_paths_response import RequestExecutionPathsResponse
+from .request_execution_timing import RequestExecutionTiming
 from .rerun_execution_pipeline_request import RerunExecutionPipelineRequest
 from .resize_managed_postgres_database_request import ResizeManagedPostgresDatabaseRequest
 from .resize_managed_postgres_database_request_service_class import ResizeManagedPostgresDatabaseRequestServiceClass
@@ -5979,6 +6008,9 @@ from .route_gate_decision_status import RouteGateDecisionStatus
 from .route_group import RouteGroup
 from .route_group_methods_item import RouteGroupMethodsItem
 from .route_group_result import RouteGroupResult
+from .route_health_canary_impact_evidence import RouteHealthCanaryImpactEvidence
+from .route_health_canary_impact_route import RouteHealthCanaryImpactRoute
+from .route_health_canary_impact_route_status import RouteHealthCanaryImpactRouteStatus
 from .route_health_client_error_finding import RouteHealthClientErrorFinding
 from .route_health_client_error_finding_status import RouteHealthClientErrorFindingStatus
 from .route_health_client_error_finding_status_code import RouteHealthClientErrorFindingStatusCode
@@ -6113,6 +6145,12 @@ from .route_monitor_incident_timeline_route_error_status import RouteMonitorInci
 from .route_monitor_incident_timeline_route_latency_status import RouteMonitorIncidentTimelineRouteLatencyStatus
 from .route_monitor_incident_timeline_route_status import RouteMonitorIncidentTimelineRouteStatus
 from .route_monitor_preview import RouteMonitorPreview
+from .route_monitor_regression_incident import RouteMonitorRegressionIncident
+from .route_monitor_regression_incident_method import RouteMonitorRegressionIncidentMethod
+from .route_monitor_regression_incident_status import RouteMonitorRegressionIncidentStatus
+from .route_monitor_regression_shadow import RouteMonitorRegressionShadow
+from .route_monitor_regression_shadow_status import RouteMonitorRegressionShadowStatus
+from .route_monitor_regression_window import RouteMonitorRegressionWindow
 from .route_monitor_report import RouteMonitorReport
 from .route_monitor_report_coverage import RouteMonitorReportCoverage
 from .route_monitor_report_customer_group_by import RouteMonitorReportCustomerGroupBy
@@ -6151,6 +6189,24 @@ from .route_priority_rule_class import RoutePriorityRuleClass
 from .route_priority_rule_method import RoutePriorityRuleMethod
 from .route_public_exception import RoutePublicException
 from .route_public_exception_method import RoutePublicExceptionMethod
+from .route_regression_customer import RouteRegressionCustomer
+from .route_regression_customer_impact import RouteRegressionCustomerImpact
+from .route_regression_customer_recovery import RouteRegressionCustomerRecovery
+from .route_regression_customer_sample import RouteRegressionCustomerSample
+from .route_regression_customer_summary import RouteRegressionCustomerSummary
+from .route_regression_evidence import RouteRegressionEvidence
+from .route_regression_identity_coverage import RouteRegressionIdentityCoverage
+from .route_regression_impact import RouteRegressionImpact
+from .route_regression_path_sample import RouteRegressionPathSample
+from .route_regression_path_sample_path import RouteRegressionPathSamplePath
+from .route_regression_rollback import RouteRegressionRollback
+from .route_regression_rollback_check import RouteRegressionRollbackCheck
+from .route_regression_rollback_check_reason import RouteRegressionRollbackCheckReason
+from .route_regression_rollback_check_status import RouteRegressionRollbackCheckStatus
+from .route_regression_rollback_comparison import RouteRegressionRollbackComparison
+from .route_regression_rollback_reason import RouteRegressionRollbackReason
+from .route_regression_rollback_status import RouteRegressionRollbackStatus
+from .route_regression_snapshot import RouteRegressionSnapshot
 from .route_removal_approval import RouteRemovalApproval
 from .route_removal_approval_coverage import RouteRemovalApprovalCoverage
 from .route_removal_check import RouteRemovalCheck
@@ -6559,6 +6615,9 @@ from .slo_response import SLOResponse
 from .slo_response_sli import SLOResponseSli
 from .slo_response_window_days import SLOResponseWindowDays
 from .slo_status import SLOStatus
+from .slow_route import SlowRoute
+from .slow_route_method import SlowRouteMethod
+from .slow_routes_response import SlowRoutesResponse
 from .source_ref_deploy_request import SourceRefDeployRequest
 from .source_ref_deploy_request_format import SourceRefDeployRequestFormat
 from .source_ref_deploy_request_native_rollout import SourceRefDeployRequestNativeRollout
@@ -7326,6 +7385,9 @@ from .workload_dependency import WorkloadDependency
 from .workload_dependency_condition import WorkloadDependencyCondition
 from .workload_port import WorkloadPort
 from .workload_port_protocol import WorkloadPortProtocol
+from .workspace_route_regression import WorkspaceRouteRegression
+from .workspace_route_regression_outcome import WorkspaceRouteRegressionOutcome
+from .workspace_route_regressions_response import WorkspaceRouteRegressionsResponse
 
 __all__ = (
     "AccountAbuseHold",
@@ -8018,6 +8080,12 @@ __all__ = (
     "BulkIssueLifecycleAction",
     "BulkIssueLifecycleActionAction",
     "CanaryAdvanceResponse",
+    "CanaryImpactRange",
+    "CanaryImpactResponse",
+    "CanaryImpactResponseStatus",
+    "CanaryImpactRoute",
+    "CanaryImpactRouteMethod",
+    "CanaryImpactRouteStatus",
     "CanaryPresetSpec",
     "CanaryPresetSpecPreset",
     "CanaryProfileSignal",
@@ -8660,6 +8728,7 @@ __all__ = (
     "DebugSuspectedDependencyReason",
     "DebugSuspectedDependencyType",
     "DebugTelemetryListFilters",
+    "DebugTelemetryListFiltersMethod",
     "DebugTelemetryListResponse",
     "DebugTelemetryRequestItem",
     "DebugTelemetryRequestItemEvidenceStatus",
@@ -9457,6 +9526,11 @@ __all__ = (
     "ExecutionListResponse",
     "ExecutionNetworkPolicy",
     "ExecutionNetworkPolicyMode",
+    "ExecutionPathHistoryCohort",
+    "ExecutionPathHistoryCohortPath",
+    "ExecutionPathHistoryResponse",
+    "ExecutionPathHistoryStats",
+    "ExecutionPathHistoryWindow",
     "ExecutionPipelineArtifactRef",
     "ExecutionPipelineAttemptResponse",
     "ExecutionPipelineAttemptResponseStatus",
@@ -9510,6 +9584,7 @@ __all__ = (
     "ExecutionWorkflowStatusCounts",
     "ExecutionWorkflowUsage",
     "ExportAppDebugRequestsFormat",
+    "ExportAppDebugRequestsMethod",
     "ExportFOCUSInvoicesFormat",
     "ExportOutboundAITagUsageFormat",
     "ExportOutboundIntegrationAIUserUsageFormat",
@@ -9691,6 +9766,7 @@ __all__ = (
     "GetAccountSLOWindow",
     "GetAppDataAPIUsageGranularity",
     "GetAppEdgeProtectionRange",
+    "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
     "GetAppLogEventFacetsSource",
     "GetAppMetricsRange",
@@ -9700,8 +9776,10 @@ __all__ = (
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
     "GetAppRequestAnalyticsGroupBy",
+    "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
     "GetAppRequestAnalyticsTimeseriesMethod",
+    "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
     "GetAppRoutesScope",
     "GetAppSLOWindow",
@@ -9743,6 +9821,7 @@ __all__ = (
     "GetRouteHealthReportCustomerGroupBy",
     "GetRuntimePolicyStatusEdgeRulesScope",
     "GetServiceMapRange",
+    "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
     "GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind",
     "GitHubAccountConnection",
@@ -10073,6 +10152,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAdminStatusEventsKind",
+    "ListAppDebugRequestsMethod",
     "ListAuditEventsResponse",
     "ListAuditLogResponse",
     "ListBillingRunItemsOutcome",
@@ -10180,6 +10260,8 @@ __all__ = (
     "ListWorkflowSchedulesResponseUnavailableReason",
     "ListWorkflowStepAttemptsResponse",
     "ListWorkflowStepsResponse",
+    "ListWorkspaceRouteRegressionsOutcome",
+    "ListWorkspaceRouteRegressionsView",
     "LogEventFacetsResponse",
     "LogEventsResponse",
     "LogExcerpt",
@@ -12784,6 +12866,10 @@ __all__ = (
     "RegisterScenarioTestResponsePolicyVersion",
     "RegisterScenarioTestResponseRecorderVersion",
     "RegisterScenarioTestResponseWebhookMode",
+    "RegressionImpactResponse",
+    "RegressionImpactRoute",
+    "RegressionImpactRouteMethod",
+    "RegressionImpactRouteStatus",
     "RekeyProgress",
     "ReleaseApprovalDecision",
     "ReleaseApprovalDecisionDecision",
@@ -12862,11 +12948,16 @@ __all__ = (
     "RequestAnalyticsTimeseriesResponseMethod",
     "RequestAnalyticsTimeseriesSeries",
     "RequestAnalyticsTimeseriesSeriesMethod",
+    "RequestAnalyticsWindowTotals",
     "RequestAuditListResponse",
     "RequestAuditRecord",
     "RequestDataConnectionCheck",
     "RequestDataConnectionCheckMode",
     "RequestEventExecutionLineageCaseBackfillRequest",
+    "RequestExecutionCohort",
+    "RequestExecutionCohortPath",
+    "RequestExecutionPathsResponse",
+    "RequestExecutionTiming",
     "RerunExecutionPipelineRequest",
     "ResizeManagedPostgresDatabaseRequest",
     "ResizeManagedPostgresDatabaseRequestServiceClass",
@@ -12987,6 +13078,9 @@ __all__ = (
     "RouteGroup",
     "RouteGroupMethodsItem",
     "RouteGroupResult",
+    "RouteHealthCanaryImpactEvidence",
+    "RouteHealthCanaryImpactRoute",
+    "RouteHealthCanaryImpactRouteStatus",
     "RouteHealthClientErrorFinding",
     "RouteHealthClientErrorFindingStatus",
     "RouteHealthClientErrorFindingStatusCode",
@@ -13121,6 +13215,12 @@ __all__ = (
     "RouteMonitorIncidentTimelineRouteLatencyStatus",
     "RouteMonitorIncidentTimelineRouteStatus",
     "RouteMonitorPreview",
+    "RouteMonitorRegressionIncident",
+    "RouteMonitorRegressionIncidentMethod",
+    "RouteMonitorRegressionIncidentStatus",
+    "RouteMonitorRegressionShadow",
+    "RouteMonitorRegressionShadowStatus",
+    "RouteMonitorRegressionWindow",
     "RouteMonitorReport",
     "RouteMonitorReportCoverage",
     "RouteMonitorReportCustomerGroupBy",
@@ -13133,6 +13233,24 @@ __all__ = (
     "RouteMonitorWindow",
     "RouteMonitorWindowErrorStatus",
     "RouteMonitorWindowLatencyStatus",
+    "RouteRegressionCustomer",
+    "RouteRegressionCustomerImpact",
+    "RouteRegressionCustomerRecovery",
+    "RouteRegressionCustomerSample",
+    "RouteRegressionCustomerSummary",
+    "RouteRegressionEvidence",
+    "RouteRegressionIdentityCoverage",
+    "RouteRegressionImpact",
+    "RouteRegressionPathSample",
+    "RouteRegressionPathSamplePath",
+    "RouteRegressionRollback",
+    "RouteRegressionRollbackCheck",
+    "RouteRegressionRollbackCheckReason",
+    "RouteRegressionRollbackCheckStatus",
+    "RouteRegressionRollbackComparison",
+    "RouteRegressionRollbackReason",
+    "RouteRegressionRollbackStatus",
+    "RouteRegressionSnapshot",
     "RoutePlanUnresolved",
     "RoutePolicyAffectedOperation",
     "RoutePolicyAppliedChange",
@@ -13557,6 +13675,9 @@ __all__ = (
     "SLOResponseSli",
     "SLOResponseWindowDays",
     "SLOStatus",
+    "SlowRoute",
+    "SlowRouteMethod",
+    "SlowRoutesResponse",
     "SourceRefDeployRequest",
     "SourceRefDeployRequestFormat",
     "SourceRefDeployRequestNativeRollout",
@@ -14282,4 +14403,7 @@ __all__ = (
     "WorkPolicyResponse",
     "WorkPolicyResponseMaxRunningPerKey",
     "WorkPolicyResponsePendingUpdates",
+    "WorkspaceRouteRegression",
+    "WorkspaceRouteRegressionOutcome",
+    "WorkspaceRouteRegressionsResponse",
 )
