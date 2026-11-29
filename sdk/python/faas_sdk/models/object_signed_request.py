@@ -12,6 +12,7 @@ from ..models.object_signed_request_method import ObjectSignedRequestMethod, che
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.object_multipart_download_checksum import ObjectMultipartDownloadChecksum
     from ..models.object_signed_request_headers import ObjectSignedRequestHeaders
 
 
@@ -31,6 +32,8 @@ class ObjectSignedRequest:
     expires_at: datetime.datetime
     upload_id: UUID | Unset = UNSET
     """Durable write receipt for an object PUT URL. Omitted for reads and multipart part URLs."""
+    multipart_checksum: ObjectMultipartDownloadChecksum | Unset = UNSET
+    """Ordered proof for one selected object revision with composite SHA-256."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -46,6 +49,10 @@ class ObjectSignedRequest:
         if not isinstance(self.upload_id, Unset):
             upload_id = str(self.upload_id)
 
+        multipart_checksum: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.multipart_checksum, Unset):
+            multipart_checksum = self.multipart_checksum.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,11 +65,14 @@ class ObjectSignedRequest:
         )
         if upload_id is not UNSET:
             field_dict["upload_id"] = upload_id
+        if multipart_checksum is not UNSET:
+            field_dict["multipart_checksum"] = multipart_checksum
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.object_multipart_download_checksum import ObjectMultipartDownloadChecksum
         from ..models.object_signed_request_headers import ObjectSignedRequestHeaders
 
         d = dict(src_dict)
@@ -81,12 +91,20 @@ class ObjectSignedRequest:
         else:
             upload_id = UUID(_upload_id)
 
+        _multipart_checksum = d.pop("multipart_checksum", UNSET)
+        multipart_checksum: ObjectMultipartDownloadChecksum | Unset
+        if isinstance(_multipart_checksum, Unset):
+            multipart_checksum = UNSET
+        else:
+            multipart_checksum = ObjectMultipartDownloadChecksum.from_dict(_multipart_checksum)
+
         object_signed_request = cls(
             url=url,
             method=method,
             headers=headers,
             expires_at=expires_at,
             upload_id=upload_id,
+            multipart_checksum=multipart_checksum,
         )
 
         object_signed_request.additional_properties = d
