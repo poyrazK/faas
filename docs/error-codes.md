@@ -1732,6 +1732,10 @@ See [Event-driven workloads](event-driven.md).
 
 ## M
 
+### `managed_cache_app`
+
+HTTP 409 Conflict · Managed Redis cache
+
 ### `managed_postgres_ambiguous`
 
 HTTP 409 Conflict · Managed PostgreSQL database reference is ambiguous
@@ -3238,9 +3242,21 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
 
 ### `registry_credential_not_found`
 

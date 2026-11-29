@@ -6581,20 +6581,23 @@ var cliCommands = []cliCommand{
 				{Name: "memory", Short: "data size in MB, a multiple of 32 up to 512 (default 128)", Value: "MB"},
 				{Name: "eviction-policy", Short: "what to evict when full (default allkeys-lru)", Value: "POLICY", ClosedSet: api.ManagedValkeyEvictionPolicies},
 				{Name: "idle-timeout", Short: "seconds without traffic before the cache parks (default 900)", Value: "SECONDS"},
+				{Name: "no-wait", Short: "return once the cache is created, without waiting until it is live"},
 			}, Examples: []string{"gregale redis create sessions --memory 128"}},
 			{Name: "get", Short: "Show one managed Redis cache", Positionals: []string{"<name>"}},
 			{Name: "bind", Short: "Let an app call the cache and set its connection URL", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app that receives the URL (defaults to the linked app)", Value: "APP"},
 				{Name: "env", Short: "environment variable (default REDIS_URL)", Value: "KEY"},
+				{Name: "replace", Short: "replace a variable of that name the app already has"},
 			}, Examples: []string{"gregale redis bind sessions --app web"}},
 			{Name: "unbind", Short: "Stop an app from calling the cache", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app that loses access (defaults to the linked app)", Value: "APP"},
 			}, Notes: []string{"The app's connection variable stays set; unset it with `gregale env unset`."}, Examples: []string{"gregale redis unbind sessions --app web"}},
-			{Name: "resize", Short: "Change a cache's size or eviction policy; its data is kept", Positionals: []string{"<name>"}, Flags: []cliFlag{
+			{Name: "resize", Short: "Change a cache's size, eviction policy or idle timeout; its data is kept", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "memory", Short: "new data size in MB", Value: "MB"},
 				{Name: "eviction-policy", Short: "new eviction policy", Value: "POLICY", ClosedSet: api.ManagedValkeyEvictionPolicies},
 				{Name: "evict", Short: "allow shrinking below the data the cache holds"},
-			}, Examples: []string{"gregale redis resize sessions --memory 256"}},
+				{Name: "idle-timeout", Short: "new seconds without traffic before the cache parks; needs no new VM", Value: "SECONDS"},
+			}, Examples: []string{"gregale redis resize sessions --memory 256", "gregale redis resize sessions --idle-timeout 3600"}},
 			{Name: "cli", Short: "Send one Redis command to a cache through a bound app", Positionals: []string{"<name>", "<command>", "[arg...]"}, Flags: []cliFlag{
 				{Name: "app", Short: "bound app the command runs through (defaults to the only bound app)", Value: "APP"},
 				{Name: "wait-timeout", Short: "how long to wait for the reply (default 5m)", Value: "DURATION"},
