@@ -6667,6 +6667,25 @@ func (c *Client) GetAppPrivateNetworkAttachment(ctx context.Context, slug string
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/network/private", nil, &out)
 }
 
+// GetAppBlockedEgress lists the destinations the app tried to reach and the
+// egress policy blocked. since is a duration such as "24h" or "7d" ("" for
+// the server default); limit <= 0 uses the server default.
+func (c *Client) GetAppBlockedEgress(ctx context.Context, slug, since string, limit int) (AppBlockedEgressResponse, error) {
+	q := url.Values{}
+	if since != "" {
+		q.Set("since", since)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/egress/blocked"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AppBlockedEgressResponse
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
 // SetAppPrivateNetworkAttachment replaces the app's private-network intent.
 // The API returns pending until a provider connector reconciles the request.
 func (c *Client) SetAppPrivateNetworkAttachment(ctx context.Context, slug string, req AppPrivateNetworkAttachmentRequest) (AppPrivateNetworkAttachmentResponse, error) {
