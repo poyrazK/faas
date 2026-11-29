@@ -6368,12 +6368,20 @@ type Limits struct {
 	CronLimitPerAccount int
 
 	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
-	// sessions, `app cp`, `app port-forward`) one account may have queued or
-	// running at once, across all its apps. Each holds a VM of the app's size.
-	// Release commands, command crons and platform probes are not counted.
-	// The hot `app_task_concurrency` runtime-config key overrides it per plan
+	// sessions, `app cp`, `app port-forward`) one account may have running at
+	// once, across all its apps. Each holds a VM of the app's size. Release
+	// commands, command crons and platform probes are not counted. The hot
+	// `app_task_concurrency` runtime-config key overrides it per plan
 	// (pkg/api/app_task_concurrency.go).
 	AppTaskConcurrency int
+
+	// AppTaskQueueDepth is how many more of the account's batch commands
+	// (`app exec` without -i/-t) may wait queued once AppTaskConcurrency are
+	// active; schedd starts each as a slot frees. A queued task holds no VM.
+	// Interactive sessions, `app cp` and `app port-forward` never wait: at
+	// the cap they are refused. The hot `app_task_queue_depth` key overrides
+	// it per plan; 0 refuses at the cap as before.
+	AppTaskQueueDepth int
 
 	// AppTaskRetentionDays is how long a finished manual or cron app task
 	// (its record and output tail) is kept before schedd deletes it. Release
@@ -7703,6 +7711,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
 		AppTaskConcurrency:           2,
+		AppTaskQueueDepth:            10,
 		AppTaskRetentionDays:         7,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
@@ -8157,6 +8166,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
 		AppTaskConcurrency:           4,
+		AppTaskQueueDepth:            25,
 		AppTaskRetentionDays:         30,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
@@ -8612,6 +8622,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
 		AppTaskConcurrency:           10,
+		AppTaskQueueDepth:            100,
 		AppTaskRetentionDays:         90,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
@@ -9041,6 +9052,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
 		AppTaskConcurrency:           25,
+		AppTaskQueueDepth:            250,
 		AppTaskRetentionDays:         180,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
