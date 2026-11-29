@@ -17294,7 +17294,7 @@ paths:
       parameters:
         - in: query
           name: refill_impact_rule_id
-          schema: { type: string }
+          schema: {type: string}
           description: Compare two 24-hour windows around the current after-wake pause for this rule.
       responses:
         '200':
@@ -17305,7 +17305,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '422': {$ref: '#/components/responses/ValidationFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
     put:
@@ -17339,21 +17339,20 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CacheWakeRefillPause' }
+            schema: {$ref: '#/components/schemas/CacheWakeRefillPause'}
       responses:
         '200':
           description: The updated after-wake control and production cache plan.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CacheDeployPlan' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/ValidationFailed' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
+              schema: {$ref: '#/components/schemas/CacheDeployPlan'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/deployments/{deployment}/cache-preflight:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -40632,7 +40631,6 @@ components:
           description: Why a failed plain rollback did not restore the previous release; code carries the stable error code.
         cache:
           $ref: '#/components/schemas/RollbackCacheStatus'
-
     RollbackCacheStatus:
       type: object
       description: Background cache work tied to the exact production rollback. The traffic switch completes independently.
@@ -40641,7 +40639,7 @@ components:
         status:
           type: string
           enum: [restoring, restored, refreshing, refreshed, failed]
-        receipt_id: { type: string, format: uuid }
+        receipt_id: {type: string, format: uuid}
         first_hit_state:
           type: string
           enum: [collecting, observed, unavailable]
@@ -40650,7 +40648,6 @@ components:
           type: integer
           minimum: 0
           description: Milliseconds from cutover to the first observed fresh hit, sampled during the first minute.
-
     RollbackRequest:
       description: "Body for POST /v1/apps/{slug}/rollback. All fields optional. Without a body the handler falls back to rolling back to the most-recent superseded deployment (pre-#976 behaviour). With `target_deployment_id` set, the handler validates that the named deployment belongs to this app and is superseded or live with zero traffic."
       type: object
@@ -50240,11 +50237,11 @@ components:
       type: object
       required: [rule_id, edge_responses, origin_requests, refresh_wakes, bypass_credentials, bypass_request]
       properties:
-        eligible_gets: { type: integer, minimum: 0, description: Public GET requests eligible for this cache rule. }
-        route_wakes: { type: integer, minimum: 0, description: App wakes admitted by eligible GET requests. }
-        wake_refilled: { type: integer, minimum: 0, description: Responses stored after a normal app wake. }
-        wake_refill_skipped: { type: integer, minimum: 0, description: Refill opportunities that left the existing cache entry as it was. }
-        wake_refill_origin_requests: { type: integer, minimum: 0, description: Origin GETs attempted by refill after a wake. }
+        eligible_gets: {type: integer, minimum: 0, description: Public GET requests eligible for this cache rule.}
+        route_wakes: {type: integer, minimum: 0, description: App wakes admitted by eligible GET requests.}
+        wake_refilled: {type: integer, minimum: 0, description: Responses stored after a normal app wake.}
+        wake_refill_skipped: {type: integer, minimum: 0, description: Refill opportunities that left the existing cache entry as it was.}
+        wake_refill_origin_requests: {type: integer, minimum: 0, description: Origin GETs attempted by refill after a wake.}
         wake_refill_used:
           type: integer
           minimum: 0
@@ -51155,57 +51152,51 @@ components:
           type: object
           readOnly: true
           description: Per-rule after-wake settings keyed by cache rule ID.
-          additionalProperties: { $ref: '#/components/schemas/CacheWakeRefillControl' }
+          additionalProperties: {$ref: '#/components/schemas/CacheWakeRefillControl'}
         wake_refill_evidence:
           type: object
           readOnly: true
           description: Completed freshness windows and observed use over the last seven days of the current plan.
-          additionalProperties: { $ref: '#/components/schemas/CacheWakeRefillEvidence' }
+          additionalProperties: {$ref: '#/components/schemas/CacheWakeRefillEvidence'}
         wake_refill_impact:
           readOnly: true
           $ref: '#/components/schemas/CacheWakeRefillImpact'
-
     CacheWakeRefillPause:
       type: object
       required: [rule_id, paused]
       properties:
-        rule_id: { type: string }
-        paused: { type: boolean }
-
+        rule_id: {type: string}
+        paused: {type: boolean}
     CacheWakeRefillControl:
       type: object
       required: [paused, changed_at]
       properties:
-        paused: { type: boolean }
-        changed_at: { type: string, format: date-time }
-        enabled_since: { type: string, format: date-time }
-
+        paused: {type: boolean}
+        changed_at: {type: string, format: date-time}
+        enabled_since: {type: string, format: date-time}
     CacheWakeRefillEvidence:
       type: object
       required: [completed, used, suggest_pause]
       properties:
-        completed: { type: integer, minimum: 0 }
-        used: { type: integer, minimum: 0 }
-        suggest_pause: { type: boolean }
-
+        completed: {type: integer, minimum: 0}
+        used: {type: integer, minimum: 0}
+        suggest_pause: {type: boolean}
     CacheWakeRefillWindow:
       type: object
       required: [from, until, eligible_gets, wakes, extra_origin_gets]
       properties:
-        from: { type: string, format: date-time }
-        until: { type: string, format: date-time }
-        eligible_gets: { type: integer, minimum: 0 }
-        wakes: { type: integer, minimum: 0 }
-        extra_origin_gets: { type: integer, minimum: 0 }
-
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        eligible_gets: {type: integer, minimum: 0}
+        wakes: {type: integer, minimum: 0}
+        extra_origin_gets: {type: integer, minimum: 0}
     CacheWakeRefillImpact:
       type: object
       required: [state]
       properties:
-        state: { type: string, enum: [ready, collecting, baseline_unavailable, unavailable, low_traffic] }
-        before: { $ref: '#/components/schemas/CacheWakeRefillWindow' }
-        after: { $ref: '#/components/schemas/CacheWakeRefillWindow' }
-
+        state: {type: string, enum: [ready, collecting, baseline_unavailable, unavailable, low_traffic]}
+        before: {$ref: '#/components/schemas/CacheWakeRefillWindow'}
+        after: {$ref: '#/components/schemas/CacheWakeRefillWindow'}
     CanaryCacheRecovery:
       description: "One recovery choice for a failed preparation on this release."
       type: object

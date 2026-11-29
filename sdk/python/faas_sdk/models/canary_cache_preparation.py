@@ -28,14 +28,14 @@ class CanaryCachePreparation:
     requested_at: datetime.datetime
     detail: str | Unset = UNSET
     checks_passed_at: datetime.datetime | Unset = UNSET
-    """ When the final rollout checks first passed for this cache plan. """
+    """When the final rollout checks first passed for this cache plan."""
     prestaged: bool | Unset = UNSET
-    """ Preparation started during the final canary stage. """
+    """Preparation started during the final canary stage."""
     ready_at: datetime.datetime | Unset = UNSET
     cutover_at: datetime.datetime | Unset = UNSET
     fresh_until: datetime.datetime | Unset = UNSET
     hold_id: UUID | Unset = UNSET
-    """ The exact failed preparation that can accept a recovery choice. """
+    """The exact failed preparation that can accept a recovery choice."""
     held_at: datetime.datetime | Unset = UNSET
     recovery_action: CanaryCachePreparationRecoveryAction | Unset = UNSET
     recovery_at: datetime.datetime | Unset = UNSET

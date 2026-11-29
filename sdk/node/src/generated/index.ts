@@ -3343,10 +3343,10 @@ export type { ReviewProjectBindingVerificationRequest } from './models/ReviewPro
 export type { RevokeApplicationStandardExceptionRequest } from './models/RevokeApplicationStandardExceptionRequest.js';
 export type { RevokeExecutionArtifactGrantResponse } from './models/RevokeExecutionArtifactGrantResponse.js';
 export type { RevokePlatformTenantSelfConsumersRequest } from './models/RevokePlatformTenantSelfConsumersRequest.js';
+export type { RollbackCacheStatus } from './models/RollbackCacheStatus.js';
 export type { RollbackCrossedRelease } from './models/RollbackCrossedRelease.js';
 export type { RollbackEdgeRulesRequest } from './models/RollbackEdgeRulesRequest.js';
 export type { RollbackFeatureFlagsRequest } from './models/RollbackFeatureFlagsRequest.js';
-export type { RollbackCacheStatus } from './models/RollbackCacheStatus.js';
 export type { RollbackOperation } from './models/RollbackOperation.js';
 export type { RollbackOperatorRuntimeConfigRequest } from './models/RollbackOperatorRuntimeConfigRequest.js';
 export type { RollbackRequest } from './models/RollbackRequest.js';

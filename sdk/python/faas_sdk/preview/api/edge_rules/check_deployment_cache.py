@@ -111,9 +111,9 @@ def sync_detailed(
 ) -> Response[DeploymentCachePreflight | Problem]:
     """Check whether the saved cache routes are eligible on a production candidate.
 
-     Runs anonymous GET checks against an already-running replica of the selected zero-traffic
-    candidate or active production canary with final-step cache preparation enabled. Canary checks
-    update the release’s advisory route results without waking the app or publishing responses.
+     Runs anonymous GET checks against an already-running replica of the selected zero-traffic candidate
+    or active production canary with final-step cache preparation enabled. Canary checks update the
+    release’s advisory route results without waking the app or publishing responses.
 
     Args:
         slug (str):
@@ -150,9 +150,9 @@ def sync(
 ) -> DeploymentCachePreflight | Problem | None:
     """Check whether the saved cache routes are eligible on a production candidate.
 
-     Runs anonymous GET checks against an already-running replica of the selected zero-traffic
-    candidate or active production canary with final-step cache preparation enabled. Canary checks
-    update the release’s advisory route results without waking the app or publishing responses.
+     Runs anonymous GET checks against an already-running replica of the selected zero-traffic candidate
+    or active production canary with final-step cache preparation enabled. Canary checks update the
+    release’s advisory route results without waking the app or publishing responses.
 
     Args:
         slug (str):
@@ -184,9 +184,9 @@ async def asyncio_detailed(
 ) -> Response[DeploymentCachePreflight | Problem]:
     """Check whether the saved cache routes are eligible on a production candidate.
 
-     Runs anonymous GET checks against an already-running replica of the selected zero-traffic
-    candidate or active production canary with final-step cache preparation enabled. Canary checks
-    update the release’s advisory route results without waking the app or publishing responses.
+     Runs anonymous GET checks against an already-running replica of the selected zero-traffic candidate
+    or active production canary with final-step cache preparation enabled. Canary checks update the
+    release’s advisory route results without waking the app or publishing responses.
 
     Args:
         slug (str):
@@ -221,9 +221,9 @@ async def asyncio(
 ) -> DeploymentCachePreflight | Problem | None:
     """Check whether the saved cache routes are eligible on a production candidate.
 
-     Runs anonymous GET checks against an already-running replica of the selected zero-traffic
-    candidate or active production canary with final-step cache preparation enabled. Canary checks
-    update the release’s advisory route results without waking the app or publishing responses.
+     Runs anonymous GET checks against an already-running replica of the selected zero-traffic candidate
+    or active production canary with final-step cache preparation enabled. Canary checks update the
+    release’s advisory route results without waking the app or publishing responses.
 
     Args:
         slug (str):

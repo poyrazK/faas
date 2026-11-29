@@ -38,11 +38,11 @@ class CacheDeployPlan:
     retain_previous: bool | Unset = False
     """Keep an eligible previously verified snapshot for undo."""
     notification_channel_ids: list[UUID] | Unset = UNSET
-    """ Optional Slack or email channels in this account for terminal production refresh failures and actionable
-    canary cache holds. """
+    """Optional Slack or email channels in this account for terminal production refresh failures and actionable
+    canary cache holds."""
     canary_preparation_policy: CacheDeployPlanCanaryPreparationPolicy | Unset = UNSET
-    """ Prepare the saved group at the final production canary step. Omit to refresh after cutover. On preparation
-    failure hold the split or continue with regular refresh. """
+    """Prepare the saved group at the final production canary step. Omit to refresh after cutover. On preparation
+    failure hold the split or continue with regular refresh."""
     wake_refill_controls: CacheDeployPlanWakeRefillControls | Unset = UNSET
     """Per-rule after-wake settings keyed by cache rule ID."""
     wake_refill_evidence: CacheDeployPlanWakeRefillEvidence | Unset = UNSET

@@ -16,11 +16,11 @@ T = TypeVar("T", bound="AdvanceDeploymentCanaryResponse202")
 @_attrs_define
 class AdvanceDeploymentCanaryResponse202:
     deployment: DeploymentResponse
-    """ One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional
+    """One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional
     `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-
     trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env
     values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape
-    is non-secret by design. """
+    is non-secret by design."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

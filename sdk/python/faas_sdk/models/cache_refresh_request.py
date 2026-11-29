@@ -15,18 +15,18 @@ T = TypeVar("T", bound="CacheRefreshRequest")
 @_attrs_define
 class CacheRefreshRequest:
     undo_receipt_id: UUID | Unset = UNSET
-    """ Undo this confirmed publish. Omit all other fields. """
+    """Undo this confirmed publish. Omit all other fields."""
     retain_previous: bool | Unset = False
-    """ Keep one eligible previous verified snapshot for undo. Requires expected_release_id. """
+    """Keep one eligible previous verified snapshot for undo. Requires expected_release_id."""
     host: str | Unset = UNSET
-    """ Exact verified hostname attached to this app. Defaults to its Gregale hostname. """
+    """Exact verified hostname attached to this app. Defaults to its Gregale hostname."""
     allow_wake: bool | Unset = False
-    """ Allow this publish to wake a parked app. """
+    """Allow this publish to wake a parked app."""
     expected_release_id: str | Unset = UNSET
-    """ Optional case-sensitive release ID. Every response must return this ID in one X-Content-Version header. Use
-    visible ASCII without commas or spaces. """
+    """Optional case-sensitive release ID. Every response must return this ID in one X-Content-Version header. Use
+    visible ASCII without commas or spaces."""
     additional_rule_ids: list[str] | Unset = UNSET
-    """ Additional rules for distinct exact GET paths on the same app and hostname. """
+    """Additional rules for distinct exact GET paths on the same app and hostname."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

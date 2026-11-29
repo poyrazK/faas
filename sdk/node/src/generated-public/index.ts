@@ -1358,9 +1358,9 @@ export type { RetryDeploymentCacheRefreshRequest } from './models/RetryDeploymen
 export type { RetryDeploymentRequest } from './models/RetryDeploymentRequest.js';
 export type { RetryPolicyDTO } from './models/RetryPolicyDTO.js';
 export type { ReviewBindingVerificationRequest } from './models/ReviewBindingVerificationRequest.js';
+export type { RollbackCacheStatus } from './models/RollbackCacheStatus.js';
 export type { RollbackCrossedRelease } from './models/RollbackCrossedRelease.js';
 export type { RollbackEdgeRulesRequest } from './models/RollbackEdgeRulesRequest.js';
-export type { RollbackCacheStatus } from './models/RollbackCacheStatus.js';
 export type { RollbackOperation } from './models/RollbackOperation.js';
 export type { RollbackRequest } from './models/RollbackRequest.js';
 export type { RolloutAbortedWebhookPayload } from './models/RolloutAbortedWebhookPayload.js';
