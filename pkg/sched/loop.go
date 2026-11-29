@@ -2947,6 +2947,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -3021,6 +3022,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 				Started:         ins.StartedAt,
 				ProbeWakeDoneAt: probeWakes[ins.ID],
 				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
 				AppType:         string(a.Type),
 				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.

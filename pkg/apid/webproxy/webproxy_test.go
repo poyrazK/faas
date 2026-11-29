@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/apid/webproxy"
+	"github.com/onebox-faas/faas/pkg/middleware"
 )
 
 const testSecret = "0123456789abcdef0123456789abcdef-web-tier"
@@ -159,6 +160,50 @@ func TestMiddlewareVisitorIP(t *testing.T) {
 			}
 			if len(secretAfter) != 0 {
 				t.Fatalf("secret header reached the handler: %d values", len(secretAfter))
+			}
+		})
+	}
+}
+
+// adr: 20261129074240 — amendment 1: only WithLimits hands the vouched
+// address to the per-address rate limits; a spoofed header never does.
+func TestMiddlewareRateLimitClientIP(t *testing.T) {
+	trust, err := webproxy.New(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const edge = "54.93.10.20"
+	for _, tc := range []struct {
+		name    string
+		trust   *webproxy.Trust
+		headers map[string]string
+		want    string
+	}{
+		{name: "limits off keeps the edge address", trust: trust,
+			headers: map[string]string{webproxy.SecretHeader: testSecret, webproxy.VisitorIPHeader: "203.0.113.7"}, want: edge},
+		{name: "limits on uses the vouched visitor", trust: trust.WithLimits(),
+			headers: map[string]string{webproxy.SecretHeader: testSecret, webproxy.VisitorIPHeader: "203.0.113.7"}, want: "203.0.113.7"},
+		{name: "limits on ignores a spoofed visitor without the secret", trust: trust.WithLimits(),
+			headers: map[string]string{webproxy.VisitorIPHeader: "203.0.113.7"}, want: edge},
+		{name: "limits on ignores a wrong secret", trust: trust.WithLimits(),
+			headers: map[string]string{webproxy.SecretHeader: testSecret + "x", webproxy.VisitorIPHeader: "203.0.113.7"}, want: edge},
+		{name: "nil trust with limits stays off", trust: (*webproxy.Trust)(nil).WithLimits(),
+			headers: map[string]string{webproxy.SecretHeader: testSecret, webproxy.VisitorIPHeader: "203.0.113.7"}, want: edge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			h := tc.trust.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = middleware.RateLimitClientIP(r)
+			}))
+			r := httptest.NewRequest(http.MethodPost, "/login", nil)
+			r.RemoteAddr = "127.0.0.1:5000"
+			r.Header.Set("X-Forwarded-For", edge)
+			for k, v := range tc.headers {
+				r.Header.Set(k, v)
+			}
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			if got != tc.want {
+				t.Fatalf("rate-limit address = %q, want %q", got, tc.want)
 			}
 		})
 	}
