@@ -66,6 +66,12 @@ func agentRunConfigFromEnv(getenv func(string) string) sched.AgentRunConfig {
 			if len(unknown) > 0 {
 				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_BASES names unknown bases; sessions naming them are refused", "unknown", unknown)
 			}
+			// Bases are node-local: the nodes whose imaged stages them.
+			if nodes := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_BASE_NODES")); nodes != "" {
+				cfg.SandboxBaseNodes = strings.Split(nodes, ",")
+			} else {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_BASES is set without FAAS_SCHEDD_SANDBOX_BASE_NODES; base sessions are refused")
+			}
 		}
 		// ADR-20261128180407 amendment 2 §5: shapes kept warm on every node.
 		if prewarm := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_PREWARM")); prewarm != "" {

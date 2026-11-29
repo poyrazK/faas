@@ -1,8 +1,9 @@
 package sched_test
 
 // adr: 20261128180407 amendment 2 §5 — schedd captures each listed shape on
-// each agent-pool node whose slot is empty, as a platform capture under its
-// own reservation; the first session of that shape restores it; a pass with
+// each agent-pool node whose slot is empty (a base shape only on the nodes
+// that stage the base), as a platform capture under its own reservation; the
+// first session of that shape restores it; a pass with
 // every slot filled captures nothing; a base this schedd does not enable is
 // skipped; and nothing is prewarmed with warm snapshots off.
 
@@ -47,7 +48,8 @@ func prewarmFixture(t *testing.T, snapshots bool, prewarm []sched.SandboxPrewarm
 	router := &snapRouter{agentRouter: &agentRouter{ledger: ledger}}
 	runner, err := sched.NewAgentRunner(engine, router, sched.AgentRunConfig{BaseKey: "base/agent-base.ext4", LayerKey: "layer/agent.ext4",
 		SandboxLayerKey: "base/sandbox-layer-v1-amd64.ext4", Nodes: []string{"agents-1", "agents-2"}, SandboxSnapshots: snapshots,
-		SandboxBases: map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"}, SandboxPrewarm: prewarm})
+		SandboxBases: map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"}, SandboxBaseNodes: []string{"agents-1"},
+		SandboxPrewarm: prewarm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +64,8 @@ func TestSandboxPrewarm(t *testing.T) {
 	}
 	runner, router, ledger := prewarmFixture(t, true, shapes)
 	ctx := context.Background()
-	if n := runner.PrewarmSandboxesOnce(ctx); n != 4 {
-		t.Fatalf("captured %d, want 2 shapes on 2 pool nodes", n)
+	if n := runner.PrewarmSandboxesOnce(ctx); n != 3 {
+		t.Fatalf("captured %d, want the agent shape on 2 pool nodes and ubuntu on the 1 that stages it", n)
 	}
 	caps := router.captures()
 	bases, nodes := map[string]int{}, map[string]bool{}
@@ -78,10 +80,10 @@ func TestSandboxPrewarm(t *testing.T) {
 			t.Fatalf("capture %d kept its reservation", i)
 		}
 	}
-	if bases["base/agent-base.ext4"] != 2 || bases["base/runner-sandbox-ubuntu-amd64.ext4"] != 2 || len(nodes) != 2 {
+	if bases["base/agent-base.ext4"] != 2 || bases["base/runner-sandbox-ubuntu-amd64.ext4"] != 1 || len(nodes) != 2 {
 		t.Fatalf("captured bases %v on nodes %v", bases, nodes)
 	}
-	if n := runner.PrewarmSandboxesOnce(ctx); n != 0 || len(router.captures()) != 4 {
+	if n := runner.PrewarmSandboxesOnce(ctx); n != 0 || len(router.captures()) != 3 {
 		t.Fatalf("a second pass captured %d", n)
 	}
 

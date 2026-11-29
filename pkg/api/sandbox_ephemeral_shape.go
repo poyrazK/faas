@@ -18,7 +18,29 @@ type SandboxEphemeralShape struct {
 	Enabled  bool
 	RAMMBMax int
 	VCPUMax  int
+	// overridden: the caps are the operator's override, not the defaults.
+	overridden bool
 }
+
+// RAMLimitName names the RAM cap in a limit error: AgentRunRAMMBMax, or the
+// operator's runtime config key once it overrides the plan.
+func (s SandboxEphemeralShape) RAMLimitName() string {
+	if s.overridden {
+		return SandboxEphemeralShapeKey + ".ram_mb"
+	}
+	return "AgentRunRAMMBMax"
+}
+
+// VCPULimitName names the vCPU cap in a limit error, as RAMLimitName does.
+func (s SandboxEphemeralShape) VCPULimitName() string {
+	if s.overridden {
+		return SandboxEphemeralShapeKey + ".vcpu"
+	}
+	return "AgentRunVCPUMax"
+}
+
+// SandboxEphemeralShapeKey is the runtime config key that holds the policy.
+const SandboxEphemeralShapeKey = "sandbox_ephemeral_shape"
 
 // SandboxEphemeralShapePlan is one plan's override in the policy.
 type SandboxEphemeralShapePlan struct {
@@ -41,7 +63,7 @@ func SandboxEphemeralShapeDefaultJSON() json.RawMessage {
 }
 
 // ParseSandboxEphemeralShapePolicy reads and bounds the operator's policy.
-// Each override's ram_mb is a multiple of 512 from 512 to
+// Each override's ram_mb is a multiple of AgentRunRAMMBMin up to
 // SandboxEphemeralRAMMBBound and its vcpu is 1 to SandboxEphemeralVCPUBound.
 func ParseSandboxEphemeralShapePolicy(raw json.RawMessage) (SandboxEphemeralShapePolicy, error) {
 	var p SandboxEphemeralShapePolicy
@@ -55,9 +77,9 @@ func ParseSandboxEphemeralShapePolicy(raw json.RawMessage) (SandboxEphemeralShap
 		if !knownPlan(plan) {
 			return SandboxEphemeralShapePolicy{}, fmt.Errorf("unknown plan %q; use %s", plan, joinPlans())
 		}
-		if s.RAMMB < 512 || s.RAMMB%512 != 0 || s.RAMMB > SandboxEphemeralRAMMBBound {
-			return SandboxEphemeralShapePolicy{}, fmt.Errorf("plan %q: ram_mb must be a multiple of 512 from 512 to %d; got %d",
-				plan, SandboxEphemeralRAMMBBound, s.RAMMB)
+		if s.RAMMB < AgentRunRAMMBMin || s.RAMMB%AgentRunRAMMBMin != 0 || s.RAMMB > SandboxEphemeralRAMMBBound {
+			return SandboxEphemeralShapePolicy{}, fmt.Errorf("plan %q: ram_mb must be a multiple of %d from %d to %d; got %d",
+				plan, AgentRunRAMMBMin, AgentRunRAMMBMin, SandboxEphemeralRAMMBBound, s.RAMMB)
 		}
 		if s.VCPU < 1 || s.VCPU > SandboxEphemeralVCPUBound {
 			return SandboxEphemeralShapePolicy{}, fmt.Errorf("plan %q: vcpu must be from 1 to %d; got %d",
@@ -79,7 +101,7 @@ func SandboxEphemeralShapeFor(plan Plan, enabled bool, override SandboxEphemeral
 	idx := plan.PlanIndex()
 	shape := SandboxEphemeralShape{Enabled: enabled, RAMMBMax: AgentRunRAMMBMax[idx], VCPUMax: AgentRunVCPUMax[idx]}
 	if enabled && override.RAMMB > 0 {
-		shape.RAMMBMax, shape.VCPUMax = override.RAMMB, override.VCPU
+		shape.RAMMBMax, shape.VCPUMax, shape.overridden = override.RAMMB, override.VCPU, true
 	}
 	return shape
 }

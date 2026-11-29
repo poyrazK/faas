@@ -446,10 +446,6 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err := a.validate(); err != nil {
 		return err
 	}
-	baseKey, err := r.sandboxBaseKey(a)
-	if err != nil {
-		return err
-	}
 	if booted := hooks.Booted; booted != nil {
 		// Every path echoes the base, so agentd knows this schedd booted it.
 		hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
@@ -458,9 +454,19 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	if a.Reattach != nil {
+		// A reattach boots nothing: the running VM keeps its base, even one
+		// this schedd no longer enables.
 		return r.reattachSandbox(ctx, a, placed, hooks, control)
 	}
+	baseKey, err := r.sandboxBaseKey(a)
+	if err != nil {
+		return err
+	}
 	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
+	if a.Base != "" {
+		// Bases are node-local: only the nodes that stage one boot it.
+		req.basePool = r.basePool
+	}
 	if a.large() {
 		// ADR-20261122132055 §5: large shapes run only on the nodes that
 		// declare them; with none, the session is refused for capacity and
@@ -594,6 +600,8 @@ func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
 	switch {
 	case !ok || key == "":
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
+	case len(r.basePool) == 0:
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
 	case a.ImageKey != "" || a.StartCmd != "" || a.Browser:
 		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
 	}
@@ -602,7 +610,11 @@ func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
 
 func (a SandboxAdmission) validate() error {
 	idx := a.Plan.PlanIndex()
-	ramMax, vcpuMax := api.AgentRunRAMMBMax[idx], api.AgentRunVCPUMax[idx]
+	// An ephemeral session's plan caps are the operator's hot
+	// sandbox_ephemeral_shape, which apid checks (ADR-20261128180407 §3);
+	// schedd holds it to the policy's bounds.
+	ramMax := max(api.AgentRunRAMMBMax[idx], api.SandboxEphemeralRAMMBBound)
+	vcpuMax := max(api.AgentRunVCPUMax[idx], api.SandboxEphemeralVCPUBound)
 	if a.Persistent {
 		ramMax, vcpuMax = api.SandboxPersistentRAMMBMax[idx], api.SandboxPersistentVCPUMax[idx]
 	}

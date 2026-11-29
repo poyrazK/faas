@@ -112,8 +112,13 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 
 	// adr: 20261128180407 amendment 2 — the Ubuntu sandbox base stages beside
 	// the agent base, through the same digest-pinned path.
+	// It is optional: a base that cannot stage leaves the agent drives
+	// staged and imaged running.
 	env[SandboxUbuntuBaseRefEnv] = "ghcr.io/poyrazk/sandbox-ubuntu:latest"
-	if _, err := hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup); err == nil {
+	if got, err := hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup); err != nil || len(got) != 1 || got[0].Runtime != storagekey.AgentRunBaseRuntime {
+		t.Fatalf("an unpinned Ubuntu base = %+v, %v; want it skipped beside the agent base", got, err)
+	}
+	if _, err := hs.be.Get(ctx, storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")); err == nil {
 		t.Fatal("an unpinned Ubuntu base staged")
 	}
 	env[SandboxUbuntuBaseRefEnv] = "ghcr.io/poyrazk/sandbox-ubuntu@sha256:" + strings.Repeat("d", 64)

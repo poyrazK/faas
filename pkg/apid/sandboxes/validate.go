@@ -240,13 +240,17 @@ func validEphemeralShape(plan api.Plan, shape api.SandboxEphemeralShape, a *agen
 	case in.VolumeGB != 0:
 		return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
 	case in.VCPU == 0:
+		if shape.Enabled {
+			// The plan's default vCPUs, within the operator's cap.
+			a.VCPU = min(api.AgentRunVCPUMax[plan.PlanIndex()], shape.VCPUMax)
+		}
 		return nil
 	case !shape.Enabled:
 		return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
 	case in.VCPU < 0:
 		return api.ErrValidation(fmt.Sprintf("vcpu must be at least 1; got %d", in.VCPU))
 	case in.VCPU > shape.VCPUMax:
-		return api.ErrAgentLimit(plan, "SandboxEphemeralVCPUMax", shape.VCPUMax, in.VCPU)
+		return api.ErrAgentLimit(plan, shape.VCPULimitName(), shape.VCPUMax, in.VCPU)
 	}
 	a.VCPU = in.VCPU
 	return nil
@@ -291,13 +295,10 @@ func validPreset(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.S
 		ramMB = min(defaultRAM, max)
 	}
 	switch {
-	case ramMB < 512 || ramMB%512 != 0:
-		return api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of 512 from 512; got %d", ramMB))
+	case ramMB < api.AgentRunRAMMBMin || ramMB%api.AgentRunRAMMBMin != 0:
+		return api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of %d from %d; got %d", api.AgentRunRAMMBMin, api.AgentRunRAMMBMin, ramMB))
 	case ramMB > max:
-		limit := "AgentRunRAMMBMax"
-		if shape.Enabled {
-			limit = "SandboxEphemeralRAMMBMax"
-		}
+		limit := shape.RAMLimitName()
 		if a.Kind == api.SandboxKindPersistent {
 			limit = "SandboxPersistentRAMMBMax"
 		}

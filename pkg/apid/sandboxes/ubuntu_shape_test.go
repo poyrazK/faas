@@ -8,6 +8,7 @@ package sandboxes_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -115,6 +116,25 @@ func TestEphemeralShapeEnabledRaisesCaps(t *testing.T) {
 	}
 	if sb, code := f.create(t, hobby, `{"preset":"codex","vcpu":1}`); code != http.StatusCreated || sb.VCPU != 1 {
 		t.Fatalf("hobby vcpu 1 = %d %+v", code, sb)
+	}
+}
+
+// An ephemeral session that names no vcpu gets the plan's default within the
+// operator's cap, and the cap's limit error names the runtime config key.
+func TestEphemeralShapeDefaultVCPUWithinCap(t *testing.T) {
+	f := newFixture(t)
+	policy, err := api.ParseSandboxEphemeralShapePolicy([]byte(`{"enabled":true,"plans":{"pro":{"ram_mb":4096,"vcpu":1}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.EphemeralShape = policy.For
+	if sb, code := f.create(t, pro(), `{"preset":"codex"}`); code != http.StatusCreated || f.store.admitted.VCPU != 1 {
+		t.Fatalf("default vcpu under a 1-vCPU cap = %d %+v (admitted %+v)", code, sb, f.store.admitted)
+	}
+	var p api.Problem
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","vcpu":2}`, "", &p); code != http.StatusForbidden ||
+		!limitIs(p, 1, 2) || !strings.Contains(p.Detail, "sandbox_ephemeral_shape.vcpu") {
+		t.Fatalf("vcpu above the cap = %d %+v", code, p)
 	}
 }
 

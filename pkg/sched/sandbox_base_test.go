@@ -1,14 +1,16 @@
 package sched_test
 
 // adr: 20261128180407 amendment 2 — a preset session naming a platform base
-// boots that base as drive0, and Booted echoes it; a base this schedd does
-// not enable, or one with an image or the browser, is refused as invalid.
+// boots that base as drive0 on a node that stages it, and Booted echoes it; a
+// base this schedd does not enable, one no node stages, or one with an image
+// or the browser, is refused as invalid.
 
 import (
 	"context"
 	"errors"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -20,7 +22,7 @@ func TestSandboxBaseKeysForArch(t *testing.T) {
 	}
 }
 
-func sandboxBaseRunner(t *testing.T, bases map[string]string) (*sched.AgentRunner, *sandboxRouter) {
+func sandboxBaseRunner(t *testing.T, bases map[string]string, baseNodes ...string) (*sched.AgentRunner, *sandboxRouter) {
 	t.Helper()
 	ctx := context.Background()
 	store := state.NewMemStore()
@@ -37,7 +39,8 @@ func sandboxBaseRunner(t *testing.T, bases map[string]string) (*sched.AgentRunne
 	}
 	router := &sandboxRouter{agentRouter: &agentRouter{ledger: ledger}}
 	runner, err := sched.NewAgentRunner(engine, router, sched.AgentRunConfig{BaseKey: "base/agent-base.ext4",
-		LayerKey: "layer/agent.ext4", SandboxLayerKey: "base/sandbox-layer-v1-amd64.ext4", Nodes: []string{"agents-1"}, SandboxBases: bases})
+		LayerKey: "layer/agent.ext4", SandboxLayerKey: "base/sandbox-layer-v1-amd64.ext4", Nodes: []string{"agents-1"}, SandboxBases: bases,
+		SandboxBaseNodes: baseNodes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +48,7 @@ func sandboxBaseRunner(t *testing.T, bases map[string]string) (*sched.AgentRunne
 }
 
 func TestSandboxBaseBootsAndEchoes(t *testing.T) {
-	runner, router := sandboxBaseRunner(t, map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"})
+	runner, router := sandboxBaseRunner(t, map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"}, "agents-1")
 	for _, base := range []string{"", "ubuntu"} {
 		a := sandboxAdmission()
 		a.Base = base
@@ -75,17 +78,19 @@ func TestSandboxBaseBootsAndEchoes(t *testing.T) {
 func TestSandboxBaseRefused(t *testing.T) {
 	enabled := map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"}
 	for _, tc := range []struct {
-		name  string
-		bases map[string]string
-		edit  func(*sched.SandboxAdmission)
+		name      string
+		bases     map[string]string
+		baseNodes []string
+		edit      func(*sched.SandboxAdmission)
 	}{
-		{"not enabled", nil, func(a *sched.SandboxAdmission) { a.Base = "ubuntu" }},
-		{"unknown", enabled, func(a *sched.SandboxAdmission) { a.Base = "fedora" }},
-		{"with an image", enabled, func(a *sched.SandboxAdmission) { a.Base, a.ImageKey = "ubuntu", "jobs/x.ext4" }},
-		{"with the browser", enabled, func(a *sched.SandboxAdmission) { a.Base, a.Browser = "ubuntu", true }},
+		{"not enabled", nil, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base = "ubuntu" }},
+		{"unknown", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base = "fedora" }},
+		{"no node stages it", enabled, nil, func(a *sched.SandboxAdmission) { a.Base = "ubuntu" }},
+		{"with an image", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base, a.ImageKey = "ubuntu", "jobs/x.ext4" }},
+		{"with the browser", enabled, []string{"agents-1"}, func(a *sched.SandboxAdmission) { a.Base, a.Browser = "ubuntu", true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runner, router := sandboxBaseRunner(t, tc.bases)
+			runner, router := sandboxBaseRunner(t, tc.bases, tc.baseNodes...)
 			a := sandboxAdmission()
 			tc.edit(&a)
 			err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl))
@@ -94,5 +99,38 @@ func TestSandboxBaseRefused(t *testing.T) {
 				t.Fatalf("err = %v, booted %+v", err, router.spec)
 			}
 		})
+	}
+}
+
+// A base session is placed only on the nodes that stage the base: with the
+// only pool node outside SandboxBaseNodes, it finds no node.
+func TestSandboxBaseOnlyOnStagingNodes(t *testing.T) {
+	runner, router := sandboxBaseRunner(t, map[string]string{"ubuntu": "base/runner-sandbox-ubuntu-amd64.ext4"}, "agents-2")
+	a := sandboxAdmission()
+	a.Base = "ubuntu"
+	if err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl)); err == nil || router.spec.Instance != "" {
+		t.Fatalf("a base session on a node without the base = %v, booted %+v", err, router.spec)
+	}
+}
+
+// adr: 20261128180407 §3 — an ephemeral session's plan caps are apid's hot
+// sandbox_ephemeral_shape; schedd admits one above the agent-run caps, within
+// the policy's bounds.
+func TestSandboxEphemeralAboveAgentRunCaps(t *testing.T) {
+	runner, router := sandboxBaseRunner(t, nil)
+	a := sandboxAdmission()
+	a.Plan, a.RAMMB, a.VCPU, a.CPUMillicores = api.PlanHobby, api.SandboxLargeShapeRAMMB, api.SandboxLargeShapeVCPU, 2000
+	control := make(chan sched.SandboxControl, 1)
+	err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{Booted: func(context.Context, sched.SandboxBooted) error {
+		control <- sched.SandboxClose
+		return nil
+	}}, control)
+	if err != nil || router.spec.MemSizeMiB != api.SandboxLargeShapeRAMMB {
+		t.Fatalf("hobby ephemeral %d MB = %v, booted %+v", a.RAMMB, err, router.spec)
+	}
+	a.RAMMB = api.SandboxEphemeralRAMMBBound + api.AgentRunRAMMBMin
+	var invalid *sched.AgentRunInvalidError
+	if err := runner.RunSandbox(context.Background(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl)); !errors.As(err, &invalid) {
+		t.Fatalf("above the bound = %v", err)
 	}
 }

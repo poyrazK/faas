@@ -76,11 +76,6 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 		return nil, errors.New("imaged: the agent base image requires amd64")
 	}
 	refs := []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}
-	if ubuntu := strings.TrimSpace(envLookup(SandboxUbuntuBaseRefEnv)); ubuntu != "" {
-		// The same digest-verified path: guest-init as PID 1 and the scan
-		// sidecar vmmd's admission gate reads.
-		refs = append(refs, RuntimeBaseRef{Runtime: storagekey.SandboxUbuntuBaseRuntime, Ref: ubuntu, EnvOverride: SandboxUbuntuBaseRefEnv})
-	}
 	bases, err := h.EnsureBases(ctx, arch, refs, envLookup)
 	if err != nil {
 		return nil, err
@@ -90,7 +85,30 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 			return nil, err
 		}
 	}
+	if ubuntu := h.ensureSandboxUbuntuBase(ctx, arch, envLookup); ubuntu != nil {
+		bases = append(bases, *ubuntu)
+	}
 	return bases, nil
+}
+
+// ensureSandboxUbuntuBase stages the Ubuntu sandbox base when
+// SandboxUbuntuBaseRefEnv is set, through the same digest-verified path:
+// guest-init as PID 1 and the scan sidecar vmmd's admission gate reads
+// (ADR-20261128180407 amendment 2). It is optional: a failure is logged and
+// leaves agent runs and every other session their drives, since only
+// preset ubuntu sessions boot it.
+func (h *Handler) ensureSandboxUbuntuBase(ctx context.Context, arch string, envLookup func(string) string) *EnsureBasesResult {
+	ref := strings.TrimSpace(envLookup(SandboxUbuntuBaseRefEnv))
+	if ref == "" {
+		return nil
+	}
+	got, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: storagekey.SandboxUbuntuBaseRuntime, Ref: ref, EnvOverride: SandboxUbuntuBaseRefEnv}}, envLookup)
+	if err != nil || len(got) != 1 {
+		h.log.Error("imaged: the Ubuntu sandbox base was not staged; preset ubuntu sessions cannot boot on this node",
+			"env", SandboxUbuntuBaseRefEnv, "err", err)
+		return nil
+	}
+	return &got[0]
 }
 
 // ensurePlatformLayer publishes a platform layer unless it is already there.

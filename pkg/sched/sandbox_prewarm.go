@@ -52,8 +52,8 @@ func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 		ram, err1 := strconv.Atoi(parts[1])
 		vcpu, err2 := strconv.Atoi(parts[2])
 		switch {
-		case err1 != nil || ram < 512 || ram%512 != 0 || ram > api.SandboxEphemeralRAMMBBound:
-			return nil, fmt.Errorf("sched: prewarm shape %q: ram_mb must be a multiple of 512 up to %d", item, api.SandboxEphemeralRAMMBBound)
+		case err1 != nil || ram < api.AgentRunRAMMBMin || ram%api.AgentRunRAMMBMin != 0 || ram > api.SandboxEphemeralRAMMBBound:
+			return nil, fmt.Errorf("sched: prewarm shape %q: ram_mb must be a multiple of %d up to %d", item, api.AgentRunRAMMBMin, api.SandboxEphemeralRAMMBBound)
 		case err2 != nil || vcpu < 1 || vcpu > api.SandboxEphemeralVCPUBound:
 			return nil, fmt.Errorf("sched: prewarm shape %q: vcpu must be 1 to %d", item, api.SandboxEphemeralVCPUBound)
 		}
@@ -108,7 +108,8 @@ func (r *AgentRunner) PrewarmSandboxesOnce(ctx context.Context) int {
 			if ctx.Err() != nil {
 				return captured
 			}
-			if large && !r.largePool[node.ID] && !r.largePool[node.Name] {
+			if large && !r.largePool[node.ID] && !r.largePool[node.Name] ||
+				shape.Base != "" && !r.basePool[node.ID] && !r.basePool[node.Name] {
 				continue
 			}
 			if r.prewarmNode(ctx, node, spec) {
@@ -128,6 +129,9 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 	}
 	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,
 		CPUMillicores: spec.CPUMillicores, agentPool: map[string]bool{node.ID: true}}
+	if spec.BaseKey != r.cfg.BaseKey {
+		req.basePool = r.basePool
+	}
 	placement, release, err := r.admit(ctx, req)
 	if err != nil {
 		r.snapMu.Lock()

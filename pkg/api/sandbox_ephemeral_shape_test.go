@@ -26,11 +26,15 @@ func TestSandboxEphemeralShapePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := p.For(api.PlanScale); got != (api.SandboxEphemeralShape{Enabled: true, RAMMBMax: 16384, VCPUMax: 8}) {
+	// A limit error names the operator's key for an overridden plan and the
+	// limits.go cap otherwise.
+	if got := p.For(api.PlanScale); !got.Enabled || got.RAMMBMax != 16384 || got.VCPUMax != 8 ||
+		got.RAMLimitName() != "sandbox_ephemeral_shape.ram_mb" || got.VCPULimitName() != "sandbox_ephemeral_shape.vcpu" {
 		t.Fatalf("scale = %+v", got)
 	}
 	hobby := api.PlanHobby.PlanIndex()
-	if got := p.For(api.PlanHobby); got != (api.SandboxEphemeralShape{Enabled: true, RAMMBMax: api.AgentRunRAMMBMax[hobby], VCPUMax: api.AgentRunVCPUMax[hobby]}) {
+	if got := p.For(api.PlanHobby); !got.Enabled || got.RAMMBMax != api.AgentRunRAMMBMax[hobby] || got.VCPUMax != api.AgentRunVCPUMax[hobby] ||
+		got.RAMLimitName() != "AgentRunRAMMBMax" || got.VCPULimitName() != "AgentRunVCPUMax" {
 		t.Fatalf("hobby = %+v", got)
 	}
 
