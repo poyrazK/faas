@@ -16543,6 +16543,7 @@
     "table": "pr_preview_sets",
     "columns": [
       "account_id",
+      "branch_fallback",
       "closed_at",
       "commit_sha",
       "installation_id",
