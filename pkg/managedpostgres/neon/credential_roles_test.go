@@ -54,6 +54,8 @@ func newCredentialFixture(t *testing.T) *credentialFixture {
 	config := boot.Config().ConnConfig.Copy()
 	config.Database = database
 	config.RuntimeParams = map[string]string{}
+	// Owner sessions run in ownerDSN's mode; so do the fixture's.
+	config.DefaultQueryExecMode = pgx.QueryExecModeExec
 	provider := &Provider{organizationID: "test-org", databaseName: database}
 	request := managedpostgres.CredentialRequest{ProviderResourceID: "test-" + uuid.NewString(), IdentityKey: "binding", Access: managedpostgres.CredentialReadWrite}
 	f := &credentialFixture{config: config, runtime: provider.credentialRole(request)}
