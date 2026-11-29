@@ -40,9 +40,14 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 	l := st.(state.ObjectLifecycleStore)
 	sessions := st.(state.ObjectMultipartUploadStore)
 	transfers := st.(state.ObjectMultipartTransferStore)
+	preview := st.(state.ObjectLifecycleMultipartPreviewStore)
 	b, u := activeTrackedUpload(t, st, "tmp/upload")
 	if err := transfers.BeginObjectMultipartPart(ctx, b.AccountID, b.ID, u.ID, "part", 1, 30, 100, accountingPolicy()); err != nil {
 		t.Fatal(err)
+	}
+	if rows, _, err := preview.ListObjectLifecycleMultipartPreview(ctx, b, time.Now()); err != nil ||
+		len(rows) != 1 || rows[0].ID != u.ID || !rows[0].PartsBusy || !rows[0].LeaseUntil.IsZero() {
+		t.Fatalf("pending part write missing from preview: %+v, %v", rows, err)
 	}
 	if err := transfers.SettleObjectMultipartPart(ctx, b.AccountID, u.ID, 1, "part"); err != nil {
 		t.Fatal(err)
@@ -52,11 +57,10 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview := st.(state.ObjectLifecycleMultipartPreviewStore)
 	observation, partial, err := preview.ListObjectLifecycleMultipartPreview(ctx, b, u.CreatedAt)
 	if err != nil || partial || len(observation) != 1 || observation[0].ID != u.ID ||
 		observation[0].ReservedPartBytes != 30 || !observation[0].CreatedAt.Equal(u.CreatedAt) ||
-		!observation[0].LeaseUntil.Equal(u.LeaseUntil) {
+		!observation[0].LeaseUntil.Equal(u.LeaseUntil) || observation[0].PartsBusy {
 		t.Fatalf("preview observation = %+v, partial=%t, %v", observation, partial, err)
 	}
 	for _, check := range []struct {

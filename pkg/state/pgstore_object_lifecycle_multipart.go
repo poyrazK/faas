@@ -34,7 +34,7 @@ func lifecycleMultipartRows(ctx context.Context, tx pgx.Tx, j ObjectLifecycleSca
 func (s *PgStore) ListObjectLifecycleMultipartPreview(ctx context.Context, b ObjectBucket, asOf time.Time) ([]ObjectLifecycleMultipartPreviewCandidate, bool, error) {
 	rows, err := sqlc.New().ObjectLifecycleMultipartPreviewList(ctx, s.pool, sqlc.ObjectLifecycleMultipartPreviewListParams{
 		AccountID: mustPgUUID(b.AccountID), AppID: mustPgUUID(b.AppID), BucketID: mustPgUUID(b.ID),
-		CreatedAt: objectUsageTime(asOf), PageLimit: api.ObjectLifecycleMultipartPageSize + 1,
+		AsOf: objectUsageTime(asOf), PageLimit: api.ObjectLifecycleMultipartPageSize + 1,
 	})
 	if err != nil {
 		return nil, false, mapErr(err)
@@ -47,7 +47,7 @@ func (s *PgStore) ListObjectLifecycleMultipartPreview(ctx context.Context, b Obj
 	out := make([]ObjectLifecycleMultipartPreviewCandidate, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, ObjectLifecycleMultipartPreviewCandidate{ID: pgUUIDString(row.ID), Key: row.ObjectKey,
-			CreatedAt: row.CreatedAt.Time, LeaseUntil: row.LeaseUntil.Time, ReservedPartBytes: row.ReservedPartBytes})
+			CreatedAt: row.CreatedAt.Time, LeaseUntil: row.LeaseUntil.Time, PartsBusy: row.PartsBusy, ReservedPartBytes: row.ReservedPartBytes})
 	}
 	return out, partial, nil
 }

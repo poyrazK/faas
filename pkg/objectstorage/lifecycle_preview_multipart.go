@@ -31,8 +31,8 @@ func (s LifecyclePreviewService) previewMultipartUploads(ctx context.Context, b 
 			continue
 		}
 		status := "eligible"
-		// The worker waits for the session lease before admitting an abort.
-		if row.LeaseUntil.After(now) {
+		// Reservations stay in use until the session lease and pending part writes drain.
+		if row.LeaseUntil.After(now) || row.PartsBusy {
 			status = "busy"
 		}
 		result.MultipartUploads = append(result.MultipartUploads, api.ObjectLifecycleMultipartUploadPreview{

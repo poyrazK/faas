@@ -15739,15 +15739,21 @@ ORDER BY id LIMIT sqlc.arg(page_limit)::int;
 
 -- name: ObjectLifecycleMultipartPreviewList :many
 SELECT u.id, u.object_key, u.created_at, u.lease_until,
+       (coalesce(u.part_url_unsafe_until > sqlc.arg(as_of)::timestamptz, false)
+          OR EXISTS (SELECT 1 FROM object_storage_multipart_part_grants g
+                      WHERE g.upload_id = u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until > clock_timestamp()
+                     UNION ALL
+                     SELECT 1 FROM object_multipart_part_writers d
+                      WHERE d.upload_id = u.id AND d.dispatched AND NOT d.settled))::boolean AS parts_busy,
        (SELECT coalesce(sum(g.max_bytes), 0)::bigint
           FROM object_storage_multipart_part_grants g
          WHERE g.upload_id = u.id AND g.cleanup_tracked) AS reserved_part_bytes
 FROM (
-    SELECT id, object_key, created_at, lease_until
-    FROM object_storage_multipart_uploads
-    WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND state='active'
-      AND provider_upload_id<>'' AND created_at<=$4
-    ORDER BY id LIMIT sqlc.arg(page_limit)::int
+    SELECT m.id, m.object_key, m.created_at, m.lease_until, m.part_url_unsafe_until
+    FROM object_storage_multipart_uploads m
+    WHERE m.account_id=sqlc.arg(account_id)::uuid AND m.app_id=sqlc.arg(app_id)::uuid AND m.bucket_id=sqlc.arg(bucket_id)::uuid
+      AND m.state='active' AND m.provider_upload_id<>'' AND m.created_at<=sqlc.arg(as_of)::timestamptz
+    ORDER BY m.id LIMIT sqlc.arg(page_limit)::int
 ) u
 ORDER BY u.id;
 

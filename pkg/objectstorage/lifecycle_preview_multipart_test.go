@@ -28,8 +28,9 @@ func TestLifecyclePreviewMultipartOnly(t *testing.T) {
 	source := &multipartPreviewSource{partial: true, rows: []state.ObjectLifecycleMultipartPreviewCandidate{
 		{ID: "00000000-0000-4000-8000-000000000001", Key: "tmp/ready", CreatedAt: old, LeaseUntil: now, ReservedPartBytes: 30},
 		{ID: "00000000-0000-4000-8000-000000000002", Key: "tmp/busy", CreatedAt: old, LeaseUntil: now.Add(time.Minute), ReservedPartBytes: 10},
-		{ID: "00000000-0000-4000-8000-000000000003", Key: "tmp/new", CreatedAt: now.Add(-24 * time.Hour)},
-		{ID: "00000000-0000-4000-8000-000000000004", Key: "outside", CreatedAt: old},
+		{ID: "00000000-0000-4000-8000-000000000003", Key: "tmp/writing-part", CreatedAt: old, PartsBusy: true, ReservedPartBytes: 20},
+		{ID: "00000000-0000-4000-8000-000000000004", Key: "tmp/new", CreatedAt: now.Add(-24 * time.Hour)},
+		{ID: "00000000-0000-4000-8000-000000000005", Key: "outside", CreatedAt: old},
 	}}
 	day := int32(1)
 	rules := []api.ObjectLifecycleRule{
@@ -41,12 +42,12 @@ func TestLifecyclePreviewMultipartOnly(t *testing.T) {
 		return nil
 	}}
 	report, err := svc.Preview(t.Context(), b, state.ObjectBucketVersioning{}, rules, now)
-	if err != nil || !report.Partial || report.ScannedUploads == nil || *report.ScannedUploads != 4 ||
-		report.ScannedObjects != 0 || report.Matches == nil || len(report.Matches) != 0 || len(report.MultipartUploads) != 2 ||
+	if err != nil || !report.Partial || report.ScannedUploads == nil || *report.ScannedUploads != 5 ||
+		report.ScannedObjects != 0 || report.Matches == nil || len(report.Matches) != 0 || len(report.MultipartUploads) != 3 ||
 		source.bucket.ID != b.ID || !source.asOf.Equal(now) {
 		t.Fatalf("preview = %+v, %v", report, err)
 	}
-	for i, status := range []string{"eligible", "busy"} {
+	for i, status := range []string{"eligible", "busy", "busy"} {
 		got, expected := report.MultipartUploads[i], source.rows[i]
 		if got.Key != expected.Key || got.UploadID != expected.ID || !got.CreatedAt.Equal(old) ||
 			got.Status != status || got.RuleID != "expire-uploads" || got.ReservedPartBytes != expected.ReservedPartBytes {

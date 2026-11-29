@@ -74,8 +74,9 @@
   when: (faas_edge_tunnel | bool) or (faas_object_gateway_on_compute_nodes | default(false) | bool)
 
 - name: gatewayd_public_edge_service — download the pinned connector
-  register: faas_cloudflared_binary
-  notify: restart faas-cloudflared
+  notify:
+    - restart faas-cloudflared
+    - restart faas-cloudflared-s3
   ansible.builtin.get_url:
     url: "https://github.com/cloudflare/cloudflared/releases/download/{{ faas_cloudflared_version }}/cloudflared-linux-{{ faas_cloudflared_arch }}"
     dest: "{{ faas_cloudflared_install_dir }}/cloudflared"

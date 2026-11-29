@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createBrowserBroker } from "./browser-broker.js";
+import { createBrowserBroker, installBrowserUploads } from "./browser-broker.js";
 import { uploadFile } from "./browser/upload.js";
 
 const uploadID = "935ef420-515f-41b3-9ccd-91ccf460d33d";
@@ -78,4 +78,30 @@ test("broker can mutate only a session in the requested fingerprint namespace", 
   assert.deepEqual(calls.map((call) => call[1]), ["GET"]);
   await broker({ action: "sign", id: uploadID, fingerprint: "b".repeat(64), part: 1 });
   assert.equal(calls[2][0], "https://api.example/sessions/" + uploadID + "/parts/1/signed-url");
+});
+
+test("broker request limit accepts a 10,000-part completion", () => {
+  let jsonLimit;
+  const express = {
+    Router: () => ({ use() {}, post() {} }),
+    json: ({ limit }) => { jsonLimit = limit; },
+    static() {},
+  };
+  const env = {
+    GREGALE_BROWSER_UPLOAD_TOKEN: "x".repeat(32),
+    GREGALE_BROWSER_API_KEY: "server-key",
+    GREGALE_BROWSER_APP: "test-app",
+    GREGALE_BROWSER_BUCKET_ID: uploadID,
+  };
+  assert.equal(installBrowserUploads({ use() {} }, express, env), true);
+  const body = JSON.stringify({
+    action: "complete",
+    fingerprint: "a".repeat(64),
+    id: uploadID,
+    parts: Array.from({ length: 10_000 }, (_, index) => ({
+      part_number: index + 1,
+      etag: '"' + "1".repeat(32) + '"',
+    })),
+  });
+  assert.ok(Buffer.byteLength(body) <= jsonLimit, "the JSON parser rejects a valid completion");
 });

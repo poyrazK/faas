@@ -600,7 +600,8 @@ remain, or the history could not be verified. A marker is eligible only when
 it is the sole entry for its key.
 For multipart abort rules, Gregale checks up to 32 active uploads in the bucket
 and shows each match's start time, rule, and tracked part reservations. An upload
-with an active session lease appears as **Busy**. Cleanup releases tracked
+with an active session lease, undrained signed part URL, or pending part write
+appears as **Busy**. Cleanup releases tracked
 part reservations once it verifies the abort.
 **Estimated space reclaimed** shows how many stored bytes eligible older
 versions could release, with totals by cleanup rule. It also shows tracked

@@ -42,7 +42,9 @@ func (m *MemStore) ListObjectLifecycleMultipartPreview(ctx context.Context, b Ob
 		rows = rows[:limit]
 	}
 	for i := range rows {
-		rows[i].ReservedPartBytes = m.trackedMultipartPartBytesLocked(rows[i].ID)
+		u := m.objectMultipartUploads[rows[i].ID]
+		rows[i].PartsBusy = u.PartURLUnsafeUntil.After(asOf) || m.multipartTransfersPendingLocked(u.ID)
+		rows[i].ReservedPartBytes = m.trackedMultipartPartBytesLocked(u.ID)
 	}
 	return rows, partial, nil
 }

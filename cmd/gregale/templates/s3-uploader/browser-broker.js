@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fingerprint = /^[a-f0-9]{64}$/;
 const hash = (value) => createHash("sha256").update(value).digest();
+// Allow the storage API's 4 MiB completion body plus the broker envelope.
+const brokerBodyLimit = 4 * 1024 * 1024 + 1024;
 
 export function installBrowserUploads(app, express, env = process.env) {
   const { GREGALE_BROWSER_UPLOAD_TOKEN: token, GREGALE_BROWSER_API_KEY: apiKey,
@@ -35,7 +37,7 @@ export function installBrowserUploads(app, express, env = process.env) {
       return;
     }
     next();
-  }, express.json({ limit: "512kb" }), async (req, res) => {
+  }, express.json({ limit: brokerBodyLimit }), async (req, res) => {
     try {
       res.json(await broker(req.body));
     } catch (err) {

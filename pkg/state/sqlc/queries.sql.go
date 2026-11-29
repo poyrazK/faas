@@ -73740,24 +73740,30 @@ func (q *Queries) ObjectLifecycleMultipartList(ctx context.Context, db DBTX, arg
 
 const objectLifecycleMultipartPreviewList = `-- name: ObjectLifecycleMultipartPreviewList :many
 SELECT u.id, u.object_key, u.created_at, u.lease_until,
+       (coalesce(u.part_url_unsafe_until > $1::timestamptz, false)
+          OR EXISTS (SELECT 1 FROM object_storage_multipart_part_grants g
+                      WHERE g.upload_id = u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until > clock_timestamp()
+                     UNION ALL
+                     SELECT 1 FROM object_multipart_part_writers d
+                      WHERE d.upload_id = u.id AND d.dispatched AND NOT d.settled))::boolean AS parts_busy,
        (SELECT coalesce(sum(g.max_bytes), 0)::bigint
           FROM object_storage_multipart_part_grants g
          WHERE g.upload_id = u.id AND g.cleanup_tracked) AS reserved_part_bytes
 FROM (
-    SELECT id, object_key, created_at, lease_until
-    FROM object_storage_multipart_uploads
-    WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND state='active'
-      AND provider_upload_id<>'' AND created_at<=$4
-    ORDER BY id LIMIT $5::int
+    SELECT m.id, m.object_key, m.created_at, m.lease_until, m.part_url_unsafe_until
+    FROM object_storage_multipart_uploads m
+    WHERE m.account_id=$2::uuid AND m.app_id=$3::uuid AND m.bucket_id=$4::uuid
+      AND m.state='active' AND m.provider_upload_id<>'' AND m.created_at<=$1::timestamptz
+    ORDER BY m.id LIMIT $5::int
 ) u
 ORDER BY u.id
 `
 
 type ObjectLifecycleMultipartPreviewListParams struct {
+	AsOf      pgtype.Timestamptz
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
 	BucketID  pgtype.UUID
-	CreatedAt pgtype.Timestamptz
 	PageLimit int32
 }
 
@@ -73766,15 +73772,16 @@ type ObjectLifecycleMultipartPreviewListRow struct {
 	ObjectKey         string
 	CreatedAt         pgtype.Timestamptz
 	LeaseUntil        pgtype.Timestamptz
+	PartsBusy         bool
 	ReservedPartBytes int64
 }
 
 func (q *Queries) ObjectLifecycleMultipartPreviewList(ctx context.Context, db DBTX, arg ObjectLifecycleMultipartPreviewListParams) ([]ObjectLifecycleMultipartPreviewListRow, error) {
 	rows, err := db.Query(ctx, objectLifecycleMultipartPreviewList,
+		arg.AsOf,
 		arg.AccountID,
 		arg.AppID,
 		arg.BucketID,
-		arg.CreatedAt,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -73789,6 +73796,7 @@ func (q *Queries) ObjectLifecycleMultipartPreviewList(ctx context.Context, db DB
 			&i.ObjectKey,
 			&i.CreatedAt,
 			&i.LeaseUntil,
+			&i.PartsBusy,
 			&i.ReservedPartBytes,
 		); err != nil {
 			return nil, err

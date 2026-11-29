@@ -12,6 +12,7 @@ type ObjectLifecycleMultipartPreviewCandidate struct {
 	ID, Key           string
 	CreatedAt         time.Time
 	LeaseUntil        time.Time
+	PartsBusy         bool
 	ReservedPartBytes int64
 }
 
