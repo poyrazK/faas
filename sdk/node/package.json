@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Node SDK for the Gregale FaaS platform. The default entry covers generally available and beta capabilities (sdk/openapi.yaml); '@gregale/sdk-node/preview' adds preview ones.",
   "license": "Apache-2.0",
-  "homepage": "https://gregale.dev/docs/cli",
+  "homepage": "https://gregale.dev/docs/sdks",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gregale-dev/gregale-js.git",
