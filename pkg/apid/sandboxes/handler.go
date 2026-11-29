@@ -145,17 +145,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if prob := h.platformImage(&body); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	admission, prob := h.admission(r.Context(), acct, body)
-	if prob == nil && body.Image != "" {
-		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
-	if prob == nil && body.Template != "" {
-		prob = h.template(r.Context(), acct, body.Template, &admission)
-	}
+	admission, prob := h.createAdmission(r.Context(), acct, &body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -167,6 +157,22 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
+}
+
+// createAdmission checks a create request and returns the session to admit:
+// the platform image, the plan, then the seller image and the template.
+func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+	if prob := h.platformImage(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	admission, prob := h.admission(ctx, acct, *body)
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
+	}
+	if prob == nil && body.Template != "" {
+		prob = h.template(ctx, acct, body.Template, &admission)
+	}
+	return admission, prob
 }
 
 // image caches a seller image for the session after every other check
