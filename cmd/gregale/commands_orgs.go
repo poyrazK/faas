@@ -865,7 +865,7 @@ func cmdOrgsKeysAdd(args []string) int {
 	slug := fs.String("org", "", "org slug (required)")
 	label := fs.String("label", "", "key label (required)")
 	scopesCSV := fs.String("scopes", "", "comma-separated scopes (default: [admin])")
-	role := fs.String("role", "", "organization role the key acts with: admin|developer|viewer|billing (default: yours; an owner's key acts as admin)")
+	role := fs.String("role", "", "cap on the organization role the key acts with: admin|developer|viewer|billing (default: follows your role)")
 	projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
 	approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
 	if err := parseInterspersed(fs, args); err != nil {

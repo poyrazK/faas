@@ -11567,7 +11567,7 @@ Create an org API key; the plaintext is shown once
 | `--org <SLUG>` | organization slug | required |
 | `--label <TEXT>` | key label (same as the positional label; kept for scripts) |  |
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
-| `--role <ROLE>` | organization role the key acts with (default yours; an owner&#39;s key acts as admin) | one of `admin` · `developer` · `viewer` · `billing` |
+| `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
 | `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
 
