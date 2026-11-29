@@ -2210,6 +2210,7 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 			RepoFullName:   ev.Repository.FullName,
 			PRNumber:       ev.Number,
 			CommitSHA:      ev.PullRequest.HeadSHA,
+			BranchFallback: target.branchFallback,
 		}, batch, previewLimits)
 		if reserveErr != nil {
 			var quota *state.QuotaError

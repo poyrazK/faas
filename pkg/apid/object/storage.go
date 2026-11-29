@@ -227,7 +227,7 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
-		status, code, detail = 412, "object_storage_precondition_failed", "The completion condition was not satisfied."
+		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
 		status, code, detail = 409, "object_storage_conditional_conflict", "Start a new multipart upload after a conflicting write."
 	case errors.Is(err, objectstorage.ErrConditionalNotFound):
@@ -246,13 +246,17 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, state.ErrObjectBucketBusy):
 		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, state.ErrObjectMultipartResumeMismatch):
+		status, code, detail = 409, "object_multipart_resume_mismatch", "Choose the original file for this upload. To upload a different file, abort the unfinished session first."
+	case errors.Is(err, errMultipartChecksumMismatch):
+		status, code, detail = 409, "object_multipart_checksum_mismatch", "Storage could not verify the selected parts. Check the unfinished upload before completing it again."
 	case errors.Is(err, state.ErrConflict), errors.Is(err, objectstorage.ErrConflict):
 		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached."
 	}
 	problem := api.NewProblem(status, code, http.StatusText(status), detail)
 	var limit *state.ObjectStorageLimitError
 	if errors.As(err, &limit) {
-		problem.Limit, problem.Observed = &limit.Limit, &limit.Observed
+		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
 	}
@@ -317,7 +321,15 @@ func (s *Service) ListBuckets(w http.ResponseWriter, r *http.Request, acct state
 	}
 	items := make([]BucketView, 0, len(buckets))
 	for _, b := range buckets {
-		items = append(items, viewBucket(b))
+		view := viewBucket(b)
+		backend := s.controlBucketBackend(b)
+		view.ConditionalMultipart = backend.ConditionalMultipart
+		view.MultipartChecksumSHA256 = backend.MultipartChecksumSHA256
+		view.SignedPutChecksumSHA256 = backend.SignedPutChecksumSHA256
+		view.VerifiedDownloadSHA256 = backend.VerifiedDownloadSHA256
+		view.VerifiedMultipartDownloadSHA256 = backend.VerifiedMultipartDownloadSHA256
+		view.ResumableVerifiedDownloads = backend.ResumableVerifiedDownloads
+		items = append(items, view)
 	}
 	httpkit.WriteJSON(w, 200, s.objectBucketCatalog(items))
 }
