@@ -1374,8 +1374,13 @@ type MemStore struct {
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
 	// Consumer plans (ADR-953): plans by ID, assignments by ID, and admission
 	// counters by consumer ID.
-	apiConsumerPlans               map[string]APIConsumerPlan
-	apiConsumerPlanAssignments     map[string]APIConsumerPlanAssignment
+	apiConsumerPlans           map[string]APIConsumerPlan
+	apiConsumerPlanAssignments map[string]APIConsumerPlanAssignment
+	// cloneConsumerSources and cloneConsumerKeySources map a clone's copy
+	// to the consumer or key it was copied from (source_consumer_id,
+	// source_key_id); revoking a source revokes its copies.
+	cloneConsumerSources           map[string]string
+	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
@@ -2156,6 +2161,8 @@ func NewMemStore(options ...StoreOption) *MemStore {
 		platformTenantUsage:               map[string]APIConsumerUsageBucket{},
 		apiConsumerPlans:                  map[string]APIConsumerPlan{},
 		apiConsumerPlanAssignments:        map[string]APIConsumerPlanAssignment{},
+		cloneConsumerSources:              map[string]string{},
+		cloneConsumerKeySources:           map[string]string{},
 		apiConsumerPlanAdmissions:         map[string]planAdmissionCounter{},
 		apiConsumerPlanRouteAdmissions:    map[string]planAdmissionCounter{},
 		apiConsumerUsageEvents:            map[string]usageEventIdentity{},
@@ -25945,9 +25952,9 @@ func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, existing := range m.alertRules {
-		// Names are unique per app, and per account among account-wide
-		// rules (ADR-20261029203000).
-		if existing.AccountID == in.AccountID && existing.AppID == in.AppID && existing.Name == in.Name {
+		// Names are unique per app and environment, and per account among
+		// account-wide rules (ADR-20261029203000, ADR-20261104120000).
+		if existing.AccountID == in.AccountID && existing.AppID == in.AppID && existing.EnvironmentID == in.EnvironmentID && existing.Name == in.Name {
 			return AlertRule{}, ErrConflict
 		}
 	}
@@ -25985,9 +25992,9 @@ func (m *MemStore) CreateAlertRuleIfUnderQuota(_ context.Context, in AlertRule, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, existing := range m.alertRules {
-		// Names are unique per app, and per account among account-wide
-		// rules (ADR-20261029203000).
-		if existing.AccountID == in.AccountID && existing.AppID == in.AppID && existing.Name == in.Name {
+		// Names are unique per app and environment, and per account among
+		// account-wide rules (ADR-20261029203000, ADR-20261104120000).
+		if existing.AccountID == in.AccountID && existing.AppID == in.AppID && existing.EnvironmentID == in.EnvironmentID && existing.Name == in.Name {
 			return AlertRule{}, ErrConflict
 		}
 	}
@@ -29539,6 +29546,7 @@ func (m *MemStore) RevokeConsumerKey(ctx context.Context, accountID, keyID strin
 		now := time.Now().UTC()
 		k.RevokedAt = &now
 		m.consumerKeys[k.ID] = k
+		m.cascadeConsumerKeyRevocationLocked(k)
 	}
 	return k, nil
 }
