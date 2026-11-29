@@ -15,6 +15,8 @@ T = TypeVar("T", bound="PreparedCachePromotionRequest")
 
 @_attrs_define
 class PreparedCachePromotionRequest:
+    """The saved cache plan and readiness attempt to use when promoting a production candidate."""
+
     cache_plan_version: datetime.datetime
     """Version of the saved cache plan chosen for promotion."""
     cache_attempt_id: UUID | Unset = UNSET

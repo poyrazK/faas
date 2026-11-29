@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Cache outcomes, origin requests, and app wakes attributed to a single cache rule.
+ */
 export type EdgeRuleCacheActivityRow = {
   /**
    * Public GET requests eligible for this cache rule.

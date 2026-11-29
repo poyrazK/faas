@@ -10,19 +10,12 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 type cacheCheckSender interface {
 	AppHost(slug string) string
-	CheckCache(context.Context, string, string, string, *url.URL) (routeprobe.CacheCheckResult, error)
-}
-
-type cacheCheckRequest struct {
-	Host   string `json:"host"`
-	Path   string `json:"path"`
-	Method string `json:"method,omitempty"`
+	CheckCache(context.Context, string, string, string, *url.URL) (api.CacheCheckResult, error)
 }
 
 func (s *server) checkEdgeRuleCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -44,7 +37,7 @@ func (s *server) checkEdgeRuleCache(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, cacheCheckValidation("enable an active cache rule before testing it"))
 		return
 	}
-	var input cacheCheckRequest
+	var input api.CacheCheckRequest
 	if err := decodeJSONSized(r, &input, 12<<10); err != nil {
 		api.WriteProblem(w, cacheCheckValidation("send a hostname, a path, and an optional GET or HEAD method"))
 		return

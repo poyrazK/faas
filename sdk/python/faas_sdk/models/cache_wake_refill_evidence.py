@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CacheWakeRefillEvidence")
 
 @_attrs_define
 class CacheWakeRefillEvidence:
+    """Observed opportunities and results for refilling a route after an app wake."""
+
     completed: int
     used: int
     suggest_pause: bool

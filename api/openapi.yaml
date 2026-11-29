@@ -39357,6 +39357,7 @@ paths:
       - name: id
         in: path
         required: true
+        description: The deployment ID of the selected production candidate.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -49423,6 +49424,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: The running deployment whose saved cache routes will be checked.
         schema: { type: string, format: uuid }
     post:
       tags: [edge_rules]
@@ -49455,6 +49457,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: The zero-traffic deployment candidate to start.
         schema: { type: string, format: uuid }
     post:
       tags: [edge_rules]
@@ -49491,6 +49494,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: The candidate whose staged responses are being tracked across gateways.
         schema: { type: string, format: uuid }
     get:
       tags: [edge_rules]
@@ -49521,6 +49525,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: The running candidate whose anonymous responses will be captured.
         schema: { type: string, format: uuid }
     post:
       tags: [edge_rules]
@@ -49555,6 +49560,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: The production deployment associated with this refresh.
         schema: { type: string, format: uuid }
     get:
       tags: [edge_rules]
@@ -97114,6 +97120,7 @@ components:
         allow_unsupported: { type: boolean, default: false, description: 'Explicit queue/outbound connectivity probe waiver; coverage remains partial. Push consumer readiness and the independent 30-second poll window cannot be waived.' }
         require_application_ack: { type: boolean, default: false, description: 'Require current managed-secret application receipts; use the dedicated promote-with-application-ack route for compatibility with older servers. The dedicated route always forces true.' }
     PreparedCachePromotionRequest:
+      description: The saved cache plan and readiness attempt to use when promoting a production candidate.
       type: object
       required: [cache_plan_version]
       properties:
@@ -131731,6 +131738,7 @@ components:
         cache_activity: { $ref: '#/components/schemas/EdgeRuleCacheActivity' }
 
     EdgeRuleCacheActivity:
+      description: Observed cache activity over the selected window, grouped by cache rule.
       type: object
       required: [from, until, available, rules]
       properties:
@@ -131742,6 +131750,7 @@ components:
           items: { $ref: '#/components/schemas/EdgeRuleCacheActivityRow' }
 
     EdgeRuleCacheActivityRow:
+      description: Cache outcomes, origin requests, and app wakes attributed to a single cache rule.
       type: object
       required: [rule_id, edge_responses, origin_requests, refresh_wakes, bypass_credentials, bypass_request]
       properties:
@@ -132564,6 +132573,7 @@ components:
             breaker would be holding state about a target that no
             longer exists.
     CacheRefreshRequest:
+      description: A request to refresh public responses or restore the previous response snapshot.
       type: object
       properties:
         undo_receipt_id:
@@ -132595,6 +132605,7 @@ components:
             pattern: '^[0-9a-fA-F]{32}$'
           description: Additional rules for distinct exact GET paths on the same app and hostname.
     StartDeploymentCacheCandidateRequest:
+      description: The saved cache plan version to check before starting a deployment candidate.
       type: object
       required: [plan_version]
       properties:
@@ -132603,6 +132614,7 @@ components:
           description: Saved plan version returned by a cache check waiting for a ready candidate.
 
     CacheStagingProgress:
+      description: How many serving gateways have staged the responses for this promotion attempt.
       type: object
       required: [prepared, ready_gateways, serving_gateways]
       properties:
@@ -132610,6 +132622,7 @@ components:
         ready_gateways: { type: integer, minimum: 0 }
         serving_gateways: { type: integer, minimum: 0 }
     DeploymentCachePreflight:
+      description: The saved cache routes checked on a running deployment candidate and any preparation deadline.
       type: object
       required: [deployment_id, plan_version, host, checked_at, routes]
       properties:
@@ -132628,6 +132641,7 @@ components:
           items: { $ref: '#/components/schemas/DeploymentCachePreflightRoute' }
 
     DeploymentCachePreflightRoute:
+      description: The eligibility verdict for one saved route on a running candidate.
       type: object
       required: [path, result]
       properties:
@@ -132643,6 +132657,7 @@ components:
           description: Status returned by the candidate, when available.
 
     CacheDeployPlan:
+      description: The public routes and wake policy for automatic cache refresh after a production cutover.
       type: object
       required: [enabled]
       properties:
@@ -132697,6 +132712,7 @@ components:
           $ref: '#/components/schemas/CacheWakeRefillImpact'
 
     CacheWakeRefillPause:
+      description: The requested pause or resume action for a route in the saved cache plan.
       type: object
       required: [rule_id, paused]
       properties:
@@ -132704,6 +132720,7 @@ components:
         paused: { type: boolean }
 
     CacheWakeRefillControl:
+      description: The current after-wake refill setting and when it changed for a route.
       type: object
       required: [paused, changed_at]
       properties:
@@ -132712,6 +132729,7 @@ components:
         enabled_since: { type: string, format: date-time }
 
     CacheWakeRefillEvidence:
+      description: Observed opportunities and results for refilling a route after an app wake.
       type: object
       required: [completed, used, suggest_pause]
       properties:
@@ -132720,6 +132738,7 @@ components:
         suggest_pause: { type: boolean }
 
     CacheWakeRefillWindow:
+      description: Refill activity and app wakes observed during one comparison window.
       type: object
       required: [from, until, eligible_gets, wakes, extra_origin_gets]
       properties:
@@ -132730,6 +132749,7 @@ components:
         extra_origin_gets: { type: integer, minimum: 0 }
 
     CacheWakeRefillImpact:
+      description: Refill and wake observations before and after the route was paused.
       type: object
       required: [state]
       properties:
@@ -132769,6 +132789,7 @@ components:
         recovery_actor: { type: string }
 
     RetryDeploymentCacheRefreshRequest:
+      description: The failed cache refresh receipt to retry for the same production deployment.
       type: object
       required: [receipt_id]
       properties:
@@ -132787,6 +132808,7 @@ components:
         fresh_hits: { type: integer, format: int64, minimum: 0 }
         app_wakes: { type: integer, format: int64, minimum: 0 }
     CacheRefreshReceipt:
+      description: The outcome of a cache refresh or restore, including gateway confirmation when available.
       type: object
       required: [id, host, path, state, allow_wake, woke_app, created_at]
       properties:
@@ -132860,6 +132882,7 @@ components:
           type: boolean
           description: Whether the failed attempt is eligible to be retried on its production deployment.
     CacheRefreshUndo:
+      description: An available prior response snapshot and the deadline for restoring it.
       type: object
       required: [release_id, published_at, expires_at]
       properties:
@@ -132868,6 +132891,7 @@ components:
         expires_at: { type: string, format: date-time }
 
     CacheCheckRequest:
+      description: The hostname, path, and method for a live check of an enabled cache rule.
       type: object
       required: [path]
       properties:
@@ -132885,6 +132909,7 @@ components:
           enum: [GET, HEAD]
           default: GET
     CacheCheckResult:
+      description: The HTTP status and cache decision observed during a live route check.
       type: object
       required: [status, outcome]
       properties:

@@ -21,6 +21,8 @@ T = TypeVar("T", bound="DeploymentCachePreflightRoute")
 
 @_attrs_define
 class DeploymentCachePreflightRoute:
+    """The eligibility verdict for one saved route on a running candidate."""
+
     path: str
     result: DeploymentCachePreflightRouteResult
     reason: DeploymentCachePreflightRouteReason | Unset = UNSET

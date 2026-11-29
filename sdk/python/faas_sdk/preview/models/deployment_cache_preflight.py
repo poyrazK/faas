@@ -19,6 +19,8 @@ T = TypeVar("T", bound="DeploymentCachePreflight")
 
 @_attrs_define
 class DeploymentCachePreflight:
+    """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
+
     deployment_id: UUID
     plan_version: str
     host: str

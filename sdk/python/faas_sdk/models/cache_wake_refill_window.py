@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CacheWakeRefillWindow")
 
 @_attrs_define
 class CacheWakeRefillWindow:
+    """Refill activity and app wakes observed during one comparison window."""
+
     from_: datetime.datetime
     until: datetime.datetime
     eligible_gets: int

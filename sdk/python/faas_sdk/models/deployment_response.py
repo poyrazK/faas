@@ -97,6 +97,7 @@ class DeploymentResponse:
     status: str
     created_at: datetime.datetime
     canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
+    """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
     canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
     """Preparation and outcome for the final canary promotion."""
     configuration: DeploymentConfigurationStatus | Unset = UNSET
@@ -332,6 +333,7 @@ class DeploymentResponse:
         canary_cache_preflight: dict[str, Any] | Unset = UNSET
         if not isinstance(self.canary_cache_preflight, Unset):
             canary_cache_preflight = self.canary_cache_preflight.to_dict()
+
         canary_cache_preparation: dict[str, Any] | Unset = UNSET
         if not isinstance(self.canary_cache_preparation, Unset):
             canary_cache_preparation = self.canary_cache_preparation.to_dict()

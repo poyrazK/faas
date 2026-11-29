@@ -18,9 +18,13 @@ T = TypeVar("T", bound="CacheWakeRefillImpact")
 
 @_attrs_define
 class CacheWakeRefillImpact:
+    """Refill and wake observations before and after the route was paused."""
+
     state: CacheWakeRefillImpactState
     before: CacheWakeRefillWindow | Unset = UNSET
+    """Refill activity and app wakes observed during one comparison window."""
     after: CacheWakeRefillWindow | Unset = UNSET
+    """Refill activity and app wakes observed during one comparison window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

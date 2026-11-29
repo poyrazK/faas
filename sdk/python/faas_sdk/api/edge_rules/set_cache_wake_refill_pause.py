@@ -104,7 +104,8 @@ def sync_detailed(
 
     Args:
         slug (str):
-        body (CacheWakeRefillPause):
+        body (CacheWakeRefillPause): The requested pause or resume action for a route in the saved
+            cache plan.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,7 +137,8 @@ def sync(
 
     Args:
         slug (str):
-        body (CacheWakeRefillPause):
+        body (CacheWakeRefillPause): The requested pause or resume action for a route in the saved
+            cache plan.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,7 +165,8 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        body (CacheWakeRefillPause):
+        body (CacheWakeRefillPause): The requested pause or resume action for a route in the saved
+            cache plan.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,7 +196,8 @@ async def asyncio(
 
     Args:
         slug (str):
-        body (CacheWakeRefillPause):
+        body (CacheWakeRefillPause): The requested pause or resume action for a route in the saved
+            cache plan.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -5,6 +5,9 @@
 import type { CacheWakeRefillControl } from './CacheWakeRefillControl.js';
 import type { CacheWakeRefillEvidence } from './CacheWakeRefillEvidence.js';
 import type { CacheWakeRefillImpact } from './CacheWakeRefillImpact.js';
+/**
+ * The public routes and wake policy for automatic cache refresh after a production cutover.
+ */
 export type CacheDeployPlan = {
   /**
    * Refill missing or near-expiry routes during an existing production wake window.

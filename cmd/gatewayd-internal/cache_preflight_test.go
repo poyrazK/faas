@@ -108,7 +108,7 @@ func TestDeploymentCachePreflightNeverWakesOrFallsBack(t *testing.T) {
 }
 
 type cachePreflightStartStore struct {
-	state.Store
+	state.Store     // teststorecheck:allow implements the optional cache plan and candidate methods used by the checker
 	plan            api.CacheDeployPlan
 	scheduleAllowed bool
 }

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The saved cache plan and readiness attempt to use when promoting a production candidate.
+ */
 export type PreparedCachePromotionRequest = {
   /**
    * Caller-generated attempt ID for reading gateway readiness while promotion is in progress.

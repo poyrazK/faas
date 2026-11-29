@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An available prior response snapshot and the deadline for restoring it.
+ */
 export type CacheRefreshUndo = {
   release_id: string;
   published_at: string;

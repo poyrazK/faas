@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The HTTP status and cache decision observed during a live route check.
+ */
 export type CacheCheckResult = {
   /**
    * The HTTP status returned by the live request.

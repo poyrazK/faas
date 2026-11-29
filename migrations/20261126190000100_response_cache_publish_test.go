@@ -1982,6 +1982,10 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if want := preparedExpiry.Add(-time.Minute); !restoredRecord.StoredAt.Equal(want) {
 				t.Errorf("rollback changed the prepared response's capture time from %s to %s", want, restoredRecord.StoredAt)
 			}
+			// Older scoped revisions were identified solely by their publication receipt.
+			if _, err := pool.Exec(ctx, `UPDATE response_cache_purge_change_log SET is_publication = false WHERE id = $1`, staged.Revision); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := pool.Exec(ctx, `UPDATE response_cache_publications
 				SET fresh_until = now() - interval '1 second' WHERE id = $1`, staged.ID); err != nil {
 				t.Fatal(err)

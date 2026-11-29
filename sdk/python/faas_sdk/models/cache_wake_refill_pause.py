@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CacheWakeRefillPause")
 
 @_attrs_define
 class CacheWakeRefillPause:
+    """The requested pause or resume action for a route in the saved cache plan."""
+
     rule_id: str
     paused: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

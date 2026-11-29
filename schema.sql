@@ -45950,7 +45950,7 @@ CREATE TABLE public.gateway_traffic_policy_observations (
     observed_at timestamp with time zone NOT NULL,
     CONSTRAINT gateway_traffic_policy_observations_generation_check CHECK ((generation > 0)),
     CONSTRAINT gateway_traffic_policy_observations_last_change_id_check CHECK ((last_change_id >= 0)),
-    CONSTRAINT gateway_traffic_policy_observations_policy_kind_check CHECK ((policy_kind = ANY (ARRAY['control_plane'::text, 'edge_rules'::text, 'cors_presets'::text, 'cache_purge'::text, 'cache_publication'::text])))
+    CONSTRAINT gateway_traffic_policy_observations_policy_kind_check CHECK ((policy_kind = ANY (ARRAY['control_plane'::text, 'edge_rules'::text, 'cors_presets'::text, 'cache_purge'::text])))
 );
 
 
@@ -61109,11 +61109,11 @@ CREATE TABLE public.release_approval_events (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     delivered_at timestamp with time zone,
     CONSTRAINT release_approval_events_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
+    CONSTRAINT release_approval_events_cache_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
+    CONSTRAINT release_approval_events_cache_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text]))),
     CONSTRAINT release_approval_events_channel_ids_check CHECK (((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5))),
-    CONSTRAINT release_approval_events_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
     CONSTRAINT release_approval_events_last_error_check CHECK ((length(last_error) <= 512)),
-    CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192))),
-    CONSTRAINT release_approval_events_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text])))
+    CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192)))
 );
 
 

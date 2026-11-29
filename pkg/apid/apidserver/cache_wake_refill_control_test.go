@@ -16,7 +16,7 @@ import (
 )
 
 type wakeRefillControlTestStore struct {
-	*state.MemStore
+	*state.MemStore // teststorecheck:allow implements cacheDeployPlanStore, which the store wrapper would hide
 	cacheDeployPlanStore
 	appID string
 	plan  api.CacheDeployPlan

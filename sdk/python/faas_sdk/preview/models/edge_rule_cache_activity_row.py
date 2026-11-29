@@ -13,6 +13,8 @@ T = TypeVar("T", bound="EdgeRuleCacheActivityRow")
 
 @_attrs_define
 class EdgeRuleCacheActivityRow:
+    """Cache outcomes, origin requests, and app wakes attributed to a single cache rule."""
+
     rule_id: str
     edge_responses: int
     origin_requests: int

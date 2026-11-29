@@ -12,11 +12,10 @@ import (
 type GatewayPolicyKind string
 
 const (
-	GatewayPolicyControlPlane     GatewayPolicyKind = "control_plane"
-	GatewayPolicyEdgeRules        GatewayPolicyKind = "edge_rules"
-	GatewayPolicyCorsPresets      GatewayPolicyKind = "cors_presets"
-	GatewayPolicyCachePurge       GatewayPolicyKind = "cache_purge"
-	GatewayPolicyCachePublication GatewayPolicyKind = "cache_publication"
+	GatewayPolicyControlPlane GatewayPolicyKind = "control_plane"
+	GatewayPolicyEdgeRules    GatewayPolicyKind = "edge_rules"
+	GatewayPolicyCorsPresets  GatewayPolicyKind = "cors_presets"
+	GatewayPolicyCachePurge   GatewayPolicyKind = "cache_purge"
 )
 
 // ReportGatewayPolicyProgress publishes only after successful local replay.
@@ -31,7 +30,7 @@ func (s *PgStore) ReportGatewayPolicyProgress(ctx context.Context, epoch Gateway
 		return errors.New("invalid gateway policy progress")
 	}
 	switch kind {
-	case GatewayPolicyControlPlane, GatewayPolicyEdgeRules, GatewayPolicyCorsPresets, GatewayPolicyCachePurge, GatewayPolicyCachePublication:
+	case GatewayPolicyControlPlane, GatewayPolicyEdgeRules, GatewayPolicyCorsPresets, GatewayPolicyCachePurge:
 	default:
 		return errors.New("invalid gateway policy component")
 	}

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -19,13 +21,6 @@ const (
 	// Drain any response small enough to fill the gateway's 1 MiB cache.
 	cacheCheckDrainBytes = 1<<20 + 1
 )
-
-type CacheCheckResult struct {
-	Status     int    `json:"status"`
-	Outcome    string `json:"outcome"`
-	Reason     string `json:"reason,omitempty"`
-	AgeSeconds *int64 `json:"age_seconds,omitempty"`
-}
 
 // TakeCacheCheck removes the per-request challenge before routing or forwarding.
 func TakeCacheCheck(headers http.Header) (nonce, ruleID string) {
@@ -49,28 +44,28 @@ func (c Client) AppHost(slug string) string {
 
 // CheckCache sends one anonymous request to the configured gateway. The host
 // is a routing header only and must be selected from the app's registry.
-func (c Client) CheckCache(ctx context.Context, host, ruleID, method string, target *url.URL) (CacheCheckResult, error) {
+func (c Client) CheckCache(ctx context.Context, host, ruleID, method string, target *url.URL) (api.CacheCheckResult, error) {
 	origin, err := url.Parse(c.BaseURL)
 	if !c.Configured() || c.AuthorizeCacheCheck == nil || err != nil || origin.Host == "" || origin.User != nil ||
 		(origin.Scheme != "http" && origin.Scheme != "https") {
-		return CacheCheckResult{}, errors.New("cache checks are unavailable")
+		return api.CacheCheckResult{}, errors.New("cache checks are unavailable")
 	}
 	if target == nil || target.IsAbs() || target.Host != "" || (method != http.MethodGet && method != http.MethodHead) {
-		return CacheCheckResult{}, errors.New("invalid cache check target")
+		return api.CacheCheckResult{}, errors.New("invalid cache check target")
 	}
 	origin.Path, origin.RawPath = target.Path, target.RawPath
 	origin.RawQuery, origin.ForceQuery, origin.Fragment = target.RawQuery, target.ForceQuery, ""
 	nonce, err := NewToken()
 	if err != nil {
-		return CacheCheckResult{}, err
+		return api.CacheCheckResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, origin.String(), nil)
 	if err != nil {
-		return CacheCheckResult{}, err
+		return api.CacheCheckResult{}, err
 	}
 	req.Host = host
 	if err := c.AuthorizeCacheCheck(ctx, nonce, ruleID, req.Host, req.Method, req.URL.RequestURI()); err != nil {
-		return CacheCheckResult{}, fmt.Errorf("authorize cache check: %w", err)
+		return api.CacheCheckResult{}, fmt.Errorf("authorize cache check: %w", err)
 	}
 	req.Header.Set(CacheCheckHeader, nonce+" "+ruleID)
 	req.Header.Set("User-Agent", "gregale-cache-check/1")
@@ -83,15 +78,15 @@ func (c Client) CheckCache(ctx context.Context, host, ruleID, method string, tar
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := noRedirect.Do(req)
 	if err != nil {
-		return CacheCheckResult{}, err
+		return api.CacheCheckResult{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, cacheCheckDrainBytes))
 	return readCacheCheckProof(resp, nonce), nil
 }
 
-func readCacheCheckProof(resp *http.Response, nonce string) CacheCheckResult {
-	out := CacheCheckResult{Status: resp.StatusCode, Outcome: "unconfirmed"}
+func readCacheCheckProof(resp *http.Response, nonce string) api.CacheCheckResult {
+	out := api.CacheCheckResult{Status: resp.StatusCode, Outcome: "unconfirmed"}
 	values := resp.Header.Values(CacheCheckProofHeader)
 	if len(values) != 1 {
 		return out

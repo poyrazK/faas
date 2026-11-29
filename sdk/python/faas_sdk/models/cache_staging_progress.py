@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CacheStagingProgress")
 
 @_attrs_define
 class CacheStagingProgress:
+    """How many serving gateways have staged the responses for this promotion attempt."""
+
     prepared: bool
     """Whether this attempt has a valid snapshot awaiting promotion."""
     ready_gateways: int

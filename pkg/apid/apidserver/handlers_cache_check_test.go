@@ -75,7 +75,7 @@ func TestCacheCheckLimitsRequestsToOwnedRuleAndHost(t *testing.T) {
 	}
 
 	rec := env.Do(t, "POST", base, map[string]string{"host": "prices.example.com", "path": "/api/pricing?currency=USD"}, nil)
-	var out routeprobe.CacheCheckResult
+	var out api.CacheCheckResult
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil ||
 		out.Outcome != "hit" || out.AgeSeconds == nil || *out.AgeSeconds != 0 || calls.Load() != 1 {
 		t.Fatalf("cache check: %d %s, live requests %d", rec.Code, rec.Body, calls.Load())

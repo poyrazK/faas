@@ -1,9 +1,12 @@
+-- migration-compat: expand
 -- +goose Up
-ALTER TABLE gateway_traffic_runtime_observations ADD COLUMN response_cache_prepared_publication_boot uuid;
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE gateway_traffic_runtime_observations ADD COLUMN IF NOT EXISTS response_cache_prepared_publication_boot uuid;
 
 -- A preparation is private until production admission copies its body to a
 -- publication revision. A consumed row keeps only the receipt's provenance.
-CREATE TABLE response_cache_preparations (
+CREATE TABLE IF NOT EXISTS response_cache_preparations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
@@ -17,13 +20,12 @@ CREATE TABLE response_cache_preparations (
     CHECK ((publication_id IS NULL) = (payload IS NOT NULL)),
     CHECK ((publication_id IS NULL) = (cutover_at IS NULL))
 );
-CREATE UNIQUE INDEX response_cache_preparations_pending_idx
+CREATE UNIQUE INDEX IF NOT EXISTS response_cache_preparations_pending_idx
     ON response_cache_preparations (app_id) WHERE publication_id IS NULL;
-CREATE INDEX response_cache_preparations_expiry_idx
+CREATE INDEX IF NOT EXISTS response_cache_preparations_expiry_idx
     ON response_cache_preparations (expires_at) WHERE publication_id IS NULL;
 
-DROP TRIGGER response_cache_deploy_failure_notice ON response_cache_publications;
-CREATE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON response_cache_publications
+CREATE OR REPLACE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON response_cache_publications
     FOR EACH ROW WHEN (NEW.state = 'failed' AND OLD.state <> 'failed' AND NEW.target_deployment_id IS NOT NULL
         AND NEW.reason NOT IN ('', 'deployment_superseded', 'preparation_expired'))
     EXECUTE FUNCTION enqueue_response_cache_deploy_failure();

@@ -1,9 +1,21 @@
+-- migration-compat: expand
 -- +goose Up
-ALTER TABLE response_cache_deploy_plans
-    ADD COLUMN canary_preparation_policy text NOT NULL DEFAULT '',
-    ADD CONSTRAINT response_cache_canary_preparation_policy CHECK (canary_preparation_policy IN ('', 'hold', 'regular_refresh'));
+SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE canary_cache_preparations (
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'response_cache_deploy_plans'::regclass AND attname = 'canary_preparation_policy' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE response_cache_deploy_plans
+            ADD COLUMN IF NOT EXISTS canary_preparation_policy text NOT NULL DEFAULT '',
+            ADD CONSTRAINT response_cache_canary_preparation_policy CHECK (canary_preparation_policy IN ('', 'hold', 'regular_refresh'));
+    END IF;
+END $$;
+-- +goose StatementEnd
+
+CREATE TABLE IF NOT EXISTS canary_cache_preparations (
     deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     step integer NOT NULL CHECK (step >= 0),
@@ -20,7 +32,7 @@ CREATE TABLE canary_cache_preparations (
     detail text NOT NULL DEFAULT ''
 );
 
-CREATE INDEX canary_cache_preparations_due_idx ON canary_cache_preparations (requested_at, deployment_id)
+CREATE INDEX IF NOT EXISTS canary_cache_preparations_due_idx ON canary_cache_preparations (requested_at, deployment_id)
     WHERE state IN ('queued', 'preparing');
 
 -- +goose Down

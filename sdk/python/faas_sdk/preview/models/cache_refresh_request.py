@@ -14,6 +14,8 @@ T = TypeVar("T", bound="CacheRefreshRequest")
 
 @_attrs_define
 class CacheRefreshRequest:
+    """A request to refresh public responses or restore the previous response snapshot."""
+
     undo_receipt_id: UUID | Unset = UNSET
     """Undo this confirmed publish. Omit all other fields."""
     retain_previous: bool | Unset = False

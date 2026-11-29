@@ -1864,6 +1864,9 @@ export class DeploymentsService {
     id,
     requestBody,
   }: {
+    /**
+     * The deployment ID of the selected production candidate.
+     */
     id: string,
     requestBody: PreparedCachePromotionRequest,
   }): CancelablePromise<BindingPromotionResponse> {

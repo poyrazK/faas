@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A request to refresh public responses or restore the previous response snapshot.
+ */
 export type CacheRefreshRequest = {
   /**
    * Undo this confirmed publish. Omit all other fields.

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="StartDeploymentCacheCandidateRequest")
 
 @_attrs_define
 class StartDeploymentCacheCandidateRequest:
+    """The saved cache plan version to check before starting a deployment candidate."""
+
     plan_version: str
     """Saved plan version returned by a cache check waiting for a ready candidate."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

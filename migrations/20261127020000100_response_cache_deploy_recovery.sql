@@ -1,34 +1,55 @@
+-- migration-compat: expand
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE response_cache_deploy_plans
-    ADD COLUMN notification_channel_ids uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(notification_channel_ids) <= 5);
-
-ALTER TABLE response_cache_publications
-    ADD COLUMN retry_of uuid UNIQUE,
-    ADD CONSTRAINT response_cache_publication_retry_check CHECK (retry_of IS NULL OR target_deployment_id IS NOT NULL);
-DROP INDEX response_cache_publication_deployment_idx;
-CREATE UNIQUE INDEX response_cache_publication_deployment_idx
-    ON response_cache_publications (app_id, target_deployment_id)
-    WHERE target_deployment_id IS NOT NULL AND retry_of IS NULL;
-CREATE INDEX response_cache_publication_deployment_attempts_idx
-    ON response_cache_publications (app_id, target_deployment_id, created_at DESC, id DESC)
-    WHERE target_deployment_id IS NOT NULL;
-
-ALTER TABLE release_approval_events
-    DROP CONSTRAINT release_approval_events_event_check,
-    DROP CONSTRAINT release_approval_events_state_check,
-    ADD CONSTRAINT release_approval_events_state_check CHECK (state IN ('pending', 'cache_pending', 'delivered', 'failed')),
-    ADD CONSTRAINT release_approval_events_event_check CHECK (
-        event IN ('requested', 'approved', 'rejected', 'expired', 'schedule_started', 'schedule_blocked')
-        OR (event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'
-            AND event = 'cache_refresh_failed:' || split_part(event, ':', 2) || ':' || channel_ids[1]::text
-            AND cardinality(channel_ids) = 1)
-    );
-CREATE INDEX release_approval_events_cache_due_idx ON release_approval_events (next_attempt_at) WHERE state = 'cache_pending';
-CREATE INDEX release_approval_events_cache_created_idx ON release_approval_events (created_at)
-    WHERE event LIKE 'cache_refresh_failed:%';
+    ADD COLUMN IF NOT EXISTS notification_channel_ids uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(notification_channel_ids) <= 5);
 
 -- +goose StatementBegin
-CREATE FUNCTION enqueue_response_cache_deploy_failure() RETURNS trigger
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'response_cache_publications'::regclass AND attname = 'retry_of' AND NOT attisdropped
+    ) THEN
+        ALTER TABLE response_cache_publications
+            ADD COLUMN IF NOT EXISTS retry_of uuid UNIQUE,
+            ADD CONSTRAINT response_cache_publication_retry_check CHECK (retry_of IS NULL OR target_deployment_id IS NOT NULL);
+        DROP INDEX response_cache_publication_deployment_idx;
+        CREATE UNIQUE INDEX IF NOT EXISTS response_cache_publication_deployment_idx
+            ON response_cache_publications (app_id, target_deployment_id)
+            WHERE target_deployment_id IS NOT NULL AND retry_of IS NULL;
+        CREATE INDEX IF NOT EXISTS response_cache_publication_deployment_attempts_idx
+            ON response_cache_publications (app_id, target_deployment_id, created_at DESC, id DESC)
+            WHERE target_deployment_id IS NOT NULL;
+    END IF;
+END $$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'release_approval_events'::regclass
+            AND conname = 'release_approval_events_cache_state_check'
+    ) THEN
+        ALTER TABLE release_approval_events ADD CONSTRAINT release_approval_events_cache_state_check CHECK (state IN ('pending', 'cache_pending', 'delivered', 'failed')) NOT VALID;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'release_approval_events'::regclass
+            AND conname = 'release_approval_events_cache_event_check'
+    ) THEN
+        ALTER TABLE release_approval_events ADD CONSTRAINT release_approval_events_cache_event_check CHECK (
+                event IN ('requested', 'approved', 'rejected', 'expired', 'schedule_started', 'schedule_blocked')
+                OR (event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'
+                    AND event = 'cache_refresh_failed:' || split_part(event, ':', 2) || ':' || channel_ids[1]::text
+                    AND cardinality(channel_ids) = 1)
+                OR (event = 'canary_cache_held:' || channel_ids[1]::text AND cardinality(channel_ids) = 1)
+            ) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION enqueue_response_cache_deploy_failure() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO release_approval_events (
@@ -54,23 +75,29 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON response_cache_publications
-    FOR EACH ROW WHEN (NEW.state = 'failed' AND OLD.state <> 'failed' AND NEW.target_deployment_id IS NOT NULL
-        AND NEW.reason NOT IN ('', 'deployment_superseded'))
-    EXECUTE FUNCTION enqueue_response_cache_deploy_failure();
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger WHERE tgrelid = 'response_cache_publications'::regclass
+            AND tgname = 'response_cache_deploy_failure_notice'
+    ) THEN
+        CREATE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON response_cache_publications
+            FOR EACH ROW WHEN (NEW.state = 'failed' AND OLD.state <> 'failed' AND NEW.target_deployment_id IS NOT NULL
+                AND NEW.reason NOT IN ('', 'deployment_superseded'))
+            EXECUTE FUNCTION enqueue_response_cache_deploy_failure();
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TRIGGER response_cache_deploy_failure_notice ON response_cache_publications;
 DROP FUNCTION enqueue_response_cache_deploy_failure();
 DELETE FROM release_approval_events WHERE event LIKE 'cache_refresh_failed:%';
-DROP INDEX release_approval_events_cache_created_idx;
-DROP INDEX release_approval_events_cache_due_idx;
 ALTER TABLE release_approval_events
-    DROP CONSTRAINT release_approval_events_event_check,
-    DROP CONSTRAINT release_approval_events_state_check,
-    ADD CONSTRAINT release_approval_events_state_check CHECK (state IN ('pending', 'delivered', 'failed')),
-    ADD CONSTRAINT release_approval_events_event_check
-        CHECK (event IN ('requested', 'approved', 'rejected', 'expired', 'schedule_started', 'schedule_blocked'));
+    VALIDATE CONSTRAINT release_approval_events_event_check,
+    VALIDATE CONSTRAINT release_approval_events_state_check,
+    DROP CONSTRAINT release_approval_events_cache_event_check,
+    DROP CONSTRAINT release_approval_events_cache_state_check;
 DELETE FROM response_cache_publications WHERE retry_of IS NOT NULL;
 DROP INDEX response_cache_publication_deployment_attempts_idx;
 DROP INDEX response_cache_publication_deployment_idx;

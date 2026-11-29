@@ -15,6 +15,8 @@ T = TypeVar("T", bound="CacheCheckResult")
 
 @_attrs_define
 class CacheCheckResult:
+    """The HTTP status and cache decision observed during a live route check."""
+
     status: int
     """The HTTP status returned by the live request."""
     outcome: CacheCheckResultOutcome

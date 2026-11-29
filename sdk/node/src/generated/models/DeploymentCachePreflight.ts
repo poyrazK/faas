@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DeploymentCachePreflightRoute } from './DeploymentCachePreflightRoute.js';
+/**
+ * The saved cache routes checked on a running deployment candidate and any preparation deadline.
+ */
 export type DeploymentCachePreflight = {
   deployment_id: string;
   plan_version: string;

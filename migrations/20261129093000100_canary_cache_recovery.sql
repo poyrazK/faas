@@ -1,22 +1,15 @@
+-- migration-compat: expand
 -- +goose Up
-ALTER TABLE canary_cache_preparations
-    ADD COLUMN held_at timestamptz,
-    ADD COLUMN recovery_action text NOT NULL DEFAULT '' CHECK (recovery_action IN ('', 'retry', 'regular_refresh')),
-    ADD COLUMN recovery_at timestamptz,
-    ADD COLUMN recovery_actor text NOT NULL DEFAULT '';
+SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE release_approval_events
-    DROP CONSTRAINT release_approval_events_event_check,
-    ADD CONSTRAINT release_approval_events_event_check CHECK (
-        event IN ('requested', 'approved', 'rejected', 'expired', 'schedule_started', 'schedule_blocked')
-        OR (event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'
-            AND event = 'cache_refresh_failed:' || split_part(event, ':', 2) || ':' || channel_ids[1]::text
-            AND cardinality(channel_ids) = 1)
-        OR (event = 'canary_cache_held:' || channel_ids[1]::text AND cardinality(channel_ids) = 1)
-    );
+ALTER TABLE canary_cache_preparations
+    ADD COLUMN IF NOT EXISTS held_at timestamptz,
+    ADD COLUMN IF NOT EXISTS recovery_action text NOT NULL DEFAULT '' CHECK (recovery_action IN ('', 'retry', 'regular_refresh')),
+    ADD COLUMN IF NOT EXISTS recovery_at timestamptz,
+    ADD COLUMN IF NOT EXISTS recovery_actor text NOT NULL DEFAULT '';
 
 -- +goose StatementBegin
-CREATE FUNCTION enqueue_canary_cache_hold_notice() RETURNS trigger
+CREATE OR REPLACE FUNCTION enqueue_canary_cache_hold_notice() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO release_approval_events (
@@ -39,21 +32,22 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER canary_cache_hold_notice AFTER UPDATE OF state ON canary_cache_preparations
-    FOR EACH ROW WHEN (NEW.state = 'failed' AND OLD.state <> 'failed' AND NEW.policy = 'hold')
-    EXECUTE FUNCTION enqueue_canary_cache_hold_notice();
+-- +goose StatementBegin
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger WHERE tgrelid = 'canary_cache_preparations'::regclass
+            AND tgname = 'canary_cache_hold_notice'
+    ) THEN
+        CREATE TRIGGER canary_cache_hold_notice AFTER UPDATE OF state ON canary_cache_preparations
+            FOR EACH ROW WHEN (NEW.state = 'failed' AND OLD.state <> 'failed' AND NEW.policy = 'hold')
+            EXECUTE FUNCTION enqueue_canary_cache_hold_notice();
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TRIGGER canary_cache_hold_notice ON canary_cache_preparations;
 DROP FUNCTION enqueue_canary_cache_hold_notice();
 DELETE FROM release_approval_events WHERE event LIKE 'canary_cache_held:%';
-ALTER TABLE release_approval_events
-    DROP CONSTRAINT release_approval_events_event_check,
-    ADD CONSTRAINT release_approval_events_event_check CHECK (
-        event IN ('requested', 'approved', 'rejected', 'expired', 'schedule_started', 'schedule_blocked')
-        OR (event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'
-            AND event = 'cache_refresh_failed:' || split_part(event, ':', 2) || ':' || channel_ids[1]::text
-            AND cardinality(channel_ids) = 1)
-    );
 ALTER TABLE canary_cache_preparations
     DROP COLUMN held_at, DROP COLUMN recovery_action, DROP COLUMN recovery_at, DROP COLUMN recovery_actor;

@@ -616,6 +616,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The running deployment whose saved cache routes will be checked.
+     */
     deployment: string,
     /**
      * Require this saved production cache plan version for the check.
@@ -667,6 +670,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The zero-traffic deployment candidate to start.
+     */
     deployment: string,
     requestBody: StartDeploymentCacheCandidateRequest,
     /**
@@ -722,6 +728,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The candidate whose staged responses are being tracked across gateways.
+     */
     deployment: string,
     /**
      * The cache_attempt_id of the in-flight promotion.
@@ -771,6 +780,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The running candidate whose anonymous responses will be captured.
+     */
     deployment: string,
     requestBody: StartDeploymentCacheCandidateRequest,
     /**
@@ -825,6 +837,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The production deployment associated with this refresh.
+     */
     deployment: string,
     /**
      * A specific attempt. When omitted, returns the latest attempt or its undo.
@@ -873,6 +888,9 @@ export class EdgeRulesService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * The production deployment associated with this refresh.
+     */
     deployment: string,
     requestBody: RetryDeploymentCacheRefreshRequest,
     /**

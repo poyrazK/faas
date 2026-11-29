@@ -12,7 +12,7 @@ import (
 )
 
 type scheduledCacheWorkerTestStore struct {
-	*state.MemStore
+	*state.MemStore // teststorecheck:allow implements optional scheduled cache worker stores, which the store wrapper would hide
 	onCapture       func(context.Context)
 	start           *state.ScheduledReleaseCacheStart
 	candidateClaims int

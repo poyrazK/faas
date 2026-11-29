@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CacheRefreshUndo")
 
 @_attrs_define
 class CacheRefreshUndo:
+    """An available prior response snapshot and the deadline for restoring it."""
+
     release_id: str
     published_at: datetime.datetime
     expires_at: datetime.datetime

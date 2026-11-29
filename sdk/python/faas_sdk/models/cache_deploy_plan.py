@@ -24,6 +24,8 @@ T = TypeVar("T", bound="CacheDeployPlan")
 
 @_attrs_define
 class CacheDeployPlan:
+    """The public routes and wake policy for automatic cache refresh after a production cutover."""
+
     enabled: bool
     """Enable the group for future full production cutovers. False removes the saved selection."""
     refill_after_wake: bool | Unset = UNSET
@@ -48,6 +50,7 @@ class CacheDeployPlan:
     wake_refill_evidence: CacheDeployPlanWakeRefillEvidence | Unset = UNSET
     """Completed freshness windows and observed use over the last seven days of the current plan."""
     wake_refill_impact: CacheWakeRefillImpact | Unset = UNSET
+    """Refill and wake observations before and after the route was paused."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

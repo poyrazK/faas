@@ -1,12 +1,10 @@
 -- filename: 20261129144526775_cache_publication_ledger_identity.sql
 
+-- migration-compat: expand
 -- +goose Up
-ALTER TABLE response_cache_purge_change_log ADD COLUMN is_publication boolean NOT NULL DEFAULT false;
+SET LOCAL lock_timeout = '5s';
 
--- Keep the operation type after an expired rollback receipt is requeued and
--- its original revision is cleared.
-UPDATE response_cache_purge_change_log c SET is_publication = true
-FROM response_cache_publications p WHERE p.revision = c.id;
+ALTER TABLE response_cache_purge_change_log ADD COLUMN IF NOT EXISTS is_publication boolean NOT NULL DEFAULT false;
 
 CREATE OR REPLACE VIEW response_cache_publication_current_members AS
 SELECT p.id AS publication_id, m.rule_id, m.request_path

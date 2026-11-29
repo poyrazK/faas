@@ -14,6 +14,8 @@ T = TypeVar("T", bound="CacheWakeRefillControl")
 
 @_attrs_define
 class CacheWakeRefillControl:
+    """The current after-wake refill setting and when it changed for a route."""
+
     paused: bool
     changed_at: datetime.datetime
     enabled_since: datetime.datetime | Unset = UNSET

@@ -119,7 +119,8 @@ def sync_detailed(
 
     Args:
         id (UUID):
-        body (PreparedCachePromotionRequest):
+        body (PreparedCachePromotionRequest): The saved cache plan and readiness attempt to use
+            when promoting a production candidate.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -155,7 +156,8 @@ def sync(
 
     Args:
         id (UUID):
-        body (PreparedCachePromotionRequest):
+        body (PreparedCachePromotionRequest): The saved cache plan and readiness attempt to use
+            when promoting a production candidate.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,7 +188,8 @@ async def asyncio_detailed(
 
     Args:
         id (UUID):
-        body (PreparedCachePromotionRequest):
+        body (PreparedCachePromotionRequest): The saved cache plan and readiness attempt to use
+            when promoting a production candidate.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,7 +223,8 @@ async def asyncio(
 
     Args:
         id (UUID):
-        body (PreparedCachePromotionRequest):
+        body (PreparedCachePromotionRequest): The saved cache plan and readiness attempt to use
+            when promoting a production candidate.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

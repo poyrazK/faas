@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Refill activity and app wakes observed during one comparison window.
+ */
 export type CacheWakeRefillWindow = {
   from: string;
   until: string;

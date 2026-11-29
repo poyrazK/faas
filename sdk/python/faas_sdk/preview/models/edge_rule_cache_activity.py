@@ -16,6 +16,8 @@ T = TypeVar("T", bound="EdgeRuleCacheActivity")
 
 @_attrs_define
 class EdgeRuleCacheActivity:
+    """Observed cache activity over the selected window, grouped by cache rule."""
+
     from_: datetime.datetime
     until: datetime.datetime
     available: bool

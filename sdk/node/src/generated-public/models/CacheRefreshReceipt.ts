@@ -5,6 +5,9 @@
 import type { CacheCutoverActivity } from './CacheCutoverActivity.js';
 import type { CacheRefreshUndo } from './CacheRefreshUndo.js';
 import type { RuntimePolicyComponentStatus } from './RuntimePolicyComponentStatus.js';
+/**
+ * The outcome of a cache refresh or restore, including gateway confirmation when available.
+ */
 export type CacheRefreshReceipt = {
   id: string;
   /**

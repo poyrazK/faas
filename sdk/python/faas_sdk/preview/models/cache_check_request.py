@@ -14,6 +14,8 @@ T = TypeVar("T", bound="CacheCheckRequest")
 
 @_attrs_define
 class CacheCheckRequest:
+    """The hostname, path, and method for a live check of an enabled cache rule."""
+
     path: str
     """The concrete path and optional query string on the selected hostname."""
     host: str | Unset = UNSET

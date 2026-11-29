@@ -26,6 +26,7 @@ class EdgeRuleStatsResponse:
     since: datetime.datetime
     rules: list[EdgeRuleHitStatsResponse]
     cache_activity: EdgeRuleCacheActivity | Unset = UNSET
+    """Observed cache activity over the selected window, grouped by cache rule."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

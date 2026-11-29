@@ -2318,10 +2318,12 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/edge-rules/{id}":       "UpdateEdgeRule",
 	"DELETE /v1/edge-rules/{id}":      "DeleteEdgeRule",
 
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-check":                            "CheckEdgeRuleCache",
 	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                          "CreateCacheRefresh",
 	"GET /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                           "GetCacheRefresh",
 	"GET /v1/apps/{slug}/cache-refresh-plan":                                      "GetCacheDeployPlan",
 	"PUT /v1/apps/{slug}/cache-refresh-plan":                                      "SetCacheDeployPlan",
+	"PATCH /v1/apps/{slug}/cache-refresh-plan":                                    "SetCacheWakeRefillPause",
 	"GET /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                  "GetDeploymentCacheRefresh",
 	"POST /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                 "RetryDeploymentCacheRefresh",
 	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight":               "CheckDeploymentCache",

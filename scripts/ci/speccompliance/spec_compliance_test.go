@@ -1716,13 +1716,13 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 			t.Errorf("  missing in spec: %s", r)
 		}
 		for _, r := range extraInCode {
-			t.Errorf("  extra in code (not in spec): %s", r)
+			t.Errorf("  missing in code: %s", r)
 		}
 	}
 }
 
-// scanServerRoutes parses server.go and extracts every mux.HandleFunc /
-// mux.Handle call whose first argument is a route literal "METHOD /path".
+// scanServerRoutes extracts literal mux registrations and explicit request patterns
+// assigned by handlers that dispatch overlapping routes.
 func scanServerRoutes(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
@@ -1731,21 +1731,22 @@ func scanServerRoutes(path string) ([]string, error) {
 	}
 	var routes []string
 	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+		var pattern ast.Expr
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(n.Args) > 0 {
+				pattern = n.Args[0]
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+				sel, ok := n.Lhs[0].(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "Pattern" {
+					pattern = n.Rhs[0]
+				}
+			}
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-			return true
-		}
-		if len(call.Args) == 0 {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
+		lit, ok := pattern.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
@@ -1753,13 +1754,10 @@ func scanServerRoutes(path string) ([]string, error) {
 		if err != nil {
 			return true
 		}
-		// Format: "METHOD /path" from Go 1.22+ mux, or "/path" alone.
-		sp := strings.SplitN(s, " ", 2)
-		if len(sp) != 2 {
-			return true // just a path, no method — skip (rare)
+		method, path, ok := strings.Cut(s, " ")
+		if ok {
+			routes = append(routes, strings.ToUpper(method)+" "+path)
 		}
-		method, p := strings.ToUpper(sp[0]), sp[1]
-		routes = append(routes, method+" "+p)
 		return true
 	})
 	return routes, nil
@@ -2233,6 +2231,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "cache_check.go"),
+		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
+		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),

@@ -12,6 +12,8 @@ T = TypeVar("T", bound="RetryDeploymentCacheRefreshRequest")
 
 @_attrs_define
 class RetryDeploymentCacheRefreshRequest:
+    """The failed cache refresh receipt to retry for the same production deployment."""
+
     receipt_id: UUID
     """The failed automatic refresh receipt to retry."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

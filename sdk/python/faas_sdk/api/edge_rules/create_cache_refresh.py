@@ -130,7 +130,8 @@ def sync_detailed(
         slug (str):
         id (str):
         idempotency_key (str | Unset):
-        body (CacheRefreshRequest):
+        body (CacheRefreshRequest): A request to refresh public responses or restore the previous
+            response snapshot.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -180,7 +181,8 @@ def sync(
         slug (str):
         id (str):
         idempotency_key (str | Unset):
-        body (CacheRefreshRequest):
+        body (CacheRefreshRequest): A request to refresh public responses or restore the previous
+            response snapshot.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,7 +227,8 @@ async def asyncio_detailed(
         slug (str):
         id (str):
         idempotency_key (str | Unset):
-        body (CacheRefreshRequest):
+        body (CacheRefreshRequest): A request to refresh public responses or restore the previous
+            response snapshot.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -273,7 +276,8 @@ async def asyncio(
         slug (str):
         id (str):
         idempotency_key (str | Unset):
-        body (CacheRefreshRequest):
+        body (CacheRefreshRequest): A request to refresh public responses or restore the previous
+            response snapshot.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

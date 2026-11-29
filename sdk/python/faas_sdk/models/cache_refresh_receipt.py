@@ -22,6 +22,8 @@ T = TypeVar("T", bound="CacheRefreshReceipt")
 
 @_attrs_define
 class CacheRefreshReceipt:
+    """The outcome of a cache refresh or restore, including gateway confirmation when available."""
+
     id: UUID
     host: str
     path: str
@@ -59,6 +61,7 @@ class CacheRefreshReceipt:
     """Fresh serving-gateway status for a policy component with explicit scope. Its desired revision is meaningful
     within that component's ledger or filtered projection."""
     undo: CacheRefreshUndo | Unset = UNSET
+    """An available prior response snapshot and the deadline for restoring it."""
     restored_from_receipt_id: UUID | Unset = UNSET
     """Receipt whose cached responses were restored."""
     retry_of_receipt_id: UUID | Unset = UNSET

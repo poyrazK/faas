@@ -824,27 +824,36 @@ WHERE id = sqlc.arg(id)::uuid AND state = 'deploy_queued' AND rollback_operation
     );
 
 -- name: RequeueExpiredRollbackCacheSnapshots :exec
+WITH retryable AS MATERIALIZED (
+    SELECT p.id, p.revision FROM response_cache_publications p
+    WHERE p.state = 'publishing' AND p.restored_from IS NOT NULL AND p.rollback_operation_id IS NOT NULL
+        AND (p.fresh_until <= clock_timestamp() OR EXISTS (
+            SELECT 1 FROM response_cache_publication_members m WHERE m.publication_id = p.id
+            AND NOT EXISTS (SELECT 1 FROM response_cache_publication_current_members c
+                WHERE c.publication_id = p.id AND c.rule_id = m.rule_id)
+        ))
+        AND p.created_at > now() - interval '15 minutes'
+        AND NOT EXISTS (
+            SELECT 1 FROM response_cache_publications other
+            JOIN response_cache_publication_members n ON n.publication_id = other.id
+            JOIN response_cache_publication_members m ON m.publication_id = p.id
+              AND (n.rule_id = m.rule_id OR (other.host = p.host AND n.request_path = m.request_path))
+            WHERE other.app_id = p.app_id AND other.state IN ('queued', 'waiting_for_app', 'group_queued', 'group_waiting_for_app',
+                'verified_queued', 'verified_waiting_for_app', 'deploy_queued', 'deploy_waiting_for_app', 'refreshing')
+        ) AND EXISTS (
+            SELECT 1 FROM response_cache_rollback_targets t WHERE t.rollback_operation_id = p.rollback_operation_id
+                AND t.app_id = p.app_id AND t.updated_at = p.deploy_plan_updated_at AND t.activated_at = p.cutover_at
+        )
+    FOR UPDATE OF p
+), marked AS (
+    -- Preserve the type of legacy revisions before clearing their receipt link.
+    UPDATE response_cache_purge_change_log c SET is_publication = true
+    FROM retryable r WHERE c.id = r.revision AND NOT c.is_publication
+)
 UPDATE response_cache_publications p SET state = 'deploy_queued', restored_from = NULL, revision = NULL,
     payload = NULL, fresh_until = NULL, retain_until = NULL, published_at = NULL, next_attempt_at = clock_timestamp(),
     baseline_revision = coalesce((SELECT max(c.id) FROM response_cache_purge_change_log c WHERE c.app_id = p.app_id), 0)
-WHERE p.state = 'publishing' AND p.restored_from IS NOT NULL AND p.rollback_operation_id IS NOT NULL
-    AND (p.fresh_until <= clock_timestamp() OR EXISTS (
-        SELECT 1 FROM response_cache_publication_members m WHERE m.publication_id = p.id
-        AND NOT EXISTS (SELECT 1 FROM response_cache_publication_current_members c
-            WHERE c.publication_id = p.id AND c.rule_id = m.rule_id)
-    ))
-    AND p.created_at > now() - interval '15 minutes'
-    AND NOT EXISTS (
-        SELECT 1 FROM response_cache_publications other
-        JOIN response_cache_publication_members n ON n.publication_id = other.id
-        JOIN response_cache_publication_members m ON m.publication_id = p.id
-          AND (n.rule_id = m.rule_id OR (other.host = p.host AND n.request_path = m.request_path))
-        WHERE other.app_id = p.app_id AND other.state IN ('queued', 'waiting_for_app', 'group_queued', 'group_waiting_for_app',
-            'verified_queued', 'verified_waiting_for_app', 'deploy_queued', 'deploy_waiting_for_app', 'refreshing')
-    ) AND EXISTS (
-        SELECT 1 FROM response_cache_rollback_targets t WHERE t.rollback_operation_id = p.rollback_operation_id
-            AND t.app_id = p.app_id AND t.updated_at = p.deploy_plan_updated_at AND t.activated_at = p.cutover_at
-    );
+FROM retryable r WHERE p.id = r.id;
 
 -- name: GetRollbackCachePublication :one
 SELECT * FROM response_cache_publications

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The eligibility verdict for one saved route on a running candidate.
+ */
 export type DeploymentCachePreflightRoute = {
   path: string;
   result: 'eligible' | 'needs_attention' | 'waiting';
