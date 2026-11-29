@@ -1,4 +1,4 @@
--- filename: 20261129120000100_pr_preview_set_branch_fallback.sql
+-- filename: 20261129152619496_pr_preview_set_branch_fallback.sql
 -- migration-compat: expand
 
 -- +goose Up
