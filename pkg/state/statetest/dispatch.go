@@ -3574,8 +3574,9 @@ func (s *Pg) WithInvocationVersionSnapshot(p0 context.Context, p1 func(state.Inv
 
 // storeDispatched lists the methods Store forwards to its override.
 var storeDispatched = map[string]bool{
-	"LiveDeployments": true,
-	"RequestTelemetryAnalyticsTimeseriesGrouped": true,
+	"LiveDeployments":                               true,
+	"RequestTelemetryAnalyticsTimeseries":           true,
+	"RequestTelemetryAnalyticsTimeseriesGrouped":    true,
 	"ListAllApps":                                   true,
 	"ListAllInstances":                              true,
 	"OperatorAlertCollectionHistory":                true,
@@ -5266,6 +5267,15 @@ func (s *Pg) SetDeploymentFailed(ctx context.Context, id, code, detail string) (
 		return o.SetDeploymentFailed(ctx, id, code, detail)
 	}
 	return s.PgStore.SetDeploymentFailed(ctx, id, code, detail)
+}
+
+func (s *Store) RequestTelemetryAnalyticsTimeseries(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+	if override, ok := s.over.(interface {
+		RequestTelemetryAnalyticsTimeseries(context.Context, sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error)
+	}); ok {
+		return override.RequestTelemetryAnalyticsTimeseries(ctx, arg)
+	}
+	return s.Store.RequestTelemetryAnalyticsTimeseries(ctx, arg)
 }
 
 func (s *Store) RequestTelemetryAnalyticsTimeseriesGrouped(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesGroupedParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error) {

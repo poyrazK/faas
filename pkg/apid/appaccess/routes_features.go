@@ -921,6 +921,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/slos/{id}":    authz.OrgActionReadApp,
 	// source-review
 	"POST /v1/apps/{slug}/source-review": authz.OrgActionConfigureApp,
+	// egress-blocked
+	"GET /v1/apps/{slug}/egress/blocked": authz.OrgActionReadApp,
 	// static-egress-ip
 	"DELETE /v1/apps/{slug}/static-egress-ip": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/static-egress-ip":    authz.OrgActionReadApp,
