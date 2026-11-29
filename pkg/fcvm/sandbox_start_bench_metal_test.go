@@ -63,21 +63,31 @@ func TestMetalSandboxStartBench(t *testing.T) {
 	ctx := context.Background()
 	layer := sandboxRootLayer(t)
 
-	type source struct{ name, image string }
-	sources := []source{{name: "preset"}}
+	// A source is a preset (the agent base or another drive0 under the
+	// platform sandbox layer) or an image session (a full-rootfs drive1).
+	type source struct{ name, base, image string }
+	sources := []source{{name: "preset", base: base}}
 	for _, img := range []struct{ name, env string }{{"debian-image", "FAAS_TEST_SANDBOX_IMAGE_ROOT"}, {"ubuntu-image", "FAAS_TEST_SANDBOX_UBUNTU_ROOT"}} {
 		if root := os.Getenv(img.env); root != "" {
-			sources = append(sources, source{name: img.name, image: sellerImageDrive(t, root)})
+			sources = append(sources, source{name: img.name, base: base, image: sellerImageDrive(t, root)})
 		} else {
 			t.Logf("%s: skipped, %s unset", img.name, img.env)
 		}
+	}
+	// FAAS_TEST_SANDBOX_UBUNTU_BASE is the Ubuntu image staged as a drive0
+	// (guest-init as /sbin/init), booted as a preset session.
+	if ub := os.Getenv("FAAS_TEST_SANDBOX_UBUNTU_BASE"); ub != "" {
+		sources = append(sources, source{name: "ubuntu-base", base: ub})
+	}
+	if only := os.Getenv("FAAS_TEST_SANDBOX_BENCH_ONLY"); only != "" {
+		sources = slices.DeleteFunc(sources, func(s source) bool { return !strings.Contains(","+only+",", ","+s.name+",") })
 	}
 	seq := 0
 	wake := func(src source) SandboxWakeRequest {
 		seq++
 		id := fmt.Sprintf("sbx-bench-%d", seq)
 		return SandboxWakeRequest{Instance: id, SandboxID: id + "-session", AccountID: "acct-sandbox-bench", Plan: api.PlanPro,
-			BaseKey: base, LayerKey: layer, ImageKey: src.image, VcpuCount: 1, MemSizeMiB: ramMB, CPUMillicores: 1000,
+			BaseKey: src.base, LayerKey: layer, ImageKey: src.image, VcpuCount: 1, MemSizeMiB: ramMB, CPUMillicores: 1000,
 			Network: api.SandboxNetworkNone}
 	}
 	// measure starts req, times it to ready and to its first command's
@@ -108,6 +118,22 @@ func TestMetalSandboxStartBench(t *testing.T) {
 
 	var cases []*startBenchCase
 	for _, src := range sources {
+		if src.name == "ubuntu-base" {
+			// The staged drive0 must be the computer the preset promises.
+			req := wake(src)
+			if _, err := m.WakeSandbox(ctx, req); err != nil {
+				t.Fatalf("ubuntu-base: wake: %v", err)
+			}
+			out, code := userExec(t, m, req.Instance, req.SandboxID,
+				`. /etc/os-release; echo id=$ID; echo user=$(id -un); echo sudo=$(sudo -n id -u); echo home=$HOME; python3 -c 'import platform; print("libc=" + platform.libc_ver()[0])'; echo node=$(node --version); touch /workspace/x && echo workspace=ok; echo pwd=$(pwd)`)
+			_ = m.Destroy(ctx, req.Instance)
+			t.Logf("ubuntu-base check (exit %d):\n%s", code, out)
+			for _, want := range []string{"id=ubuntu", "user=app", "sudo=0", "libc=glibc", "node=v22", "workspace=ok"} {
+				if code != 0 || !strings.Contains(out, want) {
+					t.Fatalf("ubuntu-base: missing %q", want)
+				}
+			}
+		}
 		cold := &startBenchCase{Name: src.name + "/cold"}
 		for range n {
 			measure(cold, wake(src), WakeColdBoot)
