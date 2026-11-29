@@ -1681,3 +1681,59 @@ the in-path check and is scored and reported by the sampled check.
 Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
 (cache follows every write, caller-owned slices, concatenation does not
 rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, and whether the request was cross-site. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The event is built only when a box is made, from
+the request's match context (the country is looked up then), and stamped
+with the time of the box, so a request that never boxes costs no GeoIP
+lookup or event. The request itself was already served; the box refuses the
+client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+that only an oversized URI made (amendment 21), which never box in-path
+either. `Result.Oversized` now means the URI's length alone made the
+detection: an attack scored in the URI prefix, headers or body of a request
+with an oversized URI counts, in-path as well; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking`, `edge_penalty_box`,
+`edge_waf_strict_inspection` and `edge_waf_inline_body`. Without the last
+two the in-path check reads no body and leaves out rule families the sampled
+check runs, so a sample could box a client for what the rule never refuses.
+Off by default because existing penalties start boxing clients they did not
+box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts, and a
+backed-up queue counts a hit when it is inspected, not when the request
+arrived. A rule's off-path false positives, past what the in-path check
+reads, can now box a client: review a rule's sampled detections before
+turning the flag on for its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each of the five flags off),
+`TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
+(including an oversized URI alone and with a body attack).
