@@ -284,6 +284,9 @@ func verifyCloneIdentityPublicationDB(ctx context.Context, db sqlc.DBTX, op Proj
 		if err := verifyCloneAlertRuleRecordDB(ctx, db, record, environment); err != nil {
 			return err
 		}
+		if err := verifyCloneStoredWorkflowRecordDB(ctx, db, record, environment); err != nil {
+			return err
+		}
 	}
 	return nil
 }

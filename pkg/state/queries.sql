@@ -8274,6 +8274,26 @@ WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
   AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
 
+-- name: ReadProjectEnvironmentCloneStoredWorkflows :many
+-- One environment's stored workflows of an app (NULL is production), which a
+-- full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
+SELECT * FROM stored_workflows
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+ORDER BY name;
+
+-- name: CountProjectEnvironmentCloneAppStoredWorkflows :one
+-- Every environment's stored workflows of an app: the per-app plan limit
+-- counts them all.
+SELECT count(*)::bigint FROM stored_workflows WHERE app_id = sqlc.arg(app_id)::uuid;
+
+-- name: CountProjectEnvironmentCloneUncapturedStoredWorkflows :one
+-- Stored workflows of the source environment on project apps the clone does
+-- not copy.
+SELECT count(*)::bigint FROM stored_workflows w JOIN apps a ON a.id = w.app_id
+WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
+  AND w.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+  AND NOT (w.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
 -- name: ReadProjectEnvironmentCloneObjectMutationAuthority :one
 SELECT coalesce(attempt_count = 0 AND lease_token IS NULL, false)::boolean AS legacy_allowed,
        coalesce(lease_token = nullif(sqlc.arg(worker_token)::text, '')::uuid
@@ -21027,13 +21047,16 @@ WHERE r.app_id=sqlc.arg(app_id) AND r.workflow_name=sqlc.arg(workflow_name)
 -- ADR-20261023215834: the app-wide count (no workflow name) counts runs
 -- parked on an event only beyond the plan's parked allowance. A named count
 -- decides schedule overlap, where a parked run is still in progress, so it
--- counts every unfinished run of that workflow.
+-- counts every unfinished run of that workflow in one environment: the
+-- lane of lane_deployment_id (none is production), since a stage may reuse a
+-- production workflow name (ADR-20261104120000 amendment 2026-11-29).
 SELECT (count(*) FILTER (WHERE status IN ('pending', 'running'))
   + CASE WHEN sqlc.arg(workflow_name)::text = '' THEN greatest(0, count(*) FILTER (WHERE status = 'awaiting_event') - sqlc.arg(parked_max)::bigint)
          ELSE count(*) FILTER (WHERE status = 'awaiting_event') END)::bigint
 FROM workflow_runs
-WHERE app_id = sqlc.arg(app_id) AND status IN ('pending', 'running', 'awaiting_event')
-  AND (sqlc.arg(workflow_name)::text = '' OR workflow_name = sqlc.arg(workflow_name));
+WHERE workflow_runs.app_id = sqlc.arg(app_id) AND workflow_runs.status IN ('pending', 'running', 'awaiting_event')
+  AND (sqlc.arg(workflow_name)::text = '' OR (workflow_runs.workflow_name = sqlc.arg(workflow_name)
+    AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'') = coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=sqlc.narg(lane_deployment_id)::uuid),'')));
 
 -- name: InsertScheduledWorkflowRun :one
 INSERT INTO workflow_runs (id, app_id, deployment_id, workflow_name, status, input, definition_snapshot, scheduled_for)
@@ -21241,15 +21264,17 @@ ON CONFLICT (environment_id, workflow_name) DO UPDATE SET
     status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now();
 
 -- name: DeleteStageWorkflowScheduleCursor :exec
-DELETE FROM stage_workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2;
+-- One stage's cursor: a stage may reuse another environment's workflow name
+-- (ADR-20261104120000 amendment 2026-11-29).
+DELETE FROM stage_workflow_schedule_cursors WHERE environment_id = sqlc.arg(environment_id)::uuid AND workflow_name = sqlc.arg(workflow_name)::text;
 
 -- name: ListStageStoredWorkflows :many
 SELECT * FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name;
 
--- name: StoredWorkflowEnvironmentByName :one
--- Names are unique per app until the contract release, so a name finds its
--- workflow's environment (NULL is production).
-SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2;
+-- name: StoredWorkflowEnvironmentsByName :many
+-- Every environment holding the app's workflow name (NULL is production):
+-- after the contract release a stage may reuse a production name.
+SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2 ORDER BY environment_id NULLS FIRST;
 
 -- name: ListStoredWorkflowRevisions :many
 -- One environment's revisions (NULL is production): a name freed in one
@@ -21287,7 +21312,9 @@ SELECT count(*)::bigint AS run_count,
            ORDER BY (EXTRACT(EPOCH FROM (finished_at-started_at))*1000)::double precision
        ) FILTER (WHERE started_at IS NOT NULL AND finished_at >= started_at AND status IN ('succeeded','failed','dead')))::numeric)::bigint, 0)::bigint AS p95_duration_ms
 FROM workflow_runs
-WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(workflow_name)::text
+WHERE workflow_runs.app_id=sqlc.arg(app_id)::uuid AND workflow_runs.workflow_name=sqlc.arg(workflow_name)::text
+  -- Health is production's workflow's; a stage may reuse its name.
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
   AND created_at >= sqlc.arg(created_after)::timestamptz
   AND created_at <= sqlc.arg(created_before)::timestamptz;
 
@@ -21295,21 +21322,24 @@ WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(workflow_name)::t
 WITH recent AS (
     (SELECT 'latest'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(workflow_name)::text
+     WHERE workflow_runs.app_id=sqlc.arg(app_id)::uuid AND workflow_runs.workflow_name=sqlc.arg(workflow_name)::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= sqlc.arg(created_after)::timestamptz
        AND created_at <= sqlc.arg(created_before)::timestamptz
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'success'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(workflow_name)::text
+     WHERE workflow_runs.app_id=sqlc.arg(app_id)::uuid AND workflow_runs.workflow_name=sqlc.arg(workflow_name)::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= sqlc.arg(created_after)::timestamptz
        AND created_at <= sqlc.arg(created_before)::timestamptz AND status='succeeded'
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'failure'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(workflow_name)::text
+     WHERE workflow_runs.app_id=sqlc.arg(app_id)::uuid AND workflow_runs.workflow_name=sqlc.arg(workflow_name)::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= sqlc.arg(created_after)::timestamptz
        AND created_at <= sqlc.arg(created_before)::timestamptz AND status IN ('failed','dead')
      ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -21323,6 +21353,7 @@ SELECT COALESCE(s.foreach_parent, s.step_name) AS step_name,
 FROM workflow_runs r
 JOIN workflow_steps s ON s.run_id=r.id
 WHERE r.app_id=sqlc.arg(app_id)::uuid AND r.workflow_name=sqlc.arg(workflow_name)::text
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'')=''
   AND r.created_at >= sqlc.arg(created_after)::timestamptz
   AND r.created_at <= sqlc.arg(created_before)::timestamptz
   AND r.status IN ('failed','dead') AND s.status IN ('failed','dead')
@@ -21331,6 +21362,8 @@ ORDER BY failed_run_count DESC, step_name
 LIMIT sqlc.arg(max_steps)::int;
 
 -- name: GetStoredWorkflowRevision :one
+-- Versions come from one sequence, so (app, name, version) is one revision
+-- even when a stage reuses a production name; apid checks its environment.
 SELECT * FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3;
 
 -- name: InsertStoredWorkflowRevision :exec
@@ -25090,6 +25123,7 @@ AND (
 AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
  (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
  AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+ AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
  AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
  OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0))
 ORDER BY app_cursor.last_claimed_at ASC NULLS FIRST,scope_cursor.last_claimed_at ASC NULLS FIRST,
@@ -25118,6 +25152,7 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs candidate WHERE candidate.id=sqlc.arg(
  AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
   (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
    AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+   AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
    AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
     OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)))::boolean;
 
@@ -25134,6 +25169,7 @@ ON CONFLICT(app_id,scope_key) DO UPDATE SET last_claimed_at=excluded.last_claime
 WITH clock AS MATERIALIZED (SELECT now() AS at),
 app_runs AS MATERIALIZED (
  SELECT r.id,r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,r.scheduled_for,r.created_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  coalesce((r.definition_snapshot->>'max_concurrent_runs')::integer,0) AS run_limit,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))>clock.at) AS live,
  coalesce(r.lease_until,r.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond')) AS recovery_at
@@ -25148,9 +25184,9 @@ tenant_claims AS (
  WHERE live AND operation_id IS NULL GROUP BY platform_tenant_id
 ),
 workflow_claims AS (
- SELECT workflow_name,count(*)::bigint AS active FROM app_runs
+ SELECT workflow_name,lane,count(*)::bigint AS active FROM app_runs
  WHERE live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)
- GROUP BY workflow_name
+ GROUP BY workflow_name,lane
 ),
 classified AS MATERIALIZED (
  SELECT r.id,r.status,r.created_at,
@@ -25169,14 +25205,14 @@ classified AS MATERIALIZED (
  ELSE 'ready' END::text AS reason
  FROM app_runs r CROSS JOIN clock CROSS JOIN app_claims
  LEFT JOIN tenant_claims ON tenant_claims.platform_tenant_id=r.platform_tenant_id
- LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name
- WHERE r.workflow_name=sqlc.arg(workflow_name)::text AND r.operation_id IS NULL
+ LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name AND workflow_claims.lane=r.lane
+ WHERE r.workflow_name=sqlc.arg(workflow_name)::text AND r.lane='' AND r.operation_id IS NULL
  AND (r.status IN ('pending','awaiting_event') OR (r.status='running' AND NOT r.live))
 )
 SELECT clock.at::timestamptz AS observed_at,app_claims.running AS app_running_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=sqlc.arg(workflow_name)::text AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=sqlc.arg(workflow_name)::text AND lane='' AND
   (status IN ('running','awaiting_event') OR (status='pending' AND started_at IS NOT NULL)))::bigint AS active_run_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=sqlc.arg(workflow_name)::text AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
+ (SELECT count(*) FROM app_runs WHERE workflow_name=sqlc.arg(workflow_name)::text AND lane='' AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
  (SELECT count(*) FROM classified)::bigint AS waiting_run_count,
  (SELECT count(*) FROM classified WHERE due)::bigint AS due_run_count,
  (SELECT count(*) FROM classified WHERE status='running')::bigint AS stale_run_count,
@@ -25205,6 +25241,7 @@ FROM workflow_steps WHERE run_id=sqlc.arg(run_id)::uuid ORDER BY step_name;
 WITH current_run AS (SELECT * FROM workflow_runs WHERE id=sqlc.arg(run_id)::uuid),
 app_runs AS MATERIALIZED (
  SELECT r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))>now()) AS live
  FROM workflow_runs r JOIN current_run selected ON selected.app_id=r.app_id
  WHERE r.status IN ('pending','running','awaiting_event')
@@ -25222,7 +25259,7 @@ SELECT now()::timestamptz AS observed_at,ac.plan,
  (SELECT count(*) FROM app_runs WHERE status='awaiting_event')::bigint AS parked_runs,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL)::bigint AS app_running,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL AND platform_tenant_id=selected.platform_tenant_id)::bigint AS tenant_running,
- (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND lane=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=selected.deployment_id),'') AND
   (live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)))::bigint AS workflow_active
 FROM current_run selected JOIN apps a ON a.id=selected.app_id JOIN app_resource_accounts ac ON ac.app_id = a.id;
 
@@ -27407,7 +27444,8 @@ INSERT INTO stored_workflow_publish_policies(app_id,mode,version) VALUES($1,$2,$
 ON CONFLICT(app_id) DO UPDATE SET mode=EXCLUDED.mode,version=EXCLUDED.version;
 
 -- name: GetStoredWorkflowPublishDraftVersion :one
-SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2;
+-- Publish checks run on production's workflows (ADR-20261104120000).
+SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL;
 
 -- name: UpsertStoredWorkflowPublishReceipt :exec
 INSERT INTO stored_workflow_publish_receipts(app_id,name,account_id,api_key_id,token_hash,policy_version,expires_at,evidence)
@@ -29852,7 +29890,7 @@ WHERE j.account_id = sqlc.arg(account_id)::uuid
 -- Observation only: suite/definition changes advance version through SaveStoredWorkflow.
 -- name: SaveStoredWorkflowTestReport :execrows
 UPDATE stored_workflows SET test_report=$4
-WHERE app_id=$1 AND name=$2 AND version=$3;
+WHERE app_id=$1 AND name=$2 AND version=$3 AND environment_id IS NULL;
 
 -- name: JobRunAttachSession :one
 -- ADR-1330: an interactive image run's session, read by schedd at dispatch.
