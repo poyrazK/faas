@@ -9,7 +9,7 @@
 // secret, so an owner who sets it by hand, or copies a staging scope's
 // secrets into production, does turn them on; the app logs
 // test_users_enabled at every start so that shows.
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { HTTPError } from './authz.mjs'
 import { limits } from './config.mjs'
 
@@ -106,8 +106,10 @@ export async function testVerifyBody({ testUsers, admin }, body) {
 
 // createTestSession signs a test address in without any message and returns
 // GoTrue's session: an email address through a generated link, a phone
-// number through GoTrue's test code. The user is made, confirmed, if new.
-export async function createTestSession({ testUsers, admin }, body) {
+// number through a fresh random password (GoTrue's /otp limits each number to
+// one code a minute, which a test suite would hit). The user is made,
+// confirmed, if new; phoneUserId finds an existing phone user's id.
+export async function createTestSession({ testUsers, admin, phoneUserId }, body) {
   if (!testUsers) throw new HTTPError(404, 'test_users_off')
   const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : null
   const phone = typeof body?.phone === 'string' ? body.phone.replace(/[\s()+-]/g, '') : null
@@ -123,9 +125,16 @@ export async function createTestSession({ testUsers, admin }, body) {
     if (typeof tokenHash !== 'string') throw new HTTPError(503, 'auth_unavailable')
     return verified(await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash }))
   }
-  const sent = await admin('POST', '/otp', { phone, create_user: false })
-  if (sent.status !== 200) throw sent.data?.error_code === 'phone_provider_disabled' ? new HTTPError(409, 'phone_sign_in_off') : goTrueFailure(sent)
-  return verified(await admin('POST', '/verify', { type: 'sms', phone, token: testUsers.code }))
+  const id = created.status === 200 ? created.data?.id : await phoneUserId(phone)
+  if (typeof id !== 'string') throw new HTTPError(503, 'auth_unavailable')
+  // Random, and meeting any password policy (all four classes). A test
+  // phone user's own password is replaced by each test session.
+  const password = randomBytes(24).toString('base64url') + 'aA1!'
+  const set = await admin('PUT', `/admin/users/${encodeURIComponent(id)}`, { password })
+  if (set.status !== 200) throw goTrueFailure(set)
+  const signedIn = await admin('POST', '/token?grant_type=password', { phone, password })
+  if (signedIn.data?.error_code === 'phone_provider_disabled') throw new HTTPError(409, 'phone_sign_in_off')
+  return verified(signedIn)
 }
 
 function verified(answer) {

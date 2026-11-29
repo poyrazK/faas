@@ -133,9 +133,12 @@ gregale auth test-session --url https://shop-auth-staging.gregale.app ci@shop.te
 and `createTestSession({ url, email, adminKey })` takes it as `adminKey`.
 Every test sign-in and test session is a security event of kind
 `test_user_signed_in` (`gregale auth activity shop-auth --security --kind
-test_user_signed_in`). Test numbers need phone sign-in on and count against
-its 30 texts an hour, though none is sent; prefer `.test` emails in busy
-suites. Fixed SMS codes (`GOTRUE_SMS_TEST_OTP`) cannot be set by hand.
+test_user_signed_in`). Test numbers need phone sign-in on. Signing one in
+with the test code on the hosted pages counts against its 30 texts an hour,
+though none is sent; a test session for a number does not, and sets the
+user's password to a new random one each time, so don't give test phone
+users passwords your tests rely on. Fixed SMS codes (`GOTRUE_SMS_TEST_OTP`)
+are managed: one set by hand is ignored, with a warning in the logs.
 
 ## Create it
 

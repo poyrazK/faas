@@ -387,11 +387,17 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(body.length) }, { oauth, observe, signedIn, onError: giveBack }).end(body)
 }
 
+// testPhoneBody reports whether a request is for a test number, which is
+// never texted, so the SMS country allowlist does not apply to it.
+function testPhoneBody(body) {
+  try { return testPhone(JSON.parse(body.toString('utf8'))?.phone) } catch { return false }
+}
+
 // forwardSend checks a request that may send a message: a texted number
 // against the country allowlist, then the message budgets. A budget GoTrue's
 // refusal shows was not spent is given back.
 async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog, testUsers = null }) {
-  if (smsCountries && !bodyAllowed(body, smsCountries)) return problem(res, 422, 'sms_country_not_allowed')
+  if (smsCountries && !bodyAllowed(body, smsCountries) && !(testUsers && testPhoneBody(body))) return problem(res, 422, 'sms_country_not_allowed')
   let taken = [], passes = []
   if (send) {
     let recipients
@@ -465,7 +471,9 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
   delete headers['content-length']
   const observe = async (status, answer) => {
     if (status !== 200) {
-      if (guarded.length && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
+      // Only a wrong code is a guess; a right one GoTrue refused (rate limit,
+      // expired link) spends nothing.
+      if (guarded.length && !test && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
       return
     }
     const session = sessionFromAnswer(answer)

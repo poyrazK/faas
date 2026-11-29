@@ -376,6 +376,11 @@ func (s *Server) completeOTP(req *request, o *sentCode) (int, any) {
 		return 403, gotrueError(403, "otp_expired", "Token has expired or is invalid")
 	}
 	if o.Kind == "email_change" && u.PendingEmail != "" {
+		// Another user may have taken the address since the change was asked.
+		if other := s.userByEmail(u.PendingEmail); other != nil && other.ID != u.ID {
+			u.PendingEmail = ""
+			return 422, gotrueError(422, "email_exists", "A user with this email address has already been registered")
+		}
 		u.Email, u.PendingEmail, u.UpdatedAt = u.PendingEmail, "", req.now
 	}
 	method := map[string]string{"sms": "otp", "recovery": "recovery", "email_change": "email/signup"}[o.Kind]

@@ -312,7 +312,8 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
   const path = url.pathname.replace(/^\/admin\/v1/, '')
   const parts = path.split('/').filter(Boolean)
   if (parts[0] === 'test-sessions' && parts.length === 1 && method === 'POST') {
-    const session = await createTestSession({ testUsers, admin }, body)
+    const phoneUserId = async phone => (await pool.query('SELECT id FROM auth.users WHERE phone = $1 LIMIT 1', [phone])).rows[0]?.id ?? null
+    const session = await createTestSession({ testUsers, admin, phoneUserId }, body)
     securityLog?.record('test_user_signed_in', { userId: session.user?.id ?? null, detail: { method: 'test_session', admin_key: keyId } })
     return [200, session]
   }

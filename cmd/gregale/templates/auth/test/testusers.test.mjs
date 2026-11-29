@@ -76,18 +76,26 @@ test('a test session makes and signs in a test user without a message', async ()
     'POST /admin/users': { status: 422, data: { error_code: 'email_exists' } },
     'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h2', verification_type: 'magiclink' } },
     'POST /verify': body => body.token_hash === 'h2' || body.token === '424242' ? { status: 200, data: session } : { status: 403, data: { error_code: 'otp_expired' } },
-    'POST /otp': { status: 200, data: {} },
+    'PUT /admin/users/u9': body => body.password?.length >= 32 ? { status: 200, data: {} } : { status: 422, data: {} },
+    'POST /token?grant_type=password': { status: 200, data: session },
   })
-  assert.deepEqual(await createTestSession({ testUsers: on, admin }, { email: 'ann@shop.test' }), session)
+  const phoneUserId = async phone => phone === '15555550142' ? 'u9' : null
+  assert.deepEqual(await createTestSession({ testUsers: on, admin, phoneUserId }, { email: 'ann@shop.test' }), session)
   assert.deepEqual(calls.map(c => c.path), ['/admin/users', '/admin/generate_link', '/verify'])
   calls.length = 0
-  assert.deepEqual(await createTestSession({ testUsers: on, admin }, { phone: '+1 555 555 0142' }), session)
-  assert.deepEqual(calls.map(c => [c.path, c.body]), [['/admin/users', { phone: '15555550142', phone_confirm: true }], ['/otp', { phone: '15555550142', create_user: false }], ['/verify', { type: 'sms', phone: '15555550142', token: '424242' }]])
+  // A phone signs in with a fresh password, never through /otp, so a suite
+  // may start many sessions for one number within GoTrue's SMS interval.
+  for (let i = 0; i < 2; i++) assert.deepEqual(await createTestSession({ testUsers: on, admin, phoneUserId }, { phone: '+1 555 555 0142' }), session)
+  assert.equal(calls.some(c => c.path === '/otp'), false)
+  const [, set, token] = calls
+  assert.deepEqual([set.path, token.path, token.body.phone], ['/admin/users/u9', '/token?grant_type=password', '15555550142'])
+  assert.equal(token.body.password, set.body.password)
+  assert.notEqual(calls[4].body.password, set.body.password, 'each session gets a new password')
   for (const [body, code] of [[{ email: 'ann@shop.com' }, 'not_a_test_address'], [{ phone: '+12025550142' }, 'not_a_test_address'], [{}, 'email_or_phone_required'], [{ email: 'a@b.test', phone: '+15555550100' }, 'email_or_phone_required']]) {
     await assert.rejects(createTestSession({ testUsers: on, admin }, body), { code }, JSON.stringify(body))
   }
   await assert.rejects(createTestSession({ testUsers: null, admin }, { email: 'ann@shop.test' }), { status: 404, code: 'test_users_off' })
-  const noPhone = fakeGoTrue({ 'POST /admin/users': { status: 200, data: {} }, 'POST /otp': { status: 422, data: { error_code: 'phone_provider_disabled' } } })
+  const noPhone = fakeGoTrue({ 'POST /admin/users': { status: 200, data: { id: 'u1' } }, 'PUT /admin/users/u1': { status: 200, data: {} }, 'POST /token?grant_type=password': { status: 422, data: { error_code: 'phone_provider_disabled' } } })
   await assert.rejects(createTestSession({ testUsers: on, admin: noPhone.admin }, { phone: '+15555550100' }), { status: 409, code: 'phone_sign_in_off' })
 })
 

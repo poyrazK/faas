@@ -30,9 +30,24 @@ func TestAuthInitLocalWiresTheProjectToAuthDev(t *testing.T) {
 	if !strings.Contains(out.String(), "gregale auth dev") {
 		t.Errorf("next steps do not say to start gregale auth dev:\n%s", out.String())
 	}
-	for _, args := range [][]string{{"auth", "init", "--local", "--yes", "--dir", dir}, {"auth", "init", "--local", "--database", "db", "--dir", dir}} {
+	// Another port is wired into the project and into the command it gives.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "package.json"), []byte(`{"dependencies":{"vite":"6","react":"19"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := main.Run([]string{"auth", "init", "--local", "--port", "9998", "--dir", other}); code != 0 {
+		t.Fatalf("auth init --local --port: exit %d\n%s", code, out.String())
+	}
+	if env, err := os.ReadFile(filepath.Join(other, ".env.local")); err != nil || !strings.Contains(string(env), "VITE_GREGALE_AUTH_URL=http://localhost:9998") {
+		t.Fatalf(".env.local: %q %v", env, err)
+	}
+	if !strings.Contains(out.String(), "gregale auth dev --port 9998") {
+		t.Errorf("next steps do not start gregale auth dev on the wired port:\n%s", out.String())
+	}
+	for _, args := range [][]string{{"auth", "init", "--local", "--yes", "--dir", dir}, {"auth", "init", "--local", "--database", "db", "--dir", dir}, {"auth", "init", "--port", "9998", "--dir", dir}} {
 		if code := main.Run(args); code == 0 {
-			t.Errorf("%v: --local with a provisioning flag was accepted", args)
+			t.Errorf("%v: a flag that does not go with --local (or needs it) was accepted", args)
 		}
 	}
 }

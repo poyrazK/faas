@@ -354,7 +354,9 @@ func authProtectedEnvironment(ctx context.Context, client *api.Client, app api.A
 		}
 		return env.Protected, nil
 	}
-	return false, nil
+	// The app names a project the caller cannot list: whether its
+	// environment is protected is unknown, so it is not assumed safe.
+	return false, fmt.Errorf("%s's project is not among your projects", app.Slug)
 }
 
 // ensureAuthSAMLKey adds the SAML signing key the first time SSO is turned

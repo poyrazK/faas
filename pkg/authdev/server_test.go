@@ -379,3 +379,14 @@ func TestARefreshTokenMayBeReusedBriefly(t *testing.T) {
 	e.must(400, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": old})
 	e.must(200, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": a["refresh_token"].(string)})
 }
+
+func TestAnEmailChangeTakenMeanwhileIsRefused(t *testing.T) {
+	e := newEmu(t)
+	token := e.signUp("ann@example.com")["access_token"].(string)
+	e.must(200, "PUT", "/auth/v1/user", token, map[string]any{"email": "x@app.test"})
+	e.signUp("x@app.test")
+	e.must(422, "POST", "/auth/v1/verify", "", map[string]string{"type": "email_change", "email": "x@app.test", "token": "424242"})
+	if email := e.must(200, "GET", "/auth/v1/user", token, nil)["email"]; email != "ann@example.com" {
+		t.Fatalf("the change went through to a taken address: %v", email)
+	}
+}

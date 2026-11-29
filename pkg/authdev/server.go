@@ -204,7 +204,13 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		req.now = s.opts.Now()
 		status, body := rt.handler(s, req)
-		err := s.st.save(s.opts.StatePath)
+		var err error
+		// Reads (JWKS, settings, GET /user, lists) change nothing worth a
+		// write but a session's last activity, which the next write keeps.
+		// GET /verify consumes a link, so it is saved.
+		if r.Method != http.MethodGet || r.URL.Path == "/auth/v1/verify" {
+			err = s.st.save(s.opts.StatePath)
+		}
 		s.mu.Unlock()
 		if err != nil {
 			_, _ = fmt.Fprintf(s.opts.Out, "auth dev: cannot save state: %v\n", err)

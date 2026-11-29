@@ -5940,6 +5940,7 @@ var cliCommands = []cliCommand{
 				{Name: "dry-run", Short: "show what would be created and written, and change nothing"},
 				{Name: "no-write", Short: "set up Auth but return the project files instead of writing them"},
 				{Name: "local", Short: "wire the project to gregale auth dev on localhost instead of creating anything"},
+				{Name: "port", Value: "N", Short: "with --local: the port gregale auth dev listens on (default 9999)"},
 			}, Notes: []string{"NAME defaults to the directory's name with -auth. An existing Auth app of that name is reused; otherwise the database (NAME-db, or --database) and the app are created after you confirm, showing what the plan includes.", "Files are added, never overwritten: Next.js gets a sign-in page on the hosted pages, a session cookie for server components and middleware protecting /dashboard; React (Vite) a client and a RequireAuth component; plain HTML a script; Node and Python a token verifier."},
 				Examples: []string{"gregale auth init", "gregale auth init shop-auth --database shop-db --yes", "gregale auth init --dry-run --json", "gregale auth init --local"}},
 			{Name: "dev", Short: "Run a local Auth app on localhost, with no account needed", Flags: []cliFlag{

@@ -87,14 +87,19 @@ production; both fixed codes and a session API.
    address shares one code, so wrong codes for test addresses spend a
    per-network attempt budget, and the code is compared in constant time. Fixed SMS codes
    (`GOTRUE_SMS_TEST_OTP`) are no longer an owner's passthrough setting; only
-   this setting sets them, for the test numbers alone. Each test sign-in and
+   this setting sets them, for the test numbers alone, and a value an owner
+   set before is ignored with a `managed_secret_ignored` warning rather than
+   refused, so those apps keep starting. Each test sign-in and
    test session is a security event (`test_user_signed_in`).
 10. How a real Auth app honours the test code: GoTrue itself answers the test
    numbers with it (`GOTRUE_SMS_TEST_OTP`), so it never texts them; for a test
    email address the front drops the email GoTrue asks it to send, and when
    `/verify` brings the test code it exchanges it for a link GoTrue's admin
    API generates (`/admin/generate_link`), so GoTrue verifies a code of its
-   own. GoTrue is not patched.
+   own. A test session for a number does not go through `/otp`, which
+   allows one code a minute per number: the front sets the user's password
+   to a fresh random one through the admin API and signs in with it. GoTrue
+   is not patched.
 
 ## Consequences
 
@@ -104,8 +109,9 @@ production; both fixed codes and a session API.
   server, CAPTCHA, hooks and rate limits are not emulated (501).
 - Test codes and sessions never exist on production apps by default, and
   test addresses cannot belong to real people.
-- Test numbers still count against GoTrue's texts-sent rate limit (30 an
-  hour per app); suites that sign in often should use `.test` emails.
+- Test numbers signed in with the test code still count against GoTrue's
+  texts-sent rate limit (30 an hour per app) and its one code a minute per
+  number; test sessions avoid both, but replace a test phone user's password.
 - Copying a staging scope's secrets into production would carry
   `AUTH_TEST_SCOPE` with them; the CLI never does, and the setting shows in
   `gregale auth config` for that scope.
