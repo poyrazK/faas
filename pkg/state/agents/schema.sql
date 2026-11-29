@@ -323,6 +323,7 @@ CREATE TABLE sandbox_storage_hours (
  capture_bytes bigint NOT NULL CHECK (capture_bytes >= 0),
  volume_bytes bigint NOT NULL CHECK (volume_bytes >= 0),
  created_at timestamptz NOT NULL DEFAULT now(),
+ browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
  PRIMARY KEY (account_id, hour)
 );
 CREATE TABLE agent_sandbox_task_calls (

@@ -71,7 +71,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261128180713: browser profiles, then the HTTP actions API.
 		"20261129073924100_sandbox_browser_profiles.sql", "20261129073924200_sandbox_browser_profiles_idx.sql",
 		"20261129073924300_sandbox_actions_api.sql", "20261129073924400_sandbox_actions_api_idx.sql",
-		"20261129073924500_sandbox_actions_api_validate.sql", "20261129073924600_sandbox_browser_profiles_validate.sql"} {
+		"20261129073924500_sandbox_actions_api_validate.sql", "20261129073924600_sandbox_browser_profiles_validate.sql",
+		"20261129075130484_sandbox_storage_hours_browser_profiles.sql", "20261129075349690_sandbox_storage_hours_browser_profiles_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

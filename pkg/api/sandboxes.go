@@ -497,6 +497,8 @@ type SandboxStorageHour struct {
 	PausedSessions int       `json:"paused_sessions"`
 	CaptureBytes   int64     `json:"capture_bytes"`
 	VolumeBytes    int64     `json:"volume_bytes"`
+	// BrowserProfileBytes: saved browser profiles (ADR-20261128180713 §2).
+	BrowserProfileBytes int64 `json:"browser_profile_bytes,omitempty"`
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a

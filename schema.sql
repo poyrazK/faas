@@ -63729,6 +63729,8 @@ CREATE TABLE public.sandbox_storage_hours (
     capture_bytes bigint NOT NULL,
     volume_bytes bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    browser_profile_bytes bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check CHECK ((browser_profile_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_capture_bytes_check CHECK ((capture_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_paused_sessions_check CHECK ((paused_sessions >= 0)),
     CONSTRAINT sandbox_storage_hours_volume_bytes_check CHECK ((volume_bytes >= 0))

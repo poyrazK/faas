@@ -133,6 +133,7 @@ touch them. The tables below map each earlier name.
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
+| `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale scan` | `gregale deploy --plan` |
@@ -627,6 +628,7 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

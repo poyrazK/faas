@@ -166,3 +166,33 @@ func TestIdleBrowserProfilesAreMarked(t *testing.T) {
 		t.Fatalf("idle profiles marked %d, %v", n, err)
 	}
 }
+
+// adr: 20261128180713 §2 — the hourly storage meter records an account's
+// saved profile bytes, even with no paused session.
+func TestStorageMeterCountsSavedProfiles(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb, err := profileSession(t, s, "shop", agents.BrowserProfileReadWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := s.SessionBrowserProfile(ctx, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := s.ReserveBrowserProfileSave(ctx, agents.BrowserProfileSaveReservation{SaveID: uuid.NewString(), AccountID: account,
+		ProfileID: prof.ProfileID, SandboxID: sb.ID, MaxBytes: 1 << 20, QuotaBytes: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBrowserProfileSave(ctx, save.ID, sb.ID, 4096, digest, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RecordSandboxStorageHour(ctx); err != nil || n != 1 {
+		t.Fatalf("recorded %d accounts, %v", n, err)
+	}
+	hours, err := s.SandboxStorageHours(ctx, account, time.Now().Add(-2*time.Hour), time.Now().Add(time.Hour))
+	if err != nil || len(hours) != 1 || hours[0].BrowserProfileBytes != 4096 || hours[0].PausedSessions != 0 {
+		t.Fatalf("hours %+v, %v", hours, err)
+	}
+}

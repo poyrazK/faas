@@ -3866,7 +3866,7 @@ func (q *Queries) ListSandboxSnapshots(ctx context.Context, db DBTX, arg ListSan
 }
 
 const listSandboxStorageHours = `-- name: ListSandboxStorageHours :many
-SELECT hour, paused_sessions, capture_bytes, volume_bytes FROM sandbox_storage_hours
+SELECT hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes FROM sandbox_storage_hours
  WHERE account_id=$1::text::uuid AND hour >= $2::timestamptz AND hour < $3::timestamptz
  ORDER BY hour
 `
@@ -3878,10 +3878,11 @@ type ListSandboxStorageHoursParams struct {
 }
 
 type ListSandboxStorageHoursRow struct {
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
+	Hour                pgtype.Timestamptz
+	PausedSessions      int32
+	CaptureBytes        int64
+	VolumeBytes         int64
+	BrowserProfileBytes int64
 }
 
 // An account's metered hours from from_hour (inclusive) to to_hour
@@ -3900,6 +3901,7 @@ func (q *Queries) ListSandboxStorageHours(ctx context.Context, db DBTX, arg List
 			&i.PausedSessions,
 			&i.CaptureBytes,
 			&i.VolumeBytes,
+			&i.BrowserProfileBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -5379,23 +5381,34 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 }
 
 const recordSandboxStorageHour = `-- name: RecordSandboxStorageHour :execrows
-INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes)
-SELECT sb.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)::integer,
-  coalesce(sum(cap.bytes), 0)::bigint, coalesce(sum(vol.bytes), 0)::bigint
-  FROM sandbox_sessions sb
-  LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
-    WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
-  LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
-    JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
- WHERE sb.state='paused'
- GROUP BY sb.account_id
+WITH paused AS (
+  SELECT sb.account_id, count(*)::integer AS sessions,
+    coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
+    FROM sandbox_sessions sb
+    LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
+      WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
+    LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
+      JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
+   WHERE sb.state='paused'
+   GROUP BY sb.account_id
+), profiles AS (
+  SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
+   WHERE p.storage_key IS NOT NULL
+   GROUP BY p.account_id
+)
+INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes)
+SELECT coalesce(pa.account_id, pr.account_id), date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0), coalesce(pa.volume_bytes, 0), coalesce(pr.bytes, 0)
+  FROM paused pa FULL JOIN profiles pr ON pr.account_id=pa.account_id
 ON CONFLICT (account_id, hour) DO NOTHING
 `
 
 // ADR-20261122132055 §8: each account's paused sessions and the bytes they
 // keep stored this UTC hour; the first sweep of the hour wins. A capture
 // counts its memory and vmstate bytes, a volume the data chunks of its
-// newest backup (4194304 is volbackup.ChunkBytes).
+// newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
+// an account's saved browser profiles count too, with or without paused
+// sessions.
 func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxStorageHour)
 	if err != nil {
