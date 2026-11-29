@@ -320,3 +320,27 @@ func TestNewRefusesAShortTestCode(t *testing.T) {
 		t.Fatal("a test code shorter than six digits was accepted")
 	}
 }
+
+func TestPhonePasswordFindsTheNumberAndRefusalsChangeNothing(t *testing.T) {
+	e := newEmu(t)
+	for _, phone := range []string{"+15555550100", "+15555550142"} {
+		e.must(200, "POST", "/auth/v1/otp", "", map[string]any{"phone": phone, "create_user": true})
+	}
+	session := e.must(200, "POST", "/auth/v1/verify", "", map[string]string{"type": "sms", "phone": "+15555550142", "token": "424242"})
+	token := session["access_token"].(string)
+	e.must(200, "PUT", "/auth/v1/user", token, map[string]any{"password": "pw123456"})
+	signedIn := e.must(200, "POST", "/auth/v1/token?grant_type=password", "", map[string]string{"phone": "+15555550142", "password": "pw123456"})
+	if e.claimsOf(signedIn["access_token"].(string))["phone"] != "15555550142" {
+		t.Fatal("a phone sign-in checked another user's password")
+	}
+	// A refused email leaves the password and metadata as they were.
+	e.must(400, "PUT", "/auth/v1/user", token, map[string]any{"password": "other12345", "email": "not-an-email", "data": map[string]any{"plan": "pro"}})
+	e.must(200, "POST", "/auth/v1/token?grant_type=password", "", map[string]string{"phone": "+15555550142", "password": "pw123456"})
+	if user := e.must(200, "GET", "/auth/v1/user", token, nil); user["user_metadata"] != nil {
+		if meta, ok := user["user_metadata"].(map[string]any); ok && meta["plan"] != nil {
+			t.Fatal("metadata was written by a refused update")
+		}
+	}
+	// A phone without a number makes no user.
+	e.must(400, "POST", "/auth/v1/otp", "", map[string]any{"phone": "abc", "create_user": true})
+}

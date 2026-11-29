@@ -32,6 +32,7 @@ func TestAuthConfigTestUsersStayOutOfProduction(t *testing.T) {
 			want: map[string]string{"AUTH_TEST_USERS": "1", "AUTH_TEST_CODE": "1234567890", "AUTH_TEST_SCOPE": "default", "AUTH_TEST_APP": "1"}},
 		{name: "already a test app", testApp: true, args: []string{"--test-users", "on", "--test-code", "424242"},
 			want: map[string]string{"AUTH_TEST_USERS": "1", "AUTH_TEST_CODE": "424242", "AUTH_TEST_SCOPE": "default"}},
+		{name: "production scope is not marked by the default scope", testApp: true, args: []string{"--scope", "production", "--test-users", "on", "--test-code", "424242"}},
 		{name: "off anywhere", args: []string{"--test-users", "off"}, want: map[string]string{"AUTH_TEST_USERS": "0"}},
 	}
 	for _, tc := range cases {

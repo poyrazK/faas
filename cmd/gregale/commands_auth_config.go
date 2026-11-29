@@ -303,8 +303,12 @@ func checkAuthTestUsersScope(ctx context.Context, app api.AppResponse, scope str
 		if *change.TestApp {
 			return nil
 		}
-	} else if running, err := fetchAuthSettings(ctx, app); err == nil && running.TestUsers.TestApp {
-		return nil
+	} else if scope == api.DefaultEnvScope {
+		// The running settings the CLI can read are the default scope's; any
+		// other production scope must be marked in the same change.
+		if running, err := fetchAuthSettings(ctx, app); err == nil && running.TestUsers.TestApp {
+			return nil
+		}
 	}
 	return fmt.Errorf("the %s scope may serve real users; turn test users on in a staging or preview environment (--env staging), or mark %s as a test app with --test-app on if it never serves real users", scope, app.Slug)
 }

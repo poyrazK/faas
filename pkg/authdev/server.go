@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Options configure an emulator.
@@ -90,7 +92,7 @@ func New(opts Options) (*Server, error) {
 		opts.App = "your app"
 	}
 	if !testCodePattern.MatchString(opts.TestCode) {
-		return nil, fmt.Errorf("test code must be 6 to 10 digits")
+		return nil, fmt.Errorf("test code must be %d to %d digits", api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits)
 	}
 	roles := map[string][]string{}
 	for name, perms := range opts.Roles {
@@ -271,7 +273,7 @@ func (s *Server) send(to, subject, detail string) {
 	_, _ = fmt.Fprintf(s.opts.Out, "\n  ✉  %s → %s\n     %s\n\n", subject, to, detail)
 }
 
-var testCodePattern = regexp.MustCompile(`^[0-9]{6,10}$`)
+var testCodePattern = regexp.MustCompile(fmt.Sprintf(`^[0-9]{%d,%d}$`, api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits))
 
 // testEmail reports an address under the reserved .test top-level domain.
 func testEmail(email string) bool {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -20,7 +21,7 @@ const (
 	// recentSignIn is how fresh a sign-in must be to change a password
 	// without the current one, or to delete the account (as the Auth app).
 	recentSignIn = 10 * time.Minute
-	minPassword  = 8
+	minPassword  = api.AuthPasswordMinLengthFloor
 )
 
 func gotrueRoutes() []route {
@@ -61,6 +62,9 @@ func (s *Server) gotrueSettings(*request) (int, any) {
 
 func (s *Server) userByEmail(email string) *user {
 	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return nil
+	}
 	for _, u := range s.st.Users {
 		if u.Email == email {
 			return u
@@ -71,8 +75,11 @@ func (s *Server) userByEmail(email string) *user {
 
 func (s *Server) userByPhone(phone string) *user {
 	phone = normalizePhone(phone)
+	if phone == "" {
+		return nil
+	}
 	for _, u := range s.st.Users {
-		if u.Phone != "" && u.Phone == phone {
+		if u.Phone == phone {
 			return u
 		}
 	}
@@ -87,6 +94,12 @@ func normalizePhone(phone string) string {
 		}
 		return -1
 	}, phone)
+}
+
+// validPhone reports an E.164 number: 8 to 15 digits, not starting with 0.
+func validPhone(phone string) bool {
+	digits := normalizePhone(phone)
+	return len(digits) >= 8 && len(digits) <= 15 && digits[0] != '0'
 }
 
 var emailPattern = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
@@ -281,6 +294,9 @@ func (s *Server) otp(req *request) (int, any) {
 	if u == nil && email != "" && !emailPattern.MatchString(email) {
 		return 400, gotrueError(400, "validation_failed", "Unable to validate email address: invalid format")
 	}
+	if u == nil && email == "" && !validPhone(phone) {
+		return 400, gotrueError(400, "validation_failed", "Invalid phone number format (E.164 required)")
+	}
 	if u == nil {
 		u = s.newUser(email, phone, req.now)
 	}
@@ -382,7 +398,22 @@ func (s *Server) verifyLink(req *request) (int, any) {
 }
 
 func (s *Server) updateUser(req *request) (int, any) {
+	// As in GoTrue, a refused field changes nothing: the email is checked
+	// and the password set before metadata is written.
 	u := req.user
+	email := strings.ToLower(str(req.body, "email"))
+	changeEmail := email != "" && email != u.Email
+	if changeEmail && !emailPattern.MatchString(email) {
+		return 400, gotrueError(400, "validation_failed", "Unable to validate email address: invalid format")
+	}
+	if changeEmail && s.userByEmail(email) != nil {
+		return 422, gotrueError(422, "email_exists", "A user with this email address has already been registered")
+	}
+	if password := str(req.body, "password"); password != "" {
+		if status, body := s.setPassword(req, password); status != 0 {
+			return status, body
+		}
+	}
 	if data, ok := req.body["data"].(map[string]any); ok {
 		if u.UserMetadata == nil {
 			u.UserMetadata = map[string]any{}
@@ -391,18 +422,7 @@ func (s *Server) updateUser(req *request) (int, any) {
 			u.UserMetadata[k] = v
 		}
 	}
-	if password := str(req.body, "password"); password != "" {
-		if status, body := s.setPassword(req, password); status != 0 {
-			return status, body
-		}
-	}
-	if email := strings.ToLower(str(req.body, "email")); email != "" && email != u.Email {
-		if !emailPattern.MatchString(email) {
-			return 400, gotrueError(400, "validation_failed", "Unable to validate email address: invalid format")
-		}
-		if s.userByEmail(email) != nil {
-			return 422, gotrueError(422, "email_exists", "A user with this email address has already been registered")
-		}
+	if changeEmail {
 		u.PendingEmail = email
 		_, link := s.newCode(u, "email_change", email, req.now, testEmail(email))
 		s.send(email, "Confirm your new email address", "open "+s.linkURL(link, "email_change", ""))

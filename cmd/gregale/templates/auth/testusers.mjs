@@ -4,8 +4,12 @@
 // in an environment scope other than default or production, or in an app
 // its owner marked as a test app. The platform does not tell an app its
 // scope, so the CLI records the scope it turned test users on in
-// (AUTH_TEST_SCOPE) and the app refuses them at start otherwise; a test code
-// set by hand without that stays inert.
+// (AUTH_TEST_SCOPE) and the app refuses them at start otherwise: a test code
+// set by hand without that stays inert. AUTH_TEST_SCOPE is itself an app
+// secret, so an owner who sets it by hand, or copies a staging scope's
+// secrets into production, does turn them on; the app logs
+// test_users_enabled at every start so that shows.
+import { timingSafeEqual } from 'node:crypto'
 import { HTTPError } from './authz.mjs'
 import { limits } from './config.mjs'
 
@@ -42,7 +46,21 @@ export function testUsersConfig(env, log = console.error) {
     log(JSON.stringify({ level: 'warning', event: 'test_users_refused', reason: 'production_scope' }))
     return null
   }
+  log(JSON.stringify({ level: 'warning', event: 'test_users_enabled', scope, test_app: testApp }))
   return { code: env.AUTH_TEST_CODE, testApp, scope }
+}
+
+// matchesTestCode compares a submitted code with the test code in constant
+// time.
+export function matchesTestCode(testUsers, token) {
+  if (!testUsers || typeof token !== 'string') return false
+  const given = Buffer.from(token), code = Buffer.from(testUsers.code)
+  return given.length === code.length && timingSafeEqual(given, code)
+}
+
+// testAddressRequest reports a /verify request for a test address.
+export function testAddressRequest(request) {
+  return testEmail(request?.email) || testPhone(request?.phone)
 }
 
 // testOTPEnv makes GoTrue answer the test phone numbers with the test code
@@ -66,9 +84,13 @@ export async function testVerifyBody({ testUsers, admin }, body) {
   let request
   try { request = JSON.parse(body.toString('utf8')) } catch { return null }
   const linkType = emailVerifyTypes[request?.type]
-  if (!linkType || !testEmail(request.email) || request.token !== testUsers.code) return null
+  if (!linkType || !testEmail(request.email) || !matchesTestCode(testUsers, request.token)) return null
   const link = await admin('POST', '/admin/generate_link', { type: linkType, email: request.email.trim().toLowerCase() })
-  if (link.status !== 200) return null
+  if (link.status !== 200) {
+    // GoTrue then refuses the test code itself; say why here.
+    console.error(JSON.stringify({ level: 'warning', event: 'test_code_link_failed', status: link.status, code: typeof link.data?.error_code === 'string' ? link.data.error_code : null }))
+    return null
+  }
   const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
   if (typeof tokenHash !== 'string') return null
   const type = link.data?.verification_type ?? link.data?.properties?.verification_type ?? linkType

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	authDevUsage       = "usage: gregale auth dev [--port N] [--dir DIR] [--site-url URL] [--redirect-url URL]... [--state FILE] [--reset] [--test-code CODE] [--org-claims on|off] [--authz FILE] [--app NAME]"
+	authDevUsage       = "usage: gregale auth dev [--port N] [--dir DIR] [--site-url URL] [--redirect-url URL]... [--state FILE] [--reset] [--test-code CODE] [--org-claims on|off] [--authz FILE] [--app-name NAME]"
 	authDevDefaultPort = 9999
 	// authDevTestCode is the default code test addresses receive.
 	authDevTestCode = "424242"
@@ -93,6 +93,13 @@ func cmdAuthDev(args []string) int {
 	}
 	printAuthDevBanner(origin, emuOpts, srv.KeyID())
 	server := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	// localhost may resolve to ::1 first (Node's fetch does), so the IPv6
+	// loopback is served too where the host has one.
+	if v6, err := net.Listen("tcp", net.JoinHostPort("::1", strconv.Itoa(opts.port))); err == nil {
+		go func() { _ = server.Serve(v6) }()
+	} else if !errors.Is(err, syscall.EADDRNOTAVAIL) && !errors.Is(err, syscall.EAFNOSUPPORT) {
+		PrintWarn(osStderr, "could not also listen on [::1]:%d (%v); clients that resolve localhost to ::1 will not reach the local Auth app", opts.port, err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

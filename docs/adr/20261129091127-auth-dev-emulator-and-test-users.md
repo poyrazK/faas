@@ -80,7 +80,12 @@ production; both fixed codes and a session API.
    platform does not tell an app its scope, so the CLI also records the scope
    it turned test users on in (`AUTH_TEST_SCOPE`), and the Auth app refuses
    them at start unless that scope is not a production one or the app is a
-   test app: a test code set by hand stays inert. Fixed SMS codes
+   test app: a test code set by hand without that scope stays inert.
+   `AUTH_TEST_SCOPE` is itself an app secret, so setting it by hand does turn
+   test users on; the app logs `test_users_enabled` at every start, and a
+   platform-provided scope would close this (not available today). Every test
+   address shares one code, so wrong codes for test addresses spend a
+   per-network attempt budget, and the code is compared in constant time. Fixed SMS codes
    (`GOTRUE_SMS_TEST_OTP`) are no longer an owner's passthrough setting; only
    this setting sets them, for the test numbers alone. Each test sign-in and
    test session is a security event (`test_user_signed_in`).

@@ -4,7 +4,7 @@ import http from 'node:http'
 import { once } from 'node:events'
 import { createServer } from '../server.mjs'
 import { adminRoute, requiredScope } from '../admin.mjs'
-import { createTestSession, testEmail, testOTPEnv, testPhone, testPhoneNumbers, testUsersConfig, testVerifyBody } from '../testusers.mjs'
+import { createTestSession, matchesTestCode, testEmail, testOTPEnv, testPhone, testPhoneNumbers, testUsersConfig, testVerifyBody } from '../testusers.mjs'
 
 const on = { code: '424242', testApp: false, scope: 'staging' }
 
@@ -25,8 +25,11 @@ test('test users are on only with a code and outside production', () => {
   assert.deepEqual(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '1234567890', AUTH_TEST_APP: '1' }, log), { code: '1234567890', testApp: true, scope: '' })
   // A code set by hand, or turned on in default or production, stays inert.
   for (const scope of [undefined, 'default', 'production']) assert.equal(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: scope }, log), null, String(scope))
-  assert.equal(logs.length, 3)
-  assert.deepEqual(logs[0], { level: 'warning', event: 'test_users_refused', reason: 'production_scope' })
+  const refused = logs.filter(line => line.event === 'test_users_refused')
+  assert.equal(refused.length, 3)
+  assert.deepEqual(refused[0], { level: 'warning', event: 'test_users_refused', reason: 'production_scope' })
+  // An app with test users on says so at every start.
+  assert.deepEqual(logs.filter(line => line.event === 'test_users_enabled'), [{ level: 'warning', event: 'test_users_enabled', scope: 'staging', test_app: false }, { level: 'warning', event: 'test_users_enabled', scope: '', test_app: true }])
   for (const bad of [{ AUTH_TEST_USERS: 'yes' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345678901' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: 'abcdef', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_APP: 'true' }]) {
     assert.throws(() => testUsersConfig(bad, log), undefined, JSON.stringify(bad))
   }
@@ -142,4 +145,31 @@ test('the front swaps a test code on /verify, records the sign-in and spends no 
   assert.deepEqual(events.map(([kind, entry]) => [kind, entry.detail.method]), [['test_user_signed_in', 'email_code'], ['test_user_signed_in', 'phone_code']])
   await post('/auth/v1/otp', { email: 'ann@shop.test' })
   assert.deepEqual(taken, [['email:bob@shop.com']])
+})
+
+test('the test code compares in constant time and needs the whole code', () => {
+  assert.equal(matchesTestCode(on, '424242'), true)
+  for (const token of ['42424', '4242420', '', null, 424242]) assert.equal(matchesTestCode(on, token), false, String(token))
+  assert.equal(matchesTestCode(null, '424242'), false)
+})
+
+test('wrong codes for test addresses spend a per-network budget', async t => {
+  const upstream = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end('{"error_code":"otp_expired"}') }) })
+  const upstreamPort = await listen(upstream)
+  const failed = []
+  let wait = 0
+  const attempts = { check: async () => wait, fail: async entries => { failed.push(entries.length) } }
+  const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, attempts })
+  const port = await listen(front)
+  t.after(() => { front.close(); upstream.close() })
+  const post = body => fetch(`http://127.0.0.1:${port}/auth/v1/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  assert.equal((await post({ type: 'email', email: 'ann@shop.test', token: '111111' })).status, 403)
+  assert.deepEqual(failed, [1])
+  // Codes for real addresses are GoTrue's to count.
+  await post({ type: 'email', email: 'ann@shop.com', token: '111111' })
+  assert.deepEqual(failed, [1])
+  wait = 60
+  const held = await post({ type: 'email', email: 'ann@shop.test', token: '424242' })
+  assert.equal(held.status, 429)
+  assert.equal((await held.json()).code, 'too_many_attempts')
 })

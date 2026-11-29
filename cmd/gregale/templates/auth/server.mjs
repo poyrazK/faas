@@ -22,7 +22,7 @@ import { signupRefusal } from './signups.mjs'
 import { impersonated, impersonationBlocked } from './impersonation.mjs'
 import { setDomainJoin } from './orgsso.mjs'
 import { goMemoryLimit, gotrue, limits, pagePolicy, runtimeConfig } from './config.mjs'
-import { testEmail, testPhone, testVerifyBody } from './testusers.mjs'
+import { matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody } from './testusers.mjs'
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
 
@@ -254,7 +254,7 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // the instances share (attempts.mjs).
     // A test address's test code is exchanged for a real one (testusers.mjs).
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
-      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog }))
+      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }))
     }
     const guarded = attempts ? guardedPath(req.method, path) : null
     if (guarded) return readBody(req, res, bodyBytes, body => guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind: guarded, bearer, signIns, signedIn, captcha, securityLog }))
@@ -441,23 +441,33 @@ function testRecipient(recipient) {
 
 // verifyTestCode forwards a /verify request, with a test address's test
 // code exchanged for a link GoTrue's admin API generated, and records the
-// session it hands over: a test sign-in is a security event.
-async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog }) {
+// session it hands over: a test sign-in is a security event. Every test
+// address shares the one code, so wrong codes for test addresses spend a
+// per-network budget (budgets.secondStep) before the code can be guessed.
+async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }) {
+  let request = null
+  try { request = JSON.parse(body.toString('utf8')) } catch { /* GoTrue answers a body it cannot read */ }
+  const guarded = attempts && testAddressRequest(request) ? [{ key: budgetKey('test-code', addressBucket(clientAddress(req))), budget: budgets.secondStep }] : []
   let exchanged = null
   try {
+    if (guarded.length) {
+      const wait = await attempts.check(guarded)
+      if (wait > 0) return limited(res, 'too_many_attempts', budgets.secondStep, budgets.secondStep.limit, wait, { error_code: 'too_many_attempts' })
+    }
     exchanged = await testVerifyBody({ testUsers, admin: goTrue }, body)
   } catch (err) {
     logFailure('test_code_exchange_failed')(err)
     return problem(res, 503, 'auth_unavailable')
   }
-  let request = null
-  try { request = JSON.parse(body.toString('utf8')) } catch { /* GoTrue answers a body it cannot read */ }
-  const test = exchanged !== null || (request?.type === 'sms' && testPhone(request?.phone) && request?.token === testUsers.code)
+  const test = exchanged !== null || (request?.type === 'sms' && testPhone(request?.phone) && matchesTestCode(testUsers, request?.token))
   const sent = exchanged ?? body
   const headers = forwardHeaders(req.headers)
   delete headers['content-length']
   const observe = async (status, answer) => {
-    if (status !== 200) return
+    if (status !== 200) {
+      if (guarded.length && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
+      return
+    }
     const session = sessionFromAnswer(answer)
     if (test) securityLog?.record('test_user_signed_in', { userId: session?.userId ?? null, address: clientAddress(req), detail: { method: request?.type === 'sms' ? 'phone_code' : 'email_code' } })
     if (signIns) signedIn(req, session)
