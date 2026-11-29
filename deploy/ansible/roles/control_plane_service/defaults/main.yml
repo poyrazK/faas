@@ -129,6 +129,10 @@ faas_workload_identity_issuer: ""
 # JWKS above. Turn the compute side on with vmmd_service's
 # faas_vmmd_outbound_relay_tls_managed.
 faas_outboundd_relay_listen: ""
+# ADR-20261128150000: outboundd hands off on reload and keeps its response
+# and semantic caches across restarts. Off until it has been verified on a
+# systemd host: the converge restarts outboundd and starts with empty caches.
+faas_outboundd_handoff_enabled: false
 # ADR-1736: schedd's listen address, rendered into both schedd's
 # FAAS_SCHEDD_LISTEN_ADDR and faas-schedd.socket. The split-box manifest sets
 # it from daemons.schedd.bind. Empty keeps schedd.toml in charge and leaves the

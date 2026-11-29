@@ -1,4 +1,4 @@
--- filename: 20261129074654100_stage_identity_contract.sql
+-- filename: 20261129110136100_stage_identity_contract.sql
 -- migration-compat: contract
 -- ADR-20261104120000 amendment 2026-11-22, release step 3: API consumers,
 -- their keys and alert rules are unique per app and environment

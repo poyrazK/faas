@@ -99,3 +99,48 @@ func TestStaticEgressIPsRefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticEgressIPsMoveKeepsAccountAndNote(t *testing.T) {
+	current := api.ObsStaticEgressAddress{IP: "203.0.113.42", Node: "bhs-2", AccountID: testStaticEgressAccount, Note: "ovh 1", PinnedAppID: "app-1"}
+	var put api.ObsPutStaticEgressAddressRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == staticEgressAdminPath:
+			writeTestJSON(w, http.StatusOK, api.ObsStaticEgressAddressList{Addresses: []api.ObsStaticEgressAddress{current}})
+		case r.Method == http.MethodPut && r.URL.Path == staticEgressAdminPath+"/203.0.113.42":
+			if err := json.NewDecoder(r.Body).Decode(&put); err != nil {
+				t.Error(err)
+			}
+			moved := current
+			moved.Node, moved.RestartRequested = put.Node, true
+			writeTestJSON(w, http.StatusOK, moved)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	installTestOperatorSession(t, server.URL, "opaque-session")
+	out, stderr, restore := captureOperatorIO()
+	defer restore()
+
+	if code := cmdStaticEgressIPs([]string{"move", "--ip", "203.0.113.42", "--node", "bhs-3"}); code != 0 {
+		t.Fatalf("move exit = %d, stderr=%s", code, stderr.String())
+	}
+	if put.Node != "bhs-3" || put.AccountID != testStaticEgressAccount || put.Note != "ovh 1" {
+		t.Fatalf("move sent %+v; want bhs-3 with the account and note kept", put)
+	}
+	if !strings.Contains(out.String(), "moved_from=bhs-2 restart_requested=true") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+	for _, args := range [][]string{
+		{"move", "--ip", "203.0.113.42", "--node", "bhs-2"},
+		{"move", "--ip", "203.0.113.42"},
+	} {
+		if code := cmdStaticEgressIPs(args); code != 2 {
+			t.Errorf("%v exit = %d, want 2", args, code)
+		}
+	}
+	if code := cmdStaticEgressIPs([]string{"move", "--ip", "203.0.113.99", "--node", "bhs-3"}); code != 1 {
+		t.Errorf("move of an unknown address exit = %d, want 1", code)
+	}
+}

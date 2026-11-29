@@ -1,8 +1,8 @@
--- filename: 20261129074654300_stage_identity_copy_source_indexes.sql
+-- filename: 20261129110136300_stage_identity_copy_source_indexes.sql
 -- migration-compat: expand
 -- ADR-20261104120000 amendment 2026-11-28: the revocation cascade finds a
 -- consumer's or key's clone copies by source_consumer_id / source_key_id
--- (20261129074654200). Only copies carry them, so the indexes are partial.
+-- (20261129110136200). Only copies carry them, so the indexes are partial.
 -- Built concurrently so consumer and key writes never wait.
 -- +goose NO TRANSACTION
 

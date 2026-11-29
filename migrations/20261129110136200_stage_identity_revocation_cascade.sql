@@ -1,4 +1,4 @@
--- filename: 20261129074654200_stage_identity_revocation_cascade.sql
+-- filename: 20261129110136200_stage_identity_revocation_cascade.sql
 -- migration-compat: expand
 -- ADR-20261104120000 amendment 2026-11-28: a full clone copies the source
 -- environment's active API consumers and keys into a stage, and a copied

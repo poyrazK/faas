@@ -67,13 +67,19 @@ func (p *Provider) IssueCredentials(ctx context.Context, request managedpostgres
 		return managedpostgres.CredentialMaterial{}, err
 	}
 	role := p.credentialRole(request)
+	started := time.Now()
 	owner, err := p.ownerCredentials(ctx, ref.projectID, branchID)
+	managedpostgres.TimeStage(ctx, "owner_uri", started)
 	if err != nil {
 		return managedpostgres.CredentialMaterial{}, err
 	}
-	if err := p.roles.Ensure(ctx, owner, role); err != nil {
+	started = time.Now()
+	err = p.roles.Ensure(ctx, owner, role)
+	managedpostgres.TimeStage(ctx, "role_ensure", started)
+	if err != nil {
 		return managedpostgres.CredentialMaterial{}, credentialSQLError(err)
 	}
+	defer managedpostgres.TimeStage(ctx, "connection_uris", time.Now())
 	return p.credentialMaterial(ctx, ref.projectID, branchID, role.name, request.Access)
 }
 
