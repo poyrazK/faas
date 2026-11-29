@@ -872,6 +872,10 @@ func init() {
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
+	// Client query builders; their filters are declared on the slow-route and
+	// workspace regression history routes.
+	"SlowRoutesOptions":                    true,
+	"WorkspaceRouteRegressionHistoryQuery": true,
 	// ADR-20261124094745: bodies of the consumer link path the gateway
 	// serves on an app's own host, not an apid route.
 	"LinkConsumerRequest":  true,
@@ -2344,6 +2348,14 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "route_lifecycle_history.go"),
 		filepath.Join(root, "pkg", "api", "route_health.go"),
 		filepath.Join(root, "pkg", "api", "route_monitor.go"),
+		filepath.Join(root, "pkg", "api", "route_monitor_regression.go"),
+		filepath.Join(root, "pkg", "api", "route_regression_evidence.go"),
+		filepath.Join(root, "pkg", "api", "route_regression_customer_impact.go"),
+		filepath.Join(root, "pkg", "api", "canary_impact.go"),
+		filepath.Join(root, "pkg", "api", "execution_path_history.go"),
+		filepath.Join(root, "pkg", "api", "release_efficiency.go"),
+		filepath.Join(root, "pkg", "api", "scenario_efficiency.go"),
+		filepath.Join(root, "pkg", "api", "slow_routes.go"),
 		filepath.Join(root, "pkg", "api", "route_client_errors.go"),
 		filepath.Join(root, "pkg", "api", "route_investigation.go"),
 		filepath.Join(root, "pkg", "api", "route_customers.go"),

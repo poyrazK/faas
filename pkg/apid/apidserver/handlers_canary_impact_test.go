@@ -13,7 +13,7 @@ import (
 )
 
 type canaryImpactTestStore struct {
-	*state.MemStore
+	*state.MemStore // teststorecheck:allow implements the optional canary impact reader the handler type-asserts
 	accountID, appID, candidateID uuid.UUID
 	budget, calls                 int
 }

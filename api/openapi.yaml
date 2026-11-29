@@ -26703,9 +26703,9 @@ paths:
       summary: Read an isolated rehearsal's settled compute and request measurements.
       description: The run, workload and deployment must belong to the same active developer session. Returns pending until the requested window has complete metering and request telemetry.
       parameters:
-        - { name: run_id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
-        - { name: workload, in: query, required: true, schema: { type: string } }
-        - { name: deployment, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: run_id, in: path, required: true, description: Rehearsal run ID., schema: { type: string, pattern: '^[a-f0-9]{32}$' } }
+        - { name: workload, in: query, required: true, description: Workload name in the rehearsal., schema: { type: string } }
+        - { name: deployment, in: query, required: true, description: Rehearsal deployment ID., schema: { type: string, format: uuid } }
         - name: from
           in: query
           required: true
@@ -28931,6 +28931,7 @@ paths:
           schema: { type: string, maxLength: 63 }
         - name: view
           in: query
+          description: open lists regressions still open; history lists closed ones.
           schema: { type: string, enum: [open, history], default: open }
         - name: app
           in: query
@@ -29005,11 +29006,11 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 86400000, default: 500 }
         - name: org
           in: query
-          description: Workspace slug. X-Active-Org takes precedence when present.
+          description: Workspace slug for the slow-route report. X-Active-Org takes precedence when present.
           schema: { type: string, maxLength: 63 }
         - name: project
           in: query
-          description: Limit to the project slug or _standalone for apps outside projects.
+          description: Limit the report to one project slug, or _standalone for apps outside projects.
           schema: { type: string, maxLength: 63 }
       x-since: 2026-11
       responses:
@@ -29058,7 +29059,7 @@ paths:
           schema: { type: string, format: date-time }
         - name: budget_ms
           in: query
-          description: End-to-end latency budget in milliseconds.
+          description: Latency budget in milliseconds the execution-path history counts breaches against.
           schema: { type: integer, minimum: 1, maximum: 86400000, default: 500 }
       x-since: 2026-11
       responses:
@@ -29119,7 +29120,7 @@ paths:
             items: { type: string, format: date-time }
         - name: budget_ms
           in: query
-          description: End-to-end latency budget in milliseconds.
+          description: Latency budget in milliseconds the execution paths count breaches against.
           schema: { type: integer, minimum: 1, maximum: 86400000, default: 500 }
       x-since: 2026-11
       responses:
@@ -32840,6 +32841,7 @@ paths:
       - name: id
         in: path
         required: true
+        description: Deployment whose rollout is compared.
         schema: { type: string, format: uuid }
     get:
       tags: [deployments]
@@ -34586,6 +34588,7 @@ paths:
       - name: incident
         in: path
         required: true
+        description: Regression incident ID.
         schema: {type: string, format: uuid}
     get:
       tags: [apps]
@@ -34737,6 +34740,7 @@ paths:
       - name: deployment
         in: path
         required: true
+        description: Canary deployment ID.
         schema: { type: string, format: uuid }
     get:
       tags: [apps]
@@ -34753,7 +34757,7 @@ paths:
       parameters:
         - name: budget_ms
           in: query
-          description: End-to-end latency budget in milliseconds.
+          description: Latency budget in milliseconds the canary comparison counts breaches against.
           schema: { type: integer, minimum: 1, maximum: 86400000, default: 500 }
       x-since: 2026-11
       responses:
@@ -95749,6 +95753,7 @@ components:
         customers: {"$ref": "#/components/schemas/RouteMonitorCustomerReport"}
         regression_shadow: {$ref: '#/components/schemas/RouteMonitorRegressionShadow'}
     WorkspaceRouteRegressionsResponse:
+      description: Route latency regressions across the apps in a workspace.
       type: object
       required: [findings, more]
       properties:
@@ -95758,10 +95763,11 @@ components:
           items: {$ref: '#/components/schemas/WorkspaceRouteRegression'}
         more: {type: boolean}
     WorkspaceRouteRegression:
+      description: One route latency regression and the app it was detected on.
       type: object
       required: [app, deployment_id, incident]
       properties:
-        app: {type: string, minLength: 1, description: App slug.}
+        app: {type: string, minLength: 1, description: Slug of the app the regression was detected on.}
         deployment_id: {type: string, format: uuid}
         incident: {$ref: '#/components/schemas/RouteMonitorRegressionIncident'}
         outcome: {type: string, enum: [open, waiting, still_regressed, recovered, inconclusive, superseded], description: Latest saved outcome in the history view.}
@@ -95784,6 +95790,7 @@ components:
           maxItems: 20
           items: {$ref: '#/components/schemas/RouteMonitorRegressionIncident'}
     RouteRegressionEvidence:
+      description: Saved record of a route latency regression, kept independently of request retention.
       type: object
       required: [deployment_id, first, updates]
       properties:
@@ -95811,6 +95818,7 @@ components:
         details_truncated: {type: boolean}
         recovery: {$ref: '#/components/schemas/RouteRegressionCustomerRecovery'}
     RouteRegressionCustomerImpact:
+      description: Which customers a route latency regression affected.
       allOf:
         - $ref: '#/components/schemas/RouteRegressionCustomerSummary'
         - type: object
@@ -95820,12 +95828,14 @@ components:
               maxItems: 25
               items: {$ref: '#/components/schemas/RouteRegressionCustomer'}
     RouteRegressionIdentityCoverage:
+      description: How many affected requests could be tied to a customer.
       type: object
       required: [requests, attributed_requests]
       properties:
         requests: {type: integer, format: int64, minimum: 0}
         attributed_requests: {type: integer, format: int64, minimum: 0}
     RouteRegressionCustomerRecovery:
+      description: Whether affected customers recovered after the regression ended.
       type: object
       required: [recovered, still_affected, unverified]
       properties:
@@ -95835,6 +95845,7 @@ components:
         coverage: {$ref: '#/components/schemas/RouteRegressionIdentityCoverage'}
         reason: {type: string, enum: [grouping_changed, window_unavailable]}
     RouteRegressionCustomer:
+      description: One customer affected by a route latency regression.
       type: object
       required: [customer_id, baseline, affected]
       properties:
@@ -95845,6 +95856,7 @@ components:
         rollback_status: {type: string, enum: [recovered, still_affected, unverified]}
         rollback_until: {type: string, format: date-time, description: End of the settled window used for this customer sample.}
     RouteRegressionCustomerSample:
+      description: Sample requests from one affected customer.
       type: object
       required: [requests, breach_min, breach_max]
       properties:
@@ -95882,6 +95894,7 @@ components:
         requests: {type: integer, format: int64, minimum: 0}
         customer_recovery: {$ref: '#/components/schemas/RouteRegressionCustomerRecovery'}
     RouteRegressionRollbackComparison:
+      description: Route latency after a rollback compared with the healthy reference.
       type: object
       required: [window]
       properties:
@@ -95892,6 +95905,7 @@ components:
           maxItems: 4
           items: {$ref: '#/components/schemas/RouteRegressionPathSample'}
     RouteRegressionImpact:
+      description: Requests over the latency budget during a regression.
       type: object
       required: [expected_min, expected_max, excess_min, excess_max]
       properties:
@@ -95900,6 +95914,7 @@ components:
         excess_min: {type: number, format: double}
         excess_max: {type: number, format: double}
     RouteRegressionSnapshot:
+      description: Route latency measured over one window of a regression.
       type: object
       required: [saved_at, incident]
       properties:
@@ -95914,6 +95929,7 @@ components:
           maxItems: 4
           items: {$ref: '#/components/schemas/RouteRegressionPathSample'}
     RouteRegressionPathSample:
+      description: Sample requests that took one execution path during a regression.
       type: object
       required: [path, requests, over_budget]
       properties:
@@ -96779,6 +96795,7 @@ components:
           maxItems: 25
           items: {$ref: '#/components/schemas/RouteHealthCanaryImpactRoute'}
     RouteHealthCanaryImpactRoute:
+      description: Latency budget impact of the active canary on one route.
       type: object
       required: [method, path, budget_ms, status, observed_canary_requests, matched_canary_requests, matched_stable_requests, matched_minute_offsets]
       properties:
@@ -138258,6 +138275,7 @@ components:
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesPoint' }
 
     ExecutionPathHistoryStats:
+      description: Request counts and latency for one execution path over a window.
       type: object
       required: [requests, over_budget_min, over_budget_max]
       properties:
@@ -138270,6 +138288,7 @@ components:
         over_budget_max: { type: integer, format: int64, minimum: 0 }
 
     ExecutionPathHistoryCohort:
+      description: Requests that took one execution path in a window.
       type: object
       required: [path, requests, over_budget_min, over_budget_max]
       properties:
@@ -138278,11 +138297,12 @@ components:
         p95_ms:
           type: integer
           minimum: 0
-          description: Estimated 95th-percentile latency. Omitted when the histogram is empty.
+          description: Estimated 95th-percentile latency of this cohort. Omitted when the histogram is empty.
         over_budget_min: { type: integer, format: int64, minimum: 0 }
         over_budget_max: { type: integer, format: int64, minimum: 0 }
 
     ExecutionPathHistoryWindow:
+      description: Execution path breakdown for one time window.
       type: object
       required: [from, until, total, paths, path_requests, path_coverage_complete]
       properties:
@@ -138307,6 +138327,7 @@ components:
           description: Platform telemetry completeness for a comparison window, when known.
 
     ExecutionPathHistoryResponse:
+      description: How an app's requests were served (warm, restored or booted) over two windows.
       type: object
       required: [from, until, budget_ms, hours, previous, current]
       properties:
@@ -138327,6 +138348,7 @@ components:
           $ref: '#/components/schemas/ExecutionPathHistoryWindow'
 
     CanaryImpactRange:
+      description: The settled minutes a canary comparison covers.
       type: object
       required: [min, max]
       properties:
@@ -138334,6 +138356,7 @@ components:
         max: { type: number, format: double }
 
     CanaryImpactRoute:
+      description: Estimated latency budget breaches the canary added on one route.
       type: object
       required: [route, method, status, observed_canary_requests, canary, stable, matched_minutes]
       properties:
@@ -138359,6 +138382,7 @@ components:
           $ref: '#/components/schemas/CanaryImpactRange'
 
     ScenarioEfficiencyEvidence:
+      description: Settled compute and request measurements for one rehearsal window.
       type: object
       required: [status, requests, successes]
       properties:
@@ -138368,6 +138392,7 @@ components:
         metrics: { $ref: '#/components/schemas/ReleaseEfficiencyMeasurements' }
 
     ReleaseEfficiencyResponse:
+      description: Compute and request efficiency before and after a release.
       type: object
       required: [status, deployment_id, minimum_successes]
       properties:
@@ -138383,6 +138408,7 @@ components:
           format: double
           description: Relative change in metered compute per 1,000 successful HTTP origin requests.
     ReleaseEfficiencyWindow:
+      description: One production window compared around a release.
       type: object
       required: [from, until, requests, successful_requests]
       properties:
@@ -138393,6 +138419,7 @@ components:
         successful_requests: { type: integer, format: int64, minimum: 0, description: Responses with HTTP status 2xx. }
         measurements: { $ref: '#/components/schemas/ReleaseEfficiencyMeasurements' }
     ReleaseEfficiencyMeasurements:
+      description: Compute and request measurements for one window.
       type: object
       required: [compute_gb_seconds_per_1000_successes, p95_ms, server_error_rate_percent]
       properties:
@@ -138410,6 +138437,7 @@ components:
         server_error_rate_percent: { type: number, format: double, minimum: 0, maximum: 100 }
 
     CanaryImpactResponse:
+      description: Latency budget impact of an active canary compared with the stable deployment.
       type: object
       required: [status, canary_deployment_id, budget_ms, minimum_requests, more_routes, routes]
       properties:
@@ -138428,6 +138456,7 @@ components:
           items: { $ref: '#/components/schemas/CanaryImpactRoute' }
 
     RequestExecutionPathsResponse:
+      description: How an app's requests were served (warm, restored or booted) in a window.
       type: object
       required: [from, until, window_clamped, budget_ms, truncated, cohorts]
       properties:
@@ -138449,6 +138478,7 @@ components:
           type: array
           items: { type: string }
     SlowRoutesResponse:
+      description: Routes across a workspace ranked by requests over the latency budget.
       type: object
       required: [from, until, window_clamped, budget_ms, ingestion_pending, sample_truncated, more_routes, represented_requests, routes]
       properties:
@@ -138467,6 +138497,7 @@ components:
           $ref: '#/components/schemas/RegressionImpactResponse'
 
     RegressionImpactRoute:
+      description: Requests over the latency budget on one route during a regression.
       type: object
       required: [app, route, method, status, previous, current]
       properties:
@@ -138482,6 +138513,7 @@ components:
           $ref: '#/components/schemas/ExecutionPathHistoryStats'
 
     RegressionImpactResponse:
+      description: Routes affected by a latency regression and how many requests went over budget.
       type: object
       required: [previous_from, current_from, until, compared_routes, insufficient_baselines, incomplete_telemetry, more_routes, routes]
       properties:
@@ -138498,6 +138530,7 @@ components:
             $ref: '#/components/schemas/RegressionImpactRoute'
 
     SlowRoute:
+      description: One route and its requests over the latency budget.
       type: object
       required: [app, route, method, requests, over_budget, breach_rate_pct, over_budget_after_wake, over_budget_unknown, observed_wakes]
       properties:
@@ -138515,6 +138548,7 @@ components:
         observed_wakes: { type: integer, format: int64 }
 
     RequestExecutionCohort:
+      description: Requests in a window that took one execution path.
       type: object
       required: [path, requests, over_budget, p95_ms, observed_wakes]
       properties:

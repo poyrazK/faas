@@ -1,6 +1,18 @@
 package api
 
-import "time"
+import (
+	"context"
+	"net/url"
+	"time"
+)
+
+// GetReleaseEfficiency compares the settled production windows before and
+// after one deployment of an app was rolled out.
+func (c *Client) GetReleaseEfficiency(ctx context.Context, slug, deploymentID string) (ReleaseEfficiencyResponse, error) {
+	var out ReleaseEfficiencyResponse
+	err := c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/deployments/"+url.PathEscape(deploymentID)+"/efficiency", nil, &out)
+	return out, err
+}
 
 // ReleaseEfficiencyResponse compares two settled production windows around a rollout.
 type ReleaseEfficiencyResponse struct {

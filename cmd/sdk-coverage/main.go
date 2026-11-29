@@ -1702,6 +1702,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/dev/test-runs/{run_id}/postgres":                         "DeleteScenarioPostgres",
 	"POST /v1/dev/test-runs/{run_id}/suspend-resume":                     "BeginScenarioSuspendResume",
 	"GET /v1/dev/test-runs/{run_id}/suspend-resume":                      "GetScenarioSuspendResume",
+	"GET /v1/dev/test-runs/{run_id}/efficiency":                          "ScenarioEfficiency",
 	"DELETE /v1/dev/test-runs/{run_id}":                                  "DeleteScenarioTest",
 	"PUT /v1/dev/test-runs/{run_id}/chaos":                               "InjectScenarioTestChaos",
 	"DELETE /v1/dev/test-runs/{run_id}/chaos":                            "ClearScenarioTestChaos",
@@ -1721,6 +1722,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/deployment-aliases/{name}":                      "SetDeploymentAlias",
 	"DELETE /v1/apps/{slug}/deployment-aliases/{name}":                   "DeleteDeploymentAlias",
 	"GET /v1/apps/{slug}/deployments/{id}/summary":                       "GetAppDeploymentSummary",
+	"GET /v1/apps/{slug}/deployments/{id}/efficiency":                    "GetReleaseEfficiency",
 	"POST /v1/apps/{slug}/deployments/dev-source":                        "DeployDevSource",
 	"POST /v1/apps/{slug}/deployments/source-ref":                        "DeployFromSourceRef", // issue #739 / DEPLOY-PROV-4 / ADR-092; headless CI deploy
 	"GET /v1/projects":                                                   "ListProjects",

@@ -15,7 +15,7 @@ import (
 )
 
 type slowRoutesTestStore struct {
-	*state.MemStore
+	*state.MemStore // teststorecheck:allow implements the optional slow-route readers the handler type-asserts
 	param       sqlc.RequestTelemetrySlowRoutesParams
 	calls       int
 	impactParam sqlc.RequestAnalyticsRegressionImpactParams
