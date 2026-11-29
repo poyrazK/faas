@@ -621,7 +621,8 @@ Each step is one PR on a local branch until the owner asks for PRs, all behind t
    - **After admission.** The sessions queue and boot like single creates; concurrency is still agentd's, so a batch larger than the plan's running cap waits in the queue. Each session is audited as `sandbox.created`.
    - **Skew.** An apid of the previous release has no route (404); the client creates one at a time.
    - **Tested.** The apid handler (sessions, refusals, a batch over the queued and persistent caps admits none) and the store on Postgres (a batch past either cap leaves no session).
-   - **Not built:** the CLI, the SDKs and the E2B shims (E2B has no batch call), and per-session differences within a batch.
+   - **Clients.** `gregale sandbox session create [--count N]` (one create when N is 1, so it works against an older apid, a batch otherwise; tokens are never printed). `Sandbox.createMany(count, template?, opts?)` in the TypeScript shim and `Sandbox.create_many(count, template=None, **opts)` in the Python shim, Gregale-only names since E2B has no batch call: one request, then each session is waited for and given its envs and ports. `GregaleSandboxClient.createMany(count, args?)` in the Agents SDK builds each session's workspace from the manifest. When one session of an admitted batch fails to start, every client closes the whole batch and throws, so the caller never holds part of one. Tested with each client's fakes.
+   - **Not built:** per-session differences within a batch.
 
 Long-lived paused sessions (E2B-style memory pause) need their own ADR.
 

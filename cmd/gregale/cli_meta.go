@@ -5181,8 +5181,16 @@ var cliCommands = []cliCommand{
 		// ADR-20261122132055 step 10.
 		Name:    "sandbox-sessions",
 		DocSlug: "sandbox-sessions",
-		Short:   "List, pause, resume, fork and close sandbox sessions",
+		Short:   "Create, list, pause, resume, fork and close sandbox sessions",
 		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Queue sessions alike; --count above 1 is one batch, admitted whole or not at all", Flags: []cliFlag{
+				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
+				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
+				{Name: "template", Short: "start from this sandbox template's newest build", Value: "T"},
+				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
+				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},

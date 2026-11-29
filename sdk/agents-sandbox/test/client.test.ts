@@ -33,6 +33,8 @@ class FakeGregale {
   hydrated: Uint8Array[] = [];
   commands: Command[] = [];
   created?: Record<string, unknown>;
+  batch?: Record<string, unknown>;
+  refuseBatch = false;
   ports: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
@@ -55,6 +57,12 @@ class FakeGregale {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
+    }
+    if (control && method === 'POST' && path === '/v1/sandboxes:batch_create') {
+      if (this.refuseBatch) return json(429, { code: 'agent_limit', status: 429, title: 'Agent limit reached', detail: 'AgentRunQueuedPerAccount' });
+      this.batch = JSON.parse(text);
+      // One fake session stands in for each of the batch's.
+      return json(201, { sandboxes: Array.from({ length: Number(this.batch?.count) }, () => this.view()) });
     }
     if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
       this.controls.push(path.slice(base.length));
@@ -207,6 +215,22 @@ test('create waits for the VM and materializes the manifest', async () => {
   assert.ok(clone?.cmd[2]?.includes("origin 'main'"));
   assert.deepEqual(clone?.env, { CI: '1' });
   assert.equal(session.state.workspaceReady, true);
+});
+
+// adr: 20261027090013 item 16 — createMany sends one batch request and
+// builds every session's workspace; a refused batch starts none.
+test('createMany creates a batch in one request', async () => {
+  const { fake, client } = setup();
+  const manifest = new Manifest({ entries: { 'README.md': { type: 'file', content: 'hello' } } });
+  const sessions = await client.createMany(2, { manifest, options: { labels: { eval: 'run-7' } } });
+  assert.equal(sessions.length, 2);
+  assert.deepEqual(fake.batch, { preset: 'codex', labels: { eval: 'run-7' }, count: 2 });
+  assert.equal(fake.hydrated.length, 2);
+  assert.ok(sessions.every((s) => s.state.workspaceReady));
+  await assert.rejects(client.createMany(0), /count must be/);
+  fake.refuseBatch = true;
+  await assert.rejects(client.createMany(3), /AgentRunQueuedPerAccount|limit/i);
+  assert.equal(fake.deleted, 0);
 });
 
 test('unsupported manifests fail before a session is created', async () => {
