@@ -273,9 +273,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-20261128150000: the caches the previous generation handed over,
 	// only while the hand-off is switched on.
 	handoffOn := handoffEnabled(os.Getenv)
-	cacheDir := ""
-	if handoffOn {
-		cacheDir = os.Getenv("FAAS_OUTBOUNDD_CACHE_SNAPSHOT_DIR")
+	cacheDir := os.Getenv("FAAS_OUTBOUNDD_CACHE_SNAPSHOT_DIR")
+	if !handoffOn {
+		// A snapshot written while the switch was on is never read now:
+		// delete it rather than keep cached responses in tmpfs.
+		outbound.RemoveCacheSnapshot(cacheDir)
+		cacheDir = ""
 	}
 	if loaded, err := handler.LoadCacheSnapshot(cacheDir, time.Now()); err != nil {
 		log.Warn("outboundd: cache snapshot not loaded; starting with empty caches", "err", err)

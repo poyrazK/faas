@@ -107,9 +107,11 @@ sit behind `faas_outboundd_handoff_enabled` (control_plane_service, default
 `98-faas-outboundd-handoff.conf` drop-in.
 
 - Off: the converge restarts outboundd with `systemctl try-restart` as before
-  this ADR; outboundd neither loads nor writes a cache snapshot, and a
-  `systemctl reload` (USR2) is logged and ignored rather than starting a
-  successor. The unit keeps `Type=notify`, the watchdog and 512M: outboundd
+  this ADR; outboundd neither loads nor writes a cache snapshot (one left
+  from while it was on is deleted at start), and a `systemctl reload` (USR2)
+  starts no successor: it is logged and reported as a failed hand-off
+  (`STATUS=hand-off failed at …`), so deployctl and faas-reload-or-restart,
+  which reload every hand-off-capable daemon, restart outboundd at once. The unit keeps `Type=notify`, the watchdog and 512M: outboundd
   notifies readiness and pings the watchdog either way.
 - On: everything above. The binary answers `--handoff-capable` in both
   states; only the converge's choice of handler and the daemon's own check

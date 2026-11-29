@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/daemonunit"
 	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -41,7 +43,10 @@ func handoffEnabled(getenv func(string) string) bool {
 }
 
 // ignoreHandoffs consumes reload signals while the hand-off is off, so a
-// `systemctl reload` neither starts a successor nor kills the process.
+// `systemctl reload` neither starts a successor nor kills the process. Each
+// one is reported as a failed hand-off, so deployctl and
+// faas-reload-or-restart, which reload every hand-off-capable daemon,
+// restart the unit at once instead of waiting out the hand-off bound.
 func ignoreHandoffs(ctx context.Context, log *slog.Logger) {
 	requests := wire.HandoffRequests(ctx)
 	go func() {
@@ -51,9 +56,18 @@ func ignoreHandoffs(ctx context.Context, log *slog.Logger) {
 				return
 			case <-requests:
 				log.Warn("outboundd: reload ignored; the hand-off is off (FAAS_OUTBOUNDD_HANDOFF_ENABLED); restart the unit instead")
+				_ = daemonunit.Notify(handoffOffStatus(time.Now()))
 			}
 		}
 	}()
+}
+
+// handoffOffStatus is the STATUS= a reload gets while the hand-off is off. It
+// carries wire.HandoffStatusFailed's prefix and a fresh time, so a reload
+// waiter sees a new failed hand-off and restarts.
+func handoffOffStatus(now time.Time) string {
+	return fmt.Sprintf("STATUS=%s %s: hand-off is off (FAAS_OUTBOUNDD_HANDOFF_ENABLED)",
+		wire.HandoffStatusFailed, now.UTC().Format(time.RFC3339Nano))
 }
 
 // watchHandoffs starts a successor on each SIGUSR2 until one serves, then
