@@ -3180,6 +3180,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/network/private", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppPrivateNetworkAttachment))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/network/private", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setAppPrivateNetworkAttachment))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/network/private", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.clearAppPrivateNetworkAttachment))))
+	// The app's own blocked outbound connections, read like the network
+	// surface above.
+	mux.HandleFunc("GET /v1/apps/{slug}/egress/blocked", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppBlockedEgress))))
 
 	// Issue #879 / ADR-100 PR-C — tenant surfaces (customer-facing
 	// hostname routing primitive). Feature-flagged via
