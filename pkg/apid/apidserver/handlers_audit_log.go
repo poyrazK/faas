@@ -108,6 +108,9 @@ func (s *server) listAuditLog(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, api.ErrCapacity("could not list audit log"))
 		return
 	}
+	if auditAppScopedOnly(r) {
+		rows = appScopedAuditLog(rows)
+	}
 	writeListAuditLogResponse(w, rows, limit)
 }
 

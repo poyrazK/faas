@@ -165,7 +165,11 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request, acct st
 	// `limit` is a parsed query-string value the analysis can't bound.
 	// Limit the audit-events list response to listAuditEventsLimitMax rows.
 	out := make([]api.AuditEventResponse, 0, listAuditEventsLimitMax)
+	appScopedOnly := auditAppScopedOnly(r)
 	for _, e := range rows {
+		if appScopedOnly && !appScopedAuditEvent(e.Kind, e.Data) {
+			continue
+		}
 		if !since.IsZero() && e.At.Before(since) {
 			continue
 		}
@@ -218,7 +222,7 @@ func (s *server) getAuditEvent(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	for _, e := range rows {
-		if e.ID == target {
+		if e.ID == target && (!auditAppScopedOnly(r) || appScopedAuditEvent(e.Kind, e.Data)) {
 			writeJSON(w, http.StatusOK, auditEventResponse(e))
 			return
 		}
