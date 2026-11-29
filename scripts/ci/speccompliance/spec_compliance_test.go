@@ -280,6 +280,8 @@ var routeExclude = map[string]bool{
 	"POST /integrations/slack/events":                      true, // ADR-1497 signed Slack uninstall/revocation callbacks.
 	"POST /integrations/slack/issues/{app_id}":             true, // ADR-1496 Slack-signed provider callback; no account credentials
 	"GET /dashboard/apps/{slug}/issues/responses":          true, // ADR-1495 authenticated browser-only response inbox
+	"GET /dashboard/orgs/{slug}/transfer":                  true, // ADR-20261128150000 browser-only ownership transfer confirm page
+	"GET /dashboard/orgs/{slug}/delete":                    true, // ADR-20261128150000 browser-only organization delete confirm page
 	"GET /dashboard/apps/{slug}/issues/{issue_id}/triage":  true, // ADR-1492 authenticated browser-only native response surface
 	"POST /dashboard/apps/{slug}/issues/{issue_id}/triage": true, // ADR-1492 authenticated browser-only native response surface
 

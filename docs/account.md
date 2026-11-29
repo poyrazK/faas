@@ -238,8 +238,12 @@ Nobody can be given the `owner` role directly. To transfer ownership,
 `gregale org owner set` hands it to an existing member, and the previous owner
 becomes an admin.
 Transferring ownership and deleting the organization need a signed-in browser,
-so an API key alone cannot do either. The last owner cannot be removed or leave
-(`409 org_last_owner`).
+so an API key alone cannot do either. `gregale org owner set` and
+`gregale org delete SLUG` open a confirm page in your browser, where you type
+the organization's slug; the organization's page offers the same as **Make
+owner** next to each member and **delete the organization**. Delete an
+organization's apps before deleting it; a deleted organization cannot be
+restored. The last owner cannot be removed or leave (`409 org_last_owner`).
 
 ### Member limits
 
