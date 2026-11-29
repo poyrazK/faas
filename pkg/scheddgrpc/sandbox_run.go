@@ -59,7 +59,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
 		Browser: start.GetBrowser(), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
-		Persistent: start.GetPersistent(),
+		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -97,7 +97,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	hooks := sched.SandboxHooks{
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
-				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, Reattached: b.Reattached}}})
+				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, Reattached: b.Reattached, Base: b.Base}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}

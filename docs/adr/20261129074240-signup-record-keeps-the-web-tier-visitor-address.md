@@ -1,6 +1,6 @@
 # ADR-20261129074240 · The sign-up record keeps the visitor address the web tier vouches for
 
-- **Status:** accepted
+- **Status:** accepted; amendment 1 accepted (owner 2026-11-29)
 - **Date:** 2026-11-29
 - **Amends:** ADR-20261113160000 decision 1 (the sign-up record's client
   address is `middleware.ClientIP`).
@@ -108,3 +108,39 @@ Any order is safe; nothing changes until both sides hold the same secret.
   once the record has proved the header in production.
 - **Send the browser to `api.gregale.dev` directly.** Moves session cookies
   and CORS for the whole dashboard, far beyond a data fix.
+
+## Amendment 1 (2026-11-29): per-address limits behind a flag
+
+The same egress problem bends every per-address limit. All browser sign-ups
+leaving one Vercel region shared one daily sign-up budget per address and
+per /24, all browser sign-in failures in a region shared one 10-a-minute
+auth bucket, and one network's failed passwords against an email paused
+that email's sign-ins for every browser in the region. One person could
+exhaust a region's budget and lock out everyone behind the same egress,
+while the limits never saw the visitor.
+
+1. `FAAS_WEB_PROXY_TRUST_LIMITS=1` (with `FAAS_WEB_PROXY_SECRET`) makes the
+   vouched visitor address also key per-address rate limits. The webproxy
+   middleware records it with `middleware.WithRateLimitClientIP`, and
+   `middleware.RateLimitClientIP` (the limiter's default key function)
+   prefers it to `ClientIP`. That covers every `AuthLimit` limiter in apid
+   (the shared API, dashboard and CLI auth buckets, sales intake, export
+   and domain-create limits), the sign-up address and network caps, and
+   the failed-password per-network budget.
+2. The failed-login audit row (`EmitFailedLogin`) records the same address,
+   so the rate-limit bucket and the audit surface stay in sync, as
+   `middleware.ClientIP`'s contract requires. Every other audit row,
+   `sessions.issued_ip`, session binding and new-sign-in notices keep
+   `ClientIP`.
+3. The flag is off by default. Rollout step 4's check, that Vercel
+   replaces a visitor-supplied `X-Real-IP`, must pass first, because with
+   the flag on a forged `X-Real-IP` that got through would also choose a
+   rate-limit key. Without the secret nothing changes, flag or not.
+
+Consequences: with the flag on, each browser visitor gets its own sign-up
+and auth-failure budget, as a direct API caller already does. A signup farm
+behind one Vercel region can no longer spend everyone's budget, but it is
+also no longer throttled as one address; the per-network caps and the fleet
+cap (`SignupAccountsPerDay`) still bound it. Turning the flag off restores
+the edge keys at once; in-memory buckets simply start fresh under the new
+keys.

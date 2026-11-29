@@ -1,6 +1,8 @@
 # @gregale/sdk-node
 
-> Node 22 SDK for the Gregale platform. Generated from
+> Node 22 SDK for [Gregale](https://gregale.dev), the scale-to-zero platform
+> for apps, workers and APIs. Install and usage guide:
+> [gregale.dev/docs/sdks](https://gregale.dev/docs/sdks#node). Generated from
 > [`sdk/openapi.yaml`](../openapi.yaml) (generally available and beta) and
 > [`api/openapi.yaml`](../../api/openapi.yaml) (preview), wrapped in a
 > hand-written façade that ships retry, RFC 7807 error sentinels,

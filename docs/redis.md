@@ -15,13 +15,17 @@ gregale redis create sessions --memory 128
 ```
 
 - `--memory` is the data size in MB: a multiple of 32, from 32 up to 512
-  (448 on Hobby). Default 128.
+  (384 on Hobby). Default 128. The cache's VM, which is what you are billed
+  for, is the size plus 64 MB plus an eighth of the size (a 128 MB cache
+  runs in a 208 MB VM), so memory fragmentation never takes the cache down.
 - `--eviction-policy` decides what happens when the cache is full. Default
   `allkeys-lru` (evict the least recently used key). `noeviction` refuses
   writes with an `OOM` error instead. Also `allkeys-lfu`, `allkeys-random`,
   `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`.
 - `--idle-timeout` is how long the cache stays up with no traffic before it
-  parks, in seconds. Default 900 (15 minutes).
+  parks, in seconds: 300 (5 minutes) to 86400 (24 hours) on every plan.
+  Default 900 (15 minutes). Change it later with
+  `gregale redis resize sessions --idle-timeout 3600`, which needs no new VM.
 
 | Plan | Caches |
 | --- | ---: |
@@ -39,7 +43,10 @@ gregale redis bind sessions --app web
 ```
 
 This sets `REDIS_URL` on `web` (use `--env` for another name) to
-`redis://sessions.svc.gregale:6379`. The app picks it up at its next deploy or
+`redis://sessions.svc.gregale:6379`. System variables such as `PATH`, `HOME`,
+`LD_PRELOAD` or `NODE_OPTIONS` are refused. If `web` already has the variable
+and is not bound to this cache, the bind is refused with
+`409 redis_binding_env_exists`; bind under another name or pass `--replace`. The app picks it up at its next deploy or
 wake. A cache binds only to an app that exists, so for a new app deploy once,
 bind, and deploy again. An app that needs Redis to start fails that first
 deploy's health check; the deploy after binding fixes it.
@@ -137,6 +144,10 @@ by its policy. A restart saves the cache's memory and restores it. A parked
 cache, or one switching to its new VM during a resize or update, has nothing
 running to restart; its next connection starts it with its data.
 
+One change runs at a time: a resize or update while an earlier create, resize
+or update is still starting its VM answers `409 redis_change_in_progress`.
+Retry when `gregale redis get sessions` shows it active.
+
 ## Limits
 
 - Commands that change the server (`CONFIG`, `DEBUG`, `MODULE`, `SHUTDOWN`,
@@ -146,8 +157,13 @@ running to restart; its next connection starts it with its data.
   host. To copy keys between caches, read them in your app and write them to
   the other cache. Lua scripts, functions, pub/sub, streams and transactions
   work.
-- You cannot deploy your own image to a cache. Use `gregale redis resize` to
-  change its size.
+- Only `gregale redis` commands change a cache. App commands that would
+  change it (`deploy`, `app restart`, `app rename`, `app delete`, `env set`,
+  `domains add`, scaling and auth settings) answer `409 managed_cache_app`
+  and name the `gregale redis` command to use: `resize` to change its size,
+  `update` to move it to the current Valkey release, `restart` to restart it
+  with its data, `delete` to delete it. Reads such as `gregale logs` and
+  `gregale app instances` work.
 
 ## Delete a cache
 
