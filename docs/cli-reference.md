@@ -11627,13 +11627,14 @@ List org members
 
 Invite a member by email
 
-`gregale org members invite --org <SLUG> --email <ADDR> [--role <ROLE>]`
+`gregale org members invite --org <SLUG> --email <ADDR> [--role <ROLE>] [--no-email]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--email <ADDR>` | invitee email | required |
 | `--role <ROLE>` | role (default developer; owner is rejected) | one of `admin` · `developer` · `viewer` · `billing` |
+| `--no-email` | do not email the invitee; send them the printed token yourself |  |
 
 #### org members delete
 
