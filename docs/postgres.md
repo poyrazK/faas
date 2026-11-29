@@ -115,6 +115,24 @@ creates one named `<app>-postgres`, waits until it is ready, and binds it to
 the app as `DATABASE_URL`. `--database` attaches an existing database by name
 or ID. `--region` is needed only when a database is created.
 
+Add `--with-migrations` to prepare both `DATABASE_URL` for the app and
+`MIGRATION_DATABASE_URL` for its release task. Preview the setup first with
+`--dry-run`:
+
+```sh
+gregale add postgres --app checkout --scope staging --region eu-central-1 --with-migrations --dry-run --json
+gregale add postgres --app checkout --scope staging --region eu-central-1 --with-migrations --json
+```
+
+The preview shows which resources Gregale would create or reuse and the
+conflicts it found in that scope. The server checks availability and quota
+again when applying the setup. If setup is interrupted, rerun the same
+command. An incomplete JSON result includes any known database and binding
+IDs and their last observed states. After setup, run the app's checked-in
+release command through a deployment. The result includes a scoped doctor
+command. When the release is serving, doctor can suggest a connection
+probe for that release.
+
 ## Connect an app
 
 To connect an app to Postgres, attach the database to it. Gregale delivers
@@ -188,6 +206,106 @@ databases:
 - Creating a database needs a credential with `postgres:manage`. Deploy
   tokens and `deploy:write` keys can bind existing databases but not create
   them.
+
+## Diagnose an app's database
+
+```sh
+gregale postgres doctor orders --app checkout --scope staging
+gregale postgres doctor orders --app checkout --scope staging --env ORDERS_DATABASE_URL --json
+```
+
+Doctor checks database state and connection holds, credential delivery and
+rotation, and the latest attempted deployment's release command. It lists
+the deployments currently serving in the selected scope, so you can see when
+a failed release leaves an earlier version serving.
+
+When a deploy can identify the affected database and binding, its failure
+output includes a doctor command for that target and any releases still
+serving in the same scope. Agents can use
+[`gregale_diagnose_postgres`](mcp.md#query-postgresql) to diagnose a binding
+by key.
+
+The app and scope default to the linked context. Outside a linked checkout
+pass `--app`, and the scope defaults to `default`. Use `--env` for an app
+that uses a key other than `DATABASE_URL`. For an organization database use
+`gregale --org ORGANIZATION postgres doctor`.
+
+Doctor reads metadata and leaves sleeping databases idle. When the database
+and runtime binding are ready, it prints a separate
+[`app binding verify` command](service-bindings.md#verify-a-binding-with-a-canary) for each
+serving deployment and the selected key. Running the probe can wake the
+database. It checks a connection from the deployment and runs `SELECT 1`.
+Verify the resulting schema separately.
+
+JSON includes the exact target, the latest attempt's `deployment_id`, and
+`serving_deployment_ids`. An empty serving list means no release is serving
+in that scope. A null list means the serving set is unavailable. When a
+connection probe is available, `connectivity_probes` contains its deployment
+ID and command arguments. Each entry in `checks` has a stable
+`name`, `status` and `code`. A `next_action` identifies the follow-up when
+one is needed. Exit status is 0 when every check is `ok` or `na` and 1 for
+`fail`, `pending` or `unknown`. Errors resolving the app or database use the
+usual CLI error format and exit codes.
+
+## Triage a PostgreSQL incident
+
+```sh
+gregale postgres incident orders --app checkout --since 30m
+gregale postgres incident orders --app checkout --env staging --since 2h --json
+```
+
+The report combines serving deployment IDs for the selected scope, cached
+provider health, recorded database wakes, the connection budget, and retained
+PostgreSQL spans.
+It leaves sleeping databases idle. Select a database bound to the app in
+that scope. The app and scope can come from the linked checkout. The
+lookback defaults to 30 minutes and accepts positive durations up to 30 days.
+
+The span sample covers the whole app. A connection to another database can
+contribute to it, and a regression compares the two halves of the effective
+sample window. The wake history covers the selected database, can lag, and
+lists recorded starts with their timestamps. Each source reports its own
+availability and time window. Empty evidence leaves the assessment inconclusive
+where it matters. JSON includes stable reason codes, API evidence paths and a
+suggested next action. A successful read exits 0 even if the report needs attention.
+The `connection_budget` section includes modeled peak demand (reserved
+connections for enforced allocations), qualified usable capacity, and the
+snapshot expiry. A complete budget includes signed connection headroom.
+Zero headroom or a budget overrun suggests reviewing pools and deployment
+overlap before adding demand. The snapshot covers the whole database and
+represents planning or reservations. Live session occupancy and lock waits
+require their own observations. An expired snapshot keeps its timestamps
+and removes its numbers from the assessment. See the
+[connection budget model](data-api.md#runtime-admission-and-overload).
+
+Agents can use the same report through
+[`gregale_get_postgres_incident`](mcp.md#query-postgresql).
+
+## Preview rollout connection capacity
+
+```sh
+gregale postgres capacity plan orders --app checkout --extra-instances 4 --pool-max 5 --json
+```
+
+Choose a database already bound to the selected app and scope. Count peak
+instances above the existing budget baseline, including extra rollout overlap.
+`--pool-max` is the maximum connections per additional instance.
+
+The preview adds the scenario's connection demand to the database-wide
+modeled peak or reserved connections. It reports the projected headroom,
+shortfall, and snapshot expiry. For example, four extra instances with pools
+of five add 20 connections. A snapshot with 12 available reports a shortfall
+of eight. The preview leaves sleeping databases idle and returns `unknown`
+when the snapshot is missing, incomplete, or expired. A successful read exits
+0 and reports the verdict in `status`. Agents can use
+[`gregale_preview_postgres_capacity`](mcp.md#query-postgresql).
+
+For a replica limit increase, see the [app scale preview](apps.md#preview-app-setting-changes).
+It calculates the extra replica count from the proposed change and compares the
+projection with the budgets of databases bound in that environment.
+
+To review the extra replica that can start alongside a serving release, use the
+[deploy capacity check](deploys.md#check-postgresql-capacity-during-a-rollout).
 
 ## Connect from your laptop
 
@@ -318,9 +436,105 @@ gregale postgres restore orders --name orders-before-import --point-in-time 2026
 gregale postgres attach orders-before-import my-api --env RESTORED_DATABASE_URL
 ```
 
-`gregale postgres get` shows `restore_range`: the earliest and latest point a
-restore can target now. The earliest is the later of the database's creation
-and the start of its restore window.
+`gregale postgres get` and `gregale postgres doctor` show restore readiness.
+For automation, read the `restore_readiness` object in JSON. It shows the
+configured window, the effective window observed from provider metadata,
+and the time bounds, with the earliest clamped to database creation. A
+`restore_history_limited` result means the provider reports a 24-hour
+window shorter than configured. If the provider cannot confirm retention,
+the result is `restore_window_unknown` and the effective range is omitted.
+
+The observation leaves sleeping databases idle. The bounds reflect the
+current retention settings and the age of the database. History already
+dropped stays unavailable after the retention window increases. A restore
+verifies that data can be recovered at a specific point.
+
+Both commands also show `latest_restore_verification`. A `verified` result
+gives the restore point, when Gregale recorded the provider lineage check,
+and the copy's database ID and current state. Copies that have been cleaned
+up can still appear with state `deleted`. `no_evidence` means Gregale found
+no matching verification for the source's current data resource.
+`unknown` means Gregale could not determine the verification history.
+To check application data in the copy, run a separate SQL check.
+
+### Plan a restore drill
+
+```sh
+gregale postgres restore-drill-plan orders --expect-table public.orders --json
+```
+
+The plan reports restore bounds derived from provider retention metadata
+and current short-lived branch capacity. Omit `--point-in-time` for a
+suggested point, or supply an RFC3339 timestamp to check against those
+bounds. `--expect-table` selects the table the drill will try to read.
+
+A `ready` plan includes `command_args` with the database ID, restore
+point and a run ID to reuse if the start request needs a retry. A
+`blocked` or `unknown` plan includes a stable `code` and `next_action`.
+In scripts, read `status` to decide whether to proceed. The command exits
+0 when it retrieves a plan.
+
+Planning uses `postgres:read` and leaves the database idle. Starting the
+drill requires `postgres:manage` and checks admission again. A drill copy
+uses one short-lived branch slot, standard branch usage billing and a
+two-hour expiry.
+
+### Run a restore drill
+
+```sh
+gregale postgres restore-drill orders --point-in-time "$RECOVERY_POINT" \
+  --expect-table public.orders --wait --json
+gregale postgres restore-drill-status orders "$RUN_ID" --json
+gregale postgres restore-drill-list orders --json
+```
+
+A drill restores a temporary copy and runs a read-only SQL check on it.
+By default it verifies that the copy accepts SQL. With `--expect-table`,
+it also checks that the named table can be read, including when the table
+is empty. Use an unquoted `schema.table` name. The source and its app
+bindings stay in place. The copy uses a short-lived branch allowance and
+ordinary branch usage billing, with a two-hour expiry as a cleanup backstop.
+Drills require a backend that supports point-in-time restore and managed
+read-only queries.
+
+With `--wait`, the CLI exits successfully when the check passed and cleanup
+finished. Use `restore-drill-status` to read the current step after a timeout
+or a disconnect. Supply a UUID with `--run-id` and reuse it with the same
+point and table when retrying an uncertain start.
+
+JSON reports the run ID, restore point, status, step, and result code.
+A successful check records `checked_at` and `time_to_check_ms`.
+`step: cleanup` means the result is recorded and copy removal is pending.
+`step: complete` means the run has finished. `cleaned_at` records when
+cleanup was confirmed. Database detail and `doctor` show the latest attempt
+in `latest_restore_drill_attempt` and the last successful check in
+`latest_restore_drill`, both for the current source data identity.
+
+`restore-drill-list` returns retained attempts for the database, newest
+recorded first. This includes failed and in-progress checks and runs from
+previous source data identities. Each item has `matches_current_source`
+so you can tell whether it applies to the current data. Pass the response's
+`next_cursor` as `--cursor` to read another page. Reading history leaves the
+database idle.
+
+### Check restore drill freshness in CI
+
+```sh
+gregale postgres restore-drill-check orders --max-age 7d --json
+```
+
+Choose a positive age limit such as `24h` or `7d`. The command exits 0
+when the latest attempt for the current source data has a successful SQL
+check within that limit. A newer failed or running attempt blocks the gate
+even when an older check passed recently. The result includes the latest
+attempt, the last success, their restore points and cleanup steps, and
+the ages of any successful checks.
+
+The result codes are `restore_drill_fresh`, `restore_drill_evidence_missing`,
+`restore_drill_evidence_stale`, `restore_drill_pending`, `restore_drill_failed`,
+and `restore_drill_evidence_unavailable`. Blocked verdicts exit 1.
+A successful SQL check can pass while copy cleanup is pending. The gate
+uses the server clock and recorded metadata, and leaves the database idle.
 
 Attach the restored database under its own environment key when you want an
 app to read it. A source you delete while a database restored from it exists
@@ -413,8 +627,8 @@ What a recovery gives back, and how long it takes:
 | A database deleted by mistake | `gregale postgres recover`, within 7 days | everything | minutes |
 | A provider zone outage | none from Gregale | committed writes are kept by the provider | until the provider recovers; no high-availability promise |
 
-The restore point can be any moment inside the restore window (7 days). The
-switch's own steps are bounded: the restore 1 hour, settling 2 minutes,
+Pick a point inside the reported restore bounds. The switch's own steps
+are bounded: the restore 1 hour, settling 2 minutes,
 draining 10 minutes; a step that runs over fails the switch and the app keeps
 serving.
 
@@ -641,7 +855,8 @@ the same operations. Company databases, in beta, use
   bind.
 - Responses never contain passwords, connection URLs or provider IDs.
   Credentials reach your app only as app secrets.
-- Every CLI command takes `--json` and prints the API's response.
+- CLI commands accept `--json`. Doctor combines recorded metadata from
+  several API responses into a diagnosis.
 
 ## Deleting your account
 

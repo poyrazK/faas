@@ -32,34 +32,35 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Githubd_GetInstallState_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetInstallState"
-	Githubd_ExchangeOAuthCode_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/ExchangeOAuthCode"
-	Githubd_ListInstallableRepos_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/ListInstallableRepos"
-	Githubd_BindAppRepo_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/BindAppRepo"
-	Githubd_UnbindAppRepo_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/UnbindAppRepo"
-	Githubd_GetAppBinding_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetAppBinding"
-	Githubd_GetAppActivity_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/GetAppActivity"
-	Githubd_CreateDeploymentFromPush_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/CreateDeploymentFromPush"
-	Githubd_EnqueueBuild_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/EnqueueBuild"
-	Githubd_WriteCheck_FullMethodName                 = "/onebox.faas.githubd.v1.Githubd/WriteCheck"
-	Githubd_VerifyInstallation_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/VerifyInstallation"
-	Githubd_GetInstallationAccess_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/GetInstallationAccess"
-	Githubd_MintInstallationToken_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/MintInstallationToken"
-	Githubd_StreamSourceRef_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/StreamSourceRef"
-	Githubd_GetBranchHead_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetBranchHead"
-	Githubd_GetInstallationRepository_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetInstallationRepository"
-	Githubd_GetCIPullRequest_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
-	Githubd_GetCIChangedFiles_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
-	Githubd_GetProtectedBranchEvidence_FullMethodName = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
-	Githubd_GetReviewedMergeEvidence_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/GetReviewedMergeEvidence"
-	Githubd_ListRecoveryQueueItems_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/ListRecoveryQueueItems"
-	Githubd_RetryWebhookDelivery_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/RetryWebhookDelivery"
-	Githubd_RetryCheckUpdate_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
-	Githubd_RetryAppActivity_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
-	Githubd_UpsertIssueComment_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
-	Githubd_PublishGitHubEvent_FullMethodName         = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
-	Githubd_EnsurePullRequestBranch_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
-	Githubd_ClosePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
+	Githubd_GetInstallState_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/GetInstallState"
+	Githubd_ExchangeOAuthCode_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/ExchangeOAuthCode"
+	Githubd_ListInstallableRepos_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/ListInstallableRepos"
+	Githubd_BindAppRepo_FullMethodName                 = "/onebox.faas.githubd.v1.Githubd/BindAppRepo"
+	Githubd_UnbindAppRepo_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/UnbindAppRepo"
+	Githubd_GetAppBinding_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetAppBinding"
+	Githubd_GetAppActivity_FullMethodName              = "/onebox.faas.githubd.v1.Githubd/GetAppActivity"
+	Githubd_CreateDeploymentFromPush_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/CreateDeploymentFromPush"
+	Githubd_EnqueueBuild_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/EnqueueBuild"
+	Githubd_WriteCheck_FullMethodName                  = "/onebox.faas.githubd.v1.Githubd/WriteCheck"
+	Githubd_VerifyInstallation_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/VerifyInstallation"
+	Githubd_GetInstallationAccess_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/GetInstallationAccess"
+	Githubd_MintInstallationToken_FullMethodName       = "/onebox.faas.githubd.v1.Githubd/MintInstallationToken"
+	Githubd_StreamSourceRef_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/StreamSourceRef"
+	Githubd_GetBranchHead_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetBranchHead"
+	Githubd_GetInstallationRepository_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/GetInstallationRepository"
+	Githubd_GetCIPullRequest_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
+	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
+	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
+	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
+	Githubd_GetReviewedMergeEvidence_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/GetReviewedMergeEvidence"
+	Githubd_ListRecoveryQueueItems_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ListRecoveryQueueItems"
+	Githubd_RetryWebhookDelivery_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/RetryWebhookDelivery"
+	Githubd_RetryCheckUpdate_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
+	Githubd_RetryAppActivity_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
+	Githubd_UpsertIssueComment_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
+	Githubd_PublishGitHubEvent_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
+	Githubd_EnsurePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
+	Githubd_ClosePullRequestBranch_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
 )
 
 // GithubdClient is the client API for Githubd service.
@@ -206,6 +207,7 @@ type GithubdClient interface {
 	// Fresh PR identity for internal CI admission. Account installation authority
 	// is verified by githubd. This read is served only on the local socket.
 	GetCIPullRequest(ctx context.Context, in *GetCIPullRequestRequest, opts ...grpc.CallOption) (*GetCIPullRequestResponse, error)
+	WritePostgresMigrationCheck(ctx context.Context, in *WritePostgresMigrationCheckRequest, opts ...grpc.CallOption) (*WritePostgresMigrationCheckResponse, error)
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(ctx context.Context, in *GetCIChangedFilesRequest, opts ...grpc.CallOption) (*GetCIChangedFilesResponse, error)
@@ -454,6 +456,16 @@ func (c *githubdClient) GetCIPullRequest(ctx context.Context, in *GetCIPullReque
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetCIPullRequestResponse)
 	err := c.cc.Invoke(ctx, Githubd_GetCIPullRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) WritePostgresMigrationCheck(ctx context.Context, in *WritePostgresMigrationCheckRequest, opts ...grpc.CallOption) (*WritePostgresMigrationCheckResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WritePostgresMigrationCheckResponse)
+	err := c.cc.Invoke(ctx, Githubd_WritePostgresMigrationCheck_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -714,6 +726,7 @@ type GithubdServer interface {
 	// Fresh PR identity for internal CI admission. Account installation authority
 	// is verified by githubd. This read is served only on the local socket.
 	GetCIPullRequest(context.Context, *GetCIPullRequestRequest) (*GetCIPullRequestResponse, error)
+	WritePostgresMigrationCheck(context.Context, *WritePostgresMigrationCheckRequest) (*WritePostgresMigrationCheckResponse, error)
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error)
@@ -839,6 +852,9 @@ func (UnimplementedGithubdServer) GetInstallationRepository(context.Context, *Ge
 }
 func (UnimplementedGithubdServer) GetCIPullRequest(context.Context, *GetCIPullRequestRequest) (*GetCIPullRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIPullRequest not implemented")
+}
+func (UnimplementedGithubdServer) WritePostgresMigrationCheck(context.Context, *WritePostgresMigrationCheckRequest) (*WritePostgresMigrationCheckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WritePostgresMigrationCheck not implemented")
 }
 func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIChangedFiles not implemented")
@@ -1193,6 +1209,24 @@ func _Githubd_GetCIPullRequest_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_WritePostgresMigrationCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WritePostgresMigrationCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).WritePostgresMigrationCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_WritePostgresMigrationCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).WritePostgresMigrationCheck(ctx, req.(*WritePostgresMigrationCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_GetCIChangedFiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetCIChangedFilesRequest)
 	if err := dec(in); err != nil {
@@ -1461,6 +1495,10 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCIPullRequest",
 			Handler:    _Githubd_GetCIPullRequest_Handler,
+		},
+		{
+			MethodName: "WritePostgresMigrationCheck",
+			Handler:    _Githubd_WritePostgresMigrationCheck_Handler,
 		},
 		{
 			MethodName: "GetCIChangedFiles",

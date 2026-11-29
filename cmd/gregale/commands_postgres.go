@@ -22,7 +22,7 @@ import (
 
 func cmdPostgres(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|doctor|incident|capacity|migration|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
 		return 1
 	}
 	switch args[0] {
@@ -40,6 +40,14 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresGet(args[1:])
 	case subStatus:
 		return postgresConditions.status(args[1:])
+	case "doctor":
+		return cmdPostgresDoctor(args[1:])
+	case "incident":
+		return cmdPostgresIncident(args[1:])
+	case "capacity":
+		return cmdPostgresCapacity(args[1:])
+	case "migration":
+		return cmdPostgresMigration(args[1:])
 	case subWait:
 		return postgresConditions.wait(args[1:])
 	case subLabel:
@@ -77,6 +85,16 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresUpgradeStatus(args[1:])
 	case subRestore:
 		return cmdPostgresRestore(args[1:])
+	case "restore-drill":
+		return cmdPostgresRestoreDrill(args[1:])
+	case "restore-drill-status":
+		return cmdPostgresRestoreDrillStatus(args[1:])
+	case "restore-drill-list":
+		return cmdPostgresRestoreDrillList(args[1:])
+	case "restore-drill-check":
+		return cmdPostgresRestoreDrillCheck(args[1:])
+	case "restore-drill-plan":
+		return cmdPostgresRestoreDrillPlan(args[1:])
 	case "branch":
 		return cmdPostgresBranch(args[1:])
 	case "cutover":
@@ -495,14 +513,20 @@ func cmdPostgresGet(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	id, err = postgresDatabaseID(context.Background(), client, id)
+	ctx := context.Background()
+	org := client.ProjectOrganization()
+	id, err = postgresDatabaseIDInOrganization(ctx, client, org, id)
 	if err != nil {
 		return printErr("Could not find managed PostgreSQL database", err)
 	}
-	result, err := client.GetManagedPostgresDatabase(context.Background(), id)
+	result, err := getPostgresDatabaseInOrganization(ctx, client, org, id)
 	if err != nil {
 		return printErr("Could not load managed PostgreSQL database", err)
 	}
+	readiness := result.RestoreEvidence()
+	result.RestoreReadiness, result.RestoreRange = &readiness, readiness.Range
+	verification := result.RestoreVerificationEvidence()
+	result.LatestRestoreVerification = &verification
 	if jsonOutput {
 		return jsonOut(writeJSON(result))
 	}
@@ -928,14 +952,22 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 		_, _ = fmt.Fprintf(w, "  wake_with_app:    %t\n", database.WakeWithApp)
 	}
 	_, _ = fmt.Fprintf(w, "  storage_limit:    %s\n", formatPostgresStorage(database.StorageLimitBytes))
-	_, _ = fmt.Fprintf(w, "  restore_window:   %s\n", formatPostgresDuration(database.RestoreWindowSeconds))
+	if database.RestoreReadiness == nil {
+		_, _ = fmt.Fprintf(w, "  restore_window:   %s\n", formatPostgresDuration(database.RestoreWindowSeconds))
+	}
 	_, _ = fmt.Fprintf(w, "  state:            %s\n", database.State)
 	if database.RestorableUntil != "" {
 		_, _ = fmt.Fprintf(w, "  restorable_until: %s (gregale postgres recover %s)\n", database.RestorableUntil, database.Name)
 	}
-	if database.RestoreRange != nil {
+	if database.RestoreReadiness != nil {
+		renderPostgresRestoreReadiness(w, *database.RestoreReadiness)
+	} else if database.RestoreRange != nil {
 		_, _ = fmt.Fprintf(w, "  restore_range:    %s to %s\n", database.RestoreRange.Earliest, database.RestoreRange.Latest)
 	}
+	if database.LatestRestoreVerification != nil {
+		renderPostgresRestoreVerification(w, *database.LatestRestoreVerification)
+	}
+	renderPostgresRestoreDrillSummary(w, database.LatestRestoreDrillAttempt, database.LatestRestoreDrill)
 	if database.RestoreSlotUntil != "" {
 		_, _ = fmt.Fprintf(w, "  restore_slot_until: %s (a temporary copy past your plan's database limit; delete its source, purge another database or upgrade to keep it)\n", database.RestoreSlotUntil)
 	}
@@ -969,6 +1001,28 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 	}
 	_, _ = fmt.Fprintf(w, "  created_at:       %s\n", database.CreatedAt)
 	_, _ = fmt.Fprintf(w, "  updated_at:       %s\n", database.UpdatedAt)
+}
+
+func renderPostgresRestoreReadiness(w io.Writer, readiness api.ManagedPostgresRestoreReadiness) {
+	_, _ = fmt.Fprintf(w, "  Restore readiness: %s (%s)\n", readiness.Status, readiness.Code)
+	_, _ = fmt.Fprintf(w, "    %s\n", readiness.Detail)
+	_, _ = fmt.Fprintf(w, "    Configured window: %s\n", formatPostgresDuration(readiness.ConfiguredWindowSeconds))
+	if readiness.EffectiveWindowSeconds != nil {
+		_, _ = fmt.Fprintf(w, "    Effective window: %s\n", formatPostgresDuration(*readiness.EffectiveWindowSeconds))
+	}
+	if readiness.Range != nil {
+		_, _ = fmt.Fprintf(w, "    Restore bounds: %s to %s\n", readiness.Range.Earliest, readiness.Range.Latest)
+	}
+}
+
+func renderPostgresRestoreVerification(w io.Writer, verification api.ManagedPostgresRestoreVerification) {
+	_, _ = fmt.Fprintf(w, "  Latest restore lineage: %s (%s)\n", verification.Status, verification.Code)
+	_, _ = fmt.Fprintf(w, "    %s\n", verification.Detail)
+	if verification.Status == "verified" {
+		_, _ = fmt.Fprintf(w, "    Restored copy: %s (%s)\n", verification.TargetDatabaseID, verification.TargetState)
+		_, _ = fmt.Fprintf(w, "    Restore point: %s\n", verification.PointInTime)
+		_, _ = fmt.Fprintf(w, "    Verified at: %s\n", verification.VerifiedAt)
+	}
 }
 
 func renderPostgresBinding(w io.Writer, binding api.ManagedPostgresBinding) {

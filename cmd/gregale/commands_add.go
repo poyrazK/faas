@@ -335,6 +335,8 @@ func cmdAddPostgres(args []string) int {
 	storage := fs.Int64("storage-bytes", 0, "storage limit in bytes (0 uses plan allowance)")
 	restoreWindow := fs.Int64("restore-window-seconds", 0, "point-in-time restore window (0 uses plan allowance)")
 	access := fs.String("access", "read_write", "credential access: read_write|read_only|migration|data_api|session")
+	withMigrations := fs.Bool("with-migrations", false, "also bind MIGRATION_DATABASE_URL for the release task")
+	dryRun := fs.Bool("dry-run", false, "preview database and binding changes without applying them")
 	waitTimeout := fs.Duration("wait-timeout", addResourceDefaultWait, "maximum time to wait for the database and binding to become ready")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
@@ -347,7 +349,7 @@ func cmdAddPostgres(args []string) int {
 		return printErr("Could not read local project context", resolveErr)
 	}
 	*scope = resolvedScope
-	usage := "usage: gregale add postgres [NAME] [--app APP] [--env SCOPE] [--database REF] [--region REGION] [--class development|burstable|production] [--availability single_zone|high_availability] [--scale-to-zero[=BOOL]] [--environment-key KEY] [--access read_write|read_only|migration|data_api|session] [--wait-timeout DURATION]"
+	usage := "usage: gregale add postgres [NAME] [--app APP] [--env SCOPE] [--database REF] [--region REGION] [--class development|burstable|production] [--availability single_zone|high_availability] [--scale-to-zero[=BOOL]] [--environment-key KEY] [--access read_write|read_only|migration|data_api|session] [--with-migrations] [--dry-run] [--wait-timeout DURATION]"
 	if fs.NArg() != 0 && fs.NArg() != 1 {
 		PrintUsage(os.Stderr, usage, "add")
 		return 1
@@ -398,6 +400,19 @@ func cmdAddPostgres(args []string) int {
 	if reference == "" {
 		reference = name
 	}
+	create := api.CreateManagedPostgresDatabaseRequest{
+		Name: name, Region: strings.TrimSpace(*region), PostgresMajor: *major,
+		ServiceClass: *serviceClass, Availability: *availability, ScaleToZero: scaleToZero,
+		StorageLimitBytes: *storage, RestoreWindowSeconds: *restoreWindow,
+	}
+	if *withMigrations || *dryRun {
+		app.Slug = appName
+		return runAddPostgresSetup(ctx, client, app, addPostgresSetupOptions{
+			scope: strings.TrimSpace(*scope), runtimeKey: strings.TrimSpace(*environmentKey),
+			access: *access, reference: reference, existingOnly: strings.TrimSpace(*databaseRef) != "",
+			create: create, withMigrations: *withMigrations, dryRun: *dryRun, wait: *waitTimeout,
+		})
+	}
 
 	catalog, err := client.ListManagedPostgresDatabases(ctx)
 	if err != nil {
@@ -421,27 +436,9 @@ func cmdAddPostgres(args []string) int {
 		if err := addPostgresUnsupported(ctx, client, *region, *access, *availability, true); err != nil {
 			return printErr("Cannot create managed PostgreSQL database", err)
 		}
-		// Every create field joins the key: a retry after a refused request
-		// (a region with no backend) with a corrected --region, class or
-		// major is a new request, not a replay that is refused for 24 h as
-		// "Idempotency-Key reused" (prod 2026-11-15).
-		createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("database", appName, name, *scope, *environmentKey,
-			"region", strings.TrimSpace(*region), "major", fmt.Sprint(*major), "class", *serviceClass, "availability", *availability,
-			"scale-to-zero", fmt.Sprint(*scaleToZero), "storage", fmt.Sprint(*storage), "restore-window", fmt.Sprint(*restoreWindow)))
-		database, err = client.CreateManagedPostgresDatabase(createCtx, api.CreateManagedPostgresDatabaseRequest{
-			Name: name, Region: strings.TrimSpace(*region), PostgresMajor: *major,
-			ServiceClass: *serviceClass, Availability: *availability, ScaleToZero: scaleToZero,
-			StorageLimitBytes: *storage, RestoreWindowSeconds: *restoreWindow,
-		})
+		database, err = createAddPostgresDatabase(ctx, client, appName, *scope, *environmentKey, create)
 		if err != nil {
-			adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
-				found, ok, findErr := findAddPostgresDatabase(items, name)
-				return found, ok && findErr == nil
-			})
-			if !ok {
-				return printErr("Could not create managed PostgreSQL database", err)
-			}
-			database = adopted
+			return printErr("Could not create managed PostgreSQL database", err)
 		}
 		databaseCreated = true
 	}
@@ -488,6 +485,28 @@ func cmdAddPostgres(args []string) int {
 		printAddPostgresMigrationHint(osStdout, database.Name, appName, app.Type, binding.Scope, binding.Access)
 	}
 	return 0
+}
+
+func createAddPostgresDatabase(ctx context.Context, client interface {
+	managedPostgresCatalogClient
+	CreateManagedPostgresDatabase(context.Context, api.CreateManagedPostgresDatabaseRequest) (api.ManagedPostgresDatabase, error)
+}, app, scope, key string, request api.CreateManagedPostgresDatabaseRequest) (api.ManagedPostgresDatabase, error) {
+	// All create fields join the key so correcting a rejected request starts a new operation.
+	createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("database", app, request.Name, scope, key,
+		"region", request.Region, "major", fmt.Sprint(request.PostgresMajor), "class", request.ServiceClass, "availability", request.Availability,
+		"scale-to-zero", fmt.Sprint(*request.ScaleToZero), "storage", fmt.Sprint(request.StorageLimitBytes), "restore-window", fmt.Sprint(request.RestoreWindowSeconds)))
+	database, err := client.CreateManagedPostgresDatabase(createCtx, request)
+	if err == nil {
+		return database, nil
+	}
+	adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
+		found, ok, findErr := findAddPostgresDatabase(items, request.Name)
+		return found, ok && findErr == nil
+	})
+	if ok {
+		return adopted, nil
+	}
+	return database, err
 }
 
 // adoptPostgresAfterUncertainError recovers a create whose response was

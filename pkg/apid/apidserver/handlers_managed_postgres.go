@@ -543,6 +543,12 @@ func (s *server) getManagedPostgresDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	view := managedPostgresView(database)
+	readiness := s.managedPostgres.ReadRestoreReadiness(r.Context(), database)
+	view.RestoreReadiness, view.RestoreRange = &readiness, readiness.Range
+	verification := s.managedPostgres.ReadLatestRestoreVerification(r.Context(), database)
+	view.LatestRestoreVerification = &verification
+	view.LatestRestoreDrillAttempt, view.LatestRestoreDrill = s.managedPostgres.ReadRestoreDrillSummary(r.Context(), database)
+	w.Header().Set("Cache-Control", "no-store")
 	view.Labels = s.resourceLabels(r, acct, state.LabelKindDatabase, database.ID)
 	view.PlanExcess = s.managedPostgresPlanExcessOf(r.Context(), acct, database.ID)
 	in, holdOK := s.managedPostgresHoldInputsOrLog(r.Context(), acct)

@@ -4366,6 +4366,182 @@ func (x *ClosePullRequestBranchResponse) GetClosed() bool {
 	return false
 }
 
+type WritePostgresMigrationCheckRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AccountId      string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	InstallationId int64                  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	RepoFullName   string                 `protobuf:"bytes,3,opt,name=repo_full_name,json=repoFullName,proto3" json:"repo_full_name,omitempty"`
+	RepoId         int64                  `protobuf:"varint,4,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
+	PrNumber       int64                  `protobuf:"varint,5,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
+	BaseBranch     string                 `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	BaseSha        string                 `protobuf:"bytes,7,opt,name=base_sha,json=baseSha,proto3" json:"base_sha,omitempty"`
+	HeadSha        string                 `protobuf:"bytes,8,opt,name=head_sha,json=headSha,proto3" json:"head_sha,omitempty"`
+	BindingId      string                 `protobuf:"bytes,9,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	AppSlug        string                 `protobuf:"bytes,10,opt,name=app_slug,json=appSlug,proto3" json:"app_slug,omitempty"`
+	Status         string                 `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
+	Code           string                 `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
+	RunId          string                 `protobuf:"bytes,13,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *WritePostgresMigrationCheckRequest) Reset() {
+	*x = WritePostgresMigrationCheckRequest{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WritePostgresMigrationCheckRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WritePostgresMigrationCheckRequest) ProtoMessage() {}
+
+func (x *WritePostgresMigrationCheckRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WritePostgresMigrationCheckRequest.ProtoReflect.Descriptor instead.
+func (*WritePostgresMigrationCheckRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetInstallationId() int64 {
+	if x != nil {
+		return x.InstallationId
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRepoFullName() string {
+	if x != nil {
+		return x.RepoFullName
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRepoId() int64 {
+	if x != nil {
+		return x.RepoId
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetPrNumber() int64 {
+	if x != nil {
+		return x.PrNumber
+	}
+	return 0
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBaseBranch() string {
+	if x != nil {
+		return x.BaseBranch
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBaseSha() string {
+	if x != nil {
+		return x.BaseSha
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetHeadSha() string {
+	if x != nil {
+		return x.HeadSha
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetAppSlug() string {
+	if x != nil {
+		return x.AppSlug
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type WritePostgresMigrationCheckResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WritePostgresMigrationCheckResponse) Reset() {
+	*x = WritePostgresMigrationCheckResponse{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WritePostgresMigrationCheckResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WritePostgresMigrationCheckResponse) ProtoMessage() {}
+
+func (x *WritePostgresMigrationCheckResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WritePostgresMigrationCheckResponse.ProtoReflect.Descriptor instead.
+func (*WritePostgresMigrationCheckResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{62}
+}
+
 var File_onebox_faas_githubd_v1_githubd_proto protoreflect.FileDescriptor
 
 const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
@@ -4724,7 +4900,26 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x13pull_request_number\x18\x03 \x01(\x05R\x11pullRequestNumber\x12&\n" +
 	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\"8\n" +
 	"\x1eClosePullRequestBranchResponse\x12\x16\n" +
-	"\x06closed\x18\x01 \x01(\bR\x06closed*b\n" +
+	"\x06closed\x18\x01 \x01(\bR\x06closed\"\x9c\x03\n" +
+	"\"WritePostgresMigrationCheckRequest\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
+	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\x12$\n" +
+	"\x0erepo_full_name\x18\x03 \x01(\tR\frepoFullName\x12\x17\n" +
+	"\arepo_id\x18\x04 \x01(\x03R\x06repoId\x12\x1b\n" +
+	"\tpr_number\x18\x05 \x01(\x03R\bprNumber\x12\x1f\n" +
+	"\vbase_branch\x18\x06 \x01(\tR\n" +
+	"baseBranch\x12\x19\n" +
+	"\bbase_sha\x18\a \x01(\tR\abaseSha\x12\x19\n" +
+	"\bhead_sha\x18\b \x01(\tR\aheadSha\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\t \x01(\tR\tbindingId\x12\x19\n" +
+	"\bapp_slug\x18\n" +
+	" \x01(\tR\aappSlug\x12\x16\n" +
+	"\x06status\x18\v \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\f \x01(\tR\x04code\x12\x15\n" +
+	"\x06run_id\x18\r \x01(\tR\x05runId\"%\n" +
+	"#WritePostgresMigrationCheckResponse*b\n" +
 	"\fInstallState\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNOT_INSTALLED\x10\x01\x12\x0e\n" +
@@ -4744,7 +4939,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x15EnqueueBuildEventKind\x12\x1a\n" +
 	"\x16EVENT_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEVENT_KIND_PUSH\x10\x01\x12\x1b\n" +
-	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\xb2\x1b\n" +
+	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\xcb\x1c\n" +
 	"\aGithubd\x12r\n" +
 	"\x0fGetInstallState\x12..onebox.faas.githubd.v1.GetInstallStateRequest\x1a/.onebox.faas.githubd.v1.GetInstallStateResponse\x12x\n" +
 	"\x11ExchangeOAuthCode\x120.onebox.faas.githubd.v1.ExchangeOAuthCodeRequest\x1a1.onebox.faas.githubd.v1.ExchangeOAuthCodeResponse\x12\x81\x01\n" +
@@ -4763,7 +4958,8 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x0fStreamSourceRef\x12..onebox.faas.githubd.v1.StreamSourceRefRequest\x1a,.onebox.faas.githubd.v1.StreamSourceRefChunk0\x01\x12l\n" +
 	"\rGetBranchHead\x12,.onebox.faas.githubd.v1.GetBranchHeadRequest\x1a-.onebox.faas.githubd.v1.GetBranchHeadResponse\x12\x90\x01\n" +
 	"\x19GetInstallationRepository\x128.onebox.faas.githubd.v1.GetInstallationRepositoryRequest\x1a9.onebox.faas.githubd.v1.GetInstallationRepositoryResponse\x12u\n" +
-	"\x10GetCIPullRequest\x12/.onebox.faas.githubd.v1.GetCIPullRequestRequest\x1a0.onebox.faas.githubd.v1.GetCIPullRequestResponse\x12x\n" +
+	"\x10GetCIPullRequest\x12/.onebox.faas.githubd.v1.GetCIPullRequestRequest\x1a0.onebox.faas.githubd.v1.GetCIPullRequestResponse\x12\x96\x01\n" +
+	"\x1bWritePostgresMigrationCheck\x12:.onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest\x1a;.onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse\x12x\n" +
 	"\x11GetCIChangedFiles\x120.onebox.faas.githubd.v1.GetCIChangedFilesRequest\x1a1.onebox.faas.githubd.v1.GetCIChangedFilesResponse\x12\x93\x01\n" +
 	"\x1aGetProtectedBranchEvidence\x129.onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest\x1a:.onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse\x12\x8f\x01\n" +
 	"\x18GetReviewedMergeEvidence\x129.onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest\x1a8.onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse\x12\x87\x01\n" +
@@ -4789,74 +4985,76 @@ func file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_githubd_v1_githubd_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
+var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 65)
 var file_onebox_faas_githubd_v1_githubd_proto_goTypes = []any{
-	(InstallState)(0),                          // 0: onebox.faas.githubd.v1.InstallState
-	(CheckPhase)(0),                            // 1: onebox.faas.githubd.v1.CheckPhase
-	(EnqueueBuildEventKind)(0),                 // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
-	(*ListRecoveryQueueItemsRequest)(nil),      // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	(*WebhookDeliveryRecord)(nil),              // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
-	(*CheckUpdateRecord)(nil),                  // 5: onebox.faas.githubd.v1.CheckUpdateRecord
-	(*ListRecoveryQueueItemsResponse)(nil),     // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	(*RetryWebhookDeliveryRequest)(nil),        // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	(*RetryCheckUpdateRequest)(nil),            // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	(*RetryRecoveryItemResponse)(nil),          // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	(*GetAppActivityRequest)(nil),              // 10: onebox.faas.githubd.v1.GetAppActivityRequest
-	(*WebhookActivity)(nil),                    // 11: onebox.faas.githubd.v1.WebhookActivity
-	(*CheckActivity)(nil),                      // 12: onebox.faas.githubd.v1.CheckActivity
-	(*GetAppActivityResponse)(nil),             // 13: onebox.faas.githubd.v1.GetAppActivityResponse
-	(*RetryAppActivityRequest)(nil),            // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
-	(*RetryAppActivityResponse)(nil),           // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
-	(*VerifyInstallationRequest)(nil),          // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
-	(*VerifyInstallationResponse)(nil),         // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
-	(*GetInstallStateRequest)(nil),             // 18: onebox.faas.githubd.v1.GetInstallStateRequest
-	(*GetInstallStateResponse)(nil),            // 19: onebox.faas.githubd.v1.GetInstallStateResponse
-	(*ExchangeOAuthCodeRequest)(nil),           // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
-	(*ExchangeOAuthCodeResponse)(nil),          // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	(*Repo)(nil),                               // 22: onebox.faas.githubd.v1.Repo
-	(*ListInstallableReposRequest)(nil),        // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
-	(*ListInstallableReposResponse)(nil),       // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
-	(*BindAppRepoRequest)(nil),                 // 25: onebox.faas.githubd.v1.BindAppRepoRequest
-	(*BindAppRepoResponse)(nil),                // 26: onebox.faas.githubd.v1.BindAppRepoResponse
-	(*UnbindAppRepoRequest)(nil),               // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
-	(*UnbindAppRepoResponse)(nil),              // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
-	(*GetAppBindingRequest)(nil),               // 29: onebox.faas.githubd.v1.GetAppBindingRequest
-	(*GetAppBindingResponse)(nil),              // 30: onebox.faas.githubd.v1.GetAppBindingResponse
-	(*CreateDeploymentFromPushRequest)(nil),    // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
-	(*CreateDeploymentFromPushResponse)(nil),   // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	(*WriteCheckRequest)(nil),                  // 33: onebox.faas.githubd.v1.WriteCheckRequest
-	(*WriteCheckResponse)(nil),                 // 34: onebox.faas.githubd.v1.WriteCheckResponse
-	(*EnqueueBuildRequest)(nil),                // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
-	(*EnqueueBuildResponse)(nil),               // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
-	(*MintInstallationTokenRequest)(nil),       // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
-	(*MintInstallationTokenResponse)(nil),      // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
-	(*StreamSourceRefRequest)(nil),             // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
-	(*StreamSourceRefChunk)(nil),               // 40: onebox.faas.githubd.v1.StreamSourceRefChunk
-	(*GetBranchHeadRequest)(nil),               // 41: onebox.faas.githubd.v1.GetBranchHeadRequest
-	(*GetBranchHeadResponse)(nil),              // 42: onebox.faas.githubd.v1.GetBranchHeadResponse
-	(*GetInstallationRepositoryRequest)(nil),   // 43: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
-	(*GetInstallationRepositoryResponse)(nil),  // 44: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	(*GetCIPullRequestRequest)(nil),            // 45: onebox.faas.githubd.v1.GetCIPullRequestRequest
-	(*GetCIPullRequestResponse)(nil),           // 46: onebox.faas.githubd.v1.GetCIPullRequestResponse
-	(*GetCIChangedFilesRequest)(nil),           // 47: onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	(*CIChangedFile)(nil),                      // 48: onebox.faas.githubd.v1.CIChangedFile
-	(*GetCIChangedFilesResponse)(nil),          // 49: onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	(*UpsertIssueCommentRequest)(nil),          // 50: onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	(*UpsertIssueCommentResponse)(nil),         // 51: onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	(*PublishGitHubEventRequest)(nil),          // 52: onebox.faas.githubd.v1.PublishGitHubEventRequest
-	(*PublishGitHubEventResponse)(nil),         // 53: onebox.faas.githubd.v1.PublishGitHubEventResponse
-	(*GetProtectedBranchEvidenceRequest)(nil),  // 54: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	(*GetProtectedBranchEvidenceResponse)(nil), // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	(*GetReviewedMergeEvidenceResponse)(nil),   // 56: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	(*GetInstallationAccessRequest)(nil),       // 57: onebox.faas.githubd.v1.GetInstallationAccessRequest
-	(*GetInstallationAccessResponse)(nil),      // 58: onebox.faas.githubd.v1.GetInstallationAccessResponse
-	(*EnsurePullRequestBranchRequest)(nil),     // 59: onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
-	(*EnsurePullRequestBranchResponse)(nil),    // 60: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
-	(*PullRequestBranchWorkload)(nil),          // 61: onebox.faas.githubd.v1.PullRequestBranchWorkload
-	(*ClosePullRequestBranchRequest)(nil),      // 62: onebox.faas.githubd.v1.ClosePullRequestBranchRequest
-	(*ClosePullRequestBranchResponse)(nil),     // 63: onebox.faas.githubd.v1.ClosePullRequestBranchResponse
-	nil,                                        // 64: onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
-	nil,                                        // 65: onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
+	(InstallState)(0),                           // 0: onebox.faas.githubd.v1.InstallState
+	(CheckPhase)(0),                             // 1: onebox.faas.githubd.v1.CheckPhase
+	(EnqueueBuildEventKind)(0),                  // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
+	(*ListRecoveryQueueItemsRequest)(nil),       // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	(*WebhookDeliveryRecord)(nil),               // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
+	(*CheckUpdateRecord)(nil),                   // 5: onebox.faas.githubd.v1.CheckUpdateRecord
+	(*ListRecoveryQueueItemsResponse)(nil),      // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	(*RetryWebhookDeliveryRequest)(nil),         // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	(*RetryCheckUpdateRequest)(nil),             // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	(*RetryRecoveryItemResponse)(nil),           // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	(*GetAppActivityRequest)(nil),               // 10: onebox.faas.githubd.v1.GetAppActivityRequest
+	(*WebhookActivity)(nil),                     // 11: onebox.faas.githubd.v1.WebhookActivity
+	(*CheckActivity)(nil),                       // 12: onebox.faas.githubd.v1.CheckActivity
+	(*GetAppActivityResponse)(nil),              // 13: onebox.faas.githubd.v1.GetAppActivityResponse
+	(*RetryAppActivityRequest)(nil),             // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
+	(*RetryAppActivityResponse)(nil),            // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
+	(*VerifyInstallationRequest)(nil),           // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
+	(*VerifyInstallationResponse)(nil),          // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
+	(*GetInstallStateRequest)(nil),              // 18: onebox.faas.githubd.v1.GetInstallStateRequest
+	(*GetInstallStateResponse)(nil),             // 19: onebox.faas.githubd.v1.GetInstallStateResponse
+	(*ExchangeOAuthCodeRequest)(nil),            // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
+	(*ExchangeOAuthCodeResponse)(nil),           // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	(*Repo)(nil),                                // 22: onebox.faas.githubd.v1.Repo
+	(*ListInstallableReposRequest)(nil),         // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
+	(*ListInstallableReposResponse)(nil),        // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
+	(*BindAppRepoRequest)(nil),                  // 25: onebox.faas.githubd.v1.BindAppRepoRequest
+	(*BindAppRepoResponse)(nil),                 // 26: onebox.faas.githubd.v1.BindAppRepoResponse
+	(*UnbindAppRepoRequest)(nil),                // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
+	(*UnbindAppRepoResponse)(nil),               // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
+	(*GetAppBindingRequest)(nil),                // 29: onebox.faas.githubd.v1.GetAppBindingRequest
+	(*GetAppBindingResponse)(nil),               // 30: onebox.faas.githubd.v1.GetAppBindingResponse
+	(*CreateDeploymentFromPushRequest)(nil),     // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
+	(*CreateDeploymentFromPushResponse)(nil),    // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	(*WriteCheckRequest)(nil),                   // 33: onebox.faas.githubd.v1.WriteCheckRequest
+	(*WriteCheckResponse)(nil),                  // 34: onebox.faas.githubd.v1.WriteCheckResponse
+	(*EnqueueBuildRequest)(nil),                 // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
+	(*EnqueueBuildResponse)(nil),                // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
+	(*MintInstallationTokenRequest)(nil),        // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
+	(*MintInstallationTokenResponse)(nil),       // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
+	(*StreamSourceRefRequest)(nil),              // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
+	(*StreamSourceRefChunk)(nil),                // 40: onebox.faas.githubd.v1.StreamSourceRefChunk
+	(*GetBranchHeadRequest)(nil),                // 41: onebox.faas.githubd.v1.GetBranchHeadRequest
+	(*GetBranchHeadResponse)(nil),               // 42: onebox.faas.githubd.v1.GetBranchHeadResponse
+	(*GetInstallationRepositoryRequest)(nil),    // 43: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
+	(*GetInstallationRepositoryResponse)(nil),   // 44: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	(*GetCIPullRequestRequest)(nil),             // 45: onebox.faas.githubd.v1.GetCIPullRequestRequest
+	(*GetCIPullRequestResponse)(nil),            // 46: onebox.faas.githubd.v1.GetCIPullRequestResponse
+	(*GetCIChangedFilesRequest)(nil),            // 47: onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	(*CIChangedFile)(nil),                       // 48: onebox.faas.githubd.v1.CIChangedFile
+	(*GetCIChangedFilesResponse)(nil),           // 49: onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	(*UpsertIssueCommentRequest)(nil),           // 50: onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	(*UpsertIssueCommentResponse)(nil),          // 51: onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	(*PublishGitHubEventRequest)(nil),           // 52: onebox.faas.githubd.v1.PublishGitHubEventRequest
+	(*PublishGitHubEventResponse)(nil),          // 53: onebox.faas.githubd.v1.PublishGitHubEventResponse
+	(*GetProtectedBranchEvidenceRequest)(nil),   // 54: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	(*GetProtectedBranchEvidenceResponse)(nil),  // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	(*GetReviewedMergeEvidenceResponse)(nil),    // 56: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	(*GetInstallationAccessRequest)(nil),        // 57: onebox.faas.githubd.v1.GetInstallationAccessRequest
+	(*GetInstallationAccessResponse)(nil),       // 58: onebox.faas.githubd.v1.GetInstallationAccessResponse
+	(*EnsurePullRequestBranchRequest)(nil),      // 59: onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	(*EnsurePullRequestBranchResponse)(nil),     // 60: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	(*PullRequestBranchWorkload)(nil),           // 61: onebox.faas.githubd.v1.PullRequestBranchWorkload
+	(*ClosePullRequestBranchRequest)(nil),       // 62: onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	(*ClosePullRequestBranchResponse)(nil),      // 63: onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	(*WritePostgresMigrationCheckRequest)(nil),  // 64: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	(*WritePostgresMigrationCheckResponse)(nil), // 65: onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	nil, // 66: onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	nil, // 67: onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
 }
 var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	4,  // 0: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse.deliveries:type_name -> onebox.faas.githubd.v1.WebhookDeliveryRecord
@@ -4867,9 +5065,9 @@ var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	22, // 5: onebox.faas.githubd.v1.ListInstallableReposResponse.repos:type_name -> onebox.faas.githubd.v1.Repo
 	1,  // 6: onebox.faas.githubd.v1.WriteCheckRequest.phase:type_name -> onebox.faas.githubd.v1.CheckPhase
 	2,  // 7: onebox.faas.githubd.v1.EnqueueBuildRequest.event_kind:type_name -> onebox.faas.githubd.v1.EnqueueBuildEventKind
-	64, // 8: onebox.faas.githubd.v1.EnqueueBuildRequest.compose_service_addresses:type_name -> onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	66, // 8: onebox.faas.githubd.v1.EnqueueBuildRequest.compose_service_addresses:type_name -> onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
 	48, // 9: onebox.faas.githubd.v1.GetCIChangedFilesResponse.files:type_name -> onebox.faas.githubd.v1.CIChangedFile
-	65, // 10: onebox.faas.githubd.v1.GetInstallationAccessResponse.permissions:type_name -> onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
+	67, // 10: onebox.faas.githubd.v1.GetInstallationAccessResponse.permissions:type_name -> onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
 	61, // 11: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse.workloads:type_name -> onebox.faas.githubd.v1.PullRequestBranchWorkload
 	18, // 12: onebox.faas.githubd.v1.Githubd.GetInstallState:input_type -> onebox.faas.githubd.v1.GetInstallStateRequest
 	20, // 13: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:input_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
@@ -4888,47 +5086,49 @@ var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	41, // 26: onebox.faas.githubd.v1.Githubd.GetBranchHead:input_type -> onebox.faas.githubd.v1.GetBranchHeadRequest
 	43, // 27: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:input_type -> onebox.faas.githubd.v1.GetInstallationRepositoryRequest
 	45, // 28: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:input_type -> onebox.faas.githubd.v1.GetCIPullRequestRequest
-	47, // 29: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	54, // 30: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	54, // 31: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	3,  // 32: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	7,  // 33: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	8,  // 34: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	14, // 35: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
-	50, // 36: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	52, // 37: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
-	59, // 38: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
-	62, // 39: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
-	19, // 40: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
-	21, // 41: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	24, // 42: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
-	26, // 43: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
-	28, // 44: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
-	30, // 45: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
-	13, // 46: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
-	32, // 47: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	36, // 48: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
-	34, // 49: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
-	17, // 50: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
-	58, // 51: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
-	38, // 52: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
-	40, // 53: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	42, // 54: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
-	44, // 55: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	46, // 56: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
-	49, // 57: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	55, // 58: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	56, // 59: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	6,  // 60: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	9,  // 61: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	9,  // 62: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	15, // 63: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
-	51, // 64: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	53, // 65: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
-	60, // 66: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
-	63, // 67: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
-	40, // [40:68] is the sub-list for method output_type
-	12, // [12:40] is the sub-list for method input_type
+	64, // 29: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:input_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	47, // 30: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	54, // 31: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	54, // 32: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	3,  // 33: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	7,  // 34: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	8,  // 35: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	14, // 36: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
+	50, // 37: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	52, // 38: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
+	59, // 39: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	62, // 40: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	19, // 41: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
+	21, // 42: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	24, // 43: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
+	26, // 44: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
+	28, // 45: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
+	30, // 46: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
+	13, // 47: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
+	32, // 48: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	36, // 49: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
+	34, // 50: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
+	17, // 51: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
+	58, // 52: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
+	38, // 53: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
+	40, // 54: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	42, // 55: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
+	44, // 56: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	46, // 57: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
+	65, // 58: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	49, // 59: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	55, // 60: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	56, // 61: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	6,  // 62: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	9,  // 63: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	9,  // 64: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	15, // 65: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
+	51, // 66: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	53, // 67: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
+	60, // 68: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	63, // 69: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	41, // [41:70] is the sub-list for method output_type
+	12, // [12:41] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -4946,7 +5146,7 @@ func file_onebox_faas_githubd_v1_githubd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_githubd_v1_githubd_proto_rawDesc), len(file_onebox_faas_githubd_v1_githubd_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   63,
+			NumMessages:   65,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

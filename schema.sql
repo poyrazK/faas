@@ -49364,6 +49364,34 @@ COMMENT ON TABLE public.managed_postgres_live_logins IS 'ADR-20261016151947 repl
 
 
 --
+-- Name: managed_postgres_migration_rehearsals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_migration_rehearsals (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    source_database_id uuid NOT NULL,
+    base_sha text NOT NULL,
+    head_sha text NOT NULL,
+    request_sha256 text NOT NULL,
+    plan jsonb,
+    status text NOT NULL,
+    step text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    sqlstate text DEFAULT ''::text NOT NULL,
+    base_smoke jsonb,
+    head_smoke jsonb,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    cleanup_after timestamp with time zone NOT NULL,
+    cleaned_at timestamp with time zone,
+    CONSTRAINT managed_postgres_migration_rehearsals_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: managed_postgres_overage_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49469,6 +49497,31 @@ COMMENT ON TABLE public.managed_postgres_plan_excess_notices IS 'Notices for man
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_rehearsal_pull_requests (
+    app_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    pr_number bigint NOT NULL,
+    base_sha text DEFAULT ''::text NOT NULL,
+    head_sha text DEFAULT ''::text NOT NULL,
+    attempt_id uuid,
+    opted_in boolean DEFAULT false NOT NULL,
+    status text DEFAULT 'checking'::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    published text DEFAULT ''::text NOT NULL,
+    next_poll_at timestamp with time zone DEFAULT now(),
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    attempt_namespace uuid DEFAULT gen_random_uuid() NOT NULL,
+    wake_version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_rehearsal_pull_requests_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT managed_postgres_rehearsal_pull_requests_status_check CHECK ((status = ANY (ARRAY['checking'::text, 'stale'::text, 'waiting'::text, 'queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'blocked'::text, 'skipped'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: managed_postgres_resizes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49503,6 +49556,37 @@ CREATE TABLE public.managed_postgres_resizes (
     CONSTRAINT managed_postgres_resizes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_resizes_target_class_check CHECK ((target_class = ANY (ARRAY['development'::text, 'burstable'::text, 'production'::text]))),
     CONSTRAINT managed_postgres_storage_resize_target_check CHECK (((target_storage_limit_bytes IS NULL) OR ((target_scale_to_zero IS NULL) AND (jsonb_typeof((source_spec -> 'StorageLimitBytes'::text)) = 'number'::text) AND (((source_spec ->> 'StorageLimitBytes'::text))::numeric > (0)::numeric) AND ((target_storage_limit_bytes)::numeric > ((source_spec ->> 'StorageLimitBytes'::text))::numeric))))
+);
+
+
+--
+-- Name: managed_postgres_restore_drills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_restore_drills (
+    source_database_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    policy_subject_id uuid NOT NULL,
+    target_database_id uuid NOT NULL,
+    source_backend_id text NOT NULL,
+    source_backend_fingerprint text NOT NULL,
+    source_resource_id text NOT NULL,
+    point_in_time timestamp with time zone NOT NULL,
+    expect_table text NOT NULL,
+    status text DEFAULT 'running'::text NOT NULL,
+    step text DEFAULT 'restore'::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    retry_at timestamp with time zone NOT NULL,
+    checked_at timestamp with time zone,
+    cleaned_at timestamp with time zone,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    CONSTRAINT managed_postgres_restore_drills_status_check CHECK ((status = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text]))),
+    CONSTRAINT managed_postgres_restore_drills_step_check CHECK ((step = ANY (ARRAY['restore'::text, 'check'::text, 'cleanup'::text, 'complete'::text])))
 );
 
 
@@ -73410,6 +73494,22 @@ ALTER TABLE ONLY public.managed_postgres_live_logins
 
 
 --
+-- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
+    ADD CONSTRAINT managed_postgres_migration_rehearsals_database_id_key UNIQUE (database_id);
+
+
+--
+-- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
+    ADD CONSTRAINT managed_postgres_migration_rehearsals_pkey PRIMARY KEY (app_id, run_id);
+
+
+--
 -- Name: managed_postgres_overage_deliveries managed_postgres_overage_deliveries_billed_egress_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73482,6 +73582,14 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pull_requests
+    ADD CONSTRAINT managed_postgres_rehearsal_pull_requests_pkey PRIMARY KEY (app_id, binding_id, pr_number);
+
+
+--
 -- Name: managed_postgres_resizes managed_postgres_resizes_database_id_generation_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -73495,6 +73603,22 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 ALTER TABLE ONLY public.managed_postgres_resizes
     ADD CONSTRAINT managed_postgres_resizes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_pkey PRIMARY KEY (source_database_id, run_id);
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_target_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_target_database_id_key UNIQUE (target_database_id);
 
 
 --
@@ -87315,6 +87439,20 @@ CREATE INDEX managed_postgres_live_keys_database_idx ON public.managed_postgres_
 
 
 --
+-- Name: managed_postgres_migration_rehearsals_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX managed_postgres_migration_rehearsals_active ON public.managed_postgres_migration_rehearsals USING btree (account_id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: managed_postgres_migration_rehearsals_cleanup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_migration_rehearsals_cleanup ON public.managed_postgres_migration_rehearsals USING btree (cleanup_after) WHERE (cleaned_at IS NULL);
+
+
+--
 -- Name: managed_postgres_overage_pending_recovery_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -87329,10 +87467,31 @@ CREATE UNIQUE INDEX managed_postgres_preview_key ON public.managed_postgres_data
 
 
 --
+-- Name: managed_postgres_rehearsal_pr_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_rehearsal_pr_due ON public.managed_postgres_rehearsal_pull_requests USING btree (next_poll_at) WHERE (next_poll_at IS NOT NULL);
+
+
+--
 -- Name: managed_postgres_resizes_active_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX managed_postgres_resizes_active_idx ON public.managed_postgres_resizes USING btree (database_id) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_due ON public.managed_postgres_restore_drills USING btree (retry_at, source_database_id, run_id) WHERE (step <> 'complete'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_latest; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_latest ON public.managed_postgres_restore_drills USING btree (source_database_id, checked_at DESC, run_id DESC) WHERE (status = 'passed'::text);
 
 
 --
@@ -110204,6 +110363,14 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pull_requests
+    ADD CONSTRAINT managed_postgres_rehearsal_pull_requests_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: managed_postgres_resizes managed_postgres_resizes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110217,6 +110384,14 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 ALTER TABLE ONLY public.managed_postgres_resizes
     ADD CONSTRAINT managed_postgres_resizes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drills_source_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drills
+    ADD CONSTRAINT managed_postgres_restore_drills_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --

@@ -605,6 +605,7 @@ var routeExclude = map[string]bool{
 	// POST /v1/apps/{slug}/debug/requests/{req_id}/replay, exposed as
 	// ReplayAppDebugRequest in the Bearer-auth SDK.
 	"POST /dashboard/apps/{slug}/debug/requests/{req_id}/replay": true,
+	"GET /dashboard/apps/{slug}/postgres/rehearsals/{run}":       true, // Session-authenticated evidence linked from the GitHub check.
 
 	// Unified Failed Events actions are dashboard-only form posts protected
 	// by the session cookie and CSRF token. The public SDK does not model
@@ -1863,6 +1864,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/postgres/cutovers/{id}/preflight":                                        "GetManagedPostgresCutoverPreflight",
 	"GET /v1/postgres/databases/{id}/connection-budget":                               "GetManagedPostgresConnectionBudget",
 	"GET /v1/apps/{slug}/data-api/connection-budget":                                  "GetAppDataAPIConnectionBudgets",
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}":                            "GetDataAPIPoolEvidence",
+	"POST /v1/apps/{slug}/postgres/rehearsals":                                        "StartPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                                   "GetPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}":                  "GetPostgresMigrationPullRequest",
 	"GET /v1/apps/{slug}/data-api/usage":                                              "GetAppDataAPIUsage",
 	"POST /v1/apps/{slug}/data-api/contract-tasks":                                    "CreateDataAPIContractTask",
 	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":                                "GetDataAPIContractTask",

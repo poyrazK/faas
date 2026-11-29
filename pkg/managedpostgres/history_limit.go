@@ -43,6 +43,8 @@ func ParseHistoryLimitMode(value string) (CapEnforcementMode, error) {
 // window a provider object keeps history for, which every branch inside it
 // shares.
 type HistoryRetentionProvider interface {
+	// ObserveHistoryRetention reads provider metadata without connecting to
+	// the database or starting its compute.
 	ObserveHistoryRetention(ctx context.Context, providerResourceID string) (HistoryRetentionObservation, error)
 	// SetHistoryRetention writes the window and confirms it by reading it
 	// back. A positive window only: zero would turn point-in-time restore

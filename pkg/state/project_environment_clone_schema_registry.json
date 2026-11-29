@@ -11317,6 +11317,52 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_migration_rehearsals",
+    "columns": [
+      "account_id",
+      "app_id",
+      "base_sha",
+      "base_smoke",
+      "cleaned_at",
+      "cleanup_after",
+      "code",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "head_sha",
+      "head_smoke",
+      "plan",
+      "request_sha256",
+      "run_id",
+      "source_database_id",
+      "sqlstate",
+      "status",
+      "step"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_rehearsal_pull_requests",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "attempt_namespace",
+      "base_sha",
+      "binding_id",
+      "code",
+      "head_sha",
+      "lease_id",
+      "lease_until",
+      "next_poll_at",
+      "opted_in",
+      "pr_number",
+      "published",
+      "status",
+      "wake_version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_resizes",
     "columns": [
       "account_id",

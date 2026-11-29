@@ -256,10 +256,11 @@ func commandCapabilityPath(args []string) string {
 // localCommands never call the platform. A hidden capability leaves them out
 // of help like its other commands but does not refuse to run them.
 var localCommands = map[string]bool{
-	"data-api integrate": true,
-	"data-api dev":       true,
-	"run tasks validate": true,
-	"run tasks generate": true,
+	"data-api integrate":           true,
+	"data-api dev":                 true,
+	"postgres migration preflight": true,
+	"run tasks validate":           true,
+	"run tasks generate":           true,
 }
 
 // hiddenCommand reports an invocation whose command is hidden, with its

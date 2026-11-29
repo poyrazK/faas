@@ -124,6 +124,8 @@ func (r *Reconciler) Sweep(ctx context.Context) (ReconcileSummary, error) {
 			operation = StateDeleting
 			if database.Restorable(r.now()) {
 				result, err = r.service.reconcileScheduledDelete(ctx, database)
+			} else if isRestoreDrillDatabase(database) {
+				result, err = r.service.delete(ctx, database)
 			} else {
 				result, err = r.service.Delete(ctx, database.AccountID, database.ID)
 			}
@@ -167,6 +169,9 @@ func (r *Reconciler) Sweep(ctx context.Context) (ReconcileSummary, error) {
 		if _, err := r.branches.Sweep(ctx); err != nil {
 			sweepErrors = append(sweepErrors, err)
 		}
+	}
+	if err := r.service.sweepRestoreDrills(ctx, min(r.batchSize, 4)); err != nil {
+		sweepErrors = append(sweepErrors, err)
 	}
 	return summary, errors.Join(sweepErrors...)
 }
