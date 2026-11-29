@@ -12,8 +12,15 @@ ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS org_role text;
 -- The minter picked org_role when minting: it then only narrows with the
 -- minter. Otherwise the key follows the minter's role while they are a member.
 ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS org_role_chosen boolean NOT NULL DEFAULT false;
-ALTER TABLE api_keys ADD CONSTRAINT api_keys_org_role_check
-    CHECK (org_role IS NULL OR org_role IN ('owner', 'admin', 'developer', 'viewer', 'billing')) NOT VALID;
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'api_keys'::regclass AND conname = 'api_keys_org_role_check') THEN
+    ALTER TABLE api_keys ADD CONSTRAINT api_keys_org_role_check
+        CHECK (org_role IS NULL OR org_role IN ('owner', 'admin', 'developer', 'viewer', 'billing')) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
 -- The narrower of two organization roles: owner > admin > the rest, and two
 -- different other roles narrow to viewer.
