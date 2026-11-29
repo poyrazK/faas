@@ -933,6 +933,13 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
+	// schedd boots the runner base as drive0, so it must be staged before the
+	// deployment is recorded against it. Staging depends only on the runtime,
+	// not on the app layer, so it runs while the layer is built and is
+	// joined before the stamp below (0.5–18 s of each deploy on prod,
+	// 2026-11-29, which used to follow the layer build).
+	waitRuntimeBase, stopRuntimeBase := h.stageRuntimeBaseAsync(ctx, app, runtime)
+	defer stopRuntimeBase()
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
 	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
@@ -947,12 +954,10 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// schedd boots the runner base as drive0, so stage it before the
-		// deployment is recorded against it. The caller's own staging pass
-		// reads the deployment from before this stamp and stages minimal.
-		selected := app
-		selected.Runtime = runtime
-		if err := h.ensureDeploymentRuntimeBase(ctx, selected); err != nil {
+		// The caller's own staging pass reads the deployment from before
+		// this stamp and stages minimal. runtime_base_ms is now only the
+		// wait left after the layer build.
+		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
 		markLayerPhase(ctx, "runtime_base")
@@ -994,4 +999,33 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// stageRuntimeBaseAsync starts staging the runner base an app layer boots on
+// (empty runtime: nothing to stage). wait reports the staging result and
+// may be called more than once. stop cancels a staging nobody waited for
+// and waits for it to end, so it never outlives the request; the caller
+// defers it.
+func (h *Handler) stageRuntimeBaseAsync(ctx context.Context, app state.App, runtime string) (wait func() error, stop func()) {
+	if runtime == "" {
+		return func() error { return nil }, func() {}
+	}
+	selected := app
+	selected.Runtime = runtime
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = h.ensureDeploymentRuntimeBase(ctx, selected)
+	}()
+	wait = func() error {
+		<-done
+		return err
+	}
+	stop = func() {
+		cancel()
+		<-done
+	}
+	return wait, stop
 }
