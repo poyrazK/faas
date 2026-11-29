@@ -1,6 +1,6 @@
 -- migration-compat: expand
 -- +goose Up
-CREATE TABLE managed_postgres_migration_rehearsals (
+CREATE TABLE IF NOT EXISTS managed_postgres_migration_rehearsals (
     account_id uuid NOT NULL,
     app_id uuid NOT NULL,
     run_id uuid NOT NULL,
@@ -23,10 +23,10 @@ CREATE TABLE managed_postgres_migration_rehearsals (
     PRIMARY KEY (app_id, run_id)
 );
 
-CREATE UNIQUE INDEX managed_postgres_migration_rehearsals_active
+CREATE UNIQUE INDEX IF NOT EXISTS managed_postgres_migration_rehearsals_active
     ON managed_postgres_migration_rehearsals (account_id) WHERE status IN ('queued', 'running');
 
-CREATE INDEX managed_postgres_migration_rehearsals_cleanup
+CREATE INDEX IF NOT EXISTS managed_postgres_migration_rehearsals_cleanup
     ON managed_postgres_migration_rehearsals (cleanup_after) WHERE cleaned_at IS NULL;
 
 -- +goose Down

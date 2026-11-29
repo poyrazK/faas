@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE managed_postgres_rehearsal_pull_requests (
+CREATE TABLE IF NOT EXISTS managed_postgres_rehearsal_pull_requests (
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     binding_id uuid NOT NULL,
     pr_number bigint NOT NULL CHECK (pr_number > 0),
@@ -22,7 +22,7 @@ CREATE TABLE managed_postgres_rehearsal_pull_requests (
     PRIMARY KEY (app_id, binding_id, pr_number)
 );
 
-CREATE INDEX managed_postgres_rehearsal_pr_due
+CREATE INDEX IF NOT EXISTS managed_postgres_rehearsal_pr_due
     ON managed_postgres_rehearsal_pull_requests (next_poll_at)
     WHERE next_poll_at IS NOT NULL;
 

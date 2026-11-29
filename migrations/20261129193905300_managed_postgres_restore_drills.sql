@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE managed_postgres_restore_drills (
+CREATE TABLE IF NOT EXISTS managed_postgres_restore_drills (
     source_database_id uuid NOT NULL REFERENCES managed_postgres_databases(id) ON DELETE CASCADE,
     run_id uuid NOT NULL,
     account_id uuid NOT NULL,
@@ -27,11 +27,11 @@ CREATE TABLE managed_postgres_restore_drills (
     PRIMARY KEY (source_database_id, run_id)
 );
 
-CREATE INDEX managed_postgres_restore_drills_due
+CREATE INDEX IF NOT EXISTS managed_postgres_restore_drills_due
     ON managed_postgres_restore_drills (retry_at, source_database_id, run_id)
     WHERE step <> 'complete';
 
-CREATE INDEX managed_postgres_restore_drills_latest
+CREATE INDEX IF NOT EXISTS managed_postgres_restore_drills_latest
     ON managed_postgres_restore_drills (source_database_id, checked_at DESC, run_id DESC)
     WHERE status = 'passed';
 
