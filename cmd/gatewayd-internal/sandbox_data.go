@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxpreview"
@@ -22,8 +25,37 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 		return nil
 	}
 	mux := http.NewServeMux()
-	(&sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}).Routes(mux)
+	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}
+	if deps.sandboxResumes != nil {
+		h.Resumer = sandboxResumer{client: deps.sandboxResumes}
+	}
+	h.Routes(mux)
 	return mux
+}
+
+// sandboxResumeClient is apid's ResumeSandboxForCall; *apidgrpc.AuthClientImpl
+// implements it.
+type sandboxResumeClient interface {
+	ResumeSandboxForCall(ctx context.Context, token string) (state, fresh string, err error)
+}
+
+// sandboxResumer resumes a data-plane call's session through apid
+// (ADR-20261122132055 §1), mapping apid's codes to the handler's errors.
+type sandboxResumer struct{ client sandboxResumeClient }
+
+func (r sandboxResumer) ResumeForCall(ctx context.Context, token string) (sandboxdata.Resumed, error) {
+	st, fresh, err := r.client.ResumeSandboxForCall(ctx, token)
+	if err == nil {
+		return sandboxdata.Resumed{State: st, Token: fresh}, nil
+	}
+	switch status.Code(err) {
+	case codes.NotFound:
+		return sandboxdata.Resumed{}, sandboxdata.ErrResumeGone
+	case codes.FailedPrecondition, codes.Unimplemented:
+		// Persistent sessions are off, or apid predates implicit resume.
+		return sandboxdata.Resumed{}, sandboxdata.ErrResumeUnavailable
+	}
+	return sandboxdata.Resumed{}, err
 }
 
 // sandboxDataCarveOut routes sandbox data-plane paths to their handler ahead

@@ -185,7 +185,7 @@ Each step is one PR on the sandbox branches until the owner asks for PRs. Every 
 - **Publication.** Superseded by step 4 below.
 - **Resume.** A paused session asked to resume is claimable; schedd prefers the capture's node. A resume that never booted goes back to `paused` (its request kept for transient failures). Without volumes (step 5), a cold resume starts from a fresh workspace.
 - **Timers.** A running persistent session pauses on request, at `SandboxPersistentRunMaxSec` and after `SandboxPersistentIdlePauseSec` without calls. A paused session's `expires_at` is its retention end.
-- **Not yet:** the implicit resume on a data-plane call (calls to a paused session fail until it is resumed); usage across a resume (the pause's usage record is final, so step 9 meters resumed VMs).
+- **Not yet:** ~~the implicit resume on a data-plane call~~ (amendment "implicit resume"); usage across a resume (the pause's usage record is final, so step 9 meters resumed VMs).
 
 ### Step 4 as built
 
@@ -296,6 +296,18 @@ A fork of a running session still waited for its capture's upload to the shared 
   To measure the cost of dirty tracking, a 384 MiB write in the restored guest ran with tracking off and on. The first write to untouched pages took 1638 vs 1643 ms; rewrites took 80–87 vs 78–87 ms. A repeat untracked run measured 1240 and 69–76 ms. Another session's metal run shared the host during these runs. Any difference was inside the run-to-run noise: KVM logs each page once per capture interval and restored memory is already mapped in 4 KiB pages, so tracking costs little.
 
   Before turning the switch on: watch `vmm: diff capture merged` (`diff_bytes`, `merge_ms`) on a canary node.
+
+### Amendment: implicit resume on a data-plane call
+
+The resume §1 promises on the first data-plane call to a paused session. The
+gateway holds no database credentials and signs nothing, so it asks apid.
+
+- **Trigger.** A call whose token names no VM (read while paused or starting), or whose VM is gone: the node is unreachable, or vmmd answers NotFound before the first frame.
+- **RPC.** gatewayd-internal calls apid's `Auth.ResumeSandboxForCall(token)` over the existing apid client. apid verifies the token and refuses a suspended or deleted account. A paused or pausing session gets a resume request, written as `POST /resume` writes it and audited once as `sandbox.resume_requested` with `implicit: true`. A ready or frozen session with a placement gets a fresh token naming its node and instance. An ended or closing session is NotFound. With persistent sessions off the answer is FailedPrecondition.
+- **Waiting.** The gateway asks every 500 ms for up to `SandboxResumeWaitSec` (30 s). It then runs the call on the new VM and returns the fresh token in the `X-Gregale-Sandbox-Token` response header for the caller's next calls. A session still resuming at the deadline answers 503 `sandbox_not_ready` with `Retry-After: 2`.
+- **Uploads are not replayed.** An upload that met the old VM has spent its body. It answers 503 with `Retry-After: 0` and the fresh token in the header.
+- **Unchanged answers.** apid answers FailedPrecondition, or Unimplemented (an apid from before this amendment, release N-1). Or the fresh token names the same VM. The call then keeps its original 404, 409 or 503. A gateway without the apid client behaves as before.
+- **Not yet:** preview hosts of a paused session (they still need an explicit resume); the clients reading `X-Gregale-Sandbox-Token` (they re-read the session with `GET` today).
 
 ## Open questions
 

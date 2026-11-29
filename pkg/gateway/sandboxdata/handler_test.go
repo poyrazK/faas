@@ -179,7 +179,7 @@ type fixture struct {
 	mux    *http.ServeMux
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T, configure ...func(*sandboxdata.Handler)) fixture {
 	t.Helper()
 	vmmd := &fakeVmmd{files: map[string][]byte{}}
 	srv := grpc.NewServer()
@@ -195,7 +195,11 @@ func newFixture(t *testing.T) fixture {
 	t.Cleanup(func() { _ = conn.Close() })
 	signer := newSigner(t, "a")
 	mux := http.NewServeMux()
-	(&sandboxdata.Handler{Tokens: sandboxtoken.NewVerifier(signer.PublicKey()), Nodes: nodes{client: vmmdpb.NewVmmdClient(conn)}, Now: func() time.Time { return testNow }}).Routes(mux)
+	h := &sandboxdata.Handler{Tokens: sandboxtoken.NewVerifier(signer.PublicKey()), Nodes: nodes{client: vmmdpb.NewVmmdClient(conn)}, Now: func() time.Time { return testNow }}
+	for _, c := range configure {
+		c(h)
+	}
+	h.Routes(mux)
 	return fixture{vmmd: vmmd, signer: signer, mux: mux}
 }
 

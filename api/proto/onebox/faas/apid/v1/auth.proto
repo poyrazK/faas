@@ -79,6 +79,17 @@ service Auth {
   // mint one (ADR-20261102191500). Unavailable: apid has no session key.
   rpc SandboxTokenKeys(SandboxTokenKeysRequest) returns (SandboxTokenKeysResponse);
 
+  // ResumeSandboxForCall serves a data-plane call whose session token no
+  // longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+  // verifies the token it signed, asks a paused persistent session to
+  // resume, and once the session runs again answers a fresh token that
+  // names its new node and instance. A gateway asks again until it gets one
+  // or SandboxResumeWaitSec passes. apid is the only writer of the resume
+  // request. NotFound: the token is not apid's, or the session ended or is
+  // closing. FailedPrecondition: persistent sessions are off. Unavailable:
+  // no sandbox store or token key.
+  rpc ResumeSandboxForCall(ResumeSandboxForCallRequest) returns (ResumeSandboxForCallResponse);
+
   // DecideAgentRequest runs the agent approval gate for a gateway
   // (ADR-20261111150000): apid is the only writer of approval requests, so
   // a gateway serving a route that needs a person's approval (the
@@ -230,6 +241,21 @@ message RecordAgentActivityRequest {
 message RecordAgentActivityResponse {}
 
 message SandboxTokenKeysRequest {}
+
+message ResumeSandboxForCallRequest {
+  // token is the call's session token, as the caller sent it.
+  string token = 1;
+}
+
+message ResumeSandboxForCallResponse {
+  // state is the session's state: paused (resume asked), resuming,
+  // starting, ready or frozen.
+  string state = 1;
+  // token is set once the session runs on a VM: a fresh session token
+  // naming its node and instance.
+  string token = 2;
+  int64 token_expires_at_unix_ms = 3;
+}
 
 message SandboxTokenKeysResponse {
   repeated SandboxTokenKey keys = 1;

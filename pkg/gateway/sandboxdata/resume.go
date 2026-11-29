@@ -1,0 +1,126 @@
+package sandboxdata
+
+// Implicit resume (ADR-20261122132055 §1): a call whose token no longer
+// reaches a VM, because the session paused, or moved on resume or drain, or
+// was read before it booted, asks apid for the session. apid resumes a
+// paused session and, once it runs, signs a fresh token naming its VM; the
+// call then runs there, and the answer carries the token in
+// api.SandboxTokenHeader for the caller's next calls. The call waits up to
+// SandboxResumeWaitSec, then answers 503 with Retry-After.
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
+)
+
+// Resumer asks apid to resume a call's session; apidgrpc's Auth client
+// implements it through the gateway's wiring.
+type Resumer interface {
+	// ResumeForCall answers the session's state and, once it runs on a VM,
+	// a fresh token. ErrResumeGone: the session ended or is closing.
+	// ErrResumeUnavailable: apid cannot resume it (persistent sessions
+	// off, or an apid from before implicit resume).
+	ResumeForCall(ctx context.Context, token string) (Resumed, error)
+}
+
+// Resumed is apid's answer.
+type Resumed struct {
+	State string
+	Token string
+}
+
+var (
+	// ErrResumeGone: the session no longer takes calls.
+	ErrResumeGone = errors.New("sandboxdata: the session no longer takes calls")
+	// ErrResumeUnavailable: apid cannot resume the session.
+	ErrResumeUnavailable = errors.New("sandboxdata: the session cannot be resumed here")
+)
+
+const (
+	// resumePoll is how often a waiting call asks apid again.
+	resumePoll = 500 * time.Millisecond
+	// resumeRetryAfterSec is the Retry-After of a call that waited out
+	// SandboxResumeWaitSec.
+	resumeRetryAfterSec = 2
+)
+
+// callState is one request's token, kept so a call can resume its session
+// and later calls of the same request use the fresh token.
+type callState struct {
+	w      http.ResponseWriter
+	token  string
+	claims *sandboxtoken.Claims
+}
+
+type callStateKey struct{}
+
+// withCallState gives each request a callState.
+func withCallState(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(context.WithValue(r.Context(), callStateKey{}, &callState{w: w})))
+	}
+}
+
+func callStateFrom(ctx context.Context) *callState {
+	st, _ := ctx.Value(callStateKey{}).(*callState)
+	return st
+}
+
+// canResume reports whether a call that missed its VM may ask apid.
+func (h *Handler) canResume(st *callState) bool {
+	return h.Resumer != nil && st != nil && st.token != ""
+}
+
+// resume waits for the call's session to run on a VM other than old's and
+// returns its claims, or the problem to answer. missed is the problem the
+// call met (nil when the token named no VM at all).
+func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Claims, missed *api.Problem) (sandboxtoken.Claims, *api.Problem) {
+	if missed == nil {
+		missed = api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found", "the session has ended or does not run here")
+	}
+	deadline := h.now().Add(time.Duration(api.SandboxResumeWaitSec) * time.Second)
+	for {
+		res, err := h.Resumer.ResumeForCall(ctx, st.token)
+		switch {
+		case errors.Is(err, ErrResumeGone):
+			return sandboxtoken.Claims{}, api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found",
+				"the session has ended or does not run here")
+		case err != nil:
+			if !errors.Is(err, ErrResumeUnavailable) && h.Log != nil {
+				h.Log.Warn("sandboxdata: resume for a call", "sandbox_id", old.SandboxID, "err", err)
+			}
+			return sandboxtoken.Claims{}, missed
+		}
+		if res.Token != "" {
+			c, err := h.Tokens.Verify(res.Token, h.now())
+			if err != nil || !c.Placed() || c.SandboxID != old.SandboxID {
+				return sandboxtoken.Claims{}, missed
+			}
+			if c.NodeID == old.NodeID && c.InstanceID == old.InstanceID {
+				// The session runs where the token said: the miss was not
+				// a move.
+				return sandboxtoken.Claims{}, missed
+			}
+			st.token, st.claims = res.Token, &c
+			st.w.Header().Set(api.SandboxTokenHeader, res.Token)
+			return c, nil
+		}
+		if !h.now().Before(deadline) {
+			st.w.Header().Set("Retry-After", strconv.Itoa(resumeRetryAfterSec))
+			return sandboxtoken.Claims{}, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resuming",
+				"the session is "+res.State+"; retry the call shortly")
+		}
+		select {
+		case <-ctx.Done():
+			return sandboxtoken.Claims{}, api.NewProblem(http.StatusGatewayTimeout, api.CodeInternal, "Sandbox call interrupted",
+				"the call ended before the session resumed")
+		case <-time.After(resumePoll):
+		}
+	}
+}

@@ -41,6 +41,7 @@ const (
 	Auth_MatchCredential_FullMethodName        = "/onebox.faas.apid.v1.Auth/MatchCredential"
 	Auth_VerifySession_FullMethodName          = "/onebox.faas.apid.v1.Auth/VerifySession"
 	Auth_SandboxTokenKeys_FullMethodName       = "/onebox.faas.apid.v1.Auth/SandboxTokenKeys"
+	Auth_ResumeSandboxForCall_FullMethodName   = "/onebox.faas.apid.v1.Auth/ResumeSandboxForCall"
 	Auth_DecideAgentRequest_FullMethodName     = "/onebox.faas.apid.v1.Auth/DecideAgentRequest"
 	Auth_RecordAgentActivity_FullMethodName    = "/onebox.faas.apid.v1.Auth/RecordAgentActivity"
 	Auth_EnrollOAuthConsumer_FullMethodName    = "/onebox.faas.apid.v1.Auth/EnrollOAuthConsumer"
@@ -104,6 +105,16 @@ type AuthClient interface {
 	// derived from its session key; a gateway verifies with these and cannot
 	// mint one (ADR-20261102191500). Unavailable: apid has no session key.
 	SandboxTokenKeys(ctx context.Context, in *SandboxTokenKeysRequest, opts ...grpc.CallOption) (*SandboxTokenKeysResponse, error)
+	// ResumeSandboxForCall serves a data-plane call whose session token no
+	// longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+	// verifies the token it signed, asks a paused persistent session to
+	// resume, and once the session runs again answers a fresh token that
+	// names its new node and instance. A gateway asks again until it gets one
+	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
+	// request. NotFound: the token is not apid's, or the session ended or is
+	// closing. FailedPrecondition: persistent sessions are off. Unavailable:
+	// no sandbox store or token key.
+	ResumeSandboxForCall(ctx context.Context, in *ResumeSandboxForCallRequest, opts ...grpc.CallOption) (*ResumeSandboxForCallResponse, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so
 	// a gateway serving a route that needs a person's approval (the
@@ -200,6 +211,16 @@ func (c *authClient) SandboxTokenKeys(ctx context.Context, in *SandboxTokenKeysR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SandboxTokenKeysResponse)
 	err := c.cc.Invoke(ctx, Auth_SandboxTokenKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authClient) ResumeSandboxForCall(ctx context.Context, in *ResumeSandboxForCallRequest, opts ...grpc.CallOption) (*ResumeSandboxForCallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResumeSandboxForCallResponse)
+	err := c.cc.Invoke(ctx, Auth_ResumeSandboxForCall_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -321,6 +342,16 @@ type AuthServer interface {
 	// derived from its session key; a gateway verifies with these and cannot
 	// mint one (ADR-20261102191500). Unavailable: apid has no session key.
 	SandboxTokenKeys(context.Context, *SandboxTokenKeysRequest) (*SandboxTokenKeysResponse, error)
+	// ResumeSandboxForCall serves a data-plane call whose session token no
+	// longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+	// verifies the token it signed, asks a paused persistent session to
+	// resume, and once the session runs again answers a fresh token that
+	// names its new node and instance. A gateway asks again until it gets one
+	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
+	// request. NotFound: the token is not apid's, or the session ended or is
+	// closing. FailedPrecondition: persistent sessions are off. Unavailable:
+	// no sandbox store or token key.
+	ResumeSandboxForCall(context.Context, *ResumeSandboxForCallRequest) (*ResumeSandboxForCallResponse, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so
 	// a gateway serving a route that needs a person's approval (the
@@ -387,6 +418,9 @@ func (UnimplementedAuthServer) VerifySession(context.Context, *VerifySessionRequ
 }
 func (UnimplementedAuthServer) SandboxTokenKeys(context.Context, *SandboxTokenKeysRequest) (*SandboxTokenKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SandboxTokenKeys not implemented")
+}
+func (UnimplementedAuthServer) ResumeSandboxForCall(context.Context, *ResumeSandboxForCallRequest) (*ResumeSandboxForCallResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeSandboxForCall not implemented")
 }
 func (UnimplementedAuthServer) DecideAgentRequest(context.Context, *DecideAgentRequestRequest) (*DecideAgentRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DecideAgentRequest not implemented")
@@ -513,6 +547,24 @@ func _Auth_SandboxTokenKeys_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AuthServer).SandboxTokenKeys(ctx, req.(*SandboxTokenKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Auth_ResumeSandboxForCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeSandboxForCallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServer).ResumeSandboxForCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Auth_ResumeSandboxForCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServer).ResumeSandboxForCall(ctx, req.(*ResumeSandboxForCallRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -651,6 +703,10 @@ var Auth_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SandboxTokenKeys",
 			Handler:    _Auth_SandboxTokenKeys_Handler,
+		},
+		{
+			MethodName: "ResumeSandboxForCall",
+			Handler:    _Auth_ResumeSandboxForCall_Handler,
 		},
 		{
 			MethodName: "DecideAgentRequest",

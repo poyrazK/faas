@@ -1,0 +1,142 @@
+// adr: 20261122132055 §1 — implicit resume: a data-plane call whose token
+// names no VM, or a VM that is gone, asks apid to resume the session, waits
+// for it up to SandboxResumeWaitSec, runs on the session's new VM and hands
+// back the fresh token; a session that ended stays 404, one still resuming
+// at the deadline answers 503 with Retry-After, and an upload that met the
+// old VM is not replayed.
+
+package sandboxdata_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
+)
+
+// fakeResumer answers "resuming" pending times, then fresh (or err).
+type fakeResumer struct {
+	mu      sync.Mutex
+	pending int
+	fresh   string
+	err     error
+	tokens  []string
+}
+
+func (r *fakeResumer) ResumeForCall(_ context.Context, token string) (sandboxdata.Resumed, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tokens = append(r.tokens, token)
+	if r.err != nil {
+		return sandboxdata.Resumed{}, r.err
+	}
+	if r.pending > 0 {
+		r.pending--
+		return sandboxdata.Resumed{State: "resuming"}, nil
+	}
+	return sandboxdata.Resumed{State: "ready", Token: r.fresh}, nil
+}
+
+func (r *fakeResumer) asked() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.tokens...)
+}
+
+func withResumer(r sandboxdata.Resumer) func(*sandboxdata.Handler) {
+	return func(h *sandboxdata.Handler) { h.Resumer = r }
+}
+
+func TestCallToAMovedSessionResumesIt(t *testing.T) {
+	res := &fakeResumer{pending: 1}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	stale := placed()
+	stale.InstanceID = "vm-old" // the VM the session ran on before its pause
+	old := f.token(t, stale)
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", old, strings.NewReader(`{"cmd":"echo hi"}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "echo hi") {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get(api.SandboxTokenHeader); got != res.fresh {
+		t.Fatalf("%s = %q, want the fresh token", api.SandboxTokenHeader, got)
+	}
+	if asked := res.asked(); len(asked) != 2 || asked[0] != old {
+		t.Fatalf("apid asked with %d tokens, first %q", len(asked), asked[0])
+	}
+}
+
+func TestUnplacedCallWaitsForTheSession(t *testing.T) {
+	res := &fakeResumer{pending: 2}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	c := placed()
+	c.NodeID, c.InstanceID = "", "" // read while paused or starting
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, c), strings.NewReader(`{"cmd":"echo hi"}`))
+	if rec.Code != http.StatusOK || rec.Header().Get(api.SandboxTokenHeader) != res.fresh {
+		t.Fatalf("status = %d, header %q, body %s", rec.Code, rec.Header().Get(api.SandboxTokenHeader), rec.Body)
+	}
+}
+
+func TestResumeRefusals(t *testing.T) {
+	stale := placed()
+	stale.InstanceID = "vm-old"
+	for name, tc := range map[string]struct {
+		res       *fakeResumer
+		freshFrom *sandboxtoken.Claims
+		status    int
+		code      string
+		retry     string
+	}{
+		"ended":          {res: &fakeResumer{err: sandboxdata.ErrResumeGone}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"apid cannot":    {res: &fakeResumer{err: sandboxdata.ErrResumeUnavailable}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"same vm":        {res: &fakeResumer{}, freshFrom: &stale, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"still resuming": {res: &fakeResumer{pending: 1 << 20}, status: http.StatusServiceUnavailable, code: api.CodeSandboxNotReady, retry: "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var clock atomic.Int64
+			f := newFixture(t, withResumer(tc.res), func(h *sandboxdata.Handler) {
+				// Each read of the clock moves it 5 s, so a wait runs out
+				// after a few polls.
+				h.Now = func() time.Time { return testNow.Add(time.Duration(clock.Add(1)) * 5 * time.Second) }
+			})
+			if tc.freshFrom != nil {
+				tc.res.fresh = f.token(t, *tc.freshFrom)
+			}
+			s := stale
+			s.ExpiresAt = testNow.Add(time.Hour)
+			rec := f.do(t, http.MethodGet, "/v1/sandboxes/sbx-1/files:stat?path=a", f.token(t, s), nil)
+			if rec.Code != tc.status || problemCode(t, rec) != tc.code || rec.Header().Get("Retry-After") != tc.retry {
+				t.Fatalf("status = %d, Retry-After %q, body %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+			}
+		})
+	}
+}
+
+func TestUploadToAMovedSessionIsNotReplayed(t *testing.T) {
+	res := &fakeResumer{}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	stale := placed()
+	stale.InstanceID = "vm-old"
+	rec := f.do(t, http.MethodPut, "/v1/sandboxes/sbx-1/files?path=a.txt", f.token(t, stale), strings.NewReader("hello"))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "0" ||
+		rec.Header().Get(api.SandboxTokenHeader) != res.fresh {
+		t.Fatalf("status = %d, headers %v, body %s", rec.Code, rec.Header(), rec.Body)
+	}
+	if _, ok := f.vmmd.files["a.txt"]; ok {
+		t.Fatal("the upload was written")
+	}
+	// With the fresh token the upload lands.
+	rec = f.do(t, http.MethodPut, "/v1/sandboxes/sbx-1/files?path=a.txt", res.fresh, strings.NewReader("hello"))
+	if rec.Code/100 != 2 {
+		t.Fatalf("retry with the fresh token: status = %d, body %s", rec.Code, rec.Body)
+	}
+}

@@ -1,0 +1,78 @@
+package sandboxes
+
+// Implicit resume (ADR-20261122132055 §1): a data-plane call to a paused
+// persistent session resumes it. The gateway holds no database credentials
+// and mints nothing, so it asks apid, which writes the resume request as
+// POST /resume does and, once the session runs again, signs a fresh token
+// naming its new node and instance.
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+var (
+	// ErrCallGone: the session ended, is closing, or is not the account's.
+	ErrCallGone = errors.New("sandboxes: the session no longer takes calls")
+	// ErrResumeOff: persistent sessions are off on this platform.
+	ErrResumeOff = errors.New("sandboxes: persistent sessions are off")
+)
+
+// CallState is where a session stands for a data-plane call. Token is set
+// once it runs on a VM.
+type CallState struct {
+	State          string
+	Token          string
+	TokenExpiresAt time.Time
+}
+
+// ResumeForCall asks a paused (or pausing) session to resume for a
+// data-plane call, and answers a fresh token once the session runs. A
+// session still resuming or starting answers its state without one.
+func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
+	if h.Store == nil || h.Tokens == nil {
+		return CallState{}, errors.New("sandboxes: sandbox sessions are not configured")
+	}
+	sb, err := h.Store.Sandbox(ctx, acct.ID, sandboxID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return CallState{}, ErrCallGone
+	}
+	if err != nil {
+		return CallState{}, err
+	}
+	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
+		return CallState{}, ErrCallGone
+	}
+	switch sb.State {
+	case agentstore.SandboxPaused, agentstore.SandboxPausing:
+		if !h.Persistent {
+			return CallState{}, ErrResumeOff
+		}
+		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
+		if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxNotPausable) {
+			return CallState{}, ErrCallGone
+		}
+		if err != nil {
+			return CallState{}, err
+		}
+		if sb.ResumeRequestedAt == nil && h.Audit != nil {
+			h.Audit(ctx, "sandbox.resume_requested", sb.AccountID, map[string]any{"sandbox_id": sb.ID, "tenant_id": sb.TenantID,
+				"preset": sb.Preset, "implicit": true})
+		}
+		return CallState{State: resumed.State}, nil
+	case agentstore.SandboxReady, agentstore.SandboxFrozen:
+		if sb.NodeID == "" || sb.InstanceID == "" {
+			break
+		}
+		v := h.view(acct, sb, true)
+		if v.Token == "" || v.TokenExpiresAt == nil {
+			return CallState{}, errors.New("sandboxes: sign a session token")
+		}
+		return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt}, nil
+	}
+	return CallState{State: sb.State}, nil
+}

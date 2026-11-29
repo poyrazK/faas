@@ -65,3 +65,23 @@ func RefreshSandboxKeys(ctx context.Context, c *AuthClientImpl, v *sandboxtoken.
 		}
 	}
 }
+
+// sandboxResumeTimeout bounds one ResumeSandboxForCall; a waiting call asks
+// again.
+const sandboxResumeTimeout = 5 * time.Second
+
+// ResumeSandboxForCall asks apid to resume the session a data-plane call's
+// token names (ADR-20261122132055 §1). It answers the session's state and,
+// once it runs on a VM, a fresh token. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForCall(ctx context.Context, token string) (state, fresh string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForCall(ctx, &apidpb.ResumeSandboxForCallRequest{Token: token})
+	if err != nil {
+		return "", "", fmt.Errorf("apidgrpc: ResumeSandboxForCall: %w", err)
+	}
+	return resp.GetState(), resp.GetToken(), nil
+}
