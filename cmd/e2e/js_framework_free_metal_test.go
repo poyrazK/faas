@@ -16,6 +16,9 @@
 //     server's environment and the app still ships only the tree.
 //   - Next.js 15.5 on Free (ADR-20261124160000 amendment 3): Next 15 calls
 //     the adapter without a phase, and the app still ships only the tree.
+//   - Nuxt on Free (ADR-20261129100000): all of /app is over the cap, so
+//     imaged ships only the Nitro output and starts it on the runner base's
+//     Node. The same app on Pro fits and keeps all of /app.
 //   - Bun on Free: imaged keeps mise's Bun install and drops mise's Node.
 //   - pnpm and yarn on Free (ADR-20261125170000): the start script runs on the
 //     runner base's Node, and the layer keeps only /app: no mise Node and no
@@ -126,6 +129,8 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 	nextPro := addSharedRuntimeApp(t, h, pool, api.PlanPro, "next-pro")
 	nextFlags := addSharedRuntimeApp(t, h, pool, api.PlanFree, "next-flags")
 	next15 := addSharedRuntimeApp(t, h, pool, api.PlanFree, "next15-free")
+	nuxtFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "nuxt-free")
+	nuxtPro := addSharedRuntimeApp(t, h, pool, api.PlanPro, "nuxt-pro")
 	bunFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "bun-free")
 	pnpmFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "pnpm-free")
 	yarnFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "yarn-free")
@@ -228,6 +233,46 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 		}
 		nextPro.get(t, "/hello.txt")
 		nextPro.park(t)
+	})
+
+	nuxtRuntime := func(t *testing.T, app *sharedRuntimeApp, outputOnly bool) {
+		doc := app.getJSON(t, "/api/runtime")
+		if doc["exec"] != "/usr/local/bin/node" || doc["nodeModules"] != !outputOnly {
+			t.Fatalf("GET /api/runtime = %v, want the runner base's Node with nodeModules=%t", doc, !outputOnly)
+		}
+		page, _ := app.get(t, "/")
+		if !strings.Contains(string(page), "journey nuxt output") {
+			t.Fatalf("GET /: %q", tailString(string(page), 600))
+		}
+		if hello, _ := app.get(t, "/hello.txt"); strings.TrimSpace(string(hello)) != "journey public file" {
+			t.Fatalf("GET /hello.txt = %q", hello)
+		}
+	}
+
+	t.Run("nuxt-free-output", func(t *testing.T) {
+		dep := nuxtFree.deploy(t, journeyFixture(t, "nuxt-output"), "cccccccc-0000-4000-8000-000000000006", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("nuxt free: runtime_base=%q app layer=%d bytes (guest-init %d)", dep.RuntimeBase, dep.RootfsBytes, guestInit.Size())
+		if dep.RuntimeBase != "node24" {
+			t.Fatalf("runtime_base = %q, want node24", dep.RuntimeBase)
+		}
+		// .output of this app is a few MB.
+		if limit := guestInit.Size() + 32<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
+			t.Fatalf("app layer = %d bytes, want only the Nitro output: at most %d", dep.RootfsBytes, limit)
+		}
+		nuxtRuntime(t, nuxtFree, true)
+		nuxtFree.park(t)
+		nuxtRuntime(t, nuxtFree, true)
+		nuxtFree.park(t)
+	})
+
+	t.Run("nuxt-pro-full-app", func(t *testing.T) {
+		dep := nuxtPro.deploy(t, journeyFixture(t, "nuxt-output"), "cccccccc-0000-4000-8000-000000000007", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("nuxt pro: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
+		if dep.RootfsBytes <= freeCap {
+			t.Fatalf("app layer = %d bytes, want all of /app (over %d)", dep.RootfsBytes, freeCap)
+		}
+		nuxtRuntime(t, nuxtPro, false)
+		nuxtPro.park(t)
 	})
 
 	t.Run("bun-free", func(t *testing.T) {

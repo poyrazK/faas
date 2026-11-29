@@ -145,6 +145,11 @@ type sharedRuntimeSplit struct {
 	// scripts or node_modules a Next.js standalone tree leaves out
 	// (ADR-20261124160000).
 	keepsApp bool
+	// plan and guestInitBytes size the app layer against the plan's cap: a
+	// Nitro app over it ships only its output (ADR-20261129100000). The
+	// reuse key names the plan.
+	plan           api.Plan
+	guestInitBytes int64
 }
 
 // sharedRuntimeAppLayersAt is sharedRuntimeAppLayers at the runner base
@@ -195,6 +200,21 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 			h.log.Info("imaged: Next.js standalone selection failed; keeping the layer as built", "app", app.Slug, "err", err)
 			if err := rewindLayers(filtered); err != nil {
 				reason = sharedruntime.ReasonNextStandaloneReread
+				break
+			}
+		}
+		if nodeRunner && report.NitroServer && !release.keepsApp && sharedruntime.NitroStart(command, report.PackageJSON) && release.overAppLayerCap(report) {
+			// ADR-20261129100000: the Nitro server bundles what it needs in
+			// .output; ship only that when all of /app is over the cap.
+			out, outCleanup, err := selectAppTree(filtered, nitroOutputEntry, sharedruntime.NitroServer)
+			if err == nil {
+				cleanup()
+				setSharedRuntimeStart(manifest, sharedruntime.NitroOutputStart, sharedruntime.RunnerPath)
+				return sharedRuntimeLayers{layers: out, cleanup: outCleanup}, nil
+			}
+			h.log.Info("imaged: Nitro output selection failed; keeping the layer as built", "app", app.Slug, "err", err)
+			if err := rewindLayers(filtered); err != nil {
+				reason = sharedruntime.ReasonNitroOutputReread
 				break
 			}
 		}

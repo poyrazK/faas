@@ -150,6 +150,10 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 	release := sharedRuntimeSplit{
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
+		plan:           in.Plan,
+	}
+	if info, err := os.Stat(h.guestInitPath); err == nil {
+		release.guestInitBytes = info.Size()
 	}
 	reuseKey := ""
 	if source == nil {
@@ -390,6 +394,13 @@ type appLayerReport struct {
 	// YarnPnP records Yarn Plug'n'Play's loader at the root of /app
 	// (ADR-20261125170000): the app runs only through yarn.
 	YarnPnP bool
+	// NitroServer records a Nitro server at /app/.output/server/index.mjs
+	// (ADR-20261129100000).
+	NitroServer bool
+	// keptSizes is the size of every regular file the filtered layers keep,
+	// by name, with later layers and whiteouts applied: what the app layer
+	// would hold if it shipped as filtered.
+	keptSizes map[string]int64
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app
@@ -413,11 +424,14 @@ func (r *appLayerReport) noteKept(hdr *tar.Header) {
 	if r == nil {
 		return
 	}
+	r.noteSize(hdr)
 	switch {
 	case hdr.Name == sharedruntime.NextStandaloneMarker && hdr.Typeflag == tar.TypeReg:
 		r.NextStandalone = true
 	case sharedruntime.YarnPnPLoader(hdr.Name):
 		r.YarnPnP = true
+	case hdr.Name == sharedruntime.NitroServer && hdr.Typeflag == tar.TypeReg:
+		r.NitroServer = true
 	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
 		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
 	}
