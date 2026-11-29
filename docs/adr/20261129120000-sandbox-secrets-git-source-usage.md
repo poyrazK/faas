@@ -109,6 +109,13 @@ answers `sandbox_unsupported`.
   follow `SecretKeyPattern` (upper case). vmmd fails a start whose secrets it
   cannot open or deliver with `capacity_unavailable`, so agentd requeues it;
   a reattach sends none, since its guest keeps them.
+  `sandbox_sessions.secrets_sealed` is registered to the runtime seal domain
+  (`pkg/sealdomain`, ADR 20261022111812). The runtime re-seal
+  (`gregalectl seal-domain migrate --domain runtime`) does not walk it yet.
+  Readers keep the legacy identities until the runtime contract step, so a
+  row sealed to the fleet identity stays readable until then; a persistent
+  session sealed before the switch must be closed, or the re-seal extended
+  to this column, before that step drops the legacy identities.
 - **Sources.** The archive is rewritten in agentd: GitHub's top directory
   and pax global header are dropped, and only regular files, directories and
   symlinks with clean relative names are kept, within the plan's

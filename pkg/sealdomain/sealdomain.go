@@ -123,6 +123,9 @@ var registry = []Spec{
 		// Runtime-domain copies of the sidecar env sealed inside
 		// deployments.sidecars, which stays as apid wrote it.
 		cols("deployment_sidecar_env_reseals", "ciphertext"),
+		// ADR-20261129120000: a sandbox session's create-time secrets,
+		// sealed by apid and opened by secretd for the placed vmmd.
+		cols("sandbox_sessions", "secrets_sealed"),
 		// ADR-733: a crash capture's per-capture age key. vmmd seals every
 		// capture at the source (schedd always asks it to), to the runtime
 		// domain once staged, and opens the key to restore a fork. imaged's
