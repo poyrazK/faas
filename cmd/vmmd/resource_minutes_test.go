@@ -48,12 +48,26 @@ func TestResourceSlotValid(t *testing.T) {
 		"peak below end":   slot(100, 120, 150, 0, 0),
 		"peak below start": slot(200, 120, 100, 0, 0),
 		"negative cpu":     slot(1, 2, 1, -1, 0),
-		"old peak":         slot(1, 2, 1, 0, 60_000),
+		"old peak":         slot(1, 2, 1, 0, api.RouteResourceSlotPeakAgeMax.Milliseconds()+1),
 		"huge memory":      slot(1, 1<<21, 1, 0, 0),
 	} {
 		if w.valid() {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// The idle ladder pauses an app about a second after each request, so a
+// slot opened in one request goes out on the next resume, a minute or more
+// later. It still counts, in the minute its peak was sampled in.
+func TestResourceSlotSentAfterAQuietPause(t *testing.T) {
+	client := &fakeResourceMinutesClient{}
+	m := testResourceMinutes(client)
+	base := time.Date(2026, 11, 28, 19, 3, 0, 0, time.UTC)
+	m.observe("i1", slot(70, 330, 330, 400_000, 62_000), base.Add(67*time.Second))
+	rows := m.take(base.Add(3*time.Minute), false)
+	if len(rows) != 1 || rows[0].GetMinuteUnix() != base.Unix() || rows[0].GetMemPeakMb() != 330 {
+		t.Fatalf("rows = %+v, want the peak in %s", rows, base)
 	}
 }
 
