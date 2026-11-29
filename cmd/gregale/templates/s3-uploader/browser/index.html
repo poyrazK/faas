@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Resume a file upload</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Resume a file upload</h1>
+    <p>Select the same file to continue an interrupted upload.</p>
+    <form>
+      <label for="token">Upload token</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <label for="file">File</label>
+      <input id="file" type="file" required>
+      <button>Upload or resume</button>
+    </form>
+    <progress aria-label="Upload progress" max="1" value="0"></progress>
+    <p role="status" id="status"></p>
+  </main>
+</body>
+</html>

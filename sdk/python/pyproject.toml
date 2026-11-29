@@ -29,7 +29,8 @@ include = [
 ]
 
 [tool.poetry.urls]
-Homepage = "https://gregale.dev/docs/cli"
+Homepage = "https://gregale.dev"
+Documentation = "https://gregale.dev/docs/sdks#python"
 Repository = "https://github.com/gregale-dev/gregale-python"
 Issues = "https://github.com/gregale-dev/gregale-python/issues"
 

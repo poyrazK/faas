@@ -24160,16 +24160,50 @@ $$;
 
 CREATE FUNCTION public.valid_object_conditional_url_request(r jsonb) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE STRICT
-    AS $$
+    AS $_$
+DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
+        resume jsonb;
 BEGIN
- IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) OR octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ IF r ? 'resume_range' THEN
+  resume:=r->'resume_range';
+  IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
+   resume-ARRAY['offset','size_bytes']<>'{}' OR jsonb_typeof(resume->'offset') IS DISTINCT FROM 'number' OR
+   jsonb_typeof(resume->'size_bytes') IS DISTINCT FROM 'number' OR (resume->>'offset') !~ '^[1-9][0-9]*$' OR
+   (resume->>'size_bytes') !~ '^[1-9][0-9]*$' OR (resume->>'offset')::bigint >= (resume->>'size_bytes')::bigint OR
+   (resume->>'size_bytes')::bigint>5497558138880 THEN RETURN false; END IF;
+  r:=r-'resume_range';
+ END IF;
+ IF r ? 'verify_multipart' AND (r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR
+  r->>'checksum_mode' IS DISTINCT FROM 'ENABLED') THEN RETURN false; END IF;
+ r:=r-'verify_multipart';
+ IF r ? 'checksum_mode' THEN
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r->>'checksum_mode' IS DISTINCT FROM 'ENABLED' OR
+   r ? 'multipart' OR r ? 'checksum_sha256' OR r ? 'if_none_match' THEN RETURN false; END IF;
+  IF r ? 'version_id' THEN
+   IF r ? 'if_match' THEN RETURN false; END IF;
+  ELSIF jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match')>256 OR
+   (r->>'if_match') COLLATE "C" !~ '^"[!#-~]+"$' THEN RETURN false;
+  END IF;
+  RETURN coalesce(valid_object_versioned_url_request(r-ARRAY['checksum_mode','if_match']),false);
+ END IF;
+ IF r ? 'checksum_sha256' THEN
+  IF r->>'method' IS DISTINCT FROM 'PUT' OR r ? 'multipart' OR
+   jsonb_typeof(r->'checksum_sha256') IS DISTINCT FROM 'string' OR (r->>'checksum_sha256') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r-'checksum_sha256';
+ END IF;
+ IF part_checksum IS NOT NULL THEN
+  IF jsonb_typeof(part_checksum) IS DISTINCT FROM 'string' OR (r #>> '{multipart,checksum_sha256}') !~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' THEN RETURN false; END IF;
+  r:=r #- '{multipart,checksum_sha256}';
+ END IF;
+ IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) THEN RETURN false; END IF;
  IF NOT (r ? 'if_match' OR r ? 'if_none_match') THEN RETURN true; END IF;
  IF r->>'method'<>'PUT' OR r ? 'multipart' OR r ? 'if_match' AND r ? 'if_none_match' THEN RETURN false; END IF;
  IF r ? 'if_match' AND (jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match') NOT BETWEEN 1 AND 256 OR (r->>'if_match') ~ '[\x01-\x1f\x7f]') THEN RETURN false; END IF;
  IF r ? 'if_none_match' AND (jsonb_typeof(r->'if_none_match') IS DISTINCT FROM 'string' OR r->>'if_none_match'<>'*') THEN RETURN false; END IF;
  RETURN true;
 EXCEPTION WHEN OTHERS THEN RETURN false;
-END $$;
+END $_$;
 
 
 --
@@ -24309,7 +24343,7 @@ CREATE TABLE public.object_storage_multipart_uploads (
     protection_verified boolean DEFAULT false NOT NULL,
     checksum_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     checksum_verified boolean DEFAULT false NOT NULL,
-    CONSTRAINT object_multipart_completion_conditions CHECK (((octet_length(completion_if_match) <= 256) AND (completion_if_match !~ '[[:cntrl:]]'::text) AND (completion_if_none_match = ANY (ARRAY[''::text, '*'::text])) AND ((completion_if_match = ''::text) OR (completion_if_none_match = ''::text)) AND ((state <> ALL (ARRAY['initiating'::text, 'active'::text, 'completing'::text])) OR ((completion_if_match = ''::text) AND (completion_if_none_match = ''::text))) AND ((state <> 'completing_conditional'::text) OR ((part_count = 0) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))))),
+    CONSTRAINT object_multipart_completion_conditions_v2 CHECK (((octet_length(completion_if_match) <= 256) AND (completion_if_match !~ '[[:cntrl:]]'::text) AND (completion_if_none_match = ANY (ARRAY[''::text, '*'::text])) AND ((completion_if_match = ''::text) OR (completion_if_none_match = ''::text)) AND ((state <> ALL (ARRAY['initiating'::text, 'active'::text, 'completing'::text])) OR ((completion_if_match = ''::text) AND (completion_if_none_match = ''::text))) AND ((state <> 'completing_conditional'::text) OR (((part_count = 0) OR fixed_admission) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))) AND ((NOT fixed_admission) OR ((state = ANY (ARRAY['initiating'::text, 'active'::text, 'aborting'::text, 'aborted'::text])) AND (completion_if_match = ''::text) AND (completion_if_none_match = ''::text)) OR ((completion_if_match = COALESCE((object_metadata ->> 'if_match'::text), ''::text)) AND (completion_if_none_match = COALESCE((object_metadata ->> 'if_none_match'::text), ''::text)))))),
     CONSTRAINT object_multipart_completion_error CHECK (((completion_error_code = ANY (ARRAY[''::text, 'precondition_failed'::text, 'conditional_conflict'::text, 'conditional_not_found'::text])) AND ((completion_error_code = ''::text) OR ((state = ANY (ARRAY['aborting'::text, 'aborted'::text])) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))))),
     CONSTRAINT object_multipart_encryption_phase CHECK ((((encryption_lease_token = ''::text) OR ((encryption_snapshot <> '{}'::jsonb) AND (lease_token IS NOT NULL) AND (encryption_lease_token = lease_token))) AND ((NOT encryption_verified) OR ((encryption_snapshot <> '{}'::jsonb) AND (state = 'completed'::text) AND completion_dispatched)) AND ((encryption_snapshot = '{}'::jsonb) OR (state <> 'completed'::text) OR encryption_verified))),
     CONSTRAINT object_multipart_event_protection_snapshot CHECK (public.valid_object_event_write_protection(protection_snapshot)),
@@ -25792,8 +25826,8 @@ CREATE FUNCTION public.protect_bound_upload_journal() RETURNS trigger
     AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM object_bucket_mutations WHERE upload_id=OLD.id) AND
-  ((to_jsonb(NEW)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified']) IS DISTINCT FROM
-   (to_jsonb(OLD)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified']) OR
+  ((to_jsonb(NEW)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified','checksum_verified']) IS DISTINCT FROM
+   (to_jsonb(OLD)-ARRAY['route_id','status','etag','error_code','write_phase','recovery_token','recovery_lease_until','recovery_retry_at','recovery_cursor','recovery_versions_observed','version_id','protection_verified','protection_dispatched','encryption_dispatched','encryption_verified','checksum_verified']) OR
    (NEW.route_id IS NOT NULL AND NEW.route_id IS DISTINCT FROM OLD.route_id)) THEN
   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_upload_bound_journal_immutable',MESSAGE='An original provider receipt cannot be reassigned to a different upload intent';
  END IF;
@@ -26964,6 +26998,31 @@ BEGIN
   AND to_jsonb(OLD)-'values_json'=to_jsonb(NEW)-'values_json'
   AND release_secret_without_envelopes(OLD.values_json,'array')=release_secret_without_envelopes(NEW.values_json,'array') THEN RETURN NEW; END IF;
  RAISE EXCEPTION 'release secret versions are immutable' USING ERRCODE='23514',CONSTRAINT='release_secret_version_immutable';
+END $$;
+
+
+--
+-- Name: protect_signed_put_checksum(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.protect_signed_put_checksum() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.checksum_sha256<>'' AND (NEW.status<>'pending' OR NEW.write_phase<>'prepared' OR NOT EXISTS (
+   SELECT 1 FROM object_storage_s3_credentials c
+   WHERE c.id::text=NEW.subject_id AND c.url_receipt_id=NEW.id AND c.account_id=NEW.account_id AND c.bucket_id=NEW.bucket_id
+    AND c.url_request->>'checksum_sha256'=NEW.checksum_sha256
+  )) THEN
+   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_signed_put_checksum_immutable',MESSAGE='Signed PUT checksum requires its original URL authority';
+  END IF;
+ ELSIF NEW.checksum_sha256 IS DISTINCT FROM OLD.checksum_sha256 OR
+  (NEW.checksum_verified IS DISTINCT FROM OLD.checksum_verified AND
+   (OLD.checksum_verified OR OLD.write_phase<>'dispatched' OR NEW.write_phase<>'settled' OR NEW.status<>'completed')) THEN
+  RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_signed_put_checksum_immutable',MESSAGE='Signed PUT checksum proof can only be recorded while settling the original write';
+ END IF;
+ RETURN NEW;
 END $$;
 
 
@@ -36203,6 +36262,7 @@ CREATE TABLE public.app_tasks (
     exclusive_generation bigint,
     binding_verification jsonb,
     capacity_wait_started_at timestamp with time zone,
+    run_limit integer,
     CONSTRAINT app_tasks_artifact_key_chk CHECK (((octet_length(artifact_key) >= 1) AND (octet_length(artifact_key) <= 2048))),
     CONSTRAINT app_tasks_binding_verification_check CHECK ((((binding_verification IS NULL) OR COALESCE(((jsonb_typeof(binding_verification) = 'object'::text) AND (binding_verification ?& ARRAY['type'::text, 'binding'::text, 'revision'::text]) AND ((binding_verification ->> 'type'::text) = ANY (ARRAY['service'::text, 'postgres'::text, 'object_storage'::text, 'outbound'::text])) AND ((NOT (binding_verification ? 'object_storage_mode'::text)) OR ((binding_verification ->> 'object_storage_mode'::text) = ''::text) OR (((binding_verification ->> 'type'::text) = 'object_storage'::text) AND ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) AND ((binding_verification ->> 'object_storage_mode'::text) = command[3]))) AND ((binding_verification ->> 'binding'::text) = command[2]) AND ((binding_verification ->> 'revision'::text) ~ '^[a-f0-9]{64}$'::text) AND (cardinality(command) =
 CASE
@@ -53677,6 +53737,30 @@ CREATE TABLE public.object_inventory_schedule (
 
 
 --
+-- Name: object_lifecycle_multipart_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_lifecycle_multipart_releases (
+    upload_id uuid NOT NULL,
+    released_part_bytes bigint NOT NULL,
+    CONSTRAINT object_lifecycle_multipart_releases_released_part_bytes_check CHECK ((released_part_bytes >= 0))
+);
+
+
+--
+-- Name: object_lifecycle_protection_deferrals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_lifecycle_protection_deferrals (
+    deletion_id uuid NOT NULL,
+    reason text NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    retain_until timestamp with time zone,
+    CONSTRAINT lifecycle_protection_deferral_evidence CHECK ((isfinite(observed_at) AND (((reason = ANY (ARRAY['legal_hold'::text, 'event_hold'::text])) AND (retain_until IS NULL)) OR ((reason = 'retention'::text) AND (retain_until IS NOT NULL) AND isfinite(retain_until) AND (retain_until >= observed_at)))))
+);
+
+
+--
 -- Name: object_lifecycle_scans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -53975,6 +54059,11 @@ CREATE TABLE public.object_storage_bucket_usage (
     lease_until timestamp with time zone,
     token text DEFAULT ''::text NOT NULL,
     inventory_scope text DEFAULT 'current'::text NOT NULL,
+    version_breakdown_observed_at timestamp with time zone,
+    current_version_bytes bigint,
+    retained_version_bytes bigint,
+    delete_marker_bytes bigint,
+    CONSTRAINT object_bucket_version_breakdown_check CHECK (((num_nonnulls(version_breakdown_observed_at, current_version_bytes, retained_version_bytes, delete_marker_bytes) = 0) OR ((num_nonnulls(version_breakdown_observed_at, current_version_bytes, retained_version_bytes, delete_marker_bytes) = 4) AND (current_version_bytes >= 0) AND (retained_version_bytes >= 0) AND (delete_marker_bytes >= 0)))),
     CONSTRAINT object_storage_bucket_usage_baseline_bytes_check CHECK ((baseline_bytes >= 0)),
     CONSTRAINT object_storage_bucket_usage_baseline_keys_check CHECK ((baseline_keys >= 0)),
     CONSTRAINT object_storage_bucket_usage_check CHECK ((((token = ''::text) AND (lease_until IS NULL)) OR ((token <> ''::text) AND (lease_until IS NOT NULL)))),
@@ -54337,8 +54426,10 @@ CREATE TABLE public.object_storage_version_inventory_entries (
     job_id uuid NOT NULL,
     identity_hash text NOT NULL,
     bytes bigint NOT NULL,
+    inventory_kind text,
     CONSTRAINT object_storage_version_inventory_entries_bytes_check CHECK (((bytes >= 0) AND (bytes <= '5497558138880'::bigint))),
-    CONSTRAINT object_storage_version_inventory_entries_identity_hash_check CHECK ((identity_hash ~ '^[a-f0-9]{64}$'::text))
+    CONSTRAINT object_storage_version_inventory_entries_identity_hash_check CHECK ((identity_hash ~ '^[a-f0-9]{64}$'::text)),
+    CONSTRAINT object_version_inventory_kind_check CHECK ((inventory_kind = ANY (ARRAY['current'::text, 'retained'::text, 'delete_marker'::text])))
 );
 
 
@@ -54443,6 +54534,8 @@ CREATE TABLE public.object_upload_completions (
     protection_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     protection_dispatched boolean DEFAULT false NOT NULL,
     protection_verified boolean DEFAULT false NOT NULL,
+    checksum_sha256 text DEFAULT ''::text NOT NULL,
+    checksum_verified boolean DEFAULT false NOT NULL,
     CONSTRAINT object_copy_source_provenance CHECK ((((source_bucket_id IS NULL) AND (source_copy_grant_id IS NULL)) OR ((source_bucket_id IS NOT NULL) AND (source_copy_grant_id IS NOT NULL) AND (origin = 'gateway_copy'::text) AND (source_bucket_id <> bucket_id) AND (source_bucket_id <> '00000000-0000-0000-0000-000000000000'::uuid) AND (source_copy_grant_id <> '00000000-0000-0000-0000-000000000000'::uuid)))),
     CONSTRAINT object_upload_completion_version_outcome CHECK (((version_id = ''::text) OR ((write_phase = 'settled'::text) AND (status = 'completed'::text)))),
     CONSTRAINT object_upload_completion_version_shape CHECK (((version_id = ''::text) OR (version_id = 'null'::text) OR (version_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'::text))),
@@ -57131,6 +57224,7 @@ CREATE TABLE public.pr_preview_sets (
     account_id uuid NOT NULL,
     member_pins jsonb,
     member_pins_head text,
+    branch_fallback text,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -68914,6 +69008,14 @@ ALTER TABLE ONLY public.app_tasks
 
 
 --
+-- Name: app_tasks app_tasks_run_limit_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_tasks
+    ADD CONSTRAINT app_tasks_run_limit_chk CHECK (((run_limit IS NULL) OR ((run_limit > 0) AND (kind = 'manual'::text)))) NOT VALID;
+
+
+--
 -- Name: app_tcp_listener_tls_observations app_tcp_listener_tls_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76802,6 +76904,22 @@ ALTER TABLE ONLY public.object_inventory_schedule
 
 
 --
+-- Name: object_lifecycle_multipart_releases object_lifecycle_multipart_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_multipart_releases
+    ADD CONSTRAINT object_lifecycle_multipart_releases_pkey PRIMARY KEY (upload_id);
+
+
+--
+-- Name: object_lifecycle_protection_deferrals object_lifecycle_protection_deferrals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_protection_deferrals
+    ADD CONSTRAINT object_lifecycle_protection_deferrals_pkey PRIMARY KEY (deletion_id);
+
+
+--
 -- Name: object_lifecycle_scans object_lifecycle_scans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76863,6 +76981,14 @@ ALTER TABLE ONLY public.object_s3_copy_source_grants
 
 ALTER TABLE ONLY public.object_s3_copy_source_grants
     ADD CONSTRAINT object_s3_copy_source_grants_pkey PRIMARY KEY (credential_id, source_bucket_id);
+
+
+--
+-- Name: object_upload_completions object_signed_put_checksum_phase; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.object_upload_completions
+    ADD CONSTRAINT object_signed_put_checksum_phase CHECK ((((checksum_sha256 = ''::text) AND (NOT checksum_verified)) OR ((origin = 'gateway'::text) AND (checksum_sha256 ~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'::text) AND ((status = 'completed'::text) = checksum_verified) AND ((NOT checksum_verified) OR (write_phase = 'settled'::text))))) NOT VALID;
 
 
 --
@@ -78263,6 +78389,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_copy_readers
 
 ALTER TABLE ONLY public.project_environment_clone_postgres_verifications
     ADD CONSTRAINT postgres_verification_attempt_identity UNIQUE (operation_id, source_database_id, database_oid, verification_id);
+
+
+--
+-- Name: pr_preview_sets pr_preview_sets_branch_fallback_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pr_preview_sets
+    ADD CONSTRAINT pr_preview_sets_branch_fallback_check CHECK (((branch_fallback IS NULL) OR ((length(branch_fallback) >= 1) AND (length(branch_fallback) <= 1000)))) NOT VALID;
 
 
 --
@@ -90823,10 +90957,24 @@ CREATE INDEX object_lifecycle_multipart_discovery ON public.object_storage_multi
 
 
 --
+-- Name: object_lifecycle_multipart_scan; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_lifecycle_multipart_scan ON public.object_storage_multipart_uploads USING btree (lifecycle_scan_id) WHERE (lifecycle_scan_id IS NOT NULL);
+
+
+--
 -- Name: object_lifecycle_scan_due; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX object_lifecycle_scan_due ON public.object_lifecycle_scans USING btree (retry_at, bucket_id) WHERE (state = 'scanning'::text);
+
+
+--
+-- Name: object_lifecycle_scan_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_lifecycle_scan_history ON public.object_lifecycle_scans USING btree (bucket_id, created_at DESC, id DESC);
 
 
 --
@@ -101208,6 +101356,13 @@ CREATE TRIGGER object_protection_capture_admission BEFORE INSERT ON public.objec
 --
 
 CREATE TRIGGER object_route_encryption_receipt_bound BEFORE INSERT ON public.object_upload_completions FOR EACH ROW EXECUTE FUNCTION public.protect_object_route_encryption_receipt();
+
+
+--
+-- Name: object_upload_completions object_signed_put_checksum_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER object_signed_put_checksum_guard BEFORE INSERT OR UPDATE ON public.object_upload_completions FOR EACH ROW EXECUTE FUNCTION public.protect_signed_put_checksum();
 
 
 --
@@ -114734,6 +114889,22 @@ ALTER TABLE ONLY public.object_deletions
 
 ALTER TABLE ONLY public.object_inventory_schedule
     ADD CONSTRAINT object_inventory_schedule_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_lifecycle_multipart_releases object_lifecycle_multipart_releases_upload_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_multipart_releases
+    ADD CONSTRAINT object_lifecycle_multipart_releases_upload_id_fkey FOREIGN KEY (upload_id) REFERENCES public.object_storage_multipart_uploads(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_lifecycle_protection_deferrals object_lifecycle_protection_deferrals_deletion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_lifecycle_protection_deferrals
+    ADD CONSTRAINT object_lifecycle_protection_deferrals_deletion_id_fkey FOREIGN KEY (deletion_id) REFERENCES public.object_deletions(id) ON DELETE CASCADE;
 
 
 --

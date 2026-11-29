@@ -7202,6 +7202,11 @@ WITH candidate AS (
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   WHERE p.project_id=app.project_id AND m.task_id IS DISTINCT FROM task.id AND ((p.status='running' OR EXISTS(SELECT 1 FROM project_environment_promotion_migration_recoveries recovery WHERE recovery.promotion_id=p.id AND recovery.status IN ('quiescing','verifying'))) OR EXISTS(SELECT 1 FROM app_tasks previous WHERE previous.id=m.task_id AND previous.started_at IS NOT NULL AND previous.exit_code IS NULL AND NOT EXISTS(SELECT 1 FROM project_promotion_migration_resolved_tasks resolved WHERE resolved.task_id=previous.id)))))
  AND app.managed_postgres_admission_cutover_id IS NULL
+ -- ADR-230: a task queued past its account's concurrency cap waits until
+ -- fewer than run_limit of the account's capped tasks are restoring or running.
+ AND (task.run_limit IS NULL OR (SELECT count(*) FROM app_tasks active
+  WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+  AND active.status IN ('restoring','running'))<task.run_limit)
  -- ADR-1448 amendment 1: one release command per app scope at a time, oldest first.
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM app_tasks other
   WHERE other.account_id=task.account_id AND other.app_id=task.app_id AND other.kind='release' AND other.id<>task.id
@@ -7238,7 +7243,7 @@ WITH candidate AS (
 UPDATE app_tasks task SET status='restoring',lease_token=gen_random_uuid(),lease_owner=$1::text,
 lease_expires_at=$2::timestamptz,retry_at=NULL,stdout_tail='',stderr_tail='',output_truncated=false,
 exit_code=NULL,failure_code=NULL,failure_message=NULL,updated_at=$3
-FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at
+FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at, task.run_limit
 `
 
 type ClaimNextUnfencedAppTaskParams struct {
@@ -7299,6 +7304,7 @@ func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg Cla
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -13723,7 +13729,7 @@ const createMigrationContractTask = `-- name: CreateMigrationContractTask :one
 INSERT INTO app_tasks(id,account_id,app_id,deployment_id,kind,command,command_shell,deployment_scope,artifact_key,image_digest,status,timeout_seconds,max_output_bytes,retry_max,retry_backoff_seconds,start_deadline_at)
 SELECT $1::text::uuid,a.account_id,a.id,d.id,'manual',$2::text[],true,'production',d.rootfs_key,d.image_digest,'queued',$3::integer,$4::integer,0,$5::integer,$6::timestamptz
 FROM deployments d JOIN apps a ON a.id=d.app_id WHERE d.id=$7::text::uuid AND d.app_id=$8::text::uuid
-AND a.account_id=$9::text::uuid AND a.status='active' AND d.status='live' AND d.scope='production' AND d.rootfs_key<>'' AND d.image_digest<>'' RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at
+AND a.account_id=$9::text::uuid AND a.status='active' AND d.status='live' AND d.scope='production' AND d.rootfs_key<>'' AND d.image_digest<>'' RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit
 `
 
 type CreateMigrationContractTaskParams struct {
@@ -13794,6 +13800,7 @@ func (q *Queries) CreateMigrationContractTask(ctx context.Context, db DBTX, arg 
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -13955,7 +13962,7 @@ WHERE a.id = $5 AND a.account_id = $6
  AND a.status <> 'deleted' AND d.id = $7
  AND d.status = 'live' AND d.rootfs_key IS NOT NULL AND d.rootfs_key <> '' AND d.image_digest <> ''
 FOR SHARE OF a, d
-RETURNING app_tasks.id, app_tasks.account_id, app_tasks.app_id, app_tasks.deployment_id, app_tasks.kind, app_tasks.command, app_tasks.command_shell, app_tasks.deployment_scope, app_tasks.artifact_key, app_tasks.image_digest, app_tasks.status, app_tasks.timeout_seconds, app_tasks.max_output_bytes, app_tasks.lease_token, app_tasks.lease_owner, app_tasks.lease_expires_at, app_tasks.cancel_requested_at, app_tasks.stdout_tail, app_tasks.stderr_tail, app_tasks.output_truncated, app_tasks.exit_code, app_tasks.failure_code, app_tasks.failure_message, app_tasks.started_at, app_tasks.finished_at, app_tasks.created_at, app_tasks.updated_at, app_tasks.cron_id, app_tasks.scheduled_for, app_tasks.retry_max, app_tasks.retry_backoff_seconds, app_tasks.attempt_count, app_tasks.retry_at, app_tasks.failure_rules, app_tasks.occurrence_id, app_tasks.start_deadline_at, app_tasks.work_decision, app_tasks.outcome_code, app_tasks.exclusive_operation_id, app_tasks.exclusive_generation, app_tasks.binding_verification, app_tasks.capacity_wait_started_at
+RETURNING app_tasks.id, app_tasks.account_id, app_tasks.app_id, app_tasks.deployment_id, app_tasks.kind, app_tasks.command, app_tasks.command_shell, app_tasks.deployment_scope, app_tasks.artifact_key, app_tasks.image_digest, app_tasks.status, app_tasks.timeout_seconds, app_tasks.max_output_bytes, app_tasks.lease_token, app_tasks.lease_owner, app_tasks.lease_expires_at, app_tasks.cancel_requested_at, app_tasks.stdout_tail, app_tasks.stderr_tail, app_tasks.output_truncated, app_tasks.exit_code, app_tasks.failure_code, app_tasks.failure_message, app_tasks.started_at, app_tasks.finished_at, app_tasks.created_at, app_tasks.updated_at, app_tasks.cron_id, app_tasks.scheduled_for, app_tasks.retry_max, app_tasks.retry_backoff_seconds, app_tasks.attempt_count, app_tasks.retry_at, app_tasks.failure_rules, app_tasks.occurrence_id, app_tasks.start_deadline_at, app_tasks.work_decision, app_tasks.outcome_code, app_tasks.exclusive_operation_id, app_tasks.exclusive_generation, app_tasks.binding_verification, app_tasks.capacity_wait_started_at, app_tasks.run_limit
 `
 
 type CreateServiceBindingSmokeTaskParams struct {
@@ -14022,6 +14029,7 @@ func (q *Queries) CreateServiceBindingSmokeTask(ctx context.Context, db DBTX, ar
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -55549,6 +55557,32 @@ func (q *Queries) ListManagedPostgresUsageResources(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const listManagedValkeyCacheAppIDs = `-- name: ListManagedValkeyCacheAppIDs :many
+SELECT app_id::text AS app_id FROM managed_valkey_caches
+WHERE app_id = ANY($1::uuid[])
+`
+
+// The caches among a set of apps, for the idle reaper.
+func (q *Queries) ListManagedValkeyCacheAppIDs(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheAppIDs, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var app_id string
+		if err := rows.Scan(&app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, app_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listManagedValkeyCacheGrantees = `-- name: ListManagedValkeyCacheGrantees :many
 SELECT a.slug FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
@@ -68889,7 +68923,7 @@ AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admiss
 AND NOT financial_app_command_held(app_id,deployment_id,$1::timestamptz)
 AND (start_deadline_at IS NULL OR start_deadline_at>=$1 OR EXISTS (
  SELECT 1 FROM schedule_occurrences occurrence WHERE occurrence.id=app_tasks.occurrence_id AND occurrence.started_at IS NOT NULL))
-RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at
+RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit
 `
 
 type MarkUnfencedAppTaskRunningParams struct {
@@ -68944,6 +68978,7 @@ func (q *Queries) MarkUnfencedAppTaskRunning(ctx context.Context, db DBTX, arg M
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -72832,7 +72867,9 @@ func (q *Queries) ObjectDeletionDue(ctx context.Context, db DBTX, limit int32) (
 }
 
 const objectDeletionGet = `-- name: ObjectDeletionGet :one
-SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id WHERE d.id=$1
+SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.id=$1
 `
 
 type ObjectDeletionGetRow struct {
@@ -72862,6 +72899,9 @@ type ObjectDeletionGetRow struct {
 	DeletionVerified        bool
 	AccountID               pgtype.UUID
 	AppID                   pgtype.UUID
+	ProtectionReason        string
+	ObservedAt              pgtype.Timestamptz
+	RetainUntil             pgtype.Timestamptz
 }
 
 func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID) (ObjectDeletionGetRow, error) {
@@ -72894,6 +72934,9 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.DeletionVerified,
 		&i.AccountID,
 		&i.AppID,
+		&i.ProtectionReason,
+		&i.ObservedAt,
+		&i.RetainUntil,
 	)
 	return i, err
 }
@@ -73018,8 +73061,8 @@ func (q *Queries) ObjectDeletionSave(ctx context.Context, db DBTX, arg ObjectDel
 
 const objectGatewayUploadInsert = `-- name: ObjectGatewayUploadInsert :one
 INSERT INTO object_upload_completions
- (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',$10::text,$11::text,$12::text,$13::uuid,$14::uuid,$15::jsonb,$16::jsonb,now()+make_interval(secs=>$17::int),$18::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision,checksum_sha256)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',$10::text,$11::text,$12::text,$13::uuid,$14::uuid,$15::jsonb,$16::jsonb,now()+make_interval(secs=>$17::int),$18::bigint,$19::text) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectGatewayUploadInsertParams struct {
@@ -73041,6 +73084,7 @@ type ObjectGatewayUploadInsertParams struct {
 	ProtectionSnapshot        []byte
 	RetrySeconds              int32
 	EncryptionDefaultRevision int64
+	ChecksumSha256            string
 }
 
 func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg ObjectGatewayUploadInsertParams) (ObjectUploadCompletion, error) {
@@ -73063,6 +73107,7 @@ func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg Ob
 		arg.ProtectionSnapshot,
 		arg.RetrySeconds,
 		arg.EncryptionDefaultRevision,
+		arg.ChecksumSha256,
 	)
 	var i ObjectUploadCompletion
 	err := row.Scan(
@@ -73101,6 +73146,8 @@ func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -73710,6 +73757,109 @@ func (q *Queries) ObjectLifecycleDeletionActive(ctx context.Context, db DBTX, ar
 	return active, err
 }
 
+const objectLifecycleDeletionHistoryList = `-- name: ObjectLifecycleDeletionHistoryList :many
+WITH anchor AS (
+    SELECT object_key, id FROM object_deletions
+    WHERE bucket_id=$1::uuid AND lifecycle_scan_id=$2::uuid
+      AND id=$5::uuid
+)
+SELECT d.id, d.object_key, d.selector, d.state, d.delete_marker, d.provider_status,
+       d.deletion_verified, d.last_error_code, d.updated_at,
+       (d.lifecycle_binding->>'rule_id')::text AS rule_id,
+       (d.lifecycle_binding->>'kind')::text AS rule_kind,
+       coalesce(d.lifecycle_binding->>'expected_delete_marker','')::text AS expected_delete_marker,
+       coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id
+WHERE d.bucket_id=$1::uuid AND d.lifecycle_scan_id=$2::uuid
+  AND b.account_id=$3::uuid AND b.app_id=$4::uuid
+  AND ($5::uuid IS NULL OR (d.object_key,d.id)>(SELECT object_key,id FROM anchor))
+  AND starts_with(d.object_key,$6::text)
+  AND CASE $7::text
+      WHEN '' THEN true
+      WHEN 'pending' THEN d.state IN ('prepared','dispatched')
+      WHEN 'completed' THEN d.state='completed'
+      WHEN 'deferred' THEN d.state='failed' AND d.last_error_code='object_protected'
+      WHEN 'failed' THEN d.state='failed' AND d.last_error_code<>'object_protected'
+      ELSE false
+  END
+ORDER BY d.object_key,d.id LIMIT $8::int
+`
+
+type ObjectLifecycleDeletionHistoryListParams struct {
+	BucketID  pgtype.UUID
+	ScanID    pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	CursorID  pgtype.UUID
+	KeyPrefix string
+	Outcome   string
+	PageLimit int32
+}
+
+type ObjectLifecycleDeletionHistoryListRow struct {
+	ID                   pgtype.UUID
+	ObjectKey            string
+	Selector             string
+	State                string
+	DeleteMarker         bool
+	ProviderStatus       string
+	DeletionVerified     bool
+	LastErrorCode        string
+	UpdatedAt            pgtype.Timestamptz
+	RuleID               string
+	RuleKind             string
+	ExpectedDeleteMarker string
+	ProtectionReason     string
+	ObservedAt           pgtype.Timestamptz
+	RetainUntil          pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectLifecycleDeletionHistoryList(ctx context.Context, db DBTX, arg ObjectLifecycleDeletionHistoryListParams) ([]ObjectLifecycleDeletionHistoryListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleDeletionHistoryList,
+		arg.BucketID,
+		arg.ScanID,
+		arg.AccountID,
+		arg.AppID,
+		arg.CursorID,
+		arg.KeyPrefix,
+		arg.Outcome,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleDeletionHistoryListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleDeletionHistoryListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectKey,
+			&i.Selector,
+			&i.State,
+			&i.DeleteMarker,
+			&i.ProviderStatus,
+			&i.DeletionVerified,
+			&i.LastErrorCode,
+			&i.UpdatedAt,
+			&i.RuleID,
+			&i.RuleKind,
+			&i.ExpectedDeleteMarker,
+			&i.ProtectionReason,
+			&i.ObservedAt,
+			&i.RetainUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const objectLifecycleMultipartAdmit = `-- name: ObjectLifecycleMultipartAdmit :execrows
 UPDATE object_storage_multipart_uploads SET state='aborting',lease_token=NULL,lease_until=NULL,attempt_count=0,last_error_code='',retry_at=$2,updated_at=$2,lifecycle_scan_id=$3,lifecycle_binding=$4
 WHERE id=$1 AND state='active'
@@ -73821,6 +73971,77 @@ func (q *Queries) ObjectLifecycleMultipartList(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const objectLifecycleMultipartPreviewList = `-- name: ObjectLifecycleMultipartPreviewList :many
+SELECT u.id, u.object_key, u.created_at, u.lease_until,
+       (coalesce(u.part_url_unsafe_until > $1::timestamptz, false)
+          OR EXISTS (SELECT 1 FROM object_storage_multipart_part_grants g
+                      WHERE g.upload_id = u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until > clock_timestamp()
+                     UNION ALL
+                     SELECT 1 FROM object_multipart_part_writers d
+                      WHERE d.upload_id = u.id AND d.dispatched AND NOT d.settled))::boolean AS parts_busy,
+       (SELECT coalesce(sum(g.max_bytes), 0)::bigint
+          FROM object_storage_multipart_part_grants g
+         WHERE g.upload_id = u.id AND g.cleanup_tracked) AS reserved_part_bytes
+FROM (
+    SELECT m.id, m.object_key, m.created_at, m.lease_until, m.part_url_unsafe_until
+    FROM object_storage_multipart_uploads m
+    WHERE m.account_id=$2::uuid AND m.app_id=$3::uuid AND m.bucket_id=$4::uuid
+      AND m.state='active' AND m.provider_upload_id<>'' AND m.created_at<=$1::timestamptz
+    ORDER BY m.id LIMIT $5::int
+) u
+ORDER BY u.id
+`
+
+type ObjectLifecycleMultipartPreviewListParams struct {
+	AsOf      pgtype.Timestamptz
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BucketID  pgtype.UUID
+	PageLimit int32
+}
+
+type ObjectLifecycleMultipartPreviewListRow struct {
+	ID                pgtype.UUID
+	ObjectKey         string
+	CreatedAt         pgtype.Timestamptz
+	LeaseUntil        pgtype.Timestamptz
+	PartsBusy         bool
+	ReservedPartBytes int64
+}
+
+func (q *Queries) ObjectLifecycleMultipartPreviewList(ctx context.Context, db DBTX, arg ObjectLifecycleMultipartPreviewListParams) ([]ObjectLifecycleMultipartPreviewListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleMultipartPreviewList,
+		arg.AsOf,
+		arg.AccountID,
+		arg.AppID,
+		arg.BucketID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleMultipartPreviewListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleMultipartPreviewListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectKey,
+			&i.CreatedAt,
+			&i.LeaseUntil,
+			&i.PartsBusy,
+			&i.ReservedPartBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const objectLifecyclePolicyDue = `-- name: ObjectLifecyclePolicyDue :many
 SELECT l.bucket_id FROM object_bucket_lifecycle l JOIN object_buckets b ON b.id=l.bucket_id
 WHERE b.state='ready' AND EXISTS(SELECT 1 FROM jsonb_array_elements(l.rules) r WHERE r->>'status'='Enabled')
@@ -73902,6 +74123,28 @@ func (q *Queries) ObjectLifecyclePolicySave(ctx context.Context, db DBTX, arg Ob
 	return err
 }
 
+const objectLifecycleProtectionDeferralInsert = `-- name: ObjectLifecycleProtectionDeferralInsert :exec
+INSERT INTO object_lifecycle_protection_deferrals(deletion_id,reason,observed_at,retain_until)
+VALUES ($1,$2,$3,$4)
+`
+
+type ObjectLifecycleProtectionDeferralInsertParams struct {
+	DeletionID  pgtype.UUID
+	Reason      string
+	ObservedAt  pgtype.Timestamptz
+	RetainUntil pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectLifecycleProtectionDeferralInsert(ctx context.Context, db DBTX, arg ObjectLifecycleProtectionDeferralInsertParams) error {
+	_, err := db.Exec(ctx, objectLifecycleProtectionDeferralInsert,
+		arg.DeletionID,
+		arg.Reason,
+		arg.ObservedAt,
+		arg.RetainUntil,
+	)
+	return err
+}
+
 const objectLifecycleScanActive = `-- name: ObjectLifecycleScanActive :one
 SELECT id FROM object_lifecycle_scans WHERE bucket_id=$1 AND state='scanning'
 `
@@ -73962,6 +74205,133 @@ func (q *Queries) ObjectLifecycleScanGet(ctx context.Context, db DBTX, id pgtype
 		&i.AppID,
 	)
 	return i, err
+}
+
+const objectLifecycleScanHistoryList = `-- name: ObjectLifecycleScanHistoryList :many
+WITH anchor AS (
+    SELECT created_at, id FROM object_lifecycle_scans
+    WHERE bucket_id=$1::uuid AND id=$2::uuid
+), page AS (
+    SELECT s.id, s.bucket_id, s.revision, s.state, s.phase, s.scanned_keys, s.scanned_uploads,
+           s.created_at, s.updated_at, s.finished_at
+    FROM object_lifecycle_scans s JOIN object_buckets b ON b.id=s.bucket_id
+    WHERE s.bucket_id=$1::uuid AND b.account_id=$3::uuid
+      AND b.app_id=$4::uuid
+      AND ($2::uuid IS NULL OR (s.created_at,s.id)<(SELECT created_at,id FROM anchor))
+    ORDER BY s.created_at DESC, s.id DESC LIMIT $5::int
+)
+SELECT page.id, page.bucket_id, page.revision, page.state, page.phase, page.scanned_keys, page.scanned_uploads, page.created_at, page.updated_at, page.finished_at, outcomes.pending, outcomes.verified, outcomes.released_part_bytes, deletions.permanent_deletions, deletions.delete_markers_created, deletions.expired_delete_markers_removed, deletions.noncurrent_delete_markers_removed, deletions.unclassified_version_removals, deletions.current_expirations_without_marker, deletions.exact_version_absences_verified, deletions.pending_deletions, deletions.deferred_by_object_lock
+FROM page CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE u.state='aborting') AS pending,
+           count(*) FILTER (WHERE u.state='aborted') AS verified,
+           (CASE WHEN count(*) FILTER (WHERE u.state='aborted' AND r.upload_id IS NULL) > 0 THEN ''
+                 ELSE coalesce(sum(r.released_part_bytes) FILTER (WHERE u.state='aborted'), 0)::text END)::text AS released_part_bytes
+    FROM object_storage_multipart_uploads u
+    LEFT JOIN object_lifecycle_multipart_releases r ON r.upload_id=u.id
+    WHERE u.lifecycle_scan_id=page.id
+) outcomes
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE state='completed' AND
+                   ((kind='noncurrent' AND target_marker IS FALSE) OR
+                    (kind='current' AND NOT delete_marker AND provider_status NOT IN ('GCS_Enabled','GCS_Suspended')))) AS permanent_deletions,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND delete_marker) AS delete_markers_created,
+           count(*) FILTER (WHERE state='completed' AND kind='expired_marker') AS expired_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker) AS noncurrent_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker IS NULL) AS unclassified_version_removals,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND NOT delete_marker AND provider_status IN ('GCS_Enabled','GCS_Suspended')) AS current_expirations_without_marker,
+           count(*) FILTER (WHERE state='completed' AND deletion_verified) AS exact_version_absences_verified,
+           count(*) FILTER (WHERE state IN ('prepared','dispatched')) AS pending_deletions,
+           count(*) FILTER (WHERE state='failed' AND last_error_code='object_protected') AS deferred_by_object_lock
+    FROM (
+        SELECT state, last_error_code, delete_marker, deletion_verified, provider_status,
+               lifecycle_binding->>'kind' AS kind,
+               coalesce((lifecycle_binding->>'expected_delete_marker')::bool, CASE WHEN delete_marker THEN true END) AS target_marker
+        FROM object_deletions WHERE lifecycle_scan_id=page.id AND bucket_id=page.bucket_id
+    ) receipts
+) deletions
+ORDER BY page.created_at DESC, page.id DESC
+`
+
+type ObjectLifecycleScanHistoryListParams struct {
+	BucketID  pgtype.UUID
+	CursorID  pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	PageLimit int32
+}
+
+type ObjectLifecycleScanHistoryListRow struct {
+	ID                              pgtype.UUID
+	BucketID                        pgtype.UUID
+	Revision                        int64
+	State                           string
+	Phase                           string
+	ScannedKeys                     int64
+	ScannedUploads                  int64
+	CreatedAt                       pgtype.Timestamptz
+	UpdatedAt                       pgtype.Timestamptz
+	FinishedAt                      pgtype.Timestamptz
+	Pending                         int64
+	Verified                        int64
+	ReleasedPartBytes               string
+	PermanentDeletions              int64
+	DeleteMarkersCreated            int64
+	ExpiredDeleteMarkersRemoved     int64
+	NoncurrentDeleteMarkersRemoved  int64
+	UnclassifiedVersionRemovals     int64
+	CurrentExpirationsWithoutMarker int64
+	ExactVersionAbsencesVerified    int64
+	PendingDeletions                int64
+	DeferredByObjectLock            int64
+}
+
+func (q *Queries) ObjectLifecycleScanHistoryList(ctx context.Context, db DBTX, arg ObjectLifecycleScanHistoryListParams) ([]ObjectLifecycleScanHistoryListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleScanHistoryList,
+		arg.BucketID,
+		arg.CursorID,
+		arg.AccountID,
+		arg.AppID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleScanHistoryListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleScanHistoryListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BucketID,
+			&i.Revision,
+			&i.State,
+			&i.Phase,
+			&i.ScannedKeys,
+			&i.ScannedUploads,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Pending,
+			&i.Verified,
+			&i.ReleasedPartBytes,
+			&i.PermanentDeletions,
+			&i.DeleteMarkersCreated,
+			&i.ExpiredDeleteMarkersRemoved,
+			&i.NoncurrentDeleteMarkersRemoved,
+			&i.UnclassifiedVersionRemovals,
+			&i.CurrentExpirationsWithoutMarker,
+			&i.ExactVersionAbsencesVerified,
+			&i.PendingDeletions,
+			&i.DeferredByObjectLock,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const objectLifecycleScanInsert = `-- name: ObjectLifecycleScanInsert :exec
@@ -74220,6 +74590,25 @@ func (q *Queries) ObjectMultipartCapacityLock(ctx context.Context, db DBTX, arg 
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
 	)
+	return i, err
+}
+
+const objectMultipartCapacitySummary = `-- name: ObjectMultipartCapacitySummary :one
+SELECT count(*) AS unfinished_uploads,
+COALESCE(sum(size_bytes) FILTER (WHERE fixed_admission), 0)::bigint AS fixed_upload_bytes
+FROM object_storage_multipart_uploads
+WHERE bucket_id=$1 AND state IN ('initiating','active','completing','completing_conditional','aborting')
+`
+
+type ObjectMultipartCapacitySummaryRow struct {
+	UnfinishedUploads int64
+	FixedUploadBytes  int64
+}
+
+func (q *Queries) ObjectMultipartCapacitySummary(ctx context.Context, db DBTX, bucketID pgtype.UUID) (ObjectMultipartCapacitySummaryRow, error) {
+	row := db.QueryRow(ctx, objectMultipartCapacitySummary, bucketID)
+	var i ObjectMultipartCapacitySummaryRow
+	err := row.Scan(&i.UnfinishedUploads, &i.FixedUploadBytes)
 	return i, err
 }
 
@@ -75364,11 +75753,18 @@ func (q *Queries) ObjectMultipartRejectResult(ctx context.Context, db DBTX, arg 
 }
 
 const objectMultipartReleaseTrackedParts = `-- name: ObjectMultipartReleaseTrackedParts :exec
-DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
+WITH released AS (
+    DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
+    RETURNING max_bytes
+)
+INSERT INTO object_lifecycle_multipart_releases(upload_id, released_part_bytes)
+SELECT id, (SELECT coalesce(sum(max_bytes), 0)::bigint FROM released)
+FROM object_storage_multipart_uploads
+WHERE id=$1 AND lifecycle_scan_id IS NOT NULL AND state='aborted'
 `
 
-func (q *Queries) ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBTX, uploadID pgtype.UUID) error {
-	_, err := db.Exec(ctx, objectMultipartReleaseTrackedParts, uploadID)
+func (q *Queries) ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, objectMultipartReleaseTrackedParts, id)
 	return err
 }
 
@@ -77568,7 +77964,7 @@ func (q *Queries) ObjectTrackedGrantUpsert(ctx context.Context, db DBTX, arg Obj
 
 const objectTrackedUploadClaim = `-- name: ObjectTrackedUploadClaim :one
 UPDATE object_upload_completions SET recovery_token=$2,recovery_lease_until=now()+make_interval(secs=>$3::int)
- WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadClaimParams struct {
@@ -77616,13 +78012,15 @@ func (q *Queries) ObjectTrackedUploadClaim(ctx context.Context, db DBTX, arg Obj
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadDispatch = `-- name: ObjectTrackedUploadDispatch :one
 UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_retry_at=now()+make_interval(secs=>$4::int)
- WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadDispatchParams struct {
@@ -77676,12 +78074,14 @@ func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg 
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadDue = `-- name: ObjectTrackedUploadDue :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE write_phase IN ('prepared','dispatched') AND recovery_retry_at<=now()
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE write_phase IN ('prepared','dispatched') AND recovery_retry_at<=now()
  AND (recovery_lease_until IS NULL OR recovery_lease_until<=now()) ORDER BY recovery_retry_at,id LIMIT $1
 `
 
@@ -77730,6 +78130,8 @@ func (q *Queries) ObjectTrackedUploadDue(ctx context.Context, db DBTX, limit int
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -77744,8 +78146,9 @@ func (q *Queries) ObjectTrackedUploadDue(ctx context.Context, db DBTX, limit int
 const objectTrackedUploadFinish = `-- name: ObjectTrackedUploadFinish :one
 UPDATE object_upload_completions SET status=$2,etag=$3,error_code=$4,encryption_verified=$5::boolean,protection_verified=$6::boolean,write_phase='settled',recovery_token='',recovery_lease_until=NULL,recovery_cursor='',
 	version_id=$7::text,
- recovery_versions_observed=recovery_versions_observed OR $8::boolean
- WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ checksum_verified=$8::boolean,
+ recovery_versions_observed=recovery_versions_observed OR $9::boolean
+ WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadFinishParams struct {
@@ -77756,6 +78159,7 @@ type ObjectTrackedUploadFinishParams struct {
 	EncryptionVerified       bool
 	ProtectionVerified       bool
 	VersionID                string
+	ChecksumVerified         bool
 	RecoveryVersionsObserved bool
 }
 
@@ -77768,6 +78172,7 @@ func (q *Queries) ObjectTrackedUploadFinish(ctx context.Context, db DBTX, arg Ob
 		arg.EncryptionVerified,
 		arg.ProtectionVerified,
 		arg.VersionID,
+		arg.ChecksumVerified,
 		arg.RecoveryVersionsObserved,
 	)
 	var i ObjectUploadCompletion
@@ -77807,12 +78212,14 @@ func (q *Queries) ObjectTrackedUploadFinish(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadGet = `-- name: ObjectTrackedUploadGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND bucket_id=$3 FOR UPDATE
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND bucket_id=$3 FOR UPDATE
 `
 
 type ObjectTrackedUploadGetParams struct {
@@ -77860,6 +78267,8 @@ func (q *Queries) ObjectTrackedUploadGet(ctx context.Context, db DBTX, arg Objec
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -77867,7 +78276,7 @@ func (q *Queries) ObjectTrackedUploadGet(ctx context.Context, db DBTX, arg Objec
 const objectTrackedUploadInsert = `-- name: ObjectTrackedUploadInsert :one
 INSERT INTO object_upload_completions
  (id,route_id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,idempotency_key,request_fingerprint,status,write_phase,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending','prepared',$13::jsonb,$14::jsonb,now()+make_interval(secs=>$15::int),$16::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending','prepared',$13::jsonb,$14::jsonb,now()+make_interval(secs=>$15::int),$16::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadInsertParams struct {
@@ -77945,6 +78354,8 @@ func (q *Queries) ObjectTrackedUploadInsert(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -77972,7 +78383,7 @@ func (q *Queries) ObjectTrackedUploadMutationRead(ctx context.Context, db DBTX, 
 }
 
 const objectTrackedUploadReplay = `-- name: ObjectTrackedUploadReplay :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3 AND account_id=$4 AND app_id=$5
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3 AND account_id=$4 AND app_id=$5
 `
 
 type ObjectTrackedUploadReplayParams struct {
@@ -78028,6 +78439,8 @@ func (q *Queries) ObjectTrackedUploadReplay(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -78380,7 +78793,7 @@ func (q *Queries) ObjectUploadGrantResolve(ctx context.Context, db DBTX, tokenHa
 }
 
 const objectUploadIntentGet = `-- name: ObjectUploadIntentGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3
 `
 
 type ObjectUploadIntentGetParams struct {
@@ -78428,12 +78841,14 @@ func (q *Queries) ObjectUploadIntentGet(ctx context.Context, db DBTX, arg Object
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectUploadReceiptGet = `-- name: ObjectUploadReceiptGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND route_id IS NOT DISTINCT FROM $4 AND subject_id=$5
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND route_id IS NOT DISTINCT FROM $4 AND subject_id=$5
 `
 
 type ObjectUploadReceiptGetParams struct {
@@ -78489,6 +78904,8 @@ func (q *Queries) ObjectUploadReceiptGet(ctx context.Context, db DBTX, arg Objec
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -79167,23 +79584,61 @@ func (q *Queries) ObjectVersionBucketOwned(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectVersionCapacityRebase = `-- name: ObjectVersionCapacityRebase :execrows
-UPDATE object_storage_bucket_usage SET baseline_bytes=$2,baseline_keys=$3,observed_bytes=$2,observed_keys=$3,
- granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions'
-WHERE bucket_id=$1 AND EXISTS(SELECT 1 FROM object_buckets WHERE id=$1 AND state='ready')
+UPDATE object_storage_bucket_usage SET baseline_bytes=$1,baseline_keys=$2,observed_bytes=$1,observed_keys=$2,
+ granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions',
+ version_breakdown_observed_at=CASE WHEN totals.known THEN now() END,
+ current_version_bytes=CASE WHEN totals.known THEN totals.current_bytes END,
+ retained_version_bytes=CASE WHEN totals.known THEN totals.retained_bytes END,
+ delete_marker_bytes=CASE WHEN totals.known THEN totals.marker_bytes END
+FROM (
+    SELECT count(*)=count(inventory_kind) AND count(*)=$2::bigint AS known,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='current'),0)::bigint AS current_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='retained'),0)::bigint AS retained_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='delete_marker'),0)::bigint AS marker_bytes
+    FROM object_storage_version_inventory_entries WHERE job_id=$4
+) totals
+WHERE bucket_id=$3 AND EXISTS(SELECT 1 FROM object_buckets WHERE id=$3 AND state='ready')
 `
 
 type ObjectVersionCapacityRebaseParams struct {
-	BucketID pgtype.UUID
 	Bytes    int64
 	Objects  int64
+	BucketID pgtype.UUID
+	JobID    pgtype.UUID
 }
 
 func (q *Queries) ObjectVersionCapacityRebase(ctx context.Context, db DBTX, arg ObjectVersionCapacityRebaseParams) (int64, error) {
-	result, err := db.Exec(ctx, objectVersionCapacityRebase, arg.BucketID, arg.Bytes, arg.Objects)
+	result, err := db.Exec(ctx, objectVersionCapacityRebase,
+		arg.Bytes,
+		arg.Objects,
+		arg.BucketID,
+		arg.JobID,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const objectVersionInventoryBreakdown = `-- name: ObjectVersionInventoryBreakdown :one
+SELECT coalesce(current_version_bytes,0)::bigint AS current_bytes,
+       coalesce(retained_version_bytes,0)::bigint AS retained_bytes,
+       coalesce(delete_marker_bytes,0)::bigint AS marker_bytes
+FROM object_storage_bucket_usage
+WHERE bucket_id=$1 AND inventory_scope='all_versions' AND version_breakdown_observed_at=observed_at
+`
+
+type ObjectVersionInventoryBreakdownRow struct {
+	CurrentBytes  int64
+	RetainedBytes int64
+	MarkerBytes   int64
+}
+
+func (q *Queries) ObjectVersionInventoryBreakdown(ctx context.Context, db DBTX, bucketID pgtype.UUID) (ObjectVersionInventoryBreakdownRow, error) {
+	row := db.QueryRow(ctx, objectVersionInventoryBreakdown, bucketID)
+	var i ObjectVersionInventoryBreakdownRow
+	err := row.Scan(&i.CurrentBytes, &i.RetainedBytes, &i.MarkerBytes)
+	return i, err
 }
 
 const objectVersionInventoryCursorInsert = `-- name: ObjectVersionInventoryCursorInsert :exec
@@ -79219,8 +79674,8 @@ func (q *Queries) ObjectVersionInventoryEntriesDelete(ctx context.Context, db DB
 }
 
 const objectVersionInventoryEntriesInsert = `-- name: ObjectVersionInventoryEntriesInsert :execrows
-INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes)
-SELECT $1,d.identity,d.bytes FROM jsonb_to_recordset($2::jsonb) AS d(identity text,bytes bigint)
+INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes,inventory_kind)
+SELECT $1,d.identity,d.bytes,d.kind FROM jsonb_to_recordset($2::jsonb) AS d(identity text,bytes bigint,kind text)
 `
 
 type ObjectVersionInventoryEntriesInsertParams struct {
@@ -79874,7 +80329,7 @@ func (q *Queries) ObjectWriteProtectionClock(ctx context.Context, db DBTX) (pgty
 }
 
 const objectWriteReceiptGet = `-- name: ObjectWriteReceiptGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 AND write_phase <> 'untracked'
 `
 
 type ObjectWriteReceiptGetParams struct {
@@ -79928,12 +80383,14 @@ func (q *Queries) ObjectWriteReceiptGet(ctx context.Context, db DBTX, arg Object
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectWriteReceiptsList = `-- name: ObjectWriteReceiptsList :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
  AND status=$4::text
  AND (created_at,id) < (coalesce($5::timestamptz,'infinity'::timestamptz),coalesce($6::uuid,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
  ORDER BY created_at DESC,id DESC LIMIT $7::int
@@ -80002,6 +80459,8 @@ func (q *Queries) ObjectWriteReceiptsList(ctx context.Context, db DBTX, arg Obje
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -80014,7 +80473,7 @@ func (q *Queries) ObjectWriteReceiptsList(ctx context.Context, db DBTX, arg Obje
 }
 
 const objectWriteReceiptsListAll = `-- name: ObjectWriteReceiptsListAll :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
  AND (created_at,id) < (coalesce($4::timestamptz,'infinity'::timestamptz),coalesce($5::uuid,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
  ORDER BY created_at DESC,id DESC LIMIT $6::int
 `
@@ -80080,6 +80539,8 @@ func (q *Queries) ObjectWriteReceiptsListAll(ctx context.Context, db DBTX, arg O
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -91419,7 +91880,7 @@ func (q *Queries) ReadMigrationContract(ctx context.Context, db DBTX, arg ReadMi
 }
 
 const readMigrationContractTask = `-- name: ReadMigrationContractTask :one
-SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at FROM app_tasks WHERE id=$1::text::uuid
+SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit FROM app_tasks WHERE id=$1::text::uuid
 `
 
 func (q *Queries) ReadMigrationContractTask(ctx context.Context, db DBTX, id string) (AppTask, error) {
@@ -91468,6 +91929,7 @@ func (q *Queries) ReadMigrationContractTask(ctx context.Context, db DBTX, id str
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -91554,7 +92016,7 @@ func (q *Queries) ReadMigrationRecoveryForTask(ctx context.Context, db DBTX, tas
 }
 
 const readMigrationTaskForUpdate = `-- name: ReadMigrationTaskForUpdate :one
-SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at FROM app_tasks WHERE id=$1::text::uuid FOR UPDATE
+SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit FROM app_tasks WHERE id=$1::text::uuid FOR UPDATE
 `
 
 func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id string) (AppTask, error) {
@@ -91603,6 +92065,7 @@ func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id st
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -116741,7 +117204,7 @@ func (q *Queries) UDPListenerByPublicPort(ctx context.Context, db DBTX, publicPo
 }
 
 const uncertainReleaseTask = `-- name: UncertainReleaseTask :one
-SELECT prior.id, prior.account_id, prior.app_id, prior.deployment_id, prior.kind, prior.command, prior.command_shell, prior.deployment_scope, prior.artifact_key, prior.image_digest, prior.status, prior.timeout_seconds, prior.max_output_bytes, prior.lease_token, prior.lease_owner, prior.lease_expires_at, prior.cancel_requested_at, prior.stdout_tail, prior.stderr_tail, prior.output_truncated, prior.exit_code, prior.failure_code, prior.failure_message, prior.started_at, prior.finished_at, prior.created_at, prior.updated_at, prior.cron_id, prior.scheduled_for, prior.retry_max, prior.retry_backoff_seconds, prior.attempt_count, prior.retry_at, prior.failure_rules, prior.occurrence_id, prior.start_deadline_at, prior.work_decision, prior.outcome_code, prior.exclusive_operation_id, prior.exclusive_generation, prior.binding_verification, prior.capacity_wait_started_at FROM app_tasks prior
+SELECT prior.id, prior.account_id, prior.app_id, prior.deployment_id, prior.kind, prior.command, prior.command_shell, prior.deployment_scope, prior.artifact_key, prior.image_digest, prior.status, prior.timeout_seconds, prior.max_output_bytes, prior.lease_token, prior.lease_owner, prior.lease_expires_at, prior.cancel_requested_at, prior.stdout_tail, prior.stderr_tail, prior.output_truncated, prior.exit_code, prior.failure_code, prior.failure_message, prior.started_at, prior.finished_at, prior.created_at, prior.updated_at, prior.cron_id, prior.scheduled_for, prior.retry_max, prior.retry_backoff_seconds, prior.attempt_count, prior.retry_at, prior.failure_rules, prior.occurrence_id, prior.start_deadline_at, prior.work_decision, prior.outcome_code, prior.exclusive_operation_id, prior.exclusive_generation, prior.binding_verification, prior.capacity_wait_started_at, prior.run_limit FROM app_tasks prior
 WHERE prior.account_id=$1::text::uuid AND prior.app_id=$2::text::uuid
  AND prior.kind='release' AND prior.deployment_id<>$3::text::uuid
  AND coalesce(nullif(prior.deployment_scope,''),'default')=$4::text
@@ -116817,6 +117280,7 @@ func (q *Queries) UncertainReleaseTask(ctx context.Context, db DBTX, arg Uncerta
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }

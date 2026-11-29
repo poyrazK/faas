@@ -1,4 +1,4 @@
--- filename: 20261129144604100_variable_keys_mixed_case.sql
+-- filename: 20261129194701100_variable_keys_mixed_case.sql
 -- migration-compat: expand
 -- ADR-20261128195037: sealed secrets take the same mixed-case key shape as
 -- plain variables (^[A-Za-z][A-Za-z0-9_]*$, <= 128 bytes), so DOTNET_gcServer

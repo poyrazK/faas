@@ -14,7 +14,7 @@ import (
 // limits of pkg/api/limits.go as SQL literals; keep them in step.
 func TestSecretVersionSQLMatchesLimits(t *testing.T) {
 	for _, tc := range []struct{ file, want string }{
-		{"../../migrations/20261129144604200_secret_version_history.sql", fmt.Sprintf("ORDER BY id DESC LIMIT %d)", api.SecretVersionsPerKey)},
+		{"../../migrations/20261129194701200_secret_version_history.sql", fmt.Sprintf("ORDER BY id DESC LIMIT %d)", api.SecretVersionsPerKey)},
 		{"config_revision_queries.sql", fmt.Sprintf("interval '%d days'", api.SecretVersionRetentionDays)},
 	} {
 		body, err := os.ReadFile(tc.file)

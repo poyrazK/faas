@@ -571,6 +571,156 @@ jobs:
           fi
           npm publish
 
+  # The Node and Python SDKs (Apache-2.0) publish only while
+  # PUBLISH_SDK_NODE / PUBLISH_SDK_PYTHON is 'true'; unset means off. Each job
+  # publishes the artifact that scripts/sdk_install_check.py built from the
+  # public tree (scripts/sdk_mirror.py) and installed into an independent
+  # consumer, so the registry README carries the same absolute links as
+  # gregale-js and gregale-python. A published version must keep exactly the
+  # same bytes; changed SDK code needs a version bump. See
+  # sdk/README-publishing.md.
+  publish-sdk-node:
+    name: Publish @gregale/sdk-node
+    if: vars.PUBLISH_SDK_NODE == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-sdk-node
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          # The install check builds the platform's API fixture (fakeapid).
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Build, install and exercise the public package
+        run: |
+          set -euo pipefail
+          python3 scripts/sdk_mirror.py build --repo gregale-js --out "$RUNNER_TEMP/sdk-tree"
+          python3 scripts/sdk_install_check.py --repo gregale-js \
+            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-install"
+
+      - name: Publish unless this version exists
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish @gregale/sdk-node."
+            exit 1
+          fi
+          report="$RUNNER_TEMP/sdk-install/sdk-install.json"
+          name=$(jq -r .package.name "$report")
+          version=$(jq -r .package.version "$report")
+          tarball="$RUNNER_TEMP/sdk-install/$(jq -r '.artifacts[0].filename' "$report")"
+          if [ "$name" != "@gregale/sdk-node" ]; then
+            echo "::error::Install report names $name, expected @gregale/sdk-node."
+            exit 1
+          fi
+          local_integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+          if published_integrity=$(npm view "$name@$version" dist.integrity 2>/dev/null); then
+            if [ "$published_integrity" != "$local_integrity" ]; then
+              echo "::error::Published SDK bytes differ. Bump sdk/node/package.json before releasing."
+              exit 1
+            fi
+            echo "$name@$version already contains these exact bytes."
+            exit 0
+          fi
+          npm publish "$tarball" --access public
+
+  publish-sdk-python:
+    name: Publish gregale-sdk
+    if: vars.PUBLISH_SDK_PYTHON == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    # PyPI trusted publisher: project gregale-sdk, repository poyrazK/faas,
+    # workflow release.yml, environment pypi. No API token is stored.
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and PyPI attestations
+    concurrency:
+      group: gregale-pypi-publish-sdk-python
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          # The install check builds the platform's API fixture (fakeapid).
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Build, install and exercise the public package
+        run: |
+          set -euo pipefail
+          python3 scripts/sdk_mirror.py build --repo gregale-python --out "$RUNNER_TEMP/sdk-tree"
+          python3 scripts/sdk_install_check.py --repo gregale-python \
+            --tree "$RUNNER_TEMP/sdk-tree" --out "$RUNNER_TEMP/sdk-install"
+
+      # The wheel build is byte-reproducible, so an existing version either
+      # matches the verified wheel or the SDK changed without a bump.
+      - name: Stage the wheel unless this version exists
+        id: registry
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/sdk-install/sdk-install.json"
+          name=$(jq -r .package.name "$report")
+          version=$(jq -r .package.version "$report")
+          wheel=$(jq -r '.artifacts[0].filename' "$report")
+          sha256=$(jq -r '.artifacts[0].sha256' "$report")
+          if [ "$name" != "gregale-sdk" ]; then
+            echo "::error::Install report names $name, expected gregale-sdk."
+            exit 1
+          fi
+          status=$(curl -sS -o "$RUNNER_TEMP/pypi-release.json" -w '%{http_code}' \
+            "https://pypi.org/pypi/gregale-sdk/$version/json")
+          case "$status" in
+            404) ;;
+            200)
+              published=$(jq -r --arg f "$wheel" '.urls[] | select(.filename == $f) | .digests.sha256' "$RUNNER_TEMP/pypi-release.json")
+              if [ "$published" != "$sha256" ]; then
+                echo "::error::gregale-sdk $version is on PyPI with different bytes. Bump sdk/python/pyproject.toml before releasing."
+                exit 1
+              fi
+              echo "gregale-sdk $version already contains these exact bytes."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            *)
+              echo "::error::PyPI returned HTTP $status for gregale-sdk $version."
+              exit 1
+              ;;
+          esac
+          # The publish action runs in a container that sees only the workspace.
+          mkdir dist-pypi
+          cp "$RUNNER_TEMP/sdk-install/$wheel" dist-pypi/
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to PyPI
+        if: steps.registry.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-pypi/
+
   daemon-bundle:
     name: Build and sign canonical daemon bundle
     runs-on: ubuntu-22.04

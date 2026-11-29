@@ -55,15 +55,28 @@ const nextAdapterSetFlag = "/tmp/gregale-next-standalone-set"
 // later; modifyConfig runs before the build reads the config. Next 16 passes
 // the phase; Next 15 passes none and calls the adapter only for the
 // production build and server, and the variable is set on the build command
-// alone (ADR-20261124160000 amendment 3).
+// alone (ADR-20261124160000 amendment 3). Next 16.3.0 to 16.3.4 fail
+// `next build` (ENOENT .next/next-server.js.nft.json) when an adapter sets
+// output "standalone", so on those releases the adapter leaves the config
+// alone and the app builds whole, as it did before (amendment 4).
 const nextAdapter = `"use strict";
 // Written by Gregale: builds with output "standalone" so an app too large
 // for its plan's app layer can ship only the files its server needs.
+// Next 16.3.0-16.3.4 cannot trace a standalone server an adapter asked for.
+function standaloneBroken() {
+  try {
+    const p = require.resolve("next/package.json", { paths: [process.cwd()] });
+    const m = /^16\.3\.(\d+)/.exec(require(p).version);
+    return !!m && Number(m[1]) <= 4;
+  } catch (e) {
+    return false;
+  }
+}
 module.exports = {
   name: "gregale-standalone",
   modifyConfig(config, ctx) {
     const phase = ctx && ctx.phase;
-    if ((phase === undefined || phase === "phase-production-build") && !config.output) {
+    if ((phase === undefined || phase === "phase-production-build") && !config.output && !standaloneBroken()) {
       config.output = "standalone";
       require("fs").writeFileSync("` + nextAdapterSetFlag + `", "");
     }

@@ -56,7 +56,11 @@ func (p *S3) confirmOwnedNodeReceipt(ctx context.Context, bucket, key, receipt s
 	}
 	switch response.Header.Get(OwnedNodeReceiptStatusHeader) {
 	case "committed":
-		return UploadResult{ETag: aws.ToString(out.ETag)}, nil
+		checksum, err := VerifyObjectPutSHA256(response.Header, expectedPutSHA256(ctx))
+		if err != nil {
+			return UploadResult{}, err
+		}
+		return UploadResult{ETag: aws.ToString(out.ETag), ChecksumSHA256: checksum}, nil
 	case "rejected":
 		return UploadResult{}, ErrWriteRejected
 	default:

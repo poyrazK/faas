@@ -20,6 +20,7 @@ func (h *Handler) reserveUploadStage(w http.ResponseWriter, r *http.Request, req
 		return false
 	}
 	if !h.reserveSpool(r.ContentLength) {
+		h.metrics.slowDown("spool_capacity")
 		h.releasePutSlot(req.bucket.AccountID)
 		closeUnreadUploadConnection(w, r)
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "The upload spool does not have enough reserved capacity.", r.URL.Path, req.requestID)

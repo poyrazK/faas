@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -302,4 +303,97 @@ func (m *MemStore) ListManagedValkeyCaches(ctx context.Context, accountID string
 func (m *MemStore) DeleteManagedValkeyCache(ctx context.Context, appID string) error {
 	m.managedValkeyCaches.Delete(appID)
 	return nil
+}
+
+// ManagedValkeyLocker serializes changes to managed caches across apid
+// processes. Cache admission holds ManagedValkeyAccountLockKey while it
+// counts and creates, so concurrent creates cannot pass the plan's cache
+// count together (prod hunt 2026-11-28: nine concurrent creates left an
+// account at 12 of 10). A resize or update holds ManagedValkeyCacheLockKey
+// while it checks for a handoff in flight and starts its own, so two changes
+// cannot race and leave the record and the running VM disagreeing.
+type ManagedValkeyLocker interface {
+	// AcquireManagedValkeyLock waits for key and returns its release.
+	AcquireManagedValkeyLock(ctx context.Context, key string) (func(context.Context), error)
+}
+
+var _ ManagedValkeyLocker = (*PgStore)(nil)
+var _ ManagedValkeyLocker = (*MemStore)(nil)
+
+// ManagedValkeyAccountLockKey is the lock cache admission holds for an
+// account.
+func ManagedValkeyAccountLockKey(accountID string) string { return "account:" + accountID }
+
+// ManagedValkeyCacheLockKey is the lock a resize or update holds for a cache.
+func ManagedValkeyCacheLockKey(appID string) string { return "cache:" + appID }
+
+// AcquireManagedValkeyLock takes a session-scoped advisory lock on a pinned
+// direct-pool connection; see acquireSessionAdvisoryLock.
+func (s *PgStore) AcquireManagedValkeyLock(ctx context.Context, key string) (func(context.Context), error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil, errors.New("state: managed cache lock requires a key")
+	}
+	if s == nil || s.pool == nil {
+		return nil, errors.New("state: pgstore has nil pool")
+	}
+	return s.acquireSessionAdvisoryLock(ctx, sessionAdvisoryLock{
+		what:      "managed cache lock",
+		tryLock:   `select pg_try_advisory_lock(hashtextextended('managed-valkey:' || $1, 0))`,
+		unlock:    `select pg_advisory_unlock(hashtextextended('managed-valkey:' || $1, 0))`,
+		keyArg:    key,
+		retryWait: 50 * time.Millisecond,
+	})
+}
+
+// AcquireManagedValkeyLock implements ManagedValkeyLocker in memory.
+func (m *MemStore) AcquireManagedValkeyLock(ctx context.Context, key string) (func(context.Context), error) {
+	value, _ := m.managedValkeyLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	for !mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("state: acquire managed cache lock %q: %w", key, ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return func(context.Context) { mu.Unlock() }, nil
+}
+
+// ManagedValkeyCacheIDsReader tells schedd's reaper which apps are managed
+// caches, whose idle timeout follows the cache bounds rather than the plan's
+// app bounds (ADR-20261116192126: plan idle timeouts do not apply).
+type ManagedValkeyCacheIDsReader interface {
+	// ManagedValkeyCacheAppIDs returns the subset of appIDs that are caches.
+	ManagedValkeyCacheAppIDs(ctx context.Context, appIDs []string) (map[string]bool, error)
+}
+
+var _ ManagedValkeyCacheIDsReader = (*PgStore)(nil)
+var _ ManagedValkeyCacheIDsReader = (*MemStore)(nil)
+
+// ManagedValkeyCacheAppIDs reads the caches among appIDs in one query.
+func (s *PgStore) ManagedValkeyCacheAppIDs(ctx context.Context, appIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	ids, err := sqlc.New().ListManagedValkeyCacheAppIDs(ctx, s.pool, pgUUIDList(appIDs))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// ManagedValkeyCacheAppIDs implements ManagedValkeyCacheIDsReader in memory.
+func (m *MemStore) ManagedValkeyCacheAppIDs(ctx context.Context, appIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, id := range appIDs {
+		if _, ok := m.managedValkeyCaches.Load(id); ok {
+			out[id] = true
+		}
+	}
+	return out, nil
 }

@@ -78,18 +78,22 @@ func cmdRedisList(args []string) int {
 }
 
 func cmdRedisCreate(args []string) int {
-	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS]"
-	flags, positional := splitArgsForFlags(args)
+	const usage = "usage: gregale redis create NAME [--memory MB] [--eviction-policy POLICY] [--idle-timeout SECONDS] [--no-wait]"
+	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("redis create", flag.ContinueOnError)
 	memory := fs.Int("memory", 0, "data size in MB, a multiple of 32 up to 512 (default 128)")
 	policy := fs.String("eviction-policy", "", "maxmemory policy (default allkeys-lru)")
 	idle := fs.Int("idle-timeout", 0, "seconds without traffic before the cache parks (default 900)")
+	noWait := fs.Bool("no-wait", false, "return before the cache's VM is ready")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 		PrintUsage(os.Stderr, usage, "redis")
 		return 1
+	}
+	if err := redisExplicitZero(fs, "memory", "idle-timeout"); err != nil {
+		return printErr("Invalid Redis cache settings", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -100,6 +104,15 @@ func cmdRedisCreate(args []string) int {
 	})
 	if err != nil {
 		return printErr("Could not create Redis cache", err)
+	}
+	if !*noWait {
+		if err := waitRedisCacheReady(client, cache.Name, redisCreateWait); err != nil {
+			return printErr("Redis cache was created but is not ready", err)
+		}
+		// The create response shows the cache starting; print it as it is now.
+		if ready, err := client.GetRedisCache(context.Background(), cache.Name); err == nil {
+			cache = ready
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(cache))
@@ -135,11 +148,12 @@ func cmdRedisGet(args []string) int {
 }
 
 func cmdRedisBind(args []string) int {
-	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY]"
-	flags, positional := splitArgsForFlags(args)
+	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY] [--replace]"
+	flags, positional := splitArgsForFlags(args, "replace")
 	fs := newFlagSet("redis bind", flag.ContinueOnError)
 	app := fs.String("app", "", "app that receives the connection URL")
 	envKey := fs.String("env", "", "environment variable to set (default REDIS_URL)")
+	replace := fs.Bool("replace", false, "overwrite the variable when the app already has it")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
@@ -155,7 +169,7 @@ func cmdRedisBind(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey})
+	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey, Replace: *replace})
 	if err != nil {
 		return printErr("Could not bind Redis cache", redisBindError(ctx, client, fs.Arg(0), *app, err))
 	}
@@ -219,16 +233,17 @@ func redisBindError(ctx context.Context, client *api.Client, cache, app string, 
 }
 
 func cmdRedisResize(args []string) int {
-	const usage = "usage: gregale redis resize NAME [--memory MB] [--eviction-policy POLICY] [--evict]"
+	const usage = "usage: gregale redis resize NAME [--memory MB] [--eviction-policy POLICY] [--evict] [--idle-timeout SECONDS]"
 	flags, positional := splitArgsForFlags(args, "evict")
 	fs := newFlagSet("redis resize", flag.ContinueOnError)
 	memory := fs.Int("memory", 0, "new data size in MB")
 	policy := fs.String("eviction-policy", "", "new maxmemory policy")
 	evict := fs.Bool("evict", false, "allow shrinking below the data the cache holds")
+	idle := fs.Int("idle-timeout", 0, "seconds without traffic before the cache parks, 300 to 86400; needs no new VM")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || (*memory == 0 && *policy == "") {
+	if fs.NArg() != 1 || (*memory == 0 && *policy == "" && *idle == 0) {
 		PrintUsage(os.Stderr, usage, "redis")
 		return 1
 	}
@@ -236,9 +251,14 @@ func cmdRedisResize(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.UpdateRedisCache(context.Background(), fs.Arg(0), api.UpdateRedisCacheRequest{MemoryMB: *memory, EvictionPolicy: *policy, Evict: *evict})
+	out, err := client.UpdateRedisCache(context.Background(), fs.Arg(0), api.UpdateRedisCacheRequest{
+		MemoryMB: *memory, EvictionPolicy: *policy, Evict: *evict, IdleTimeoutS: *idle})
 	if err != nil {
 		return printErr("Could not resize Redis cache", redisCacheNotFound(fs.Arg(0), err))
+	}
+	if out.DeploymentID == "" && !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "Updated Redis cache %s: it parks after %ds without traffic.\n", out.Cache.Name, out.Cache.IdleTimeoutS)
+		return 0
 	}
 	return printRedisChange(out, "Resizing")
 }

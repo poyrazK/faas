@@ -36,7 +36,7 @@ func TestRedisCacheCreateBindDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.Visibility != api.AppVisibilityInternal || app.RAMMB != 256+api.ManagedValkeyVMOverheadMB || app.MinInstances != 0 {
+	if app.Visibility != api.AppVisibilityInternal || app.RAMMB != api.ManagedValkeyVMRAMMB(256) || app.MinInstances != 0 {
 		t.Fatalf("app = visibility %s ram %d min %d", app.Visibility, app.RAMMB, app.MinInstances)
 	}
 	if !slices.ContainsFunc(app.Manifest.Ports, func(p api.WorkloadPort) bool { return p.Port == 6379 && p.Internal }) {
@@ -198,7 +198,7 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 		t.Fatalf("change = %s", rec.Body.String())
 	}
 	app, _ = e.store.AppBySlug(ctx, "sessions")
-	if app.RAMMB != 512+api.ManagedValkeyVMOverheadMB {
+	if app.RAMMB != api.ManagedValkeyVMRAMMB(512) {
 		t.Fatalf("app RAM = %d", app.RAMMB)
 	}
 	dep, err := e.store.LatestDeployment(ctx, app.ID)
@@ -206,6 +206,15 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 		t.Fatalf("handoff deployment: %+v %v", dep, err)
 	}
 
+	// A second change waits for the first VM: two concurrent resizes on
+	// prod left the record and the live VM's maxmemory disagreeing.
+	if busy := e.do(t, "POST", "/v1/redis/sessions/upgrade", nil, map[string]string{"Idempotency-Key": "upgrade-busy"}); busy.Code != http.StatusConflict ||
+		!strings.Contains(busy.Body.String(), "redis_change_in_progress") {
+		t.Fatalf("upgrade during a resize: %d %s, want 409 redis_change_in_progress", busy.Code, busy.Body.String())
+	}
+	if err := e.store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, ""); err != nil {
+		t.Fatal(err)
+	}
 	up := e.do(t, "POST", "/v1/redis/sessions/upgrade", nil, map[string]string{"Idempotency-Key": "upgrade"})
 	if up.Code != http.StatusAccepted {
 		t.Fatalf("upgrade: %d %s", up.Code, up.Body.String())
@@ -228,8 +237,8 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 		code, _ := entry["code"].(string)
 		codes[code] = true
 	}
-	if !codes["cache_shrink_needs_evict"] || len(refused) != 3 {
-		t.Fatalf("refusal logs = %v, want the two shrinks and the empty change", refused)
+	if !codes["cache_shrink_needs_evict"] || !codes["redis_change_in_progress"] || len(refused) != 4 {
+		t.Fatalf("refusal logs = %v, want the two shrinks, the busy upgrade and the empty change", refused)
 	}
 }
 

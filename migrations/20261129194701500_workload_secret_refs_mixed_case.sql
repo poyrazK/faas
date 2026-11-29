@@ -1,6 +1,6 @@
 -- migration-compat: expand
 -- ADR-20261128195037 §1.1: Git-reviewed workload secret references take the
--- mixed-case key shape sealed secrets now accept (20261129144604100), so a
+-- mixed-case key shape sealed secrets now accept (20261129194701100), so a
 -- reviewed candidate that references a mixed-case secret validates.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

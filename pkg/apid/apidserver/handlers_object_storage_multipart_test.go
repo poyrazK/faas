@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +113,52 @@ func TestObjectMultipartUploadLifecycle(t *testing.T) {
 	}
 	if repeated := e.Do(t, "DELETE", base+"/"+abortUpload.ID, nil, nil); repeated.Code != 204 || len((*provider.MultipartAborted())) != 1 {
 		t.Fatal("abort retry repeated provider call", repeated.Code, len((*provider.MultipartAborted())))
+	}
+}
+
+func TestObjectMultipartUploadBindsFileFingerprint(t *testing.T) {
+	_, teardown := apidserver.WithTestIdentities(t)
+	defer teardown()
+	e := apidserver.Setup(t, api.PlanHobby)
+	if err := (*(*e.S()).RuntimeConfig()).Apply(apidserver.RuntimeConfigS3, json.RawMessage("true")); err != nil {
+		t.Fatal(err)
+	}
+	apidserver.CreateApp(t, e, "multipart-app")
+	provider := &apidserver.FakeObjectProvider{}
+	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, provider, &apidserver.FakeObjectProvider{}, "external"))
+	bucketPath := "/v1/apps/multipart-app/buckets"
+	bucket := apidserver.BucketResponse(t, e.Do(t, "POST", bucketPath, map[string]any{"name": "assets"}, nil), 201)
+	apidserver.QualifyObjectAccounting(t, e, bucket.ID)
+	base := bucketPath + "/" + bucket.ID + "/multipart-uploads"
+
+	original := strings.Repeat("a", 64)
+	req := api.CreateObjectMultipartUploadRequest{
+		Key: "large.bin", SizeBytes: 70, ContentType: "application/octet-stream", ResumeFingerprint: "invalid",
+	}
+	if response := e.Do(t, "POST", base, req, nil); response.Code != 400 {
+		t.Fatal("accepted invalid input", response.Code, response.Body.String())
+	}
+	req.ResumeFingerprint = original
+	created := e.Do(t, "POST", base, req, nil)
+	var session api.ObjectMultipartUpload
+	if created.Code != 201 || json.Unmarshal(created.Body.Bytes(), &session) != nil || session.ResumeFingerprint != original {
+		t.Fatal("missing bound fingerprint", created.Code, created.Body.String())
+	}
+
+	for _, candidate := range []string{strings.Repeat("b", 64), ""} {
+		req.ResumeFingerprint = candidate
+		rejected := e.Do(t, "POST", base, req, nil)
+		var problem api.Problem
+		if rejected.Code != 409 || json.Unmarshal(rejected.Body.Bytes(), &problem) != nil || problem.Code != "object_multipart_resume_mismatch" {
+			t.Fatal("opened an upload for a different fingerprint", rejected.Code, rejected.Body.String())
+		}
+	}
+
+	req.ResumeFingerprint = original
+	retried := e.Do(t, "POST", base, req, nil)
+	var retry api.ObjectMultipartUpload
+	if retried.Code != 200 || json.Unmarshal(retried.Body.Bytes(), &retry) != nil || retry.ID != session.ID || retry.ResumeFingerprint != original {
+		t.Fatal("original file did not resume", retried.Code, retried.Body.String())
 	}
 }
 
