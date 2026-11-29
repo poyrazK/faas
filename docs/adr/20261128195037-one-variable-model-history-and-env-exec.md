@@ -80,10 +80,12 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    scanner matches is refused for that key with a hint to drop `--plain`.
    Without `--plain` scanner hits are only notes, because the value is sealed
    (PR #8225).
-5. **One listing.** `env list` prints one table: key, kind, source (app,
-   project environment, binding), value for plain keys, delivery status for
-   sealed keys. `--json` gains `kind` and `source` and keeps every existing
-   field.
+5. **One listing.** `env list` shows both kinds: the sealed keys with their
+   delivery status, then the plain keys with their values. `--json` keeps
+   every existing field and adds `plain_variables` (the plain rows), when no
+   sealed-only filter (`--class`, `--delivery-status`, `--older-than`) is
+   given. A source column (app, project environment, binding) is left for
+   later.
 6. **Project environments use the same verbs.** `gregale environment env
    set|push|unset|list <project> <environment>` write key by key, sealed by
    default, `--plain` into the configuration document. `environment config set`
@@ -179,6 +181,7 @@ gregale env exec --app api --env staging -- python manage.py shell
    --undo`.
 3. One model: kind conflict rule and migration, `--plain` credential refusal,
    `env unset --plain`.
-3b. `env push --plain`, unified `env list`, `environment env` verbs.
+3b. `env push --plain`, plain variables in `env list --json`.
+3c. `environment env` verbs.
 4. Guard restore uses version history; `app_config_guard_secrets` retired.
 5. `env exec`: permission, route, secretd RPC, CLI, docs.

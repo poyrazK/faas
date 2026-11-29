@@ -36,6 +36,7 @@ you repeat it with `?replace_kind=true`.
 
 ```bash
 gregale env set --app my-api --plain LOG_LEVEL=info
+printf 'LOG_LEVEL=info\nREGION=us\n' | gregale env push --app my-api --from-stdin --plain
 gregale env unset --app my-api --plain LOG_LEVEL
 ```
 

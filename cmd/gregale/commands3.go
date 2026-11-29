@@ -164,13 +164,19 @@ func secretsList(args []string) int {
 	}
 	filterAppSecretListByDelivery(&resp, *deliveryStatus)
 	filterAppSecretListByKeys(&resp, keys)
+	withPlain := *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0
 	if jsonOutput {
+		if withPlain {
+			// ADR-20261128195037 §1.5: one listing; plain variables ride
+			// beside every existing field.
+			return jsonOut(writeJSON(secretListWithPlain{AppSecretListResponse: resp, PlainVariables: plainVariableRows(client, *app, *scope, keys)}))
+		}
 		return jsonOut(writeJSON(resp))
 	}
 	code := renderSecretListHuman(*app, *scope, *secretClass, *olderThan, *deliveryStatus, &resp, keys...)
 	printRecentConfigGuardVerdict(context.Background(), client, *app, *scope)
 	printSecretKeyHints(*app, *scope, secretKeyHints(keys, availableKeys, secretMetadataKeys(&resp)))
-	if *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0 {
+	if withPlain {
 		printPlainVariables(osStdout, client, *app, *scope, keys)
 	}
 	return code

@@ -19,6 +19,30 @@ type plainVariableLister interface {
 	GetAppsSlugEnvValues(ctx context.Context, slug, scope string) (api.AppEnvListResponse, error)
 }
 
+// secretListWithPlain is `env list --json`: the sealed listing with the
+// plain variables added (ADR-20261128195037 §1.5).
+type secretListWithPlain struct {
+	api.AppSecretListResponse
+	PlainVariables []api.AppEnvResponse `json:"plain_variables"`
+}
+
+// plainVariableRows returns the app's plain variables in key order, filtered
+// to keys when given; a read failure yields none, as the listing did before.
+func plainVariableRows(client plainVariableLister, app, scope string, keys []string) []api.AppEnvResponse {
+	rows := []api.AppEnvResponse{}
+	resp, err := client.GetAppsSlugEnvValues(context.Background(), app, scope)
+	if err != nil {
+		return rows
+	}
+	for _, row := range resp.Env {
+		if len(keys) == 0 || slices.Contains(keys, row.Key) {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortFunc(rows, func(a, b api.AppEnvResponse) int { return strings.Compare(a.Key, b.Key) })
+	return rows
+}
+
 // printPlainVariables lists an app's plain (non-secret) variables with their
 // values under the sealed secrets, so `gregale env list` shows imported
 // Compose values and rewritten service addresses such as
