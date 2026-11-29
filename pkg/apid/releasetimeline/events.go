@@ -244,7 +244,7 @@ func trafficEvent(data auditData, total int) (string, string, *int) {
 			summary += fmt.Sprintf(" to %d%% of traffic", *data.ToPercent)
 		}
 		if data.ToStep != nil && total > 0 {
-			summary += " (step " + stepOf(*data.ToStep, total) + ")"
+			summary += " (step " + api.CanaryStepOf(*data.ToStep, total) + ")"
 		}
 		if data.Decision != nil {
 			summary += ": " + decisionText(data.Decision)

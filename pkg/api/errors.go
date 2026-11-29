@@ -6550,7 +6550,7 @@ func ErrInvalidCanaryPreset(got string) *Problem {
 func ErrCanaryStepConflict(expected, actual int) *Problem {
 	return NewProblem(http.StatusConflict, CodeCanaryStepConflict,
 		"Canary step changed",
-		fmt.Sprintf("expected canary_step=%d, but the deployment is already at canary_step=%d; refresh and continue from the current step.", expected, actual)).
+		fmt.Sprintf("expected canary_step=%d, but the deployment is already at canary_step=%d (step %d of the ladder); refresh and continue from the current step with --expected-step %d.", expected, actual, actual+1, actual)).
 		WithDocs(docsBase + "/rollouts#how-a-rollout-proceeds")
 }
 

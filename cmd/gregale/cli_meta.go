@@ -2322,7 +2322,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "gate", Short: "Read the current profiling gate and route evidence", Positionals: []string{"<deployment-id>"}},
 			{Name: "advance", Short: "Advance one observed stage with an optional audited profiling override", Positionals: []string{"<deployment-id>"}, Flags: []cliFlag{
-				{Name: "expected-step", Short: "observed current canary step", Value: "N"},
+				{Name: "expected-step", Short: "current canary_step, counted from 0 (timeline step 3 of 4 is 2)", Value: "N"},
 				{Name: "profile-policy-revision", Short: "current policy revision for an explicit override", Value: "REV"},
 				{Name: "profile-override-reason", Short: "audited reason for overriding only the profiling gate", Value: "TEXT"},
 			}},

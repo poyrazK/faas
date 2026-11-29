@@ -21385,6 +21385,7 @@
       "draft",
       "enabled",
       "environment_id",
+      "environment_key",
       "name",
       "published",
       "published_version",
@@ -21449,6 +21450,7 @@
     "columns": [
       "app_id",
       "baseline_name",
+      "environment_key",
       "name",
       "promoted_at",
       "promotion_id",
@@ -21463,6 +21465,7 @@
     "columns": [
       "app_id",
       "baseline_name",
+      "environment_key",
       "name",
       "receipt",
       "retirement_id"
@@ -21473,6 +21476,7 @@
     "table": "stored_workflow_live_suites",
     "columns": [
       "app_id",
+      "environment_key",
       "workflow_version",
       "cases",
       "created_at",
@@ -21489,6 +21493,7 @@
     "table": "stored_workflow_live_verifications",
     "columns": [
       "app_id",
+      "environment_key",
       "workflow_version",
       "case_name",
       "created_at",
@@ -21538,6 +21543,7 @@
       "check_evidence",
       "definition",
       "environment_id",
+      "environment_key",
       "legacy_snapshot",
       "name",
       "published_by_account_id",

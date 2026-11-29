@@ -134,6 +134,11 @@ type projectCloneWorkloadSnapshot struct {
 	// AlertRules are the workload's alert rules in the source environment,
 	// copied into the stage paused (ADR-20261104120000 amendment 2026-11-28).
 	AlertRules *projectCloneAlertRules `json:"alert_rules,omitempty"`
+	// StoredWorkflows are the workload's stored workflows in the source
+	// environment, copied into the stage disabled; nil while
+	// StageWorkflowNameReuseRuntimeKey is off (ADR-20261104120000 amendment
+	// 2026-11-29).
+	StoredWorkflows *projectCloneStoredWorkflows `json:"stored_workflows,omitempty"`
 	// PublicBuildURLs are the source deployment's recorded build URLs, which
 	// the target deployment carries (ADR-20261104120000 amendment 2026-11-21).
 	PublicBuildURLs map[string]string `json:"public_build_urls,omitempty"`
