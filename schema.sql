@@ -63484,7 +63484,7 @@ CREATE TABLE public.sandbox_session_captures (
     CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
+    CONSTRAINT sandbox_session_captures_purpose_v2_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text, 'template'::text]))),
     CONSTRAINT sandbox_session_captures_state_check CHECK ((state = ANY (ARRAY['live'::text, 'consumed'::text]))),
     CONSTRAINT sandbox_session_captures_storage_key_check CHECK ((storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/mem'::text)),
     CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
@@ -63617,6 +63617,8 @@ CREATE TABLE public.sandbox_sessions (
     fork_capture_id uuid,
     fork_requested_at timestamp with time zone,
     fork_local_refused_at timestamp with time zone,
+    template_save_requested_at timestamp with time zone,
+    saved_template_id uuid,
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
@@ -63683,6 +63685,13 @@ COMMENT ON COLUMN public.sandbox_sessions.task_output IS 'ADR-20261116182615: th
 
 
 --
+-- Name: COLUMN sandbox_sessions.template_save_requested_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.template_save_requested_at IS 'ADR-20261129160000: apid asked agentd for a template capture of this running session.';
+
+
+--
 -- Name: sandbox_storage_hours; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63707,16 +63716,34 @@ CREATE TABLE public.sandbox_templates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
     name text NOT NULL,
-    app_id uuid NOT NULL,
+    app_id uuid,
     start_cmd text,
     ready_cmd text,
     ready_timeout_s integer DEFAULT 60 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    source_session_id uuid,
+    capture_id uuid,
+    state text DEFAULT 'ready'::text NOT NULL,
+    outcome_code text,
+    outcome_message text,
+    preset text,
+    ram_mb integer,
+    vcpu integer,
+    network_mode text,
+    idle_timeout_sec integer,
+    image_ref text,
+    image_job_id uuid,
+    base_template_id uuid,
+    browser boolean DEFAULT false NOT NULL,
+    egress_allow text[],
+    egress_deny text[],
     CONSTRAINT sandbox_templates_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_templates_ready_cmd_check CHECK (((ready_cmd IS NULL) OR ((char_length(ready_cmd) >= 1) AND (char_length(ready_cmd) <= 4096)))),
     CONSTRAINT sandbox_templates_ready_timeout_s_check CHECK (((ready_timeout_s >= 1) AND (ready_timeout_s <= 600))),
-    CONSTRAINT sandbox_templates_start_cmd_check CHECK (((start_cmd IS NULL) OR ((char_length(start_cmd) >= 1) AND (char_length(start_cmd) <= 4096))))
+    CONSTRAINT sandbox_templates_source_check CHECK ((((app_id IS NOT NULL) AND (source_session_id IS NULL) AND (capture_id IS NULL)) OR ((app_id IS NULL) AND (source_session_id IS NOT NULL) AND (preset IS NOT NULL) AND (ram_mb IS NOT NULL) AND (network_mode IS NOT NULL) AND (idle_timeout_sec IS NOT NULL)))),
+    CONSTRAINT sandbox_templates_start_cmd_check CHECK (((start_cmd IS NULL) OR ((char_length(start_cmd) >= 1) AND (char_length(start_cmd) <= 4096)))),
+    CONSTRAINT sandbox_templates_state_check CHECK (((state = ANY (ARRAY['saving'::text, 'ready'::text, 'failed'::text])) AND ((state <> 'failed'::text) OR (outcome_code IS NOT NULL)) AND ((state <> 'ready'::text) OR (app_id IS NOT NULL) OR (capture_id IS NOT NULL)) AND ((outcome_code IS NULL) OR ((char_length(outcome_code) >= 1) AND (char_length(outcome_code) <= 64))) AND ((outcome_message IS NULL) OR (char_length(outcome_message) <= 1024))))
 );
 
 
@@ -63725,6 +63752,20 @@ CREATE TABLE public.sandbox_templates (
 --
 
 COMMENT ON TABLE public.sandbox_templates IS 'ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.';
+
+
+--
+-- Name: COLUMN sandbox_templates.source_session_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_templates.source_session_id IS 'ADR-20261129160000: the session a saved template was captured from; NULL for a built template.';
+
+
+--
+-- Name: COLUMN sandbox_templates.capture_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_templates.capture_id IS 'ADR-20261129160000: the live capture (purpose template) sessions started from a saved template restore.';
 
 
 --
