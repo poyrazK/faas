@@ -56460,6 +56460,49 @@ components:
         status: {type: string, enum: [accepted, ignored, signaled, unmatched]}
         duplicate: {type: boolean, description: True when this endpoint already accepted the same provider event ID.}
         accepted_at: {type: string, format: date-time}
+    AppWebhookDataChange:
+      type: object
+      description: Data API row changes a webhook receives (ADR-20261129210000). A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
+      required: [rules]
+      additionalProperties: false
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/AppWebhookDataChangeRule'
+    AppWebhookDataChangeRule:
+      type: object
+      description: One table's changes. Ops omitted matches every operation.
+      required: [table]
+      additionalProperties: false
+      properties:
+        table:
+          type: string
+          description: SCHEMA.TABLE, for example api.orders.
+          pattern: '^[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}$'
+        ops:
+          type: array
+          description: Operations to receive; omit for all.
+          uniqueItems: true
+          items: {type: string, enum: [insert, update, delete]}
+        changed:
+          type: array
+          description: Updates are delivered only when one of these columns changed; inserts and deletes are unaffected.
+          maxItems: 32
+          uniqueItems: true
+          items: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_$]{0,62}$'}
+    DataAPIChangeWebhookPayload:
+      type: object
+      description: Payload of a data_api.change webhook delivery (ADR-20261129210000), the change event the Data API published. Delivery is at least once; deduplicate by id.
+      required: [id, type, data]
+      properties:
+        id: {type: string, format: uuid, description: Stable change event ID.}
+        type: {type: string, description: 'SCHEMA.TABLE.inserted, .updated or .deleted.'}
+        time: {type: string, format: date-time}
+        data:
+          description: 'The change: schema, table, op, key, new, old, changed, sequence and txid.'
     AppWebhookResponse:
       description: |
         An outbound webhook subscription. Carries the masked HMAC secret;
@@ -56496,7 +56539,7 @@ components:
           enum:
             - '***'
         event_filter:
-          description: Subscribed events; an empty filter selects standard platform events. app.health.changed requires explicit selection.
+          description: Subscribed events; an empty filter selects standard platform events. app.health.changed and data_api.change require explicit selection.
           type: array
           items:
             type: string
@@ -56556,6 +56599,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -56577,6 +56621,8 @@ components:
         updated_at:
           type: string
           format: date-time
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         id: 0123456789abcdef0123456789abcdef
         app_id: fedcba9876543210fedcba9876543210
@@ -57002,7 +57048,7 @@ components:
           minLength: 1
           maxLength: 256
         event_filter:
-          description: Events to subscribe to; omit or leave empty for standard platform events. Select app.health.changed explicitly to enable health notifications.
+          description: Events to subscribe to; omit or leave empty for standard platform events. Select app.health.changed explicitly to enable health notifications, and data_api.change with data_change for Data API row changes.
           type: array
           items:
             type: string
@@ -57062,6 +57108,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -57081,6 +57128,8 @@ components:
         enabled:
           type: boolean
           default: true
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         target_url: https://example.com/hook
         webhook_secret: shh
@@ -57189,6 +57238,7 @@ components:
               - stored_workflow.recovery_health_alert
               - stored_workflow.recovery_health_recovered
               - stored_workflow.recovery_polling_status
+              - data_api.change
           maxItems: 32
         retry_policy:
           type: string
@@ -57205,6 +57255,8 @@ components:
           description: "Wire envelope for future deliveries; existing delivery rows are unchanged. Switching to datadog requires a new webhook_secret holding the Datadog API key."
         enabled:
           type: boolean
+        data_change:
+          $ref: '#/components/schemas/AppWebhookDataChange'
       example:
         target_url: https://example.com/hook2
         delivery_format: cloudevents

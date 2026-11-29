@@ -313,6 +313,9 @@ from .app_wake_response import AppWakeResponse
 from .app_wake_timeline_response import AppWakeTimelineResponse
 from .app_wake_timeline_response_trigger_class_histogram import AppWakeTimelineResponseTriggerClassHistogram
 from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineResponseTriggerHistogram
+from .app_webhook_data_change import AppWebhookDataChange
+from .app_webhook_data_change_rule import AppWebhookDataChangeRule
+from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -622,6 +625,7 @@ from .custom_stage import CustomStage
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
+from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
@@ -3633,6 +3637,9 @@ __all__ = (
     "AppWakeTimelineResponse",
     "AppWakeTimelineResponseTriggerClassHistogram",
     "AppWakeTimelineResponseTriggerHistogram",
+    "AppWebhookDataChange",
+    "AppWebhookDataChangeRule",
+    "AppWebhookDataChangeRuleOpsItem",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -3926,6 +3933,7 @@ __all__ = (
     "DailyUsageListResponse",
     "DailyUsagePoint",
     "DailyUsageResponse",
+    "DataAPIChangeWebhookPayload",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",

@@ -18252,6 +18252,11 @@ const (
 	// DataAPIChangeHooksBacklogWarnPercent of it.
 	DataAPIChangeHooksBacklogMax         = 100_000
 	DataAPIChangeHooksBacklogWarnPercent = 90
+	// A webhook's data_change filter (ADR-20261129210000) holds at most
+	// this many rules, each naming at most this many changed columns. The
+	// migration's CHECK repeats the rule bound.
+	AppWebhookDataChangeRulesMax   = 16
+	AppWebhookDataChangeColumnsMax = 32
 	// The runtime rereads its access gate (which relations are row-secured,
 	// whether public reads and RPCs are still safe) at most this often while
 	// it serves, and after every snapshot restore (ADR 20261026140223

@@ -1765,6 +1765,60 @@ An event's `data` holds the change:
   count toward your account's event limits like any publication. See
   [ADR 20261022121642](adr/20261022121642-data-api-change-hooks.md).
 
+### Send changes to a webhook
+
+To call a URL when data changes, without writing an app, point a table's
+changes at a webhook. Hook the table and enable change hooks first (steps 1
+and 2 above), then:
+
+```sh
+gregale data-api hooks on shop-data api.orders update --changed status \
+  --webhook https://example.com/hooks/orders
+```
+
+Name the operations after the table (`insert`, `update`, `delete`; none means
+all). `--changed` limits updates to those that changed one of the columns;
+inserts and deletes are not affected. The first time a URL is used, Gregale
+creates a webhook on the Data API app for row changes only and prints its
+signing secret once; later commands with the same URL add a rule to that
+webhook (a rule for the same table replaces the old one). A webhook holds up
+to 16 rules.
+
+```sh
+gregale data-api hooks actions shop-data          # what goes where
+gregale data-api hooks off shop-data api.orders   # stop sending a table
+```
+
+Each matching change is one delivery of the `data_api.change` event, signed
+([verify it](webhook-receiver-verification.md)), retried and logged like
+every app webhook: `gregale webhooks deliveries` shows them. The body is the
+change event, so deduplicate by `id`:
+
+```json
+{"id": "6c1f…", "type": "api.orders.updated", "time": "2026-11-29T10:00:00Z",
+ "data": {"schema": "api", "table": "orders", "op": "update", "key": {"id": 7},
+          "new": {"id": 7, "status": "paid"}, "old": {"id": 7, "status": "new"},
+          "changed": ["status"], "sequence": 1042, "txid": 88123}}
+```
+
+- **Same filters over the API.** Any webhook of the Data API app can select
+  the event: `"event_filter": ["data_api.change"]` with
+  `"data_change": {"rules": [{"table": "api.orders", "ops": ["update"],
+  "changed": ["status"]}]}`. The event and the rules go together, and a
+  webhook with an empty event filter (every standard event) never receives
+  row changes.
+- **Order and retries.** Deliveries are queued in the order changes publish;
+  each is retried on its own under the webhook's retry policy, so a receiver
+  can see them out of order after a failure. Use `data.sequence` to order
+  one row's changes.
+- **Backpressure.** If your account's webhook outbox is full, the change is
+  not lost: the Data API retries it, and changes recorded after it wait,
+  until receivers drain the backlog. A webhook that keeps failing fills the
+  outbox, so disable or fix it.
+- **Quota.** These webhooks belong to the Data API app and count toward your
+  plan's webhooks. See
+  [ADR 20261129210000](adr/20261129210000-data-api-change-webhook-actions.md).
+
 ## Vector search
 
 Store your own embeddings and find the nearest rows under RLS. Enable pgvector

@@ -6309,7 +6309,7 @@ var cliCommands = []cliCommand{
 					{Name: "function", Value: "NAME", Short: "RPC name (default match_<table>)"},
 					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
 					{Name: "print", Short: "print the migration instead of writing it"},
-				}, Examples: []string{"gregale data-api search add api.docs --text title,body", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body --text title,body --hybrid", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body","gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
+				}, Examples: []string{"gregale data-api search add api.docs --text title,body", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body --text title,body --hybrid", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body", "gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
 				{Name: "drain", Short: "Wake a parked Data API on a schedule to embed queued rows", Positionals: []string{"<name>"}, Notes: []string{"Shares the change hooks drain cron: one platform cron per app. Each wake is billed run time and counts against the plan's cron limit (none on Free)."}, Flags: []cliFlag{
 					{Name: "every", Value: "DURATION", Short: "1m-30m dividing an hour, 1h-12h dividing a day, 24h, or off"},
 				}, Examples: []string{"gregale data-api search drain shop-data --every 10m", "gregale data-api search drain shop-data --every off"}},
@@ -6393,6 +6393,18 @@ var cliCommands = []cliCommand{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 					{Name: "no-restart", Short: "store settings without a fresh restart"},
 				}},
+				{Name: "on", Short: "Deliver a table's row changes to a webhook, without code", Positionals: []string{"<name>", "<schema.table>", "[insert|update|delete...]"},
+					Notes: []string{"An existing webhook of the app for the URL gains the rule (a rule for the same table is replaced); otherwise a webhook for row changes only is created and its signing secret shown once.",
+						"Deliveries are data_api.change events signed, retried and logged like every app webhook. The table must be hooked and change hooks enabled."}, Flags: []cliFlag{
+						{Name: "webhook", Value: "URL", Short: "the URL to deliver changes to (required)"},
+						{Name: "changed", Value: "COL[,...]", Short: "deliver updates only when one of these columns changed"},
+						{Name: "secret", Value: "SECRET", Short: "signing secret for a new webhook (generated when empty)"},
+					}, Examples: []string{"gregale data-api hooks on shop-data api.orders update --changed status --webhook https://example.com/orders", "gregale data-api hooks on shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/"}},
+				{Name: "off", Short: "Stop delivering a table's row changes to webhooks", Positionals: []string{"<name>", "<schema.table>"},
+					Notes: []string{"A webhook left without rules stops receiving row changes; one that received nothing else is deleted."}, Flags: []cliFlag{
+						{Name: "webhook", Value: "URL", Short: "only this webhook (default: every webhook with a rule for the table)"},
+					}, Examples: []string{"gregale data-api hooks off shop-data api.orders"}},
+				{Name: "actions", Short: "List the webhooks that receive row changes and their rules", Positionals: []string{"<name>"}},
 			}},
 			{Name: "live", Short: "Live reads: results that stay current over a realtime connection", Subcommands: []cliSub{
 				{Name: "enable", Short: "Enable live queries, usage reporting and a live-only endpoint", Notes: []string{"Creates a live-only realtime endpoint."}, Positionals: []string{"<name>"}, Flags: []cliFlag{

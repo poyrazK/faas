@@ -165,6 +165,8 @@ export type { AppUsageSummaryResponse } from './models/AppUsageSummaryResponse.j
 export type { AppWakeHistoryPage } from './models/AppWakeHistoryPage.js';
 export type { AppWakeResponse } from './models/AppWakeResponse.js';
 export type { AppWakeTimelineResponse } from './models/AppWakeTimelineResponse.js';
+export type { AppWebhookDataChange } from './models/AppWebhookDataChange.js';
+export type { AppWebhookDataChangeRule } from './models/AppWebhookDataChangeRule.js';
 export type { AppWebhookDeliveryAttemptListResponse } from './models/AppWebhookDeliveryAttemptListResponse.js';
 export type { AppWebhookDeliveryAttemptResponse } from './models/AppWebhookDeliveryAttemptResponse.js';
 export type { AppWebhookDeliveryHealthResponse } from './models/AppWebhookDeliveryHealthResponse.js';
@@ -308,6 +310,7 @@ export type { CustomStage } from './models/CustomStage.js';
 export type { DailyUsageListResponse } from './models/DailyUsageListResponse.js';
 export type { DailyUsagePoint } from './models/DailyUsagePoint.js';
 export type { DailyUsageResponse } from './models/DailyUsageResponse.js';
+export type { DataAPIChangeWebhookPayload } from './models/DataAPIChangeWebhookPayload.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
 export type { DatabaseSwitch } from './models/DatabaseSwitch.js';
 export type { DatabaseSwitchDrain } from './models/DatabaseSwitchDrain.js';

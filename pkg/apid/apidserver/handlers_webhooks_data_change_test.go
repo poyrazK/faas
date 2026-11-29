@@ -1,0 +1,74 @@
+package apidserver_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+)
+
+// adr: 20261129210000 — a webhook selects Data API row changes with the
+// data_api.change event and data_change rules, always together.
+func TestAppWebhookDataChangeRules(t *testing.T) {
+	e := setupWebhookTest(t, api.PlanPro)
+	apidserver.MustSeedApp(t, e, "shop-data")
+	orders := &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{{Table: "api.orders", Ops: []string{"update"}, Changed: []string{"status"}}}}
+	base := "/v1/apps/shop-data/webhooks"
+
+	for _, tc := range []struct {
+		name string
+		req  api.CreateAppWebhookRequest
+		want string
+	}{
+		{"rules without the event", api.CreateAppWebhookRequest{EventFilter: []string{"deployment.live"}, DataChange: orders}, "select both or neither"},
+		{"rules with standard events", api.CreateAppWebhookRequest{DataChange: orders}, "select both or neither"},
+		{"the event without rules", api.CreateAppWebhookRequest{EventFilter: []string{api.DataAPIChangeWebhookEvent}}, "select both or neither"},
+		{"an invalid rule", api.CreateAppWebhookRequest{EventFilter: []string{api.DataAPIChangeWebhookEvent},
+			DataChange: &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{{Table: "orders"}}}}, "SCHEMA.TABLE"},
+	} {
+		tc.req.TargetURL, tc.req.WebhookSecret = "https://example.com/refused", "shh-test"
+		if r := e.Do(t, http.MethodPost, base, tc.req, nil); r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), tc.want) {
+			t.Fatalf("%s: %d %s", tc.name, r.Code, r.Body)
+		}
+	}
+
+	hook := mustCreateWebhook(t, e, "shop-data", api.CreateAppWebhookRequest{TargetURL: "https://example.com/orders", WebhookSecret: "shh-test",
+		EventFilter: []string{api.DataAPIChangeWebhookEvent}, DataChange: orders})
+	if hook.DataChange == nil || hook.DataChange.Rules[0].Table != "api.orders" {
+		t.Fatalf("created %+v", hook)
+	}
+
+	patch := func(req api.UpdateAppWebhookRequest) (int, api.AppWebhookResponse, string) {
+		r := e.Do(t, http.MethodPatch, base+"/"+hook.ID, req, nil)
+		var out api.AppWebhookResponse
+		_ = json.Unmarshal(r.Body.Bytes(), &out)
+		return r.Code, out, r.Body.String()
+	}
+	both := &api.AppWebhookDataChange{Rules: append(orders.Rules, api.AppWebhookDataChangeRule{Table: "api.users", Ops: []string{"insert"}})}
+	if code, out, body := patch(api.UpdateAppWebhookRequest{DataChange: both}); code != http.StatusOK || len(out.DataChange.Rules) != 2 {
+		t.Fatalf("replace rules: %d %s", code, body)
+	}
+	withDeploys := []string{api.DataAPIChangeWebhookEvent, "deployment.live"}
+	if code, out, body := patch(api.UpdateAppWebhookRequest{EventFilter: &withDeploys}); code != http.StatusOK || len(out.DataChange.Rules) != 2 {
+		t.Fatalf("an event filter keeping data_api.change keeps the rules: %d %s", code, body)
+	}
+	deploysOnly := []string{"deployment.live"}
+	if code, _, body := patch(api.UpdateAppWebhookRequest{EventFilter: &deploysOnly, DataChange: orders}); code != http.StatusBadRequest {
+		t.Fatalf("rules with a filter dropping the event: %d %s", code, body)
+	}
+	if code, out, body := patch(api.UpdateAppWebhookRequest{EventFilter: &deploysOnly}); code != http.StatusOK || out.DataChange != nil {
+		t.Fatalf("dropping the event clears the rules: %d %s", code, body)
+	}
+	if code, _, body := patch(api.UpdateAppWebhookRequest{DataChange: orders}); code != http.StatusBadRequest {
+		t.Fatalf("rules on a webhook without the event: %d %s", code, body)
+	}
+
+	// An app's own outbox events cannot claim the platform event name.
+	r := e.Do(t, http.MethodPost, "/v1/apps/shop-data/outbox", api.DeliverAppEventRequest{Destination: hook.ID, Type: api.DataAPIChangeWebhookEvent, Data: json.RawMessage(`{}`)}, nil)
+	if r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "platform event") {
+		t.Fatalf("outbox delivery used data_api.change: %s", r.Body)
+	}
+}

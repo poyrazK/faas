@@ -51,7 +51,9 @@ func TestEmbeddingStatusHandlerRefusesOtherIdentitiesAndBadReports(t *testing.T)
 	f := newFixture(t)
 	reports := &fakeEmbeddingReports{}
 	usage := f.token(t, workloadidentity.DataAPIUsageAudience)
-	table := func(fields string) string { return `{"version":1,"tables":[{"table":"docs","model":"m",` + fields + `}]}` }
+	table := func(fields string) string {
+		return `{"version":1,"tables":[{"table":"docs","model":"m",` + fields + `}]}`
+	}
 	valid := `{"version":1,"tables":[]}`
 	for name, tc := range map[string]struct {
 		token, body string

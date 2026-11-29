@@ -319,6 +319,10 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := appWebhookDataChangeProblem(req.EventFilter, req.DataChange); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := validateWebhookRetryPolicy(req.RetryPolicy); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -376,6 +380,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		RetryPolicy:        state.AppWebhookRetryPolicy(retryPolicy),
 		DeliveryFormat:     state.AppWebhookDeliveryFormat(deliveryFormat),
 		Enabled:            enabled,
+		DataChange:         req.DataChange,
 	}, limits)
 	if err != nil {
 		var quotaErr *state.AppWebhookQuotaError
@@ -616,6 +621,10 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	}
 	if req.Enabled != nil {
 		params.Enabled = req.Enabled
+	}
+	if prob := updatedAppWebhookDataChange(existing, req, &params); prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	switching := params.DeliveryFormat != nil && string(*params.DeliveryFormat) == api.AppWebhookDeliveryFormatDatadog &&
 		string(existing.DeliveryFormat) != api.AppWebhookDeliveryFormatDatadog
@@ -1009,6 +1018,7 @@ func appWebhookResponse(r state.AppWebhook) api.AppWebhookResponse {
 		Enabled:        r.Enabled,
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
+		DataChange:     r.DataChange,
 	})
 }
 

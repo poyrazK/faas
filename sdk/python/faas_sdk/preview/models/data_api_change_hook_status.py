@@ -20,7 +20,7 @@ class DataAPIChangeHookStatus:
     """The change hook delivery the app's runtime last reported."""
 
     reported_at: datetime.datetime
-    """When the platform received the report."""
+    """When the platform received the embedding report."""
     pending: int
     """Recorded changes waiting to publish."""
     failed: int
