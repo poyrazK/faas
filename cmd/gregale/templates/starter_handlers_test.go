@@ -325,6 +325,10 @@ func TestS3UploaderStarterKeepsRawBodyForEveryContentType(t *testing.T) {
 	}
 }
 
+func TestS3UploaderBrowserMultipart(t *testing.T) {
+	runNodeStarterTests(t, "s3-uploader", "browser-upload.test.js")
+}
+
 func TestPostgresStarterMigrationCredentialBoundary(t *testing.T) {
 	runNodeStarterTests(t, "rest-api-postgres", "test/migration.test.js")
 	runNodeStarterTests(t, "customer-platform", "test/migration.test.js")

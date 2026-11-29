@@ -96,6 +96,8 @@ class Problem:
     detail: str | Unset = UNSET
     limit: int | None | Unset = UNSET
     observed: int | None | Unset = UNSET
+    limit_kind: str | Unset = UNSET
+    """Machine-readable quota identifier for the limit and observed fields."""
     limit_bytes: int | None | Unset = UNSET
     """Explicit byte limit for request-body and other byte-oriented errors."""
     observed_bytes: int | None | Unset = UNSET
@@ -284,6 +286,8 @@ class Problem:
         else:
             observed = self.observed
 
+        limit_kind = self.limit_kind
+
         limit_bytes: int | None | Unset
         if isinstance(self.limit_bytes, Unset):
             limit_bytes = UNSET
@@ -407,6 +411,8 @@ class Problem:
             field_dict["limit"] = limit
         if observed is not UNSET:
             field_dict["observed"] = observed
+        if limit_kind is not UNSET:
+            field_dict["limit_kind"] = limit_kind
         if limit_bytes is not UNSET:
             field_dict["limit_bytes"] = limit_bytes
         if observed_bytes is not UNSET:
@@ -575,6 +581,8 @@ class Problem:
 
         observed = _parse_observed(d.pop("observed", UNSET))
 
+        limit_kind = d.pop("limit_kind", UNSET)
+
         def _parse_limit_bytes(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -682,6 +690,7 @@ class Problem:
             detail=detail,
             limit=limit,
             observed=observed,
+            limit_kind=limit_kind,
             limit_bytes=limit_bytes,
             observed_bytes=observed_bytes,
             docs_url=docs_url,

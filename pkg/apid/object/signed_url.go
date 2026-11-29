@@ -35,10 +35,25 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 	if !s.AuthorizeBucketData(w, r, b, permission) {
 		return
 	}
-	if err := objectstorage.ValidateConditionalPut(provider, api.ObjectWriteConditions{IfMatch: req.IfMatch, IfNoneMatch: req.IfNoneMatch}); err != nil {
-		BucketProblem(w, err)
+	if req.ChecksumSHA256 != "" && !s.controlBucketBackend(b).SignedPutChecksumSHA256 {
+		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
+	if req.ChecksumMode != "" {
+		backend := s.controlBucketBackend(b)
+		if !backend.VerifiedDownloadSHA256 || req.VerifyMultipart && !backend.VerifiedMultipartDownloadSHA256 ||
+			req.ResumeRange != nil && !backend.ResumableVerifiedDownloads {
+			BucketProblem(w, objectstorage.ErrUnsupported)
+			return
+		}
+	}
+	if req.Method == http.MethodPut {
+		if err := objectstorage.ValidateConditionalPut(provider, api.ObjectWriteConditions{IfMatch: req.IfMatch, IfNoneMatch: req.IfNoneMatch}); err != nil {
+			BucketProblem(w, err)
+			return
+		}
+	}
+	var nativeVersion string
 	if req.VersionID != "" {
 		if _, capable := provider.(objectstorage.VersionReadPresigner); !capable {
 			BucketProblem(w, objectstorage.ErrUnsupported)
@@ -49,16 +64,32 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 			BucketProblem(w, objectstorage.ErrUnavailable)
 			return
 		}
-		if _, err := refs.ResolveObjectVersion(r.Context(), b.AccountID, b.ID, req.Key, req.VersionID); err != nil {
+		nativeVersion, err = refs.ResolveObjectVersion(r.Context(), b.AccountID, b.ID, req.Key, req.VersionID)
+		if err != nil {
 			BucketProblem(w, err)
 			return
 		}
+	}
+	var manifest *api.ObjectMultipartDownloadChecksum
+	if req.VerifyMultipart {
+		manifest, err = s.multipartDownloadChecksum(r.Context(), b, provider, req, nativeVersion)
+		if err != nil {
+			BucketProblem(w, err)
+			return
+		}
+		if req.ResumeRange != nil && !validMultipartDownloadResume(manifest, *req.ResumeRange) {
+			BucketProblem(w, objectstorage.ErrPreconditionFailed)
+			return
+		}
+		// Grant composite reads only after verifying the provider's part layout.
+		req.VerifyMultipart = manifest != nil
 	}
 	out, err := s.issueBucketObjectCapability(r, b, req, permission)
 	if err != nil {
 		BucketProblem(w, err)
 		return
 	}
+	out.MultipartChecksum = manifest
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -136,7 +167,7 @@ func (s *Service) prepareObjectURLCredentialWithLimit(r *http.Request, b state.O
 			return c, receipt, "", err
 		}
 		c.URL.ReceiptID = objectstorage.NewWriteReceiptID()
-		receipt = state.ObjectUploadCompletion{ID: c.URL.ReceiptID, AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, SubjectID: c.ID, Key: req.Key, Bytes: *req.SizeBytes, ContentType: req.ContentType, Status: "pending", Origin: "gateway", QueueNodeSettlement: enroll, Protection: protection, Encryption: encryption}
+		receipt = state.ObjectUploadCompletion{ID: c.URL.ReceiptID, AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, SubjectID: c.ID, Key: req.Key, Bytes: *req.SizeBytes, ContentType: req.ContentType, Status: "pending", Origin: "gateway", QueueNodeSettlement: enroll, Protection: protection, Encryption: encryption, ChecksumSHA256: req.ChecksumSHA256}
 	}
 	return c, receipt, secret, nil
 }

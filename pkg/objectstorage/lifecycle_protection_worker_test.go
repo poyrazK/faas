@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // adr: 620
@@ -85,6 +86,33 @@ func TestLifecycleProtectionWorkerProgressHTTP(t *testing.T) {
 			j, err = s.Step(t.Context(), f.bucket, f.policy)
 			if err != nil || j.State != "completed" || deletes.Load() != 1 {
 				t.Fatal("held version blocked scan completion", j, err)
+			}
+			page, err := f.reopen().(state.ObjectLifecycleHistoryStore).ListObjectLifecycleScans(t.Context(), f.bucket, 1, "")
+			want := api.ObjectLifecycleObjectOutcomes{
+				PermanentDeletions: 1, ExactVersionAbsencesVerified: 1,
+				DeferredByObjectLock: api.ObjectLifecycleActionsPerStep + 1,
+			}
+			if err != nil || len(page.Items) != 1 || page.Items[0].Scan.ID != j.ID ||
+				page.Items[0].ObjectOutcomes == nil || *page.Items[0].ObjectOutcomes != want {
+				t.Fatalf("cleanup history did not retain deletion and protection outcomes: %+v, %v", page.Items, err)
+			}
+			details := f.reopen().(state.ObjectLifecycleDeletionHistoryStore)
+			filter := state.ObjectLifecycleDeletionFilter{Limit: 1, Prefix: "ke", Outcome: "deferred"}
+			first, err := details.ListObjectLifecycleDeletions(t.Context(), f.bucket, j.ID, filter)
+			if err != nil || len(first.Items) != 1 || first.NextCursor == "" || first.Items[0].Key != "key" ||
+				first.Items[0].RuleID != "expire" || first.Items[0].Outcome != "deferred" || first.Items[0].Verified {
+				t.Fatalf("first deferred deletion: %+v %v", first, err)
+			}
+			filter.Cursor = first.NextCursor
+			second, err := details.ListObjectLifecycleDeletions(t.Context(), f.bucket, j.ID, filter)
+			if err != nil || len(second.Items) != 1 || second.Items[0].ID == first.Items[0].ID {
+				t.Fatalf("duplicate or missing deferred deletion: %+v %v", second, err)
+			}
+			filter.Cursor, filter.Outcome = "", "completed"
+			settled, err := details.ListObjectLifecycleDeletions(t.Context(), f.bucket, j.ID, filter)
+			if err != nil || len(settled.Items) != 1 || settled.NextCursor != "" || !settled.Items[0].Verified ||
+				settled.Items[0].Effect != "permanent_delete" || !state.ValidObjectVersionID(settled.Items[0].VersionID) {
+				t.Fatalf("completed deletion history: %+v %v", settled, err)
 			}
 		})
 	}

@@ -8,5 +8,9 @@
 export type ObjectMultipartCompletedPart = {
   part_number: number;
   etag: string;
+  /**
+   * Expected base64 SHA-256 of the part. Required for SHA-256 sessions.
+   */
+  checksum_sha256?: string;
 };
 
