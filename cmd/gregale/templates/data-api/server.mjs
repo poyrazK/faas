@@ -25,6 +25,7 @@ import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAl
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
+import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { uploadTable } from './storage-sessions.mjs'
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
@@ -46,6 +47,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   const usage = createUsage(config.usage, { access: accessReport(config) })
   // Change hooks (ADR-20261022121642) borrow free engine slots, never queue.
   const changes = createChangeRelay(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
+  // Embeddings (ADR-20261129170000) borrow free engine slots the same way.
+  const embedder = createEmbedder(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
   const transfers = { active: 0 }
   let hooksRequests = 0
   const server = http.createServer(async (req, res) => {
@@ -116,13 +119,15 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.
     if (changes && writes) res.once('finish', () => { if (res.statusCode < 300) changes.kick() })
+    // A committed write may have queued rows to embed.
+    if (embedder && writes) res.once('finish', () => { if (res.statusCode < 300) embedder.kick() })
     let rpc
     if (req.url.startsWith('/rest/v1/')) {
       const raw = req.url.slice('/rest/v1/'.length).split('?')[0]
       let path
       try { path = decodeURIComponent(raw) } catch { return problem(res, 400, 'invalid_path') }
       // Only the change event relay reads its tables, over loopback.
-      if ([...relayTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
+      if ([...relayTables, ...embedTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
       if (path.includes('/')) {
         const match = /^rpc\/([a-z][a-z0-9_]{0,62})$/.exec(path)
         const read = ['GET', 'HEAD'].includes(req.method)
@@ -130,8 +135,9 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         if (raw !== path || !match) return problem(res, 404, 'not_found')
         rpc = { schema, name: match[1] }
         if (!guarded && !config.functions?.some(f => f.schema === rpc.schema && f.name === rpc.name)) return problem(res, 404, 'not_found')
-        // Only public functions take GET, which PostgREST runs read-only.
-        if (req.method !== 'POST' && !(read && publicRpcListed(config, rpc))) return problem(res, 405, 'method_not_allowed')
+        // Public functions and server keys take GET, which PostgREST runs
+        // read-only; the MCP read tools call functions that way.
+        if (req.method !== 'POST' && !(read && (publicRpcListed(config, rpc) || /^Bearer gdsk_/i.test(req.headers.authorization ?? '')))) return problem(res, 405, 'method_not_allowed')
       }
     }
     if (!storage && !['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
@@ -315,9 +321,32 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
           if (!deadline.enter('upstream')) return
           return await handleStorage({ req, res, route: storage, config, token, deadline, release, transfers, client: concurrencyKey, upstreamPort, problem })
         }
+        // A search function's query text is embedded here, after every
+        // check, so refused requests never spend AI calls.
+        const search = rpc && embedder ? embedder.searchTarget(rpc) : null
+        let body = null, extraHeaders = null
+        if (search) {
+          if (!deadline.check()) return
+          const read = ['GET', 'HEAD'].includes(req.method)
+          let text = null
+          if (read) text = new URL(req.url, 'http://127.0.0.1').searchParams.get('query')
+          else {
+            body = await readBody(req, limits.bodyBytes)
+            if (body === null) return problem(res, 413, 'request_too_large')
+            try { const args = JSON.parse(body.toString('utf8') || '{}'); if (typeof args?.query === 'string') text = args.query } catch { /* the engine answers */ }
+          }
+          if (text !== null) {
+            if (text.length > limits.embedQueryMaxChars) return problem(res, 422, 'data_api_query_too_long', { limit: limits.embedQueryMaxChars, observed: text.length })
+            try { extraHeaders = { [queryEmbeddingHeader]: await embedder.queryHeader(search, text, deadline.signal) } } catch (error) {
+              if (!deadline.check()) return
+              return problem(res, error instanceof EmbeddingError ? error.status : 503, error instanceof EmbeddingError ? error.code : 'data_api_embeddings_unavailable')
+            }
+            if (!deadline.check()) return
+          }
+        }
         const internal = await new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(key)
         if (!deadline.check()) return
-        proxy(req, res, internal, upstreamPort, config, guarded ? `/__gregale/contract/${guarded[1]}/rest/v1` : '/rest/v1', deadline, userLease, guarded ? null : publicCache)
+        proxy(req, res, internal, upstreamPort, config, guarded ? `/__gregale/contract/${guarded[1]}/rest/v1` : '/rest/v1', deadline, userLease, guarded ? null : publicCache, { body, extraHeaders })
       } catch { problem(res, 503, 'data_api_unavailable') }
       finally { if (userLease) userLease.settled() }
     }).finally(() => serverKeyLease?.settled())
@@ -327,7 +356,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   // The engine's owner calls this when the engine stops, starts, reloads or
   // is restored, so /healthz never answers for an engine that is gone.
   server.invalidateHealth = () => health.invalidate()
-  server.on('close', () => { usage?.stop(); changes?.stop() })
+  server.embedder = embedder
+  server.on('close', () => { usage?.stop(); changes?.stop(); embedder?.stop() })
   return server
 }
 
@@ -379,13 +409,17 @@ async function readiness(res, health, contract = {}, deadline, userLease) {
   return healthResponse(res, ready ? 200 : 503, { ready, ...(ready ? contract : {}) })
 }
 
-function proxy(req, res, token, port, config, restBasePath, deadline, userLease, publicCache = null) {
+function proxy(req, res, token, port, config, restBasePath, deadline, userLease, publicCache = null, { body = null, extraHeaders = null } = {}) {
   const declared = Number(req.headers['content-length'] ?? 0)
   if (!Number.isSafeInteger(declared) || declared < 0 || declared > limits.bodyBytes) return problem(res, 413, 'request_too_large')
   const headers = { authorization: `Bearer ${token}` }
   // Forward only PostgREST's data contract, never client-supplied internal
   // identity, proxy credentials or hop-by-hop headers.
   for (const name of ['accept', 'content-type', 'prefer', 'range', 'range-unit', 'accept-profile', 'content-profile']) if (req.headers[name]) headers[name] = req.headers[name]
+  // Gateway-owned headers, such as a search's query vector.
+  if (extraHeaders) Object.assign(headers, extraHeaders)
+  // A body the gateway already read (to embed a query) is sent as read.
+  if (body) headers['content-length'] = String(body.length)
   const path = ['/openapi.json', '/openapi-3.1.json'].includes(req.url) ? '/' : req.url.slice('/rest/v1'.length)
   if (!deadline.enter('upstream') || !deadline.dispatch()) return
   userLease?.dispatched()
@@ -411,7 +445,22 @@ function proxy(req, res, token, port, config, restBasePath, deadline, userLease,
   req.on('aborted', () => upstream.destroy())
   res.on('close', () => { if (!res.writableEnded) upstream.destroy() })
   upstream.on('error', () => { if (deadline.check()) problem(res, 503, 'data_api_unavailable') })
-  req.pipe(upstream)
+  if (body) upstream.end(body)
+  else req.pipe(upstream)
+}
+
+// readBody reads a request body up to limit bytes, or returns null.
+function readBody(req, limit) {
+  return new Promise(resolve => {
+    const chunks = []
+    let bytes = 0
+    req.on('data', chunk => {
+      bytes += chunk.length
+      if (bytes > limit) { resolve(null); req.destroy() } else chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', () => resolve(null))
+  })
 }
 
 function openAPISpec(response, res, config, restBasePath, deadline, version31 = false) {
@@ -434,8 +483,8 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
       delete document.schemes
       document.basePath = restBasePath
       const schema = response.req.getHeader('accept-profile') ?? config.schemas[0]
-      // The change event tables are the relay's, never part of the API.
-      for (const table of [...relayTables, uploadTable]) {
+      // The change event and embedding tables are the runtime's, never part of the API.
+      for (const table of [...relayTables, ...embedTables, uploadTable]) {
         delete document.paths?.[`/${table}`]
         delete document.definitions?.[table]
         for (const name of Object.keys(document.parameters ?? {})) if (name === `body.${table}` || name.startsWith(`rowFilter.${table}.`)) delete document.parameters[name]
@@ -502,6 +551,16 @@ export async function main(env = process.env) {
       runtimeFailure('data_api_change_events_unavailable')
       config.changeEventsUnavailable = true
     }
+  }
+  // Embeddings fail closed alone, like change hooks: an incomplete queue
+  // turns them off and the API keeps serving.
+  try { config.embeddingsInstalled = await checkEmbeddings(config.connection, config.schemas[0]) } catch (error) {
+    if (!(error instanceof UnsafeConfiguration)) {
+      runtimeFailure('data_api_database_unavailable')
+      throw Object.assign(new Error('Database unavailable during startup'), { cause: error, reported: true })
+    }
+    runtimeFailure('data_api_embeddings_failed')
+    config.embeddingsInstalled = false
   }
   config.rowSecurity = await loadRowSecurity(config.connection, config.schemas)
   if (config.publicRpc) await bootCheck(() => checkPublicFunctions(config.connection, config.publicRpc, snapshot.functions), 'data_api_public_rpc_unsafe', 'Unsafe public RPC configuration')

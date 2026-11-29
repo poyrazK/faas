@@ -128,7 +128,7 @@ export function failureReason(error) {
 // failed: without them every snapshot_prepare crash read only
 // data_api_configuration_invalid (ChronoLake finding 19).
 export function runtimeFailure(event, { stage, error } = {}) {
-  const allowed = ['data_api_configuration_invalid', 'data_api_database_unavailable', 'data_api_postgrest_start_failed', 'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_storage_unsafe', 'data_api_change_events_unavailable', 'data_api_change_event_rejected', 'data_api_change_events_unsettled', 'data_api_change_hooks_not_production', 'data_api_change_hooks_unbounded', 'data_api_access_recheck_unavailable']
+  const allowed = ['data_api_configuration_invalid', 'data_api_database_unavailable', 'data_api_postgrest_start_failed', 'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_storage_unsafe', 'data_api_change_events_unavailable', 'data_api_change_event_rejected', 'data_api_change_events_unsettled', 'data_api_change_hooks_not_production', 'data_api_change_hooks_unbounded', 'data_api_access_recheck_unavailable', 'data_api_embeddings_unconfigured', 'data_api_embeddings_failed', 'data_api_embeddings_unstored']
   const record = { time: new Date().toISOString(), level: 'error', event: allowed.includes(event) ? event : 'data_api_runtime_failed' }
   if (failureStages.has(stage)) record.stage = stage
   if (error !== undefined) record.reason = failureReason(error)

@@ -6294,14 +6294,16 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api policy add api.notes --owner-column subject", "gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin", "gregale data-api policy add api.countries --public-read --print"}},
 			}},
 			{Name: "search", Short: "Add vector similarity search to a table as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector."}, Flags: []cliFlag{
-					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000"},
+				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
+					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000 (known for text-embedding-3-small)"},
+					{Name: "embed-with", Value: "MODEL", Short: "embedding model the Data API calls through the AI gateway"},
+					{Name: "source", Value: "COLUMNS", Short: "comma-separated text columns to embed (with --embed-with)"},
 					{Name: "embedding", Value: "COLUMN", Short: "vector column, added when missing (default embedding)"},
 					{Name: "distance", Value: "cosine|l2|inner", Short: "distance the index and RPC use (default cosine)", ClosedSet: []string{"cosine", "l2", "inner"}},
 					{Name: "function", Value: "NAME", Short: "RPC name (default match_<table>)"},
 					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
 					{Name: "print", Short: "print the migration instead of writing it"},
-				}, Examples: []string{"gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
+				}, Examples: []string{"gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body", "gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
 			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},
