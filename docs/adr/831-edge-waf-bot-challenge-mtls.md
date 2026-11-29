@@ -1515,3 +1515,169 @@ Tests: `TestCheckInline` (the added families and DELETE allowed),
 `TestWAFReviewSpreadIsNotAFalsePositive`, and `TestBenignCorpus`,
 `TestCRSRegressionCorpus` and `TestInlineRuleSetCost` with
 `FAAS_WAF_FTW_DIR` set.
+
+## Amendment 22 (2026-11-27): warn and block check the body's first 2 KiB in-path
+
+Amendment 4 kept request bodies out of the in-path check, and amendment 21
+left that in place: `block` refused an attack in the URL or a header but let
+the same payload through in a JSON or form body, which is where most API
+injection arrives (review finding W3). Bodies were too costly to check
+in-path at the sampled size: a check costs about 60–100 µs per parsed JSON or
+form field (M3), so a full 8 KiB body of small fields took 20–50 ms and
+would empty the app's check budget (500 ms a second) at a few requests a
+second, turning `block` off for the app as amendment 21's long URIs did.
+
+Warn and block rules now also score the first `api.EdgeWAFMaxInlineBodyBytes`
+(2 KiB) of the body in-path. A typical API body of 10–30 fields adds 1–3 ms.
+
+- **Read once, put back.** The gateway reads the prefix once per request,
+  however many waf rules match, and puts the bytes back in front of the rest
+  of the body, so the app and the off-path sample receive the body
+  unchanged. A read error is left with the body for the proxy to report.
+- **The cut is not an evasion hole of its own.** A prefix cut inside a JSON
+  string or form field is processed as it is (`SecRequestBodyLimitAction
+  ProcessPartial`), and the rules still score what was parsed; a truncated
+  body does not fail as a parse error. A payload past 2 KiB passes the
+  in-path check, as one past `inspect_body_bytes` passes the sampled one: the
+  sampled check still scores the rule's whole `inspect_body_bytes` with every
+  rule family and reports it. Counting a long body as a detection, as
+  amendments 20 and 21 do for headers and URIs, would refuse most uploads and
+  is not done; `kind=validate` bounds and shapes bodies.
+- **Read only what admission reads anyway, under its deadlines.** Upload
+  admission (`admitRequestBody`) reads every body to the end before the app
+  wakes, except native gRPC to a gRPC app and upgrades, whose client may
+  send one message and wait for the reply (`requestBodyStreams`). The gate
+  reads only bodies admission would read, chunked ones included, so it
+  never makes a request wait for bytes the request would not have waited
+  for anyway. It reads under admission's deadlines on the connection (the
+  size-derived total and the 15 s sliding idle deadline), so a client that
+  sends its headers and stalls is held no longer than admission would hold
+  it; on a timeout or other read error the bytes read and the error are put
+  back, nothing is scored in-path, and admission answers as before. A
+  connection that cannot take a read deadline is not read. One known gap:
+  scoped local execution (the dev bridge) streams without admission, so a
+  full-duplex dev request under a body-checked block rule waits for 2 KiB,
+  the end of the body or the idle deadline.
+- **What is not scored** (`api.EdgeWAFInlineBodyInspectable`): a compressed
+  body (any `Content-Encoding` but `identity`), which carries no text the
+  rules can read in-path or sampled. Every `Content-Type` is scored: an app
+  may parse a body whatever type the client declares, so skipping by type
+  would let a client hide a JSON payload behind `application/octet-stream`,
+  and CRS parses an unknown type as one URL-encoded argument (901340),
+  which is cheap. Skipping bodies without a `Content-Length` would let a
+  client evade the check by sending chunked, so they are scored too.
+- **Charged by size.** A check reserves the app's inline budget for its
+  body before it runs (1 ms plus 6 µs a byte, the worst M3 rate), so a burst
+  of body checks cannot admit far more work than the app's balance and
+  hold check slots other accounts need; settle trues it up.
+- **Warn still samples.** A warn detection on a request with a body now
+  submits the off-path sample, so the body past the prefix is scored with
+  every family and reported (it was dropped before).
+- **Bounded twice.** The strict in-path engine sets `SecRequestBodyLimit` to
+  2 KiB, and `CheckInline` cuts a longer sample, so no caller can make a
+  check cost more than the prefix.
+
+**Rollout: platform flag `edge_waf_inline_body`**, off by default, and only
+for accounts `edge_waf_strict_inspection` also includes; the baseline in-path
+set never reads the body. A separate flag, because rules already in `block`
+would otherwise start refusing bodies `observe` only reported, including the
+documented false positives on GraphQL bodies (932235, 942290) and prose with
+SQL keywords (942350), with no change on the customer's side; and
+`edge_waf_strict_inspection` is already on for every account. Turn it on per
+account after checking its `observe` body detections; retire it with
+`edge_waf_strict_inspection`.
+
+**Addendum (2026-11-28): at most 6 body fields.** Criterion W1 (in-path
+p95 at most 2 ms at 100-500 req/s) was measured with bodies on the 4-vCPU
+EC2 test host (`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_BODY=1`:
+JSON of 10-40 fields, an 8 KiB upload, form posts and body-only attacks;
+two passes each, interleaved, runs with other work on the host discarded).
+The 2 KiB prefix alone failed it: p95 4.8 / 5.0-6.8 / 8.3-8.9 ms at
+100 / 250 / 500 req/s (no bodies: 1.35-1.41 ms), and 512 B or 1 KiB did not
+fix it (2.7-3.7 and 4.6-6.8 ms). A profile showed why: CRS runs each body
+rule once per parsed field, and Coraza 3.8.1 copies the whole argument list
+for every rule (`collections.Map.FindAll`, 65% of a check's allocations),
+so the cost grows with fields, not bytes. The in-path check therefore also
+stops after `api.EdgeWAFMaxInlineBodyFields` (6) JSON leaf values or form
+pairs (`boundBodyFields`; other types are one argument to CRS). Coraza's
+`SecArgumentsLimit` is not used: it caps query arguments too, which would
+let padding hide a URL attack. Measured p95 by field cap at 100 / 250 /
+500 req/s:
+
+| Cap | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| 16 fields | 2.87 ms | 2.89-2.92 ms | 3.83-4.12 ms |
+| 8 fields | 1.81-1.87 ms | 1.87-1.90 ms | 2.28-2.48 ms |
+| 6 fields | 1.48 ms | 1.48 ms | 1.88-1.97 ms |
+| 4 fields | 1.46-1.47 ms | 1.44-1.46 ms | 1.58-1.68 ms |
+
+With 6 fields W1 passes with no check skipped; gatewayd-internal CPU per
+request rises from about 2.3 to 3.5 ms at 100 req/s. An attack past the
+sixth field (or past 2 KiB) passes the in-path check and is still scored
+and reported by the sampled check. Amendment 23 raises the cap to 12 with
+a patched Coraza.
+
+Tests: `TestCheckInline` (XSS and SQLi in a JSON body, a benign body, body
+headers without bytes), `TestCheckInlineBoundsBody`,
+`TestCheckInlineWithoutStrictInspection` (the baseline set ignores the body),
+`TestCheckInlineChargesBodyUpFront`, `TestEdgeWAFInlineBodyInspectable`,
+`TestApplyEdgeRuleWAFInlineBody` (the app receives the body unchanged, read
+under a deadline; compressed, native gRPC and flag-off bodies are not
+scored), `TestApplyEdgeRuleWAFInlineBodyBlocks`,
+`TestApplyEdgeRuleWAFInlineBodyStalledClient`,
+`TestApplyEdgeRuleWAFInlineBodyNeedsReadDeadline`,
+`TestApplyEdgeRuleWAFInlineBodyNotReadWithoutChecker`,
+`TestApplyEdgeRuleWAFWarnDetectionWithBodyIsSampled` and
+`TestApplyEdgeRuleWAFInlineBodyDoesNotWaitOnStreams`.
+
+## Amendment 23 (2026-11-28): a patched Coraza checks 12 body fields in-path
+
+**Context.** Amendment 22 caps the in-path body check at 6 fields because
+Coraza 3.8.1 rebuilds every argument's match for every CRS rule
+(`collections.Map.FindAll` and the `ARGS`/`ARGS_NAMES` concatenations): a
+check costs rules × fields allocations. An attacker can put a payload in the
+seventh field and pass the in-path check. The code is in Coraza's
+`internal/collections` package, so it cannot be changed from outside the
+module.
+
+**Decision.** Gregale builds against a vendored Coraza v3.8.1 in
+`third_party/coraza`, through a `replace` in `go.mod`, with one patch:
+collections count their writes and `FindAll` reuses the matches it built
+for the current count, handing each caller its own slice of pointers
+(`Transaction.GetField` filters it in place). `ConcatKeyed` caches while
+its parts report counts, and `replaceVariable` copies matches instead of
+renaming them in place, so a part's cached matches keep their own variable.
+`third_party/coraza/PATCHES.md` lists every local change and how to
+upgrade. The same patch is offered upstream
+(corazawaf/coraza#1889); when a Coraza release includes it, the `replace`
+and the directory go.
+
+`api.EdgeWAFMaxInlineBodyFields` rises from 6 to 12.
+
+**Evidence.** `BenchmarkInlineBody` (M3, interleaved, median of 5): 12
+fields 2.76 → 1.65 ms, 16 fields 4.33 → 1.91 ms, 32 fields 7.86 → 4.27 ms,
+with 23-25% fewer allocations. Criterion W1 on the 4-vCPU EC2 test host
+(same harness as amendment 22, two clean interleaved passes), in-path p95 at
+100 / 250 / 500 req/s:
+
+| Build | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| Stock Coraza, 6 fields (control) | 1.48 ms | 1.47-1.48 ms | 1.82-1.93 ms |
+| Patched, 12 fields | 1.63 ms | 1.58 ms | 1.90-1.91 ms |
+| Patched, 16 fields | 1.88-1.90 ms | 1.92-1.94 ms | 1.99-2.19 ms |
+
+12 fields passes with no check skipped and the same gatewayd-internal CPU
+per request as the control (2.4-3.4 ms); 16 fields does not hold 2 ms at
+500 req/s. Coraza's own unit tests and its CRS regression suite
+(`testing/coreruleset`, go-ftw) pass with the patch, and its CRS benchmarks
+on the same host improve too (`SimpleGET` −8%, `SimplePOST` −11%,
+`LargePOST` −1%).
+
+**Consequences.** We carry a fork until upstream ships the change: a
+Coraza upgrade means replacing the directory and re-applying
+`PATCHES.md`. An attack past the twelfth field (or past 2 KiB) still passes
+the in-path check and is scored and reported by the sampled check.
+
+Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
+(cache follows every write, caller-owned slices, concatenation does not
+rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).

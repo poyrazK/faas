@@ -184,7 +184,8 @@ client, never one that adds your Gregale credentials. For a download, request
 
 - URLs last five minutes by default and at most fifteen.
 - A PUT URL writes once: a retry of the same URL after success returns the
-  saved result instead of writing again.
+  saved result instead of writing again. A second PUT with a different size or
+  content gets `409 OperationAborted`; request a new URL to write again.
 - Each URL reserves storage when it is issued, so do not retry the issuing call
   automatically.
 - Revoking the API key or its bucket grant stops URLs that have not been used.
@@ -491,8 +492,17 @@ the limit and the days you asked for. Clearing a default and releasing a hold
 always work. Retention set before these caps is kept as it was.
 
 `GET /v1/apps/{app}/buckets/{bucket-id}/object-lock-capabilities` shows what
-your bucket supports. Enabling Object Lock on a bucket is permanent. Each
-change takes an operation ID you choose, which makes retries safe:
+your bucket supports. Enabling Object Lock on a bucket is permanent, and the
+bucket then keeps every object version.
+
+Some storage accepts Object Lock only when a bucket is created.
+Choose it then with `gregale add bucket NAME --app APP --object-lock` (API:
+`"object_lock": true`). Enabling it later on a bucket created without it is
+refused with `409 object_lock_requires_new_bucket` (S3 SDKs:
+`InvalidBucketState`); create a new bucket with Object Lock and move the
+objects there.
+
+Each change takes an operation ID you choose, which makes retries safe:
 
 ```sh
 gregale bucket protection legal-hold my-api BUCKET_ID notes.txt VERSION_ID ON OPERATION_ID

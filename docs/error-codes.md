@@ -288,6 +288,8 @@ See [Networking](networking.md).
 
 HTTP 400 Bad Request · Bad request; Invalid webhook
 
+See [Event-driven workloads](event-driven.md).
+
 ### `approval_denied`
 
 HTTP 403 Forbidden · Approval denied
@@ -1304,7 +1306,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
 
 ### `inbound_webhook_invalid`
 
@@ -1614,7 +1616,7 @@ See [Jobs](jobs.md).
 
 ### `job_quota_exceeded`
 
-HTTP 403 Forbidden · Job limit reached
+HTTP 403 Forbidden · Job limit reached; Job setting over plan limit
 
 See [Plans and pricing](plans.md).
 
@@ -1998,7 +2000,7 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached
+HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
 
@@ -2022,7 +2024,7 @@ See [Account and organization management](account.md#changing-roles-removing-mem
 
 ### `org_member_cap_exceeded`
 
-HTTP 403 Forbidden · Organization member limit reached
+HTTP 403 Forbidden · Organization has no free member seat; Organization member limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
 
@@ -2164,7 +2166,7 @@ See [Errors](errors.md).
 
 ### `outbound_provider_cooldown`
 
-Outbound provider requested a cooldown
+Outbound provider requested a cooldown; The provider is cooling down after failing calls
 
 ### `outbound_provider_cooldown_unavailable`
 
@@ -2179,6 +2181,10 @@ See [Outbound integrations](outbound-integrations.md).
 ### `outbound_qualification_not_authorized`
 
 The qualification probe cannot use this outbound integration
+
+### `outbound_rate_limited`
+
+Outbound integration rate limit reached
 
 ### `outbound_relay_not_supported`
 
@@ -2479,6 +2485,12 @@ See [Registry credentials](registry-credentials.md).
 HTTP 403 Forbidden · Plan doesn't allow private-registry credentials for jobs
 
 See [Registry credentials](registry-credentials.md).
+
+### `plan_limit_app_tasks`
+
+HTTP 429 Too Many Requests · App task limit reached
+
+See [Apps](apps.md#task-history).
 
 ### `plan_limit_apps`
 
@@ -3502,6 +3514,10 @@ HTTP 409 Conflict · Binding changed; Suggestion changed
 
 HTTP 409 Conflict · Split in flight; Undo in progress
 
+### `route_split_rule_conflict`
+
+HTTP 409 Conflict · Rule conflicts with a route split
+
 ### `route_split_unsupported`
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
@@ -3748,7 +3764,7 @@ Grype found CVEs at or above the plan's severity threshold
 
 ### `stage_snapshot_prepare_timeout`
 
-HTTP 422 Unprocessable Entity · Snapshot prime exceeded the scheduler deadline
+HTTP 422 Unprocessable Entity · Snapshot capture exceeded its budget; Snapshot prime exceeded the scheduler deadline
 
 The snapshot_prepare stage exceeded the scheduler's wall-clock ceiling
 
@@ -3778,7 +3794,7 @@ See [Static egress IP](static-egress-ip.md).
 
 ### `static_egress_ip_not_provisioned`
 
-HTTP 404 Not Found · Static egress IP not provisioned on this host
+HTTP 404 Not Found · Static egress IP not assigned to this account
 
 See [Static egress IP](static-egress-ip.md).
 
@@ -3978,9 +3994,9 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 403 Forbidden · Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
 
-See [CLI guide](cli-setup.md).
+See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 
 ### `unsupported_media_type`
 

@@ -129,6 +129,9 @@ const (
 	// persistent one, or a resume of one that is not paused
 	// (ADR-20261122132055 §1).
 	CodeSandboxNotPausable = "sandbox_not_pausable"
+	// CodeSandboxNotForkable: a fork of a session that is not running or
+	// paused with a capture, or is a task or closing (ADR-20261122132055 §3).
+	CodeSandboxNotForkable = "sandbox_not_forkable"
 	// CodeSandboxUnsupported: the request asks for something sessions do
 	// not offer yet; the detail names it.
 	CodeSandboxUnsupported = "sandbox_unsupported"
@@ -419,6 +422,43 @@ type UpdateSandboxRequest struct {
 	VolumeGB *int `json:"volume_gb,omitempty"`
 }
 
+// SandboxStorageHour is one metered hour of an account's paused sessions
+// (ADR-20261122132055 §8).
+type SandboxStorageHour struct {
+	Hour           time.Time `json:"hour"`
+	PausedSessions int       `json:"paused_sessions"`
+	CaptureBytes   int64     `json:"capture_bytes"`
+	VolumeBytes    int64     `json:"volume_bytes"`
+}
+
+// SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a
+// window and their total in GB-hours (GiB stored for an hour). Stored bytes
+// are metered, not billed, until their price is set.
+type SandboxStorageUsage struct {
+	From     time.Time            `json:"from"`
+	To       time.Time            `json:"to"`
+	Hours    []SandboxStorageHour `json:"hours"`
+	GBHours  float64              `json:"gb_hours"`
+	FreeGB   int64                `json:"free_gb"`
+	Billable bool                 `json:"billable"`
+}
+
+// ForkSandboxRequest forks a running or paused session
+// (ADR-20261122132055 §3): Count new sessions (1 when 0, at most the plan's
+// SandboxForkMax) start from its memory and volume as they are now. Kind is
+// the forks' kind, ephemeral when empty; Labels are theirs, the source's
+// when nil.
+type ForkSandboxRequest struct {
+	Count  int               `json:"count,omitempty"`
+	Kind   string            `json:"kind,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// ForkSandboxResponse lists the queued forks, each with its session token.
+type ForkSandboxResponse struct {
+	Forks []Sandbox `json:"forks"`
+}
+
 // Sandbox is one session. Token is a fresh session token for the data plane,
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
@@ -460,6 +500,9 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// StoredBytes is what the session keeps stored: its pause capture and
+	// its workspace volume's newest backup (ADR-20261122132055 §8).
+	StoredBytes int64 `json:"stored_bytes,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

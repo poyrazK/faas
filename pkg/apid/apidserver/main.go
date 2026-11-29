@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
+	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -865,6 +866,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR 20261110120000: never-verified accounts that hold nothing
 		// are scheduled for deletion 60 days after signup.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runUnverifiedAccountExpiry(ctx) })
+		// ADR-061 amendment 1: a deleted shared organization's slug is
+		// released 30 days after deletion.
+		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
+			go background.Staggered(ctx, background.StartSpread, func() { orgpurge.Run(ctx, purge, srv.audit, srv.log) })
+		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.claim.RunExpiry(ctx) })
 		// ADR-20261111140000: complimentary accounts return to Free at
 		// their end date.
@@ -1662,6 +1668,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionEnvironments(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED")) == "1", executionEnvironmentBases(deps.getenv)).
 		WithAppTaskAPIEnabled(appTaskAPIEnabledFromEnv(deps.getenv)).
 		WithListenersEnabled(strings.TrimSpace(deps.getenv("FAAS_TCP_LISTENERS_ENABLED")) == "1", strings.TrimSpace(deps.getenv("FAAS_UDP_LISTENERS_ENABLED")) == "1").
+		WithAIAccessTokenHostEnabled(strings.TrimSpace(deps.getenv("FAAS_AI_ACCESS_TOKEN_HOST_ENABLED")) == "1").
 		WithReleasePhaseEnabled(releasePhaseEnabledFromEnv(deps.getenv)).
 		WithAppForksEnabled(appForksEnabledFromEnv(deps.getenv)).
 		WithCrashSnapshotsEnabled(strings.TrimSpace(deps.getenv("FAAS_CRASH_SNAPSHOTS")) == "1").

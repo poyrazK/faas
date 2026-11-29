@@ -726,6 +726,7 @@ export type { MCPReadinessRole } from './models/MCPReadinessRole.js';
 export type { MCPReadinessSnapshot } from './models/MCPReadinessSnapshot.js';
 export type { MCPResourcePolicy } from './models/MCPResourcePolicy.js';
 export type { MCPToolLimit } from './models/MCPToolLimit.js';
+export type { MCPToolScanFinding } from './models/MCPToolScanFinding.js';
 export type { MemberListResponse } from './models/MemberListResponse.js';
 export type { MFAConfirmRequest } from './models/MFAConfirmRequest.js';
 export type { MFAConfirmResponse } from './models/MFAConfirmResponse.js';
@@ -1482,6 +1483,7 @@ export type { StoredWorkflowCheckEvidence } from './models/StoredWorkflowCheckEv
 export type { StoredWorkflowCheckExclusion } from './models/StoredWorkflowCheckExclusion.js';
 export type { StoredWorkflowCheckExpectation } from './models/StoredWorkflowCheckExpectation.js';
 export type { StoredWorkflowCheckScenario } from './models/StoredWorkflowCheckScenario.js';
+export type { StoredWorkflowEnvironment } from './models/StoredWorkflowEnvironment.js';
 export type { StoredWorkflowFailurePolicy } from './models/StoredWorkflowFailurePolicy.js';
 export type { StoredWorkflowFailurePolicyResponse } from './models/StoredWorkflowFailurePolicyResponse.js';
 export type { StoredWorkflowFailureTransition } from './models/StoredWorkflowFailureTransition.js';

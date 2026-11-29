@@ -360,6 +360,9 @@ type SandboxSession struct {
 	TaskOutput          []byte
 	Vcpu                pgtype.Int2
 	VolumeGb            pgtype.Int4
+	ForkCaptureID       pgtype.UUID
+	ForkRequestedAt     pgtype.Timestamptz
+	ForkLocalRefusedAt  pgtype.Timestamptz
 	PauseRequestedAt    pgtype.Timestamptz
 	ResumeRequestedAt   pgtype.Timestamptz
 	PausedAt            pgtype.Timestamptz
@@ -381,6 +384,8 @@ type SandboxSessionCapture struct {
 	VmstateBytes      int64
 	HasBacking        bool
 	VolumeBackupID    pgtype.UUID
+	Purpose           string
+	UploadedAt        pgtype.Timestamptz
 	State             string
 	CreatedAt         pgtype.Timestamptz
 	ConsumedAt        pgtype.Timestamptz
@@ -420,6 +425,15 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+type SandboxStorageHour struct {
+	AccountID      pgtype.UUID
+	Hour           pgtype.Timestamptz
+	PausedSessions int32
+	CaptureBytes   int64
+	VolumeBytes    int64
+	CreatedAt      pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

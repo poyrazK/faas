@@ -46,7 +46,7 @@ func runParkedAppLogs(ctx context.Context, client *Client, slug, deployment stri
 		}
 		return parkedLogsUnavailable(fmt.Sprintf("%s has no running instance and no instance with activity in the requested window; wake it with `gregale app wake %s`.", slug, slug))
 	}
-	header := fmt.Sprintf("%s is parked; showing the retained logs of its most recent instance %s (started %s, UTC day %s).", slug, instance.ID, instance.StartedAt, selector.Date)
+	header := fmt.Sprintf("%s is parked; showing the retained logs of its most recent instance %s (ready %s, UTC day %s).", slug, instance.ID, instance.StartedAt, selector.Date)
 	header += parkedArchivePendingNote(instance, time.Now())
 	_, _ = fmt.Fprintln(osStderr, header)
 	return runLogsExplainingMissingArchive(ctx, slug, deployment, api.LogFilter{Grep: filter.Grep, Level: filter.Level}, &selector, false, explain,
@@ -113,9 +113,19 @@ func parkedNoOutputMessage(ins api.InstanceResponse) string {
 }
 
 // retainedLineMatches applies --grep to an archived line the way the live
-// stream does: a case-insensitive literal substring.
-func retainedLineMatches(line, grep string) bool {
-	return grep == "" || strings.Contains(strings.ToLower(line), strings.ToLower(grep))
+// stream does: a case-insensitive literal substring of the log line. It
+// matched the whole JSON frame, so `instance`, `stream` or `":"` matched
+// every line (prod hunt r81); a frame that is not a log event keeps the raw
+// match.
+func retainedLineMatches(data, grep string) bool {
+	if grep == "" {
+		return true
+	}
+	var event api.LogEvent
+	if json.Unmarshal([]byte(data), &event) == nil {
+		data = event.Line
+	}
+	return strings.Contains(strings.ToLower(data), strings.ToLower(grep))
 }
 
 // retainedLineLevelMatches applies --level to an archived log frame the way

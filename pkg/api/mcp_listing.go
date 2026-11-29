@@ -28,6 +28,23 @@ type PutMCPListingRequest struct {
 	RegistryName string `json:"registry_name,omitempty"`
 	// ShowUsage shows the open customer count on the public page.
 	ShowUsage bool `json:"show_usage,omitempty"`
+	// Contract is the live server's format-2 catalog contract
+	// (mcphosting.MarshalContract) the CLI took with the tools. Production
+	// deploys are then checked against it (ADR-20261127191645). Without
+	// it a republish keeps the contract production deploys are checked
+	// against now, and its probe secret, unless DropContract is set.
+	Contract json.RawMessage `json:"contract,omitempty"`
+	// DropContract republishes without a contract, which ends the gate.
+	DropContract bool `json:"drop_contract,omitempty"`
+	// ProbeSecret names an app secret holding a bearer token for a server
+	// that checks credentials itself; the gate sends it when listing a
+	// candidate's tools. Empty on a republish that keeps the contract keeps
+	// the current one.
+	ProbeSecret string `json:"probe_secret,omitempty"`
+	// ScanReviewReason publishes despite high-severity tool safety scan
+	// findings (ADR-20261128135329): the seller's audited reason, at most
+	// MCPContractReasonMax bytes.
+	ScanReviewReason string `json:"scan_review_reason,omitempty"`
 }
 
 // MCPListingResponse is the owner's view of a published listing.
@@ -44,7 +61,63 @@ type MCPListingResponse struct {
 	// PageURL is the public page; ServerJSONURL is set with a registry name.
 	PageURL       string `json:"page_url"`
 	ServerJSONURL string `json:"server_json_url,omitempty"`
+	// ContractSHA256 is the published tool contract's digest; empty when
+	// the listing is not gated.
+	ContractSHA256 string `json:"contract_sha256,omitempty"`
+	ProbeSecret    string `json:"probe_secret,omitempty"`
+	// ToolScan is the tool safety scan of what was published.
+	ToolScan *MCPToolScan `json:"tool_scan,omitempty"`
 }
+
+// MCPToolScan is a tool safety scan as the seller sees it
+// (ADR-20261128135329).
+type MCPToolScan struct {
+	RuleSet   int                  `json:"rule_set"`
+	ScannedAt time.Time            `json:"scanned_at"`
+	High      int                  `json:"high"`
+	Medium    int                  `json:"medium"`
+	Low       int                  `json:"low"`
+	Truncated bool                 `json:"truncated,omitempty"`
+	Findings  []MCPToolScanFinding `json:"findings"`
+	// Review is the seller's reason for publishing despite high findings.
+	Review string `json:"review,omitempty"`
+}
+
+// MCPToolScanFinding is one rule match of a tool safety scan.
+type MCPToolScanFinding struct {
+	Rule     string `json:"rule"`
+	Severity string `json:"severity"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Excerpt  string `json:"excerpt,omitempty"`
+	// TextSHA256 digests the whole field; a review covers that exact text.
+	TextSHA256 string `json:"text_sha256,omitempty"`
+}
+
+// MCPToolScanBadge is what the public listing shows of the scan: no rules
+// or excerpts.
+type MCPToolScanBadge struct {
+	RuleSet   int       `json:"rule_set"`
+	ScannedAt time.Time `json:"scanned_at"`
+	// Status is "clean" (no high-severity findings) or "reviewed" (the
+	// seller shipped ReviewedHigh high findings with an audited reason).
+	Status       string `json:"status"`
+	ReviewedHigh int    `json:"reviewed_high,omitempty"`
+	// Source is what was scanned: "listing", the tools the seller
+	// published, or "deployment", the tools the live deployment served to
+	// the platform's deploy check.
+	Source string `json:"source"`
+}
+
+// MCPToolScanBadge statuses.
+const (
+	MCPToolScanClean    = "clean"
+	MCPToolScanReviewed = "reviewed"
+
+	MCPToolScanSourceListing    = "listing"
+	MCPToolScanSourceDeployment = "deployment"
+)
 
 // MCPListingInstall is how a client adds the server.
 type MCPListingInstall struct {
@@ -71,6 +144,12 @@ type PublicMCPListingResponse struct {
 	PublishedAt time.Time            `json:"published_at"`
 	// Customers is the open customer count, only when the seller shows it.
 	Customers *int64 `json:"customers,omitempty"`
+	// Changelog lists the tool contract changes shipped since the listing
+	// was published, newest first (ADR-20261127191645).
+	Changelog []MCPContractChangelogEntry `json:"changelog,omitempty"`
+	// ToolScan is the tool safety scan badge of the tools the server serves
+	// now (ADR-20261128135329).
+	ToolScan *MCPToolScanBadge `json:"tool_scan,omitempty"`
 }
 
 // GetMCPListing reads an app's published listing.

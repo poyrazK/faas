@@ -891,10 +891,11 @@ var cliCommands = []cliCommand{
 			},
 			{
 				Name:  "egress-flows",
-				Short: "Search the egress flow log: which account connected to an address, and when",
+				Short: "Search the egress flow log: which account connected to (or was blocked from) an address, and when",
 				Flags: []cliFlag{
 					{Name: "remote", Short: "remote IP address or CIDR"},
 					{Name: "account-id", Short: "account id (uuid)"},
+					{Name: "verdict", Short: "allowed or blocked (default: both)"},
 					{Name: "from", Short: "window start, RFC 3339"},
 					{Name: "to", Short: "window end, RFC 3339"},
 					{Name: "limit", Short: "maximum rows (1..1000)"},
@@ -952,6 +953,26 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "set", Short: "Change a hot setting without a rollout", Flags: configMutationCLIFlags(true)},
 			{Name: "rollback", Short: "Restore an older hot-setting revision", Flags: configMutationCLIFlags(false)},
+		},
+	},
+	{
+		Name:    dispatchStaticEgress,
+		DocSlug: "static-egress-ips",
+		Short:   "Static egress address inventory: node routing and account assignment (ADR-20261128090000)",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List addresses with their node, account and pinning app"},
+			{Name: "set", Short: "Add an address or change its node, account and note", Flags: []cliFlag{
+				{Name: "ip", Short: "the public IPv4 address", Req: true},
+				{Name: "node", Short: "compute node name the provider routes the address to", Req: true},
+				{Name: "account-id", Short: "account UUID it is assigned to; omit to leave it unassigned"},
+				{Name: "note", Short: "free text, e.g. the provider order reference"},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "remove", Short: "Remove an address no live app pins", Flags: []cliFlag{
+				{Name: "ip", Short: "the public IPv4 address", Req: true},
+				{Name: "yes", Short: "acknowledge the removal", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
 		},
 	},
 	{

@@ -292,3 +292,58 @@ settings, so it is refused with 422 naming those apps; the owner adds the
 route's app to them or drops the list, then applies again.
 
 Queue bindings, work policies and other consumers are still never copied.
+
+## Amendment 5 (2026-11-27): rule changes after a split
+
+Amendments 2–3 check the source app's edge rules when a split is applied.
+Once it is, a later edit could undo what the split relies on without a
+word: deleting or disabling its route rule sends the moved path back to an
+app now sized for the rest, deleting the block exposes the route's app on
+its own hostnames, an `@app` rule on the source does not run on the moved
+path (the route's app serves it), and a route/rewrite/redirect/respond/async
+or throttle rule over the moved path shadows the split or counts its
+requests twice.
+
+So while a split is live (any phase but `rolled_back` and `undone`), apid
+refuses such a change with 409 `route_split_rule_conflict`, through every
+customer rule write: the edge-rule API (create, update, delete) and the
+manifest async routes. Refused:
+
+- changing, disabling or deleting a rule a split made (name
+  `route-split:<id>`); the problem names `--undo-split <id>`;
+- naming a rule `route-split:…` (422 validation);
+- an `@app` rule on the source app;
+- an enabled route, rewrite, redirect, respond, async or throttle rule on
+  the source whose path may overlap the moved path.
+
+The split's own steps (block, route rule, rollback, undo) pass the same
+handlers marked as the split, and skip the check. Attack mode's app-wide
+challenge is not refused: under attack partial protection beats none, and
+it ends on its own. A split made while the feature was on is guarded even
+after the account loses the flag. Two writes racing a split's apply are not
+serialized with it; the guard covers every change after the split row is
+recorded.
+
+## Amendment 6 (2026-11-28): the route's app serves only through the route
+
+Amendment 3 blocks the route's app with ip rules on its platform host and
+its `<slug>--*` port hosts. Edge rules match the request's exact host (plus
+the serving app's `@app` rules), so every other name the app has still
+reached it: the `deploy-<N>-<slug>` URL each live deployment gets, a
+deployment alias, a tenant-surface hostname, a custom domain added later.
+
+So the split now marks the route's app: `apps.route_of_app_id` names its
+source app, set before the app's first deployment (and on every pass that
+checks the block). gatewayd-internal refuses, 404 "Not served here", any
+request to a marked app that its source's route rule did not send, on any
+host, fork requests included. The platform's authorized deployment smoke
+and route probes still reach it, so the route's app can go live and be
+probed. The column change notifies `app_changed` so gateways drop their
+cached app.
+
+The ip-rule block stays: a gateway released before this amendment ignores
+the mark, and the deploy order is data, apid, then edge. Undo and rollback
+delete the app, so nothing clears the mark. Splits made before this
+amendment are not backfilled (none were live on prod when it shipped). Raw
+TCP/UDP ports and service-to-service calls by service name are outside the
+HTTP gateway path and are not covered.
