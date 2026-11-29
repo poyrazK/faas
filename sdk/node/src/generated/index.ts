@@ -1885,6 +1885,9 @@ export type { MCPTaskHandlerDeploymentWorkers } from './models/MCPTaskHandlerDep
 export type { MCPToolInsight } from './models/MCPToolInsight.js';
 export type { MCPToolInsightsResponse } from './models/MCPToolInsightsResponse.js';
 export type { MCPToolLimit } from './models/MCPToolLimit.js';
+export type { MCPToolScan } from './models/MCPToolScan.js';
+export type { MCPToolScanBadge } from './models/MCPToolScanBadge.js';
+export type { MCPToolScanFinding } from './models/MCPToolScanFinding.js';
 export type { MemberListResponse } from './models/MemberListResponse.js';
 export type { MFAConfirmRequest } from './models/MFAConfirmRequest.js';
 export type { MFAConfirmResponse } from './models/MFAConfirmResponse.js';

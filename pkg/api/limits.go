@@ -2154,6 +2154,14 @@ const (
 	MCPContractReasonMax               = 512
 	MCPContractChecksMax               = 20
 	MCPContractChangelogMax            = 20
+	// Tool safety scan (ADR-20261128135329): a scan keeps at most
+	// MCPToolScanFindingsMax findings, each quoting at most
+	// MCPToolScanExcerptMaxRunes of the text it matched. A description or
+	// schema text longer than MCPToolScanDescriptionMaxBytes is itself a
+	// finding (room to hide instructions in).
+	MCPToolScanFindingsMax         = 100
+	MCPToolScanExcerptMaxRunes     = 120
+	MCPToolScanDescriptionMaxBytes = 4096
 )
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
@@ -6378,6 +6386,11 @@ type Limits struct {
 	// (pkg/api/app_task_concurrency.go).
 	AppTaskConcurrency int
 
+	// AppTaskRetentionDays is how long a finished manual or cron app task
+	// (its record and output tail) is kept before schedd deletes it. Release
+	// tasks and binding verifications are deploy evidence and are kept.
+	AppTaskRetentionDays int
+
 	// EventSubscriptionsPerApp and EventSubscriptionsPerAccount cap the
 	// enabled event subscriptions (gregale.yaml event_triggers) of one app
 	// and of all apps sharing a billing subject (ADR-20261031130000). Every
@@ -7701,6 +7714,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
 		AppTaskConcurrency:           2,
+		AppTaskRetentionDays:         7,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
 		// M-2 / ADR-137+138: Free stays request-only — same
@@ -8154,6 +8168,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
 		AppTaskConcurrency:           4,
+		AppTaskRetentionDays:         30,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
 		// M-2 / ADR-137+138: Hobby gets the documented 30 s
@@ -8608,6 +8623,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
 		AppTaskConcurrency:           10,
+		AppTaskRetentionDays:         90,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
 		// M-2 / ADR-137+138: Pro doubles Hobby's defaults
@@ -9036,6 +9052,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
 		AppTaskConcurrency:           25,
+		AppTaskRetentionDays:         180,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
 		// M-2 / ADR-137+138: Scale doubles Pro (ADR-138

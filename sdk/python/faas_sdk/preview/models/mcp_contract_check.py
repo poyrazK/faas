@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.mcp_contract_change import MCPContractChange
+    from ..models.mcp_tool_scan import MCPToolScan
 
 
 T = TypeVar("T", bound="MCPContractCheck")
@@ -32,6 +33,11 @@ class MCPContractCheck:
     """Absent when the catalog could not be listed (unverified)."""
     accepted_at: datetime.datetime | Unset = UNSET
     """When the candidate went live."""
+    tool_scan: MCPToolScan | Unset = UNSET
+    """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
+    tool_scan_new_high: int | Unset = UNSET
+    """High scan findings the baseline had not reviewed; they need a tool_scan override."""
+    tool_scan_overridden: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +62,14 @@ class MCPContractCheck:
         if not isinstance(self.accepted_at, Unset):
             accepted_at = self.accepted_at.isoformat()
 
+        tool_scan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.tool_scan, Unset):
+            tool_scan = self.tool_scan.to_dict()
+
+        tool_scan_new_high = self.tool_scan_new_high
+
+        tool_scan_overridden = self.tool_scan_overridden
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,12 +86,19 @@ class MCPContractCheck:
             field_dict["contract_sha256"] = contract_sha256
         if accepted_at is not UNSET:
             field_dict["accepted_at"] = accepted_at
+        if tool_scan is not UNSET:
+            field_dict["tool_scan"] = tool_scan
+        if tool_scan_new_high is not UNSET:
+            field_dict["tool_scan_new_high"] = tool_scan_new_high
+        if tool_scan_overridden is not UNSET:
+            field_dict["tool_scan_overridden"] = tool_scan_overridden
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.mcp_contract_change import MCPContractChange
+        from ..models.mcp_tool_scan import MCPToolScan
 
         d = dict(src_dict)
         deployment_id = UUID(d.pop("deployment_id"))
@@ -106,6 +127,17 @@ class MCPContractCheck:
         else:
             accepted_at = datetime.datetime.fromisoformat(_accepted_at)
 
+        _tool_scan = d.pop("tool_scan", UNSET)
+        tool_scan: MCPToolScan | Unset
+        if isinstance(_tool_scan, Unset):
+            tool_scan = UNSET
+        else:
+            tool_scan = MCPToolScan.from_dict(_tool_scan)
+
+        tool_scan_new_high = d.pop("tool_scan_new_high", UNSET)
+
+        tool_scan_overridden = d.pop("tool_scan_overridden", UNSET)
+
         mcp_contract_check = cls(
             deployment_id=deployment_id,
             verdict=verdict,
@@ -115,6 +147,9 @@ class MCPContractCheck:
             checked_at=checked_at,
             contract_sha256=contract_sha256,
             accepted_at=accepted_at,
+            tool_scan=tool_scan,
+            tool_scan_new_high=tool_scan_new_high,
+            tool_scan_overridden=tool_scan_overridden,
         )
 
         mcp_contract_check.additional_properties = d

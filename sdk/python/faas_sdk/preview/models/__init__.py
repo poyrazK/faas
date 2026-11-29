@@ -1129,6 +1129,7 @@ from .create_managed_realtime_endpoint_request_auth_required_claims import (
     CreateManagedRealtimeEndpointRequestAuthRequiredClaims,
 )
 from .create_mcp_contract_override_request import CreateMCPContractOverrideRequest
+from .create_mcp_contract_override_request_kind import CreateMCPContractOverrideRequestKind
 from .create_mcp_readiness_maintenance_request import CreateMCPReadinessMaintenanceRequest
 from .create_migration_cutover_request import CreateMigrationCutoverRequest
 from .create_migration_verification_request import CreateMigrationVerificationRequest
@@ -3476,6 +3477,7 @@ from .mcp_contract_changelog_entry_verdict import MCPContractChangelogEntryVerdi
 from .mcp_contract_check import MCPContractCheck
 from .mcp_contract_check_verdict import MCPContractCheckVerdict
 from .mcp_contract_override import MCPContractOverride
+from .mcp_contract_override_kind import MCPContractOverrideKind
 from .mcp_contract_response import MCPContractResponse
 from .mcp_instance_health_probe_response import MCPInstanceHealthProbeResponse
 from .mcp_instance_protocol_probe_request import MCPInstanceProtocolProbeRequest
@@ -3608,6 +3610,13 @@ from .mcp_tool_insight import MCPToolInsight
 from .mcp_tool_insights_response import MCPToolInsightsResponse
 from .mcp_tool_insights_response_telemetry import MCPToolInsightsResponseTelemetry
 from .mcp_tool_limit import MCPToolLimit
+from .mcp_tool_scan import MCPToolScan
+from .mcp_tool_scan_badge import MCPToolScanBadge
+from .mcp_tool_scan_badge_source import MCPToolScanBadgeSource
+from .mcp_tool_scan_badge_status import MCPToolScanBadgeStatus
+from .mcp_tool_scan_finding import MCPToolScanFinding
+from .mcp_tool_scan_finding_kind import MCPToolScanFindingKind
+from .mcp_tool_scan_finding_severity import MCPToolScanFindingSeverity
 from .mcpo_auth_retirement import MCPOAuthRetirement
 from .mcpo_auth_retirement_action import MCPOAuthRetirementAction
 from .mcpo_auth_retirement_action_action import MCPOAuthRetirementActionAction
@@ -8717,6 +8726,7 @@ __all__ = (
     "CreateManagedRealtimeEndpointRequestAuthMode",
     "CreateManagedRealtimeEndpointRequestAuthRequiredClaims",
     "CreateMCPContractOverrideRequest",
+    "CreateMCPContractOverrideRequestKind",
     "CreateMCPReadinessMaintenanceRequest",
     "CreateMigrationCutoverRequest",
     "CreateMigrationVerificationRequest",
@@ -10949,6 +10959,7 @@ __all__ = (
     "MCPContractCheck",
     "MCPContractCheckVerdict",
     "MCPContractOverride",
+    "MCPContractOverrideKind",
     "MCPContractResponse",
     "MCPInstanceHealthProbeResponse",
     "MCPInstanceProtocolProbeRequest",
@@ -11079,6 +11090,13 @@ __all__ = (
     "MCPToolInsightsResponse",
     "MCPToolInsightsResponseTelemetry",
     "MCPToolLimit",
+    "MCPToolScan",
+    "MCPToolScanBadge",
+    "MCPToolScanBadgeSource",
+    "MCPToolScanBadgeStatus",
+    "MCPToolScanFinding",
+    "MCPToolScanFindingKind",
+    "MCPToolScanFindingSeverity",
     "MemberListResponse",
     "MFAConfirmRequest",
     "MFAConfirmResponse",

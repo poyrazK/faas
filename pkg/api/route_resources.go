@@ -23,6 +23,14 @@ const (
 	// snapshot restore cannot move a peak into another minute by more than
 	// one slot.
 	RouteResourceSlotInterval = 10 * time.Second
+	// RouteResourceSlotPeakAgeMax is the oldest peak vmmd takes a slot for.
+	// The idle ladder quiet-pauses an app about a second after its request
+	// (ADR-20261107122928) and the guest clock runs on while it is paused,
+	// so a slot opened before a pause is sent on the next resume with its
+	// peak that much older; an instance is snapshotted, which ends the slot,
+	// after 600 s of quiet. A 20 s bound dropped every slot of an app
+	// called less than every few seconds (prod, 2026-11-28).
+	RouteResourceSlotPeakAgeMax = 15 * time.Minute
 	// RouteResourceFlushInterval is how often vmmd and the gateway send
 	// closed minutes to apid.
 	RouteResourceFlushInterval = 15 * time.Second
