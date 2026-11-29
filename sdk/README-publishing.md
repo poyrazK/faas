@@ -4,8 +4,8 @@ Status: **`@gregale/data` is the only Gregale SDK on a public registry**
 (npm, 0.1.1). The license is decided (Apache-2.0, 2026-10-29; see
 [Licensing](#licensing)). `release.yml` also has publish jobs for
 `@gregale/sdk-node` and `gregale-sdk`, off until their repository variables
-are set (see [Node](#node) and [Python](#python)). The Go module needs a tag
-on gregale-go.
+are set (see [Node](#node) and [Python](#python)). The Go module is tagged on
+gregale-go (`v0.1.0`, see [Go](#go)).
 
 The Go, Node and Python SDKs are published as source to public repositories in
 the `gregale-dev` org ([ADR-20261112110000](../docs/adr/20261112110000-sdk-public-repositories.md)):
@@ -34,7 +34,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 
 | Language | Install name | Import as | Registry state |
 |---|---|---|---|
-| Go | `github.com/gregale-dev/gregale-go` | `faas` | needs a `vX.Y.Z` tag on gregale-go |
+| Go | `github.com/gregale-dev/gregale-go` | `faas` | tagged; `v0.1.0` on the Go module proxy |
 | Node | `@gregale/sdk-node` | `@gregale/sdk-node` | not published; release job off until `PUBLISH_SDK_NODE=true` |
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
@@ -88,7 +88,13 @@ git push origin v0.1.0
 Then `go get github.com/gregale-dev/gregale-go@v0.1.0` resolves via the module
 proxy. Nothing else is required — no registry account, no secrets. Go is the
 only one of the three that needs no external setup. A Go tag is permanent
-once the proxy has seen it.
+once the proxy has seen it: never move or delete one, and ship changes as a
+new version.
+
+`v0.1.0` (2026-11-29) tags mirror commit `d2e77999c306`
+(`Upstream-Commit: ba3f308a9c4d`). `sdk/go`, `sdk/mirror`, `sdk/mirror.json`
+and `scripts/sdk_mirror.py` are unchanged from that commit to `v0.1.18-rc.387`,
+so it is the Go SDK as released in rc.387.
 
 Verify a tag before announcing it:
 
@@ -189,7 +195,7 @@ paths customers can use right now:
 
 - Node — `npm pack` a tarball, then `npm install /path/to/tarball.tgz`
 - Python — `poetry build -f wheel`, then `pip install dist/*.whl`
-- Go — `go get github.com/gregale-dev/gregale-go@<commit>` works today; a `vX.Y.Z` tag on gregale-go adds versions
+- Go — `go get github.com/gregale-dev/gregale-go@v0.1.0` (or `@latest`) through the Go module proxy
 
 ## Consumer installation gate
 
