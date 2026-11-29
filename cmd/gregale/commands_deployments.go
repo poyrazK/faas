@@ -613,7 +613,7 @@ func cmdDeploymentWait(args []string) int {
 func deploymentTrafficShare(d api.DeploymentResponse) string {
 	share := fmt.Sprintf("%d%% of traffic", d.TrafficPercent)
 	if d.CanaryTotalSteps > 0 {
-		share += fmt.Sprintf(" (canary step %d of %d)", d.CanaryStep, d.CanaryTotalSteps)
+		share += " (canary step " + api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps) + ")"
 	}
 	return share
 }
