@@ -27,7 +27,7 @@ func newCappedRecorder(limit int) *cappedRecorder {
 
 func (r *cappedRecorder) Write(p []byte) (int, error) {
 	r.total += int64(len(p))
-	keep := min(len(p), max(0, r.limit+1-r.ResponseRecorder.Body.Len()))
+	keep := min(len(p), max(0, r.limit+1-r.Body.Len()))
 	// A zero-length write still commits the implicit 200 status.
 	if _, err := r.ResponseRecorder.Write(p[:keep]); err != nil {
 		return 0, err
@@ -41,7 +41,7 @@ func (r *cappedRecorder) WriteString(s string) (int, error) {
 
 // truncated reports whether the handler wrote more than the recorder kept.
 func (r *cappedRecorder) truncated() bool {
-	return r.total > int64(r.ResponseRecorder.Body.Len())
+	return r.total > int64(r.Body.Len())
 }
 
 // invocationResultLimit is the largest stored result for inv. Workflow steps
