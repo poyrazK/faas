@@ -1681,3 +1681,48 @@ the in-path check and is scored and reported by the sampled check.
 Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
 (cache follows every write, caller-owned slices, concatenation does not
 rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, whether the request was cross-site, and the boxed event. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The request itself was already served; the box
+refuses the client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+an oversized URI (amendment 21), which never box in-path either; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking` and `edge_penalty_box`: existing penalties
+start boxing clients they did not box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts. The
+sampled check runs every CRS family at the rule's paranoia level, a wider
+set than the in-path check, so a rule's off-path false positives can now box
+a client: review a rule's sampled detections before turning the flag on for
+its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each flag off), `TestBlockedWAFRequestIsNotSampledForPenalty`,
+`TestInspectorPenalizesDetection`.

@@ -210,3 +210,27 @@ func gatewaySample(appID string) gateway.WAFSample {
 	s.AppID = appID
 	return s
 }
+
+// ADR-831 amendment 24: a detection is passed to the sample's penalty count
+// with its cookie-only and oversized flags; a clean sample is not.
+func TestInspectorPenalizesDetection(t *testing.T) {
+	type call struct{ cookiesOnly, oversized bool }
+	for name, tc := range map[string]struct {
+		s    gateway.WAFSample
+		want []call
+	}{
+		"attack in the body": {s: sample(http.MethodPost, "/api/orders", nil, `{"note":"1' OR 1=1--","id":7}`), want: []call{{}}},
+		"attack only in a cookie": {s: sample(http.MethodGet, "/", http.Header{"Cookie": {"pref=1' OR 1=1--"}}, ""),
+			want: []call{{cookiesOnly: true}}},
+		"clean request": {s: sample(http.MethodPost, "/api/orders", nil, `{"note":"leave at the door","id":7}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []call
+			s := tc.s.WithPenalty(func(cookiesOnly, oversized bool) { got = append(got, call{cookiesOnly, oversized}) })
+			New(&recordingObserver{}, nil).inspect(s)
+			if len(got) != len(tc.want) || (len(got) == 1 && got[0] != tc.want[0]) {
+				t.Fatalf("penalty calls = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
