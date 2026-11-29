@@ -121,3 +121,83 @@ func TestSignupLinksToHeldAccount(t *testing.T) {
 		t.Fatal("the linked account was held; linking must only flag")
 	}
 }
+
+// adr: 20261129074240 — a browser sign-up reaches apid through the web
+// tier's proxy, so the edge's client address is the proxy's egress. The
+// record keeps the visitor address the web tier forwards in X-Real-IP, but
+// only when the request carries the web tier's shared secret; anything else
+// keeps the edge's address, so nobody can choose the recorded address.
+func TestSignupFactsWebTierVisitorAddress(t *testing.T) {
+	const (
+		secret  = "web-tier-secret-0123456789abcdef0123456789"
+		edge    = "54.93.10.20" // the proxy's egress, pinned by gatewayd-public
+		visitor = "198.51.100.7"
+	)
+	for _, tc := range []struct {
+		name       string
+		configured string
+		headers    map[string]string
+		want       string
+		country    string
+	}{
+		{
+			name:       "web tier secret: visitor address recorded",
+			configured: secret,
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Real-IP": visitor},
+			want:       visitor, country: "NL",
+		},
+		{
+			name:       "spoofed visitor address without the secret is ignored",
+			configured: secret,
+			headers:    map[string]string{"X-Real-IP": visitor},
+			want:       edge,
+		},
+		{
+			name:       "wrong secret is ignored",
+			configured: secret,
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret + "-guess", "X-Real-IP": visitor},
+			want:       edge,
+		},
+		{
+			name:       "secret without a visitor address falls back to the edge address",
+			configured: secret,
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret},
+			want:       edge,
+		},
+		{
+			name:       "apid without a configured secret ignores the header",
+			configured: "",
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Real-IP": visitor},
+			want:       edge,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := state.NewMemStore()
+			srv := apidserver.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", apidserver.NoopNotifier{})
+			srv.SetSignupGeoForTest(func(ip net.IP) string {
+				if ip.Equal(net.ParseIP(visitor)) {
+					return "NL"
+				}
+				return ""
+			}, nil)
+			srv.SetWebProxySecretForTest(tc.configured, false)
+			body, _ := json.Marshal(api.PasswordLoginRequest{Email: "browser@example.com", Password: "farm-horse-battery-staple"})
+			req := httptest.NewRequest(http.MethodPost, "/v1/auth/signup", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "127.0.0.1:5000"
+			req.Header.Set("X-Forwarded-For", edge)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code >= 300 {
+				t.Fatalf("sign-up: %d %s", rec.Code, rec.Body.String())
+			}
+			got := signupFactsFor(t, store, "browser@example.com")
+			if got.SignupIP != tc.want || got.Country != tc.country {
+				t.Fatalf("signup ip = %q country = %q, want %q %q", got.SignupIP, got.Country, tc.want, tc.country)
+			}
+		})
+	}
+}
