@@ -8012,13 +8012,19 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Short: "read the replacement secret from stdin"},
 			}},
 			accountWebhookCLISubcommand(),
-			{Name: "inbound", Short: "List, re-key or delete a function's inbound webhook endpoints", Positionals: []string{"<list|set-secret|rm>", "[<endpoint-id-or-name>]"},
-				Notes: []string{"set-secret reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy also applies a changed signing_secret_env value."},
-				Flags: []cliFlag{
-					{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"},
-					{Name: "from-stdin", Short: "set-secret: read the new signing secret from stdin", Bool: true},
-					{Name: "secret-env", Short: "set-secret: read the new signing secret from this variable", Value: "NAME"},
-					{Name: "yes", Short: "rm: accepted for consistency; rm does not prompt", Bool: true},
+			{Name: "inbound", Short: "List, re-key or delete a function's inbound webhook endpoints",
+				Notes: []string{"update reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy also applies a changed signing_secret_env value."},
+				Subcommands: []cliSub{
+					{Name: "list", Short: "List the app's inbound webhook endpoints", Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"}}},
+					{Name: "update", Short: "Replace an endpoint's signing secret", Positionals: []string{"<endpoint-id-or-name>"}, Flags: []cliFlag{
+						{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"},
+						{Name: "from-stdin", Short: "read the new signing secret from stdin", Bool: true},
+						{Name: "secret-env", Short: "read the new signing secret from this variable", Value: "NAME"},
+					}},
+					{Name: "delete", Short: "Delete an endpoint; its URL then answers 404", Positionals: []string{"<endpoint-id-or-name>"}, Flags: []cliFlag{
+						{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"},
+						{Name: "yes", Short: "accepted for consistency; delete does not prompt", Bool: true},
+					}},
 				}},
 		},
 	},

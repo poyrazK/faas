@@ -18,12 +18,18 @@ import (
 // delete, but no command did, so a leaked or rotated signing secret could
 // not be replaced and a stale endpoint could not be removed.
 func cmdWebhooksInbound(args []string) int {
-	const usage = "usage: gregale webhooks inbound <list|set-secret|rm> --app <slug> [<endpoint>]"
+	const usage = "usage: gregale webhook inbound <list|update|delete> --app <slug> [<endpoint>] [--from-stdin|--secret-env NAME]"
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, usage, "webhooks")
 		return 1
 	}
 	verb := args[0]
+	switch verb {
+	case "set-secret":
+		verb = "update"
+	case subRm:
+		verb = "delete"
+	}
 	fs := newFlagSet("webhooks-inbound-"+verb, flag.ContinueOnError)
 	app := fs.String("app", "", appSlugFlagUsage)
 	fromStdin := fs.Bool("from-stdin", false, "set-secret: read the new signing secret from stdin (one line)")
@@ -70,10 +76,10 @@ func cmdWebhooksInbound(args []string) int {
 	}
 	endpoint, ok := findInboundEndpoint(endpoints, fs.Arg(0))
 	if !ok {
-		return printErr("Inbound webhook endpoint not found", fmt.Errorf("%s has no endpoint with id or name %q; run `gregale webhooks inbound list --app %s`", slug, fs.Arg(0), slug))
+		return printErr("Inbound webhook endpoint not found", fmt.Errorf("%s has no endpoint with id or name %q; run `gregale webhook inbound list --app %s`", slug, fs.Arg(0), slug))
 	}
 	switch verb {
-	case "set-secret":
+	case "update":
 		secret, err := readInboundSigningSecret(*fromStdin, *secretEnv)
 		if err != nil {
 			return printErr("Missing signing secret", err)
@@ -83,14 +89,14 @@ func cmdWebhooksInbound(args []string) int {
 		}
 		PrintOK(osStdout, "Inbound webhook %s on %s now verifies signatures with the new secret", endpoint.Name, slug)
 		return 0
-	case subRm:
+	case "delete":
 		if err := client.DeleteInboundWebhookEndpoint(ctx, slug, endpoint.ID); err != nil {
 			return printErr("Could not delete the inbound webhook endpoint", err)
 		}
 		PrintOK(osStdout, "Deleted inbound webhook %s on %s; its URL now answers 404", endpoint.Name, slug)
 		return 0
 	}
-	printCommandValidation(os.Stderr, "unknown webhooks inbound subcommand %q\n", verb)
+	printCommandValidation(os.Stderr, "unknown webhook inbound subcommand %q\n", verb)
 	PrintUsage(os.Stderr, usage, "webhooks")
 	return 1
 }

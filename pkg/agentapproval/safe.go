@@ -97,10 +97,15 @@ var safe = map[string]bool{
 	"POST /v1/projects/{}/environments/{}/insights/saved":   true,
 	"PUT /v1/projects/{}/environments/{}/insights/saved/{}": true,
 	// Freezes, cancels and revocations stop things; they never start them.
-	"POST /v1/freezes":                                       true,
-	"POST /v1/orgs/{}/freezes":                               true,
-	"POST /v1/apps/{}/freezes":                               true,
-	"POST /v1/agent-connections/revoke_all":                  true,
+	"POST /v1/freezes":                      true,
+	"POST /v1/orgs/{}/freezes":              true,
+	"POST /v1/apps/{}/freezes":              true,
+	"POST /v1/agent-connections/revoke_all": true,
+	// An agent names its own client; it changes only its own label.
+	"PUT /v1/agent-connections/self": true,
+	// The handler refuses agent keys outright (403), so the gate passes it
+	// through to that clearer refusal.
+	"PUT /v1/agent-approvals/channels":                       true,
 	"POST /v1/orgs/{}/agent-connections/revoke_all":          true,
 	"POST /v1/apps/{}/deployments/{}/cancel":                 true,
 	"POST /v1/apps/{}/deployments/{}/instances/{}/mcp-probe": true,

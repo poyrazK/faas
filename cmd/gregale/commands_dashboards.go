@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const dashboardsUsage = "usage: gregale dashboard <list|show|get|create|update|delete>"
+const dashboardsUsage = "usage: gregale open dashboard <list|show|get|create|update|delete>"
 
 // cmdDashboards implements `gregale dashboards` (ADR-20261022173833): an
 // account's saved custom dashboards.
