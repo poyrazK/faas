@@ -89,6 +89,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
+	"github.com/onebox-faas/faas/pkg/apid/webproxy"
 	"github.com/onebox-faas/faas/pkg/auth"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
@@ -559,6 +560,10 @@ type server struct {
 	// signupGeo resolves a sign-up address to its country and network owner
 	// for the sign-up record (signup_facts.go). nil leaves both empty.
 	signupGeo *signupGeo
+	// webProxy recognises requests the dashboard's web tier proxies and the
+	// visitor address it vouches for (ADR-20261129074240). nil trusts no
+	// forwarded visitor address but still strips the secret header.
+	webProxy *webproxy.Trust
 	// loginFailures caps failed password sign-ins per email address across
 	// client addresses (login_failure_limit.go).
 	loginFailures *loginFailureLimiter
@@ -6508,10 +6513,10 @@ func (s *server) handler() http.Handler {
 	// only routes that price before writing.
 	inner = agentPreviewGuard(mux, inner)
 	orgProjectInner = inner
-	return middleware.RequestID(httpsec.Static(httpsec.Nonce(
+	return s.webProxy.Middleware(middleware.RequestID(httpsec.Static(httpsec.Nonce(
 		func(*http.Request) bool { return true },
 		s.observeWrap(s.sales.HideDisabled(inner)),
-	)))
+	))))
 }
 
 // apiContractHandler replaces net/http's plain-text 404/405 fallbacks for the
