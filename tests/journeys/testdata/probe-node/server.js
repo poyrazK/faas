@@ -193,15 +193,24 @@ async function callOutbound(integration, route) {
 // reports the output ceiling it was sent.
 function fakeChatCompletion(req, res) {
   let raw = "";
+  let truncated = false;
   req.setEncoding("utf8");
   req.on("data", (chunk) => {
-    if (raw.length < 65536) raw += chunk;
+    if (raw.length + chunk.length > 65536) truncated = true;
+    else raw += chunk;
   });
   req.on("end", () => {
-    let body = {};
+    // A body the stand-in cannot read is reported, never read as one that
+    // named no output ceiling.
+    if (truncated) {
+      return json(res, 413, { error: { message: "the provider stand-in reads at most 64 KiB" } });
+    }
+    let body;
     try {
       body = JSON.parse(raw);
-    } catch {}
+    } catch {
+      return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
+    }
     const ceiling = body.max_completion_tokens ?? body.max_tokens ?? null;
     const auth = req.headers.authorization;
     json(res, 200, {

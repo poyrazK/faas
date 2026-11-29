@@ -1,8 +1,11 @@
 package journeys
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +20,9 @@ type aiGatewayJourney struct {
 	callerBase  string
 	integration string
 	keySHA      string // SHA-256 of the Authorization the provider should see
+	// usageDate is the UTC day of the first answered call: ai usage reads
+	// that day, so a run crossing midnight still finds its calls.
+	usageDate string
 }
 
 // TestAIGateway is a customer's AI gateway journey (ADR 20261027132936,
@@ -95,20 +101,36 @@ func (j *aiGatewayJourney) redeployCaller(t *testing.T) {
 	j.tg.deployVersion(t, j.caller, "v1")
 }
 
-// aiCall asks the caller app to call the gateway; maxTokens 0 names none.
-func (j *aiGatewayJourney) aiCall(t *testing.T, maxTokens int) map[string]any {
-	t.Helper()
+// tryAICall asks the caller app to call the gateway; maxTokens 0 names
+// none. It reports why the app could not, without failing the test, so a
+// wake or a rollout can be waited out.
+func (j *aiGatewayJourney) tryAICall(maxTokens int) (map[string]any, string) {
 	path := j.callerBase + "/ai"
 	if maxTokens > 0 {
 		path += "?max_tokens=" + strconv.Itoa(maxTokens)
 	}
 	r := get(path)
-	if r.status != 200 {
-		t.Fatalf("GET /ai on %s: %s", j.caller, r)
+	if r.status != http.StatusOK {
+		return nil, "GET /ai on " + j.caller + ": " + r.String()
 	}
-	doc := jsonBody(t, r)
+	var doc map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(r.body))
+	decoder.UseNumber() // as the harness reads JSON: integers stay exact
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, "GET /ai answered non-JSON: " + r.String()
+	}
 	if str(doc, "configured") != "true" {
-		t.Fatalf("the app has no OPENAI_BASE_URL after add ai and a redeploy: %s", compact(doc))
+		return nil, "the app has no OPENAI_BASE_URL after add ai and a redeploy: " + compact(doc)
+	}
+	return doc, ""
+}
+
+// aiCall is tryAICall that fails the test.
+func (j *aiGatewayJourney) aiCall(t *testing.T, maxTokens int) map[string]any {
+	t.Helper()
+	doc, problem := j.tryAICall(maxTokens)
+	if problem != "" {
+		t.Fatal(problem)
 	}
 	return doc
 }
@@ -116,9 +138,13 @@ func (j *aiGatewayJourney) aiCall(t *testing.T, maxTokens int) map[string]any {
 func (j *aiGatewayJourney) callWithCeiling(t *testing.T) {
 	var doc map[string]any
 	eventually(t, "a call through the AI gateway reaches the provider", 2*time.Minute, 5*time.Second, func() (bool, string) {
-		doc = j.aiCall(t, 100)
+		var problem string
+		if doc, problem = j.tryAICall(100); problem != "" {
+			return false, problem
+		}
 		return str(doc, "status") == "200", compact(doc)
 	})
+	j.usageDate = time.Now().UTC().Format(time.DateOnly)
 	if got := str(doc, "body.e2e.output_ceiling"); got != "100" {
 		t.Errorf("the provider saw output ceiling %q, want the 100 the app sent", got)
 	}
@@ -156,19 +182,36 @@ func (j *aiGatewayJourney) callOverBudget(t *testing.T) {
 }
 
 func (j *aiGatewayJourney) usageReported(t *testing.T) {
-	doc := object(t, j.tg.ok(t, time.Minute, "ai", "usage", j.integration).stdout)
+	args := []string{"ai", "usage", j.integration}
+	if j.usageDate != "" {
+		args = append(args, "--date", j.usageDate)
+	}
+	doc := object(t, j.tg.ok(t, time.Minute, args...).stdout)
 	items, _ := field(doc, "items").([]any)
-	var requests, cost float64
+	// Money stays in integer millicents. Calls the gateway answered with an
+	// error (a wake or a provider timeout the first step waited out) are
+	// counted at no cost, so only answered calls are priced.
+	var answered, cost int64
 	for _, item := range items {
 		if str(item, "model") == "gpt-e2e-probe" {
-			requests += num(item, "requests")
-			cost += num(item, "cost_millicents")
+			answered += intField(t, item, "requests") - intField(t, item, "error_requests")
+			cost += intField(t, item, "cost_millicents")
 		}
 	}
-	// Two answered calls at 72 millicents each.
-	if requests < 2 || cost != requests*72 || num(doc, "daily_cost_millicents") < cost {
-		t.Fatalf("ai usage should count the answered calls at 72 millicents each: %s", compact(doc))
+	// At least two answered calls, at 72 millicents each.
+	if answered < 2 || cost != answered*72 || intField(t, doc, "daily_cost_millicents") < cost {
+		t.Fatalf("ai usage should count the answered calls at 72 millicents each (%d answered, %d millicents): %s", answered, cost, compact(doc))
 	}
+}
+
+// intField reads an integer field exactly.
+func intField(t *testing.T, v any, path string) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(str(v, path), 10, 64)
+	if err != nil {
+		t.Fatalf("%s is not an integer: %q", path, str(v, path))
+	}
+	return n
 }
 
 func (j *aiGatewayJourney) removeIntegration(t *testing.T) {
