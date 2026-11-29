@@ -552,6 +552,7 @@ export type { HostingRouteCheckResult } from './HostingRouteCheckResult.js';
 export type { HostingRouteCheckSet } from './HostingRouteCheckSet.js';
 export type { Id32 } from './Id32.js';
 export type { IdempotencyKey } from './IdempotencyKey.js';
+export type { ImageBase } from './ImageBase.js';
 export type { InboundWebhookEndpointResponse } from './InboundWebhookEndpointResponse.js';
 export type { InboundWebhookReceiptResponse } from './InboundWebhookReceiptResponse.js';
 export type { InjectWorkflowEventRequest } from './InjectWorkflowEventRequest.js';

@@ -15,6 +15,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     remote: str | Unset = UNSET,
+    source: str | Unset = UNSET,
     account_id: str | Unset = UNSET,
     verdict: ListEgressFlowsVerdict | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
@@ -25,6 +26,8 @@ def _get_kwargs(
     params: dict[str, Any] = {}
 
     params["remote"] = remote
+
+    params["source"] = source
 
     params["account_id"] = account_id
 
@@ -101,6 +104,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     remote: str | Unset = UNSET,
+    source: str | Unset = UNSET,
     account_id: str | Unset = UNSET,
     verdict: ListEgressFlowsVerdict | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
@@ -118,6 +122,7 @@ def sync_detailed(
 
     Args:
         remote (str | Unset):
+        source (str | Unset):
         account_id (str | Unset):
         verdict (ListEgressFlowsVerdict | Unset):
         from_ (datetime.datetime | Unset):
@@ -134,6 +139,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         remote=remote,
+        source=source,
         account_id=account_id,
         verdict=verdict,
         from_=from_,
@@ -152,6 +158,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     remote: str | Unset = UNSET,
+    source: str | Unset = UNSET,
     account_id: str | Unset = UNSET,
     verdict: ListEgressFlowsVerdict | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
@@ -169,6 +176,7 @@ def sync(
 
     Args:
         remote (str | Unset):
+        source (str | Unset):
         account_id (str | Unset):
         verdict (ListEgressFlowsVerdict | Unset):
         from_ (datetime.datetime | Unset):
@@ -186,6 +194,7 @@ def sync(
     return sync_detailed(
         client=client,
         remote=remote,
+        source=source,
         account_id=account_id,
         verdict=verdict,
         from_=from_,
@@ -198,6 +207,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     remote: str | Unset = UNSET,
+    source: str | Unset = UNSET,
     account_id: str | Unset = UNSET,
     verdict: ListEgressFlowsVerdict | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
@@ -215,6 +225,7 @@ async def asyncio_detailed(
 
     Args:
         remote (str | Unset):
+        source (str | Unset):
         account_id (str | Unset):
         verdict (ListEgressFlowsVerdict | Unset):
         from_ (datetime.datetime | Unset):
@@ -231,6 +242,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         remote=remote,
+        source=source,
         account_id=account_id,
         verdict=verdict,
         from_=from_,
@@ -247,6 +259,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     remote: str | Unset = UNSET,
+    source: str | Unset = UNSET,
     account_id: str | Unset = UNSET,
     verdict: ListEgressFlowsVerdict | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
@@ -264,6 +277,7 @@ async def asyncio(
 
     Args:
         remote (str | Unset):
+        source (str | Unset):
         account_id (str | Unset):
         verdict (ListEgressFlowsVerdict | Unset):
         from_ (datetime.datetime | Unset):
@@ -282,6 +296,7 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             remote=remote,
+            source=source,
             account_id=account_id,
             verdict=verdict,
             from_=from_,
