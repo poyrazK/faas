@@ -33,3 +33,21 @@ func TestNitroStart(t *testing.T) {
 		}
 	}
 }
+
+// ADR-20261129100000: only Node server presets run on the runner base.
+func TestNitroNodeServer(t *testing.T) {
+	for in, want := range map[string]bool{
+		`{"preset":"node-server"}`:     true,
+		`{"preset":"node_server"}`:     true,
+		`{"preset":"node-cluster"}`:    true,
+		`{"preset":"bun"}`:             false,
+		`{"preset":"node-middleware"}`: false,
+		`{"preset":"vercel"}`:          false,
+		`{}`:                           false,
+		``:                             false,
+	} {
+		if got := NitroNodeServer([]byte(in)); got != want {
+			t.Errorf("NitroNodeServer(%s) = %v, want %v", in, got, want)
+		}
+	}
+}

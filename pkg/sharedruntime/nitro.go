@@ -26,6 +26,28 @@ const NitroOutputPrefix = "app/.output"
 // HOST (or NITRO_PORT and NITRO_HOST).
 var NitroOutputStart = []string{"/bin/sh", "-c", "exec node /app/.output/server/index.mjs"}
 
+// NitroBuildInfo is the build info Nitro writes beside its output.
+const NitroBuildInfo = "app/.output/nitro.json"
+
+// NitroNodeServer reports whether nitroJSON, the output's nitro.json, names
+// a preset whose index.mjs is a Node server that listens on PORT. Nitro
+// picks its preset from the build's runtime: a build run under Bun gets the
+// bun preset, whose server calls Bun.serve and cannot run on the runner
+// base's Node; node-middleware and serverless presets do not listen at all.
+func NitroNodeServer(nitroJSON []byte) bool {
+	var info struct {
+		Preset string `json:"preset"`
+	}
+	if json.Unmarshal(nitroJSON, &info) != nil {
+		return false
+	}
+	switch strings.ReplaceAll(info.Preset, "_", "-") {
+	case "node-server", "node-cluster":
+		return true
+	}
+	return false
+}
+
 // nitroServerCommand reports whether command runs the Nitro server: what
 // Railpack plans for a Nuxt app without a start script, and what Nuxt's
 // deployment docs give for a start script.

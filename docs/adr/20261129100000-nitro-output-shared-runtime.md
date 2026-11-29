@@ -36,11 +36,21 @@ imaged ships only the Nitro output when all of these hold:
   `./.output/...` or `/app/.output/...`), directly or as a package
   manager's `start` script with no `prestart` or `poststart`;
 - the filtered layer holds `/app/.output/server/index.mjs` as a regular
-  file;
+  file, and `/app/.output/nitro.json` names the `node-server` or
+  `node-cluster` preset. Nitro picks its preset from the build's runtime: a
+  build run under Bun gets the `bun` preset, whose server calls `Bun.serve`
+  and cannot run on the runner base's Node;
+- the app is not a Yarn Plug'n'Play install: dependencies Nitro leaves
+  external resolve only through yarn's loader, so those apps keep the
+  toolchain (ADR-20261125170000);
 - the filtered layer, with guest-init, would be over the plan's app layer
-  cap: imaged records every kept regular file's size while it filters
-  (later layers replace earlier files, whiteouts remove them) and runs the
-  same `rootfs.CheckCapForStaging` the build runs on the staged tree.
+  cap: imaged records every kept file's size while it filters, the way the
+  staged tree will hold it (a later layer's file replaces an earlier one, a
+  whiteout removes a file or a directory, an opaque whiteout removes what
+  earlier layers put in its directory, a hardlink counts again at its
+  target's size as `rootfs.InspectStaging` counts it), and runs the same
+  `rootfs.CheckCapForStaging` the build runs on the staged tree. When
+  imaged cannot read guest-init's size it counts a typical one (48 MB).
 
 It then keeps `/app/.output` and `/app/package.json` and starts
 `exec node /app/.output/server/index.mjs` on the runner base's Node. No

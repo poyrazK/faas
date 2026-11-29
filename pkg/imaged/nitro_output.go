@@ -18,27 +18,45 @@ func nitroOutputEntry(name string) bool {
 	return name == "app" || name == "app/package.json" || name == prefix || strings.HasPrefix(name, prefix+"/")
 }
 
-// noteSize records a kept entry's size in keptSizes. A whiteout removes the
-// file it names, and a later layer's file replaces an earlier one.
+// noteSize records a kept entry in keptSizes the way the staged tree will
+// hold it: a later layer's file replaces an earlier one, a whiteout removes
+// a file or a whole directory, an opaque whiteout removes what earlier
+// layers put in its directory, and a hardlink is one more file of its
+// target's size (rootfs.InspectStaging counts every link).
 func (r *appLayerReport) noteSize(hdr *tar.Header) {
-	name := pathpkg.Clean(hdr.Name)
-	if dir, base := pathpkg.Split(name); strings.HasPrefix(base, ".wh.") {
-		if r.keptSizes != nil && base != ".wh..wh..opq" {
-			delete(r.keptSizes, pathpkg.Join(dir, strings.TrimPrefix(base, ".wh.")))
-		}
-		return
-	}
-	if hdr.Typeflag != tar.TypeReg {
+	if !r.trackSizes {
 		return
 	}
 	if r.keptSizes == nil {
-		r.keptSizes = map[string]int64{}
+		r.keptSizes = map[string]keptFile{}
 	}
-	r.keptSizes[name] = hdr.Size
+	name := pathpkg.Clean(hdr.Name)
+	dir, base := pathpkg.Split(name)
+	dir = strings.TrimSuffix(dir, "/")
+	switch {
+	case base == ".wh..wh..opq":
+		for kept, f := range r.keptSizes {
+			if f.layer < r.layer && strings.HasPrefix(kept, dir+"/") {
+				delete(r.keptSizes, kept)
+			}
+		}
+	case strings.HasPrefix(base, ".wh."):
+		gone := pathpkg.Join(dir, strings.TrimPrefix(base, ".wh."))
+		for kept := range r.keptSizes {
+			if kept == gone || strings.HasPrefix(kept, gone+"/") {
+				delete(r.keptSizes, kept)
+			}
+		}
+	case hdr.Typeflag == tar.TypeReg:
+		r.keptSizes[name] = keptFile{size: hdr.Size, layer: r.layer}
+	case hdr.Typeflag == tar.TypeLink:
+		if target, ok := r.keepName(hdr.Linkname); ok {
+			if f, ok := r.keptSizes[pathpkg.Clean(target)]; ok {
+				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer}
+			}
+		}
+	}
 }
-
-// appLayerLimitsFor is api.LimitsFor; tests set a small cap.
-var appLayerLimitsFor = api.LimitsFor
 
 // appLayerReserveBytes is what an app layer holds beyond the kept files and
 // guest-init: the directories and small files above /app.
@@ -51,7 +69,11 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 	if s.plan == "" || r == nil {
 		return false
 	}
-	limits, ok := appLayerLimitsFor(s.plan)
+	limitsFor := s.limitsFor
+	if limitsFor == nil {
+		limitsFor = api.LimitsFor
+	}
+	limits, ok := limitsFor(s.plan)
 	if !ok {
 		return false
 	}
@@ -60,10 +82,10 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 		small++
 	}
 	bytes := s.guestInitBytes + appLayerReserveBytes
-	for _, size := range r.keptSizes {
+	for _, f := range r.keptSizes {
 		files++
-		bytes += size
-		if size < 4096 {
+		bytes += f.size
+		if f.size < 4096 {
 			small++
 		}
 	}

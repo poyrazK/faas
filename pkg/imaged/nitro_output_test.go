@@ -36,7 +36,7 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 		"app/.output/server/index.mjs":              "server",
 		"app/.output/server/node_modules/vue/x.mjs": "bundled",
 		"app/.output/public/_nuxt/entry.js":         "client",
-		"app/.output/nitro.json":                    "{}",
+		"app/.output/nitro.json":                    `{"preset":"node-server"}`,
 		"mise/installs/node/24.1.0/bin/node":        "elf",
 	}
 	outputNames := []string{"app/.output/nitro.json", "app/.output/public/_nuxt/entry.js", "app/.output/server/index.mjs", "app/.output/server/node_modules/vue/x.mjs", "app/package.json"}
@@ -46,6 +46,11 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 	withStartScript["app/package.json"] = `{"scripts":{"build":"nuxt build","start":"node .output/server/index.mjs"},"dependencies":{"nuxt":"^4.2.0"}}`
 	noServer := maps.Clone(nuxt)
 	delete(noServer, "app/.output/server/index.mjs")
+	bunPreset := maps.Clone(nuxt)
+	bunPreset["app/.output/nitro.json"] = `{"preset":"bun"}`
+	noBuildInfo := maps.Clone(nuxt)
+	delete(noBuildInfo, "app/.output/nitro.json")
+	noBuildInfoNames := slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == "app/.output/nitro.json" })
 
 	tiny := api.Limits{AppLayerMaxMB: 1}
 	huge := api.Limits{AppLayerMaxMB: 1 << 20}
@@ -83,13 +88,19 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 			wantArgv:  []string{"/bin/sh", "-c", "exec node .output/server/index.mjs"},
 			wantNames: []string{"app/.output/nitro.json", "app/.output/public/_nuxt/entry.js", "app/.output/server/node_modules/vue/x.mjs", "app/node_modules/nuxt/dist/index.mjs", "app/nuxt.config.ts", "app/package.json"},
 		},
+		{
+			// Built under Bun, Nitro's server calls Bun.serve.
+			name: "bun preset keeps all of /app", files: bunPreset, start: "node .output/server/index.mjs", limits: tiny,
+			wantArgv: []string{"/bin/sh", "-c", "exec node .output/server/index.mjs"}, wantNames: allNames,
+		},
+		{
+			name: "no nitro.json keeps all of /app", files: noBuildInfo, start: "node .output/server/index.mjs", limits: tiny,
+			wantArgv: []string{"/bin/sh", "-c", "exec node .output/server/index.mjs"}, wantNames: noBuildInfoNames,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			limits := tt.limits
-			restore := appLayerLimitsFor
-			appLayerLimitsFor = func(api.Plan) (api.Limits, bool) { return limits, true }
-			t.Cleanup(func() { appLayerLimitsFor = restore })
 			archive := sharedRuntimeArtifactFixture(t, tt.files)
 			config, layers, cleanup, err := loadLocalOCIArchiveContext(t.Context(), archive)
 			if err != nil {
@@ -101,7 +112,8 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			split := sharedRuntimeSplit{keepsApp: tt.release, plan: api.PlanFree, guestInitBytes: 1 << 20}
+			split := sharedRuntimeSplit{keepsApp: tt.release, plan: api.PlanFree, guestInitBytes: 1 << 20,
+				limitsFor: func(api.Plan) (api.Limits, bool) { return limits, true }}
 			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
 			if err != nil {
 				t.Fatal(err)
@@ -121,19 +133,84 @@ func TestSharedRuntimeAppLayersNitro(t *testing.T) {
 }
 
 // spec: §4.6
-// ADR-20261129100000: the size estimate counts what the app layer would hold:
-// a later layer's file replaces an earlier one and a whiteout removes one.
+// ADR-20261129100000: the size estimate counts what the staged tree will
+// hold: a later layer's file replaces an earlier one, a whiteout removes a
+// file or a directory, an opaque whiteout removes earlier layers' files in
+// its directory, and a hardlink counts again at its target's size.
 func TestAppLayerReportKeptSizes(t *testing.T) {
-	r := &appLayerReport{}
-	r.noteSize(&tar.Header{Name: "app/a", Typeflag: tar.TypeReg, Size: 10})
-	r.noteSize(&tar.Header{Name: "app/b", Typeflag: tar.TypeReg, Size: 20})
-	r.noteSize(&tar.Header{Name: "app/a", Typeflag: tar.TypeReg, Size: 30})
-	r.noteSize(&tar.Header{Name: "app/.wh.b", Typeflag: tar.TypeReg})
-	r.noteSize(&tar.Header{Name: "app/dir", Typeflag: tar.TypeDir})
-	if want := map[string]int64{"app/a": 30}; !maps.Equal(r.keptSizes, want) {
-		t.Fatalf("keptSizes = %v, want %v", r.keptSizes, want)
+	r := &appLayerReport{trackSizes: true}
+	note := func(layer int, h tar.Header) {
+		r.layer = layer
+		r.noteSize(&h)
+	}
+	note(0, tar.Header{Name: "app/a", Typeflag: tar.TypeReg, Size: 10})
+	note(0, tar.Header{Name: "app/b", Typeflag: tar.TypeReg, Size: 20})
+	note(0, tar.Header{Name: "app/node_modules/x/y.js", Typeflag: tar.TypeReg, Size: 100})
+	note(0, tar.Header{Name: "app/node_modules/z.js", Typeflag: tar.TypeReg, Size: 100})
+	note(0, tar.Header{Name: "app/cache/old", Typeflag: tar.TypeReg, Size: 50})
+	note(1, tar.Header{Name: "app/a", Typeflag: tar.TypeReg, Size: 30})
+	note(1, tar.Header{Name: "app/.wh.b", Typeflag: tar.TypeReg})
+	note(1, tar.Header{Name: "app/.wh.node_modules", Typeflag: tar.TypeReg})
+	note(1, tar.Header{Name: "app/node_modules/new.js", Typeflag: tar.TypeReg, Size: 7})
+	note(1, tar.Header{Name: "app/cache/new", Typeflag: tar.TypeReg, Size: 5})
+	note(1, tar.Header{Name: "app/cache/.wh..wh..opq", Typeflag: tar.TypeReg})
+	note(1, tar.Header{Name: "app/a-link", Typeflag: tar.TypeLink, Linkname: "app/a"})
+	note(1, tar.Header{Name: "app/dir", Typeflag: tar.TypeDir})
+	got := map[string]int64{}
+	for name, f := range r.keptSizes {
+		got[name] = f.size
+	}
+	want := map[string]int64{"app/a": 30, "app/a-link": 30, "app/node_modules/new.js": 7, "app/cache/new": 5}
+	if !maps.Equal(got, want) {
+		t.Fatalf("keptSizes = %v, want %v", got, want)
 	}
 	if (sharedRuntimeSplit{}).overAppLayerCap(r) {
 		t.Fatal("no plan is over the cap")
+	}
+	off := &appLayerReport{}
+	off.noteSize(&tar.Header{Name: "app/a", Typeflag: tar.TypeReg, Size: 10})
+	if off.keptSizes != nil {
+		t.Fatal("sizes recorded without trackSizes")
+	}
+}
+
+// spec: §4.6
+// ADR-20261129100000: a Yarn Plug'n'Play Nitro app keeps the toolchain: its
+// external dependencies resolve only through yarn's loader.
+func TestSharedRuntimeAppLayersNitroYarnPnP(t *testing.T) {
+	base := minimalConfigBytes()
+	digest := digestFor(t, base)
+	h := &Handler{
+		oci:                   &minimalManifestPuller{manifest: oci.Manifest{Config: oci.Descriptor{Digest: digest}}, layers: map[string][]byte{digest: base}},
+		deployBaseRefOverride: "ghcr.io/test/runner-node24@sha256:" + strings.Repeat("4", 64),
+		log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	files := map[string]string{
+		"app/package.json":                   `{"scripts":{"start":"node .output/server/index.mjs"}}`,
+		"app/.pnp.cjs":                       "loader",
+		"app/.output/server/index.mjs":       "server",
+		"app/.output/nitro.json":             `{"preset":"node-server"}`,
+		"mise/installs/node/24.1.0/bin/node": "elf",
+	}
+	archive := sharedRuntimeArtifactFixture(t, files)
+	config, layers, cleanup, err := loadLocalOCIArchiveContext(t.Context(), archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	manifest := api.AppManifest{Entrypoint: []string{"/bin/bash", "-c", "yarn start"}, Env: map[string]string{}}
+	_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := sharedRuntimeSplit{plan: api.PlanFree, guestInitBytes: 1 << 20,
+		limitsFor: func(api.Plan) (api.Limits, bool) { return api.Limits{AppLayerMaxMB: 1}, true }}
+	got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.cleanup()
+	if got.Reason != sharedruntime.ReasonYarnPnP {
+		t.Fatalf("reason = %q, want %q", got.Reason, sharedruntime.ReasonYarnPnP)
 	}
 }
