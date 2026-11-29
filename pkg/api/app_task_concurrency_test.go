@@ -78,15 +78,64 @@ func TestAppTaskCountsTowardConcurrency(t *testing.T) {
 }
 
 func TestErrPlanLimitAppTasks(t *testing.T) {
-	p := ErrPlanLimitAppTasks(PlanHobby, 4, 4, "web")
+	p := ErrPlanLimitAppTasks(PlanHobby, 29, 29, false, "web")
 	if p.Status != http.StatusTooManyRequests || p.Code != CodePlanLimitAppTasks {
 		t.Fatalf("problem = %d %s", p.Status, p.Code)
 	}
-	if !strings.Contains(p.Detail, "gregale app tasks cancel web <task-id>") {
-		t.Fatalf("detail does not name the fix: %s", p.Detail)
+	if !strings.Contains(p.Detail, "gregale app tasks cancel web <task-id>") || !strings.Contains(p.Detail, "29 app task(s) running or queued") {
+		t.Fatalf("detail does not name the limit and the fix: %s", p.Detail)
 	}
-	paused := ErrPlanLimitAppTasks(PlanFree, 0, 0, "web")
+	session := ErrPlanLimitAppTasks(PlanHobby, 4, 6, true, "web")
+	if !strings.Contains(session.Detail, "start only when a slot is free") || !strings.Contains(session.Detail, "runs 4 app task(s) at once") {
+		t.Fatalf("a refused session should say why it cannot queue: %s", session.Detail)
+	}
+	paused := ErrPlanLimitAppTasks(PlanFree, 0, 0, false, "web")
 	if !strings.Contains(paused.Detail, "paused") {
 		t.Fatalf("a 0 cap should read as paused: %s", paused.Detail)
+	}
+}
+
+func TestAppTaskQueueDepth(t *testing.T) {
+	got, err := ParseAppTaskQueueDepth(AppTaskQueueDepthDefaultsJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[Plan]int{PlanFree: 10, PlanHobby: 25, PlanPro: 100, PlanScale: 250}
+	for plan, depth := range want {
+		if got[plan] != depth {
+			t.Fatalf("defaults = %v, want %v", got, want)
+		}
+	}
+	if _, err := ParseAppTaskQueueDepth(json.RawMessage(`{"pro": 1001}`)); err == nil || !strings.Contains(err.Error(), "from 0 to") {
+		t.Fatalf("above bound err = %v", err)
+	}
+	if _, err := ParseAppTaskQueueDepth(json.RawMessage(`[]`)); err == nil || !strings.Contains(err.Error(), "app task queue depth") {
+		t.Fatalf("not an object err = %v", err)
+	}
+	overrides := map[Plan]int{PlanPro: 0}
+	if got := AppTaskQueueDepthFor(PlanPro, overrides); got != 0 {
+		t.Fatalf("overridden pro = %d, want 0", got)
+	}
+	if got := AppTaskQueueDepthFor(Plan("legacy"), nil); got != AppTaskQueueDepthDefault(PlanFree) {
+		t.Fatalf("unknown plan = %d, want the free depth", got)
+	}
+}
+
+func TestAppTaskWaitsForSlot(t *testing.T) {
+	for _, tc := range []struct {
+		command     []string
+		interactive bool
+		want        bool
+	}{
+		{[]string{"bin/backfill"}, false, true},
+		{[]string{"bash"}, true, false},
+		{[]string{AppTaskCopyOutCommand, "/data"}, false, false},
+		{[]string{AppTaskPortForwardCommand, "5432"}, false, false},
+		{[]string{AppTaskDebugCommand}, false, false},
+		{nil, false, false},
+	} {
+		if got := AppTaskWaitsForSlot(tc.command, tc.interactive); got != tc.want {
+			t.Errorf("%v interactive=%v: got %v, want %v", tc.command, tc.interactive, got, tc.want)
+		}
 	}
 }
