@@ -23,8 +23,10 @@ class AppBlockedEgressResponse:
     since: datetime.datetime
     until: datetime.datetime
     destinations: list[AppBlockedEgressDestination]
+    total: int
+    """Number of blocked destinations in the window."""
     truncated: bool
-    """More blocked attempts exist than this response summarises; narrow the window or raise the limit."""
+    """More destinations were blocked than `destinations` holds; raise `limit` to see the rest."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +41,8 @@ class AppBlockedEgressResponse:
             destinations_item = destinations_item_data.to_dict()
             destinations.append(destinations_item)
 
+        total = self.total
+
         truncated = self.truncated
 
         field_dict: dict[str, Any] = {}
@@ -49,6 +53,7 @@ class AppBlockedEgressResponse:
                 "since": since,
                 "until": until,
                 "destinations": destinations,
+                "total": total,
                 "truncated": truncated,
             }
         )
@@ -73,6 +78,8 @@ class AppBlockedEgressResponse:
 
             destinations.append(destinations_item)
 
+        total = d.pop("total")
+
         truncated = d.pop("truncated")
 
         app_blocked_egress_response = cls(
@@ -80,6 +87,7 @@ class AppBlockedEgressResponse:
             since=since,
             until=until,
             destinations=destinations,
+            total=total,
             truncated=truncated,
         )
 
