@@ -699,9 +699,8 @@ func (s *server) deleteEnvironmentBranchCopyBindings(ctx context.Context, accoun
 }
 
 // releaseEnvironmentBranchPreviewDatabases removes a pull request branch's
-// bindings to its empty databases. It leaves the databases: a reset purges
-// them once the branch is gone (purgeEnvironmentBranchPreviewDatabases), and
-// the preview database sweep after a delete.
+// bindings to its empty databases. It leaves the databases: once the branch
+// is gone, purgeEnvironmentBranchPreviewDatabases purges them.
 func (s *server) releaseEnvironmentBranchPreviewDatabases(ctx context.Context, branch state.ProjectEnvironmentBranch) error {
 	if branch.PullRequestNumber <= 0 || s.managedPostgres == nil {
 		return nil
@@ -725,6 +724,24 @@ func (s *server) purgeEnvironmentBranchPreviewDatabases(ctx context.Context, bra
 		return nil
 	}
 	return manager.PurgeUnbound(ctx, branch.AccountID, branch.ProjectID, branch.PullRequestNumber)
+}
+
+// freeDeletedEnvironmentBranch frees a deleted branch's scope at once: its
+// copies' and buckets' credentials and a pull request branch's bindings to
+// its empty databases leave it, and those databases are purged. Without it
+// nothing removed the empty databases' bindings while the pull request stayed
+// open, so the scope stayed reserved and the pull request could not get its
+// branch again (prod 2026-11-29: a reopened PR got an app preview instead).
+// The copies and buckets themselves are left to the reconciler. A failure is
+// logged: the reconciler still removes the copies, and a pull request's next
+// branch clears its scope's empty database bindings first.
+func (s *server) freeDeletedEnvironmentBranch(ctx context.Context, branch state.ProjectEnvironmentBranch) {
+	if err := s.releaseEnvironmentBranchCredentials(ctx, branch); err != nil && s.log != nil {
+		s.log.Warn("deleted environment branch kept credentials in its scope", "environment_id", branch.EnvironmentID, "environment", branch.Slug, "err", err)
+	}
+	if err := s.purgeEnvironmentBranchPreviewDatabases(ctx, branch); err != nil && s.log != nil {
+		s.log.Warn("deleted environment branch kept its empty databases", "environment_id", branch.EnvironmentID, "environment", branch.Slug, "err", err)
+	}
 }
 
 // releaseEnvironmentBranchCredentials removes the credentials a branch's
