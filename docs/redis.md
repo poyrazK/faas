@@ -163,7 +163,7 @@ Retry when `gregale redis get sessions` shows it active.
   and name the `gregale redis` command to use: `resize` to change its size,
   `update` to move it to the current Valkey release, `restart` to restart it
   with its data, `delete` to delete it. Reads such as `gregale logs` and
-  `gregale ps` work.
+  `gregale app instances` work.
 
 ## Delete a cache
 
