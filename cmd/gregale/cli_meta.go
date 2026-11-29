@@ -5817,7 +5817,7 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "rm", Short: "Delete one org", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "yes", Short: "skip the confirmation prompt (aliases: -q, --quiet)", Bool: true}}},
 			{Name: "members", Short: "Manage org members", Subcommands: []cliSub{
-				{Name: "list", Short: "List org members", Positionals: []string{"<slug>"}},
+				{Name: "list", Short: "List org members", Positionals: []string{"[slug]"}, Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}}},
 				{Name: "invite", Short: "Invite a member by email", Flags: []cliFlag{
 					orgSlugFlag,
 					{Name: "email", Short: "invitee email", Value: "ADDR", Req: true},

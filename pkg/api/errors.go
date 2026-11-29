@@ -2197,9 +2197,12 @@ const (
 	CodeOrgAlreadyMember     = "org_already_member"
 	CodeOrgInvitationInvalid = "org_invitation_invalid"
 	CodeOrgInvitationExpired = "org_invitation_expired"
-	CodeOrgLastOwner         = "org_last_owner"
-	CodeOrgPersonalImmutable = "org_personal_immutable"
-	CodeOrgAPIKeyRequiresOrg = "org_api_key_requires_org"
+	// CodeOrgInvitationEmailMismatch: the signed-in account's email is not
+	// the one the invitation was made for (ADR-20261128120000).
+	CodeOrgInvitationEmailMismatch = "org_invitation_email_mismatch"
+	CodeOrgLastOwner               = "org_last_owner"
+	CodeOrgPersonalImmutable       = "org_personal_immutable"
+	CodeOrgAPIKeyRequiresOrg       = "org_api_key_requires_org"
 	// CodeOrgFreeLimitExceeded: the caller already owns
 	// FreeOrganizationsOwnedMax Free organizations (ADR-20261031090658).
 	CodeOrgFreeLimitExceeded = "org_free_limit_exceeded"
@@ -2848,7 +2851,8 @@ func StatusForCode(code string) int {
 		return http.StatusConflict
 	case CodeOrgInvitationInvalid, CodeOrgInvitationExpired:
 		return http.StatusGone
-	case CodeOrgRoleForbidden, CodeOrgMemberCapExceeded, CodeOrgInvitationCapExceeded, CodeOrgFreeLimitExceeded:
+	case CodeOrgRoleForbidden, CodeOrgMemberCapExceeded, CodeOrgInvitationCapExceeded, CodeOrgFreeLimitExceeded,
+		CodeOrgInvitationEmailMismatch:
 		return http.StatusForbidden
 	case CodeBadRequest:
 		return http.StatusBadRequest
@@ -7810,6 +7814,70 @@ func ErrOrgSeatsFull() *Problem {
 		"Organization has no free member seat",
 		"every member seat on this organization's plan is taken; ask its owner to free a seat or upgrade the plan, then accept the invitation again.").
 		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgSeatsPromised is the 403 an invitation answers when the members and
+// the pending invitations already fill every seat: one more invitation could
+// never be accepted (ADR-20261128120000). The inviter is a member, so it
+// names the numbers.
+func ErrOrgSeatsPromised(slug string, limit, members, pending int) *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationCapExceeded,
+		"No free seat for another invitation",
+		fmt.Sprintf("organization %s has %d member seat(s): %d taken by members and %d held by pending invitations; revoke an invitation, remove a member or upgrade the plan first.",
+			slug, limit, members, pending)).
+		WithLimit(int64(limit), int64(members+pending)).
+		WithFix("gregale org invitation list --org " + slug).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgPlanTooSmall is the 409 a plan change answers when the
+// organization's members or pending invitations would not fit the target
+// plan (ADR-20261128120000). seats counts the owner.
+func ErrOrgPlanTooSmall(slug string, target Plan, seats, members, pendingCap, pending int) *Problem {
+	detail := fmt.Sprintf("the %s plan seats %d member(s) and holds %d pending invitation(s); organization %s has %d member(s) and %d pending invitation(s).",
+		target, seats, pendingCap, slug, members, pending)
+	steps := []string{}
+	if members > seats {
+		steps = append(steps, fmt.Sprintf("remove %d member(s)", members-seats))
+	}
+	if pending > pendingCap {
+		steps = append(steps, fmt.Sprintf("revoke %d invitation(s)", pending-pendingCap))
+	}
+	return NewProblem(http.StatusConflict, CodeConflict,
+		"Organization does not fit the plan",
+		detail+" First "+strings.Join(steps, " and ")+", then change the plan.").
+		WithLimit(int64(seats), int64(members)).
+		WithFix("gregale org members list --org " + slug).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgInvitationPending is the 409 an invitation answers when the same
+// email already holds a pending invitation to the organization.
+func ErrOrgInvitationPending(slug string) *Problem {
+	return NewProblem(http.StatusConflict, CodeConflict,
+		"Invitation already pending",
+		"this email already has a pending invitation to "+slug+"; revoke it first to send a new one.").
+		WithFix("gregale org invitation list --org " + slug).
+		WithDocs(docsBase + "/orgs#invitations")
+}
+
+// ErrOrgInviteeAlreadyMember is the 409 an invitation answers when the email
+// belongs to an active member of the organization.
+func ErrOrgInviteeAlreadyMember(role string) *Problem {
+	return NewProblem(http.StatusConflict, CodeOrgAlreadyMember,
+		"Already a member of this organization",
+		fmt.Sprintf("this email belongs to a member of the organization with role %q; change their role instead.", role)).
+		WithDocs(docsBase + "/orgs#invitations")
+}
+
+// ErrOrgInvitationEmailMismatch is the 403 an accept answers when the
+// signed-in account is not the one invited. invited is already masked; the
+// token holder could read it from the invitation anyway.
+func ErrOrgInvitationEmailMismatch(invited, signedIn string) *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationEmailMismatch,
+		"Invitation is for another email",
+		"this invitation is for "+invited+", but you are signed in as "+signedIn+"; sign in with the invited email, or ask for an invitation to "+signedIn+".").
+		WithDocs(docsBase + "/orgs#invitations")
 }
 
 // ErrOrgRoleForbidden is the 403 returned when the authenticated

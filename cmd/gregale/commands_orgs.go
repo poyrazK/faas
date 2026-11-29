@@ -390,7 +390,7 @@ func cmdOrgsRm(args []string) int {
 	}
 	slug := fs.Arg(0)
 	if !*quiet {
-		question := fmt.Sprintf("This will soft-delete the org %q (apps + members retained; restore via dashboard). Continue?", slug)
+		question := fmt.Sprintf("This will delete the org %q and end its subscription; it cannot be restored. Delete its apps first. Continue?", slug)
 		if code := confirmYesNo(question, "--yes", "org delete"); code != 0 {
 			return code
 		}
@@ -413,14 +413,19 @@ func cmdOrgsRm(args []string) int {
 
 func cmdOrgsMembersLs(args []string) int {
 	fs := newFlagSet("orgs members ls", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	// --org matches the other member commands; the positional slug stays.
+	orgFlag := fs.String("org", "", "org slug")
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale org members list <slug>", "orgs")
+	slug := *orgFlag
+	if slug == "" && fs.NArg() == 1 {
+		slug = fs.Arg(0)
+	}
+	if slug == "" || fs.NArg() > 1 || (*orgFlag != "" && fs.NArg() != 0) {
+		PrintUsage(os.Stderr, "usage: gregale org members list --org <slug>", "orgs")
 		return 1
 	}
-	slug := fs.Arg(0)
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -437,7 +442,7 @@ func cmdOrgsMembersLs(args []string) int {
 		if name == "" {
 			name = "-"
 		}
-		fmt.Printf("%-36s %-32s %-24s %-12s %s\n", m.AccountID, m.Email, name, m.Role, m.JoinedAt)
+		_, _ = fmt.Fprintf(osStdout, "%-36s %-32s %-24s %-12s %s\n", m.AccountID, m.Email, name, m.Role, m.JoinedAt)
 	}
 	return 0
 }
@@ -651,6 +656,13 @@ func cmdOrgsSeatUsage(args []string) int {
 	}
 	// "used: 1 limit: 200" named no unit (Hunt 32 H32-54): these are seats.
 	_, _ = fmt.Fprintf(osStdout, "plan:  %s\n", resp.Plan)
+	if resp.Limit <= 0 {
+		// The owner holds a seat the Free plan does not count; "1 used of
+		// 0" read as over the limit (ADR-20261128120000).
+		_, _ = fmt.Fprintf(osStdout, "seats: owner only; the %s plan has no seats for other members\n", resp.Plan)
+		PrintProgress(osStdout, "Upgrade to invite members: gregale --org %s billing plan hobby", *slug)
+		return 0
+	}
 	_, _ = fmt.Fprintf(osStdout, "seats: %d used of %d\n", resp.Used, resp.Limit)
 	return 0
 }

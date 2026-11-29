@@ -31273,7 +31273,7 @@ func (s *PgStore) ConsumeOrgInvitation(ctx context.Context, hash []byte, accepti
 		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, accepting.Email) {
-		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationEmailMismatch
 	}
 	if err := checkInviterTx(ctx, tx, inv); err != nil {
 		return OrgMembership{}, OrgInvitation{}, err

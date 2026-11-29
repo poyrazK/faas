@@ -221,6 +221,9 @@ type OrgAppSummary struct {
 	CreatedAt string `json:"created_at"`
 	// ProjectID is the parent project's UUID; omitted for standalone apps.
 	ProjectID string `json:"project_id,omitempty"`
+	// URL is the app's public address (ADR-20261128120000). An older apid
+	// leaves it out.
+	URL string `json:"url,omitempty"`
 }
 
 // OrgAppListResponse is the inventory envelope for GET /v1/orgs/{slug}/apps.
