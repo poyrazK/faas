@@ -1,4 +1,4 @@
--- filename: 20261129102348313_egress_flow_log_app_blocked_idx.sql
+-- filename: 20261129132338100_egress_flow_log_app_blocked_idx.sql
 -- migration-compat: expand
 -- GET /v1/apps/{slug}/egress/blocked (and every `gregale app network show`
 -- and `doctor`) summarises one app's blocked egress rows in a window.
