@@ -1830,7 +1830,21 @@ const { data } = await db.rpc('match_docs', { query: 'refund policy', match_coun
 
 The source columns are joined with blank lines and embedded together. The
 runtime embeds while the API is awake, at most 600 rows a minute, and borrows
-only free database slots, so client requests come first. Embedding calls are
+only free database slots, so client requests come first.
+
+A parked API embeds nothing until something wakes it. To keep embedding rows
+that other writers add while it is parked, give it a drain schedule:
+
+```sh
+gregale data-api search drain shop-data --every 10m
+gregale data-api search drain shop-data --every off
+```
+
+(`search add ... --drain-every 10m --app shop-data` sets it when it writes the
+migration.) Each wake embeds for up to 45 seconds at the same rate. Wakes are
+billed run time and use one of the app's crons, so Free, which has none,
+embeds only while the API is awake. [Change hooks](#change-hooks) use the same
+schedule: one cron wakes the API for both. Embedding calls are
 AI usage on the app's AI integration (tagged `feature=data-api-index` and
 `feature=data-api-search`). Without an AI integration the API still serves,
 rows stay queued, and text queries answer 503.

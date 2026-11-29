@@ -3360,3 +3360,16 @@ func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (
 }
 
 func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }

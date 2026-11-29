@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Vector search (ADR-20261129150000): `data-api search add SCHEMA.TABLE`
@@ -66,8 +68,11 @@ func cmdDataAPISearch(args []string) int {
 	if len(args) > 0 && args[0] == "status" {
 		return cmdDataAPISearchStatus(args[1:])
 	}
+	if len(args) > 0 && args[0] == "drain" {
+		return cmdDataAPISearchDrain(args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		PrintUsage(os.Stderr, dataAPISearchUsage+"\n       "+dataAPISearchStatusUsage, "data-api")
+		PrintUsage(os.Stderr, dataAPISearchUsage+"\n       "+dataAPISearchStatusUsage+"\n       "+dataAPISearchDrainUsage, "data-api")
 		return 1
 	}
 	fs := newFlagSet("data-api search add", flag.ContinueOnError)
@@ -79,12 +84,18 @@ func cmdDataAPISearch(args []string) int {
 	printOnly := fs.Bool("print", false, "print the migration instead of writing it")
 	model := fs.String("embed-with", "", "embedding model the Data API calls through the AI gateway, such as text-embedding-3-small")
 	sources := fs.String("source", "", "comma-separated text columns to embed (with --embed-with)")
+	drainEvery := fs.String("drain-every", "", "also wake the parked Data API --app this often to embed queued rows (e.g. 10m)")
+	appSlug := fs.String("app", "", "the Data API app, for --drain-every")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
 	spec, err := parseDataAPISearchSpec(fs.Args(), *column, *dimensions, *distance, *function)
 	if err == nil {
 		err = spec.withEmbedder(*model, *sources, *dimensions)
+	}
+	schedule := ""
+	if err == nil && (*drainEvery != "" || *appSlug != "") {
+		schedule, err = dataAPISearchAddDrain(spec, *drainEvery, *appSlug, *printOnly)
 	}
 	if err != nil {
 		PrintUsage(os.Stderr, dataAPISearchUsage, "data-api")
@@ -103,12 +114,41 @@ func cmdDataAPISearch(args []string) int {
 		return printErr("Could not write the migration", err)
 	}
 	PrintOK(osStdout, "Wrote %s", path)
+	if schedule != "" {
+		client, err := authedClient()
+		if err != nil {
+			return printErr("Not logged in; the migration is written but the drain schedule is not set", err)
+		}
+		receipt, err := setDataAPISearchDrain(context.Background(), client, *appSlug, schedule, *drainEvery)
+		if err != nil {
+			return printErr("The migration is written but the drain schedule is not set", err)
+		}
+		_, _ = fmt.Fprint(osStdout, dataAPISearchDrainText(receipt))
+	}
 	if spec.model != "" {
 		_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector` and bind an AI integration to the Data API app (`gregale add ai --app NAME`), then ship the migration with `gregale data-api deploy NAME`. Existing rows are embedded in the background; call %s.%s(query => 'text') to search.\n", spec.schema, spec.function)
 		return 0
 	}
 	_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector`, ship the migration with `gregale data-api deploy NAME`, then call %s.%s(query_embedding, match_count) with an embedding from your model.\n", spec.schema, spec.function)
 	return 0
+}
+
+// dataAPISearchAddDrain checks search add's --drain-every and --app and
+// returns the cron schedule.
+func dataAPISearchAddDrain(spec dataAPISearchSpec, every, app string, printOnly bool) (string, error) {
+	switch {
+	case every == "" || app == "":
+		return "", errors.New("--drain-every and --app go together")
+	case spec.model == "":
+		return "", errors.New("--drain-every needs --embed-with: without it the Data API embeds nothing")
+	case printOnly:
+		return "", errors.New("--drain-every changes the app; drop --print, or set it later with gregale data-api search drain")
+	case every == "off":
+		return "", errors.New("--drain-every off: use gregale data-api search drain NAME --every off")
+	case !api.ValidAppSlug(app):
+		return "", errors.New("--app must be an app name")
+	}
+	return dataAPISearchDrainSchedule(every)
 }
 
 func parseDataAPISearchSpec(args []string, column string, dimensions int, distance, function string) (dataAPISearchSpec, error) {

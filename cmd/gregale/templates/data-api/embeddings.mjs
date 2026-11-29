@@ -122,6 +122,8 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   // takes them.
   const reporting = config.usage ? { endpoint: new URL('/v1/runtime/data-api/embedding-status', config.usage.endpoint).href, identity: config.usage.identity } : null
   let reported = null, reportedAt = -Infinity, reportsRefused = false, embeddedAt = null
+  // emptied is set by a cycle that found nothing to claim; a drain stops on it.
+  let emptied = false
 
   // A restored snapshot copy takes a new identity so copies never share a claim.
   const restored = () => {
@@ -256,7 +258,7 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
       if (claim.busy) { tokens += allowed; next = limits.embedIdleMinMs; return }
       if (claim.status !== 200 || !Array.isArray(claim.json)) { tokens += allowed; next = retry; retry = Math.min(retry * 2, limits.embedIdleMaxMs); return }
       tokens += allowed - claim.json.length
-      if (!claim.json.length) { next = idle; idle = Math.min(idle * 2, limits.embedIdleMaxMs); await report(); return }
+      if (!claim.json.length) { emptied = true; next = idle; idle = Math.min(idle * 2, limits.embedIdleMaxMs); await report(); return }
       idle = limits.embedIdleMinMs
       const ids = claim.json.map(row => row?.id).filter(Number.isSafeInteger)
       const sources = await rpc('gregale_embed_source', { relay, job_ids: ids })
@@ -316,8 +318,30 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
     return header
   }
 
+  // drain embeds queued rows until the queue is empty or waitMs passes, for
+  // the drain schedule's platform cron that wakes a parked API
+  // (ADR-20261129170000 amendment 1). It keeps the row rate and the free-slot
+  // rule, then reports progress and returns the queue's counts.
+  async function drain(waitMs) {
+    if (stopped) return null
+    const deadline = monotonic() + waitMs
+    idle = limits.embedIdleMinMs
+    while (!stopped && monotonic() < deadline) {
+      emptied = false
+      await cycle()
+      if (emptied || !settings) break
+      const wait = Math.min(Math.max(dueAt - monotonic(), 0), deadline - monotonic())
+      if (wait > 0) await new Promise(resolve => setTimer(resolve, wait))
+    }
+    if (stopped) return null
+    await report(true)
+    const result = await rpc('gregale_embed_status', {})
+    return result.status === 200 && result.json?.version === 1 && Array.isArray(result.json.tables) ? result.json : null
+  }
+
   schedule(0)
   return Object.freeze({
+    drain,
     // searchTarget returns the target of a search function, or null. It
     // reads what the last cycle loaded: a client request never waits for
     // a second engine slot.

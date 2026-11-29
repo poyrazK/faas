@@ -93,13 +93,18 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     // a parked API so changes other writers recorded meanwhile publish. Only
     // invocations the platform dispatches carry x-faas-cron; the answer is
     // delivery counts, and a drain publishes nothing that would not publish.
+    // The same schedule embeds rows queued while parked (ADR-20261129170000
+    // amendment 1); both drains share the wait.
     if (req.method === 'POST' && req.url === changeHooksDrainPath && req.headers['x-faas-cron'] === 'true') {
-      if (!changes) return problem(res, 409, 'data_api_change_hooks_off')
-      const state = await changes.drain(limits.changeHooksDrainWaitMs)
-      if (!state) return problem(res, 503, 'data_api_change_hooks_unavailable')
-      if (state.refused) return problem(res, 409, 'data_api_change_hooks_not_production')
+      if (!changes && !embedder) return problem(res, 409, 'data_api_change_hooks_off')
+      const [state, embedded] = await Promise.all([changes?.drain(limits.changeHooksDrainWaitMs), embedder?.drain(limits.changeHooksDrainWaitMs)])
+      const embeddings = embedded ? { embeddings: { tables: embedded.tables.map(t => ({ table: t.table, pending: t.pending, failed: t.failed })) } } : {}
+      if (changes && !state) return problem(res, 503, 'data_api_change_hooks_unavailable')
+      if (state?.refused) return problem(res, 409, 'data_api_change_hooks_not_production')
+      if (embedder && !embedded) return problem(res, 503, 'data_api_embeddings_unavailable')
+      if (!state) return healthResponse(res, 200, { version: 1, ...embeddings })
       return healthResponse(res, state.publishing === 'retrying' ? 503 : 200, { version: 1, pending: state.pending, failed: state.failed, publishing: state.publishing,
-        ...(state.oldestPendingAt ? { oldest_pending_at: state.oldestPendingAt } : {}) })
+        ...(state.oldestPendingAt ? { oldest_pending_at: state.oldestPendingAt } : {}), ...embeddings })
     }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)

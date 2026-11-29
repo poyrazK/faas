@@ -72,10 +72,32 @@ Owner decisions (2026-11-29), third improvement batch, item 1:
   migration. Changing the model is a new migration (new target, re-queue).
 - Embedding spend is AI-gateway usage on the customer's AI integration; the
   Data API adds no new meter. Billing of the Data API itself is unchanged.
-- Embedding runs only while the API is awake; a parked API resumes the queue on
-  its next wake. Backfill of a large table therefore takes as long as the API
-  stays up at 600 rows a minute.
+- Embedding runs while the API is awake; a parked API resumes the queue on its
+  next wake, or on its drain schedule (amendment 1). Backfill of a large table
+  takes as long as the API is up at 600 rows a minute.
 - The queue tables live in the exposed schema (RLS allows only the embed
   claim); the runtime hides them from paths, OpenAPI and generated types.
 - Without usage reporting, progress is visible only in SQL: the owner reads
   `gregale_embed_jobs` directly (its RLS is not forced on the owner).
+
+## Amendment 1 (2026-11-29): embed while parked
+
+Owner decisions (all recommended): reuse the change hooks drain cron, opt in.
+
+- The drain route (`POST /__gregale/hooks/drain`, platform cron requests
+  only) also drains the embedding queue: the runtime embeds until a claim
+  comes back empty or the 45 s drain wait passes, at the usual row rate and
+  only with free engine slots, then reports progress. With change hooks off
+  and embeddings installed it answers 200 with per-table counts instead of
+  `data_api_change_hooks_off`.
+- One cron per app serves both: `gregale data-api search drain NAME --every
+  DURATION|off` and `search add --drain-every DURATION --app NAME` set the
+  same cron as `hooks enable --drain-every`. `search drain --every off`
+  refuses while change hooks are on (they own turning it off), and `hooks
+  disable` keeps the cron while the API reports embedded tables.
+- Each wake is billed run time and counts against the plan's cron limit, so
+  Free (no crons) keeps embedding only while awake. Nothing is created unless
+  asked.
+- A journey (`TestDataAPIAgentsAndSearch`) covers search add, the backfill,
+  text search through MCP, MCP reads and the approval gate on writes, and the
+  drain schedule, against the shared probe's `/v1/embeddings` stand-in.

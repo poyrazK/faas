@@ -241,3 +241,54 @@ test('the embedder reports progress through usage reporting, at most once an int
   await silent.embedder.cycle()
   assert.equal(silent.reports.length, 0, 'no usage reporting, no progress reports')
 })
+
+// Amendment 1: the drain schedule's cron wakes a parked API to embed.
+test('a drain embeds until the queue is empty, then returns its counts', async t => {
+  const rows = [{ id: 1, version: 1, model: 'text-embedding-3-small', dimensions: 2, content: 'a' }]
+  let claims = 0
+  const status = { version: 1, tables: [{ table: 'docs', model: 'text-embedding-3-small', pending: 0, failed: 0 }] }
+  const upstream = await listen(t, async (req, res) => {
+    await readJSON(req)
+    res.setHeader('content-type', 'application/json')
+    if (req.url.startsWith('/gregale_embed_targets')) return res.end('[]')
+    if (req.url === '/rpc/gregale_embed_claim') return res.end(JSON.stringify(++claims <= 2 ? rows.map(r => ({ id: r.id, version: r.version })) : []))
+    if (req.url === '/rpc/gregale_embed_source') return res.end(JSON.stringify(rows))
+    if (req.url === '/rpc/gregale_embed_status') return res.end(JSON.stringify(status))
+    res.end('1')
+  })
+  const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://ai.test/i/abc' })
+  config.embeddingsInstalled = true
+  const embedder = createEmbedder(config, { upstreamPort: upstream.address().port, tryAcquire: () => () => {}, fetchImpl: async (_, o) => okAI(JSON.parse(o.body)),
+    setTimer: (work, delay) => setTimeout(work, delay), clearTimer: clearTimeout })
+  t.after(() => embedder.stop())
+  const result = await embedder.drain(5000)
+  assert.deepEqual(result, status)
+  assert.ok(claims >= 3, `claimed ${claims} times: a drain runs until a claim comes back empty`)
+  embedder.stop()
+  assert.equal(await embedder.drain(5000), null, 'a stopped embedder does not drain')
+})
+
+test('the drain route embeds for the platform cron, with or without change hooks', async t => {
+  const upstream = await listen(t, async (req, res) => {
+    await readJSON(req)
+    res.setHeader('content-type', 'application/json')
+    if (req.url.startsWith('/gregale_embed_targets') || req.url === '/rpc/gregale_embed_claim') return res.end('[]')
+    if (req.url === '/rpc/gregale_embed_status') return res.end(JSON.stringify({ version: 1, tables: [{ table: 'docs', model: 'm', pending: 4, failed: 1, oldest_pending_at: '2026-11-29T10:00:00Z' }] }))
+    res.end('[]')
+  })
+  const boot = async installed => {
+    const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://127.0.0.1:9/i/abc' })
+    config.embeddingsInstalled = installed
+    const server = createServer(config, async () => { throw Error() }, upstream.address().port)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => { server.closeAllConnections(); server.close() })
+    return `http://127.0.0.1:${server.address().port}/__gregale/hooks/drain`
+  }
+  const url = await boot(true)
+  const drained = await fetch(url, { method: 'POST', headers: { 'x-faas-cron': 'true' } })
+  assert.equal(drained.status, 200)
+  assert.deepEqual(await drained.json(), { version: 1, embeddings: { tables: [{ table: 'docs', pending: 4, failed: 1 }] } })
+  assert.notEqual((await fetch(url, { method: 'POST' })).status, 200, 'only platform cron invocations drain')
+  const none = await fetch(await boot(false), { method: 'POST', headers: { 'x-faas-cron': 'true' } })
+  assert.equal(none.status, 409, 'neither hooks nor embeddings: nothing to drain')
+})
