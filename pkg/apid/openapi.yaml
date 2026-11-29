@@ -143064,13 +143064,13 @@ components:
                 Returned ONCE; never re-served. SHA-256 hash is what's
                 stored. Treat as a secret — anyone with this token
                 can accept the invitation.
+              example: "Y3J5cHRvX3JhbmRvbV8zMl9ieXRlc19iYXNlNjR1cmw="
             emailed:
               type: boolean
               description: |
                 The invitee is being mailed a link to accept. Absent when
                 `send_email` was false or the inviter sent more than 20
                 invitation mails in the last hour.
-              example: "Y3J5cHRvX3JhbmRvbV8zMl9ieXRlc19iYXNlNjR1cmw="
 
     InvitationListResponse:
       description: "GET /v1/orgs/{slug}/invitations response. Sorted by created_at DESC."
