@@ -131227,7 +131227,7 @@ components:
         clients: { type: integer, minimum: 0, description: Distinct client IPs. }
         top_client_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from its busiest client. }
         scanner_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from clients flagged on 5 or more paths in the window. }
-        networks: { type: integer, minimum: 0, description: Distinct /24 (IPv6 /48) networks of the group's clients (ADR-831 amendment 25). }
+        networks: { type: integer, minimum: 0, description: Distinct /24 (IPv6 /48) networks of the group's clients. }
         other_signature_clients: { type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL)." }
         first_seen: { type: string, format: date-time }
         last_seen: { type: string, format: date-time }
