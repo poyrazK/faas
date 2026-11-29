@@ -3,11 +3,14 @@ package objectstorage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +37,123 @@ func liveQualificationBucket(t *testing.T, ctx context.Context, p Provider) stri
 	}
 	t.Cleanup(func() { emptyLiveBucket(t, ctx, p, bucket) })
 	return bucket
+}
+
+// TestLiveSignedPutChecksumQualification is independently opt-in so providers
+// can be qualified before their signed PUT checksum capability is advertised.
+func TestLiveSignedPutChecksumQualification(t *testing.T) {
+	if os.Getenv("FAAS_OBJECT_STORAGE_LIVE_TEST") != "1" {
+		t.Skip("set FAAS_OBJECT_STORAGE_LIVE_TEST=1 to qualify signed PUT checksums")
+	}
+	registry, err := Load(os.Getenv)
+	if err != nil || registry == nil {
+		t.Fatalf("load isolated provider configuration: %v", err)
+	}
+	region := os.Getenv("FAAS_OBJECT_STORAGE_TEST_REGION")
+	if region == "" {
+		region = registry.DefaultRegion
+	}
+	backend, err := registry.Default(region)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, ok := backend.Provider.(*S3)
+	if !ok {
+		t.Fatal("the selected placement does not use the S3 adapter")
+	}
+	qualifySignedPutChecksum(t, provider, provider)
+}
+
+// TestLiveDownloadReleaseQualification is the isolated operator evidence suite.
+func TestLiveDownloadReleaseQualification(t *testing.T) {
+	if os.Getenv("FAAS_OBJECT_STORAGE_LIVE_TEST") != "1" {
+		t.Skip("set FAAS_OBJECT_STORAGE_LIVE_TEST=1 to qualify download releases")
+	}
+	id, region := os.Getenv("FAAS_OBJECT_STORAGE_TEST_BACKEND"), os.Getenv("FAAS_OBJECT_STORAGE_TEST_REGION")
+	if id == "" || region == "" || os.Getenv("FAAS_OBJECT_STORAGE_CONFIG") == "" {
+		t.Fatal("an isolated configuration, backend ID and region are required")
+	}
+	registry, err := Load(os.Getenv)
+	if err != nil || registry == nil {
+		t.Fatal("could not load the isolated provider configuration")
+	}
+	for _, backend := range registry.Backends() {
+		if backend.ID != id || backend.Region != region {
+			continue
+		}
+		provider, ok := backend.Provider.(*S3)
+		if !ok {
+			t.Fatal("the selected placement does not use the S3 adapter")
+		}
+		gatewayRegistry, err := LoadGateway(os.Getenv)
+		if err != nil {
+			t.Fatal("could not load the isolated gateway configuration")
+		}
+		gateway, err := gatewayRegistry.Resolve(backend.ID, backend.Fingerprint)
+		if err != nil {
+			t.Fatal("gateway resolves to a different storage placement")
+		}
+		reads, ok := gateway.Provider.(ObjectChecksumReadPresigner)
+		if !ok {
+			t.Fatal("gateway placement does not support checksum reads")
+		}
+		t.Run("full_object_sha256", func(t *testing.T) { qualifySignedPutChecksum(t, provider, reads) })
+		t.Run("multipart_sha256", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+			defer cancel()
+			qualifyMultipartChecksums(t, ctx, backend, gateway.Provider, objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite})
+		})
+		return
+	}
+	t.Fatal("the requested backend ID and region are missing from the isolated configuration")
+}
+
+func qualifySignedPutChecksum(t *testing.T, provider *S3, reader ObjectChecksumReadPresigner) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	bucket := liveQualificationBucket(t, ctx, provider)
+	body := []byte("signed PUT checksum")
+	wrong := bytes.Repeat([]byte("x"), len(body))
+	part := sha256.Sum256(body)
+	checksum := base64.StdEncoding.EncodeToString(part[:])
+	const key = "qualification/signed-put-checksum"
+	size := int64(len(body))
+	receipt := uuid.NewString()
+	signed, err := provider.PresignTrackedPut(ctx, bucket, SignRequest{Method: http.MethodPut, Key: key, SizeBytes: &size, ContentType: "application/octet-stream", ChecksumSHA256: checksum}, ObjectWriteConditions{IfNoneMatch: "*"}, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, err := sendSigned(ctx, signed, http.MethodPut, wrong, "application/octet-stream")
+	if err != nil || bad.status != http.StatusBadRequest || !bytes.Contains(bad.body, []byte("BadDigest")) {
+		t.Fatalf("incorrect bytes must fail with BadDigest, got HTTP %d, %v", bad.status, err)
+	}
+	response, err := sendSigned(ctx, signed, http.MethodPut, body, "application/octet-stream")
+	if err != nil || response.status != http.StatusOK {
+		t.Fatalf("checksummed PUT got HTTP %d, %v", response.status, err)
+	}
+	if _, err = VerifyObjectPutSHA256(response.header, checksum); err != nil {
+		t.Fatal("missing native checksum acknowledgment", err)
+	}
+	proof, err := provider.ConfirmTrackedObject(WithExpectedPutSHA256(ctx, checksum), bucket, key, receipt, size)
+	if err != nil || proof.ChecksumSHA256 != checksum || proof.ETag != response.header.Get("ETag") {
+		t.Fatalf("recover original PUT checksum: %+v, %v", proof, err)
+	}
+	t.Run("verified download", func(t *testing.T) {
+		read, err := reader.PresignChecksumRead(ctx, bucket, http.MethodGet, key, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Headers["If-Match"] = proof.ETag
+		got, err := sendSigned(ctx, read, http.MethodGet, nil, "")
+		kind := got.header.Get("X-Amz-Checksum-Type")
+		encoding := got.header.Get("Content-Encoding")
+		if err != nil || got.status != http.StatusOK || got.header.Get("ETag") != proof.ETag ||
+			got.header.Get("X-Amz-Checksum-Sha256") != checksum || kind != "" && kind != "FULL_OBJECT" ||
+			encoding != "" && !strings.EqualFold(encoding, "identity") || !bytes.Equal(got.body, body) {
+			t.Fatalf("verified download got HTTP %d, checksum type %q, %v", got.status, kind, err)
+		}
+	})
 }
 
 // Cleanup runs after the test's context may have ended, so it detaches from
@@ -258,8 +378,20 @@ func qualifyConditionalCompletion(t *testing.T, ctx context.Context, p Provider,
 		t.Fatalf("If-None-Match: * on CompleteMultipartUpload returned %v, want a precondition failure", err)
 	}
 	assertSignedObject(t, ctx, p, bucket, key, []byte("existing"))
+	observed := liveObjectETag(t, ctx, p, bucket, key)
+	staleUpload := prepare()
+	putLiveObject(t, ctx, p, bucket, key, "newer writer")
+	if _, err := CompleteMultipartWithResult(ctx, p, bucket, staleUpload, ObjectWriteConditions{IfMatch: observed}); !errors.Is(err, ErrPreconditionFailed) {
+		t.Fatalf("If-Match on CompleteMultipartUpload with a stale ETag returned %v, want a precondition failure", err)
+	}
+	assertSignedObject(t, ctx, p, bucket, key, []byte("newer writer"))
 	if _, err := CompleteMultipartWithResult(ctx, p, bucket, prepare(), ObjectWriteConditions{IfMatch: liveObjectETag(t, ctx, p, bucket, key)}); err != nil {
 		t.Fatalf("If-Match on CompleteMultipartUpload with the current ETag: %v", err)
+	}
+	assertSignedObject(t, ctx, p, bucket, key, part)
+	key = "qualification/conditional/multipart-new.txt"
+	if _, err := CompleteMultipartWithResult(ctx, p, bucket, prepare(), ObjectWriteConditions{IfNoneMatch: "*"}); err != nil {
+		t.Fatalf("If-None-Match: * on CompleteMultipartUpload for an absent key: %v", err)
 	}
 	assertSignedObject(t, ctx, p, bucket, key, part)
 }
@@ -298,7 +430,7 @@ func qualifyCopySourceFence(t *testing.T, ctx context.Context, p Provider, bucke
 
 // Customers' SDKs choose the algorithm, and S3.SupportsMultipartChecksum
 // accepts every valid policy, so the provider must store and echo each one.
-func qualifyMultipartChecksums(t *testing.T, ctx context.Context, b Backend) {
+func qualifyMultipartChecksums(t *testing.T, ctx context.Context, b Backend, readProvider Provider, policies ...objectchecksum.Policy) {
 	checksums, ok := b.Provider.(MultipartChecksumProvider)
 	if _, completes := b.Provider.(MultipartResultCompleter); !ok || !completes {
 		t.Skip("provider does not implement checksummed multipart uploads")
@@ -306,12 +438,15 @@ func qualifyMultipartChecksums(t *testing.T, ctx context.Context, b Backend) {
 	bucket := liveQualificationBucket(t, ctx, b.Provider)
 	parts := [][]byte{bytes.Repeat([]byte("c"), 5<<20), []byte("checksum-tail")}
 	size := int64(len(parts[0]) + len(parts[1]))
-	for _, policy := range []objectchecksum.Policy{
-		{Algorithm: "CRC32", Type: objectchecksum.Composite}, {Algorithm: "CRC32", Type: objectchecksum.FullObject},
-		{Algorithm: "CRC32C", Type: objectchecksum.Composite}, {Algorithm: "CRC32C", Type: objectchecksum.FullObject},
-		{Algorithm: "CRC64NVME", Type: objectchecksum.FullObject},
-		{Algorithm: "SHA1", Type: objectchecksum.Composite}, {Algorithm: "SHA256", Type: objectchecksum.Composite},
-	} {
+	if len(policies) == 0 {
+		policies = []objectchecksum.Policy{
+			{Algorithm: "CRC32", Type: objectchecksum.Composite}, {Algorithm: "CRC32", Type: objectchecksum.FullObject},
+			{Algorithm: "CRC32C", Type: objectchecksum.Composite}, {Algorithm: "CRC32C", Type: objectchecksum.FullObject},
+			{Algorithm: "CRC64NVME", Type: objectchecksum.FullObject},
+			{Algorithm: "SHA1", Type: objectchecksum.Composite}, {Algorithm: "SHA256", Type: objectchecksum.Composite},
+		}
+	}
+	for _, policy := range policies {
 		t.Run(policy.Algorithm+"/"+policy.Type, func(t *testing.T) {
 			if !checksums.SupportsMultipartChecksum(policy) {
 				t.Skip("driver declines this policy")
@@ -334,19 +469,105 @@ func qualifyMultipartChecksums(t *testing.T, ctx context.Context, b Backend) {
 				digests = append(digests, objectchecksum.Part{Number: number, Size: int64(len(body)), Value: value})
 				completed = append(completed, CompletedPart{PartNumber: number, ETag: etag})
 			}
+			if policy.Algorithm == "SHA256" {
+				page, err := b.Provider.ListMultipartParts(ctx, bucket, MultipartListPartsRequest{Key: key, ProviderUploadID: upload, Limit: 1000})
+				if err != nil || len(page.Items) != len(completed) || page.NextPartNumberMarker != 0 {
+					t.Fatalf("list verified parts: %+v, %v", page, err)
+				}
+				for i, part := range page.Items {
+					if part.PartNumber != completed[i].PartNumber || part.ETag != completed[i].ETag || part.SizeBytes != digests[i].Size || part.Checksum != (objectchecksum.Digest{Policy: policy, Value: digests[i].Value}) {
+						t.Fatalf("listed part %d is missing a matching SHA-256 proof: %+v", i+1, part)
+					}
+				}
+			}
 			snapshot, err := objectchecksum.Build(policy, digests)
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := CompleteMultipartWithResult(ctx, b.Provider, bucket, MultipartCompleteRequest{Checksum: snapshot, SessionID: session, Key: key, ProviderUploadID: upload, SizeBytes: size, Parts: completed}, ObjectWriteConditions{})
+			conditions := ObjectWriteConditions{}
+			if policy.Algorithm == "SHA256" && b.ConditionalMultipart {
+				conditions.IfNoneMatch = "*"
+			}
+			result, err := CompleteMultipartWithResult(ctx, b.Provider, bucket, MultipartCompleteRequest{Checksum: snapshot, SessionID: session, Key: key, ProviderUploadID: upload, SizeBytes: size, Parts: completed}, conditions)
 			if err != nil {
 				t.Fatalf("complete: %v; the provider must store and echo this checksum, or the gateway must stop accepting it for this backend", err)
 			}
 			if result.Checksum != snapshot.Digest {
 				t.Fatalf("completion checksum = %+v, want %+v", result.Checksum, snapshot.Digest)
 			}
+			if policy.Algorithm == "SHA256" {
+				t.Run("verified_download", func(t *testing.T) {
+					qualifyCompositeDownload(t, ctx, b.Provider, readProvider, bucket, key, result.ETag, snapshot, bytes.Join(parts, nil))
+				})
+			}
 		})
 	}
+}
+
+func qualifyCompositeDownload(t *testing.T, ctx context.Context, p, readProvider Provider, bucket, key, etag string, snapshot objectchecksum.Snapshot, body []byte) {
+	t.Helper()
+	attributes, canList := p.(ObjectAttributesProvider)
+	reads, canRead := readProvider.(ObjectChecksumReadPresigner)
+	if !canList || !canRead {
+		t.Skip("provider lacks the multipart download contract")
+	}
+	input := ObjectAttributesRequest{Key: key, MaxParts: 1, Attributes: []string{"ETag", "ObjectSize", "Checksum", "ObjectParts"}}
+	var expectedVersion string
+	for i, part := range snapshot.Parts {
+		out, err := attributes.GetObjectAttributes(ctx, bucket, input)
+		if err != nil || strings.Trim(out.ETag, `"`) != strings.Trim(etag, `"`) || out.Size == nil || *out.Size != int64(len(body)) ||
+			out.Checksums == nil || out.Checksums.Type != objectchecksum.Composite || out.Checksums.SHA256 != snapshot.Value ||
+			out.Parts == nil || out.Parts.Count != int32(len(snapshot.Parts)) || len(out.Parts.Parts) != 1 {
+			t.Fatalf("multipart attributes page %d does not match the completed object: %+v, %v", i+1, out, err)
+		}
+		if i == 0 {
+			expectedVersion = out.ProviderVersionID
+			if expectedVersion != "null" {
+				input.ProviderVersionID = expectedVersion
+			}
+		}
+		got := out.Parts.Parts[0]
+		truncated := i+1 < len(snapshot.Parts)
+		if out.ProviderVersionID != expectedVersion || got.Number != part.Number || got.Size != part.Size || got.Checksums.SHA256 != part.Value ||
+			out.Parts.Truncated != truncated || truncated && out.Parts.NextMarker != part.Number || !truncated && out.Parts.NextMarker != 0 {
+			t.Fatalf("part %d differs from the completed upload: %+v", part.Number, out)
+		}
+		input.PartNumberMarker = out.Parts.NextMarker
+	}
+	signed, err := reads.PresignChecksumRead(ctx, bucket, http.MethodGet, key, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.Headers["If-Match"] = etag
+	got, err := sendSigned(ctx, signed, http.MethodGet, nil, "")
+	encoding := got.header.Get("Content-Encoding")
+	if err != nil || got.status != http.StatusOK || got.header.Get("ETag") != etag ||
+		got.header.Get("X-Amz-Checksum-Type") != objectchecksum.Composite || got.header.Get("X-Amz-Checksum-Sha256") != snapshot.Value ||
+		encoding != "" && !strings.EqualFold(encoding, "identity") || !bytes.Equal(got.body, body) {
+		t.Fatalf("multipart download differs from the completed upload: HTTP %d, %v", got.status, err)
+	}
+	t.Run("resume_range", func(t *testing.T) {
+		resume := api.ObjectDownloadResumeRange{Offset: snapshot.Parts[0].Size, SizeBytes: int64(len(body))}
+		signed, err := PresignObjectRead(ctx, readProvider, bucket, http.MethodGet, key, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed.Headers["If-Match"] = etag
+		signed.Headers["Range"] = resume.RangeHeader()
+		ranged, err := sendSigned(ctx, signed, http.MethodGet, nil, "")
+		encoding := ranged.header.Get("Content-Encoding")
+		if err != nil || ranged.status != http.StatusPartialContent || ranged.header.Get("ETag") != etag ||
+			ranged.header.Get("Content-Range") != resume.ContentRangeHeader() ||
+			ranged.header.Get("Content-Length") != strconv.FormatInt(resume.SizeBytes-resume.Offset, 10) ||
+			encoding != "" && !strings.EqualFold(encoding, "identity") || !bytes.Equal(ranged.body, body[resume.Offset:]) {
+			t.Fatalf("multipart retry returned the wrong range: HTTP %d, %v", ranged.status, err)
+		}
+		signed.Headers["If-Match"] = `"gregale-qualification-stale-etag"`
+		stale, err := sendSigned(ctx, signed, http.MethodGet, nil, "")
+		if err != nil || stale.status != http.StatusPreconditionFailed {
+			t.Fatalf("multipart retry did not enforce If-Match: HTTP %d, %v", stale.status, err)
+		}
+	})
 }
 
 type liveVersioning struct {

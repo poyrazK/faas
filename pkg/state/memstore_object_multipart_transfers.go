@@ -125,6 +125,10 @@ func (m *MemStore) FinishVerifiedObjectMultipartAbort(ctx context.Context, id, t
 	if err != nil {
 		return err
 	}
+	if u.LifecycleAbort.ScanID != "" {
+		released := m.trackedMultipartPartBytesLocked(id)
+		u.lifecycleReleasedPartBytes = &released
+	}
 	m.objectMultipartUploads[id] = u
 	commitSettlement()
 	m.retireMultipartMutationLocked(id)

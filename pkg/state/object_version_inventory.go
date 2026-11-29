@@ -12,6 +12,9 @@ import (
 const (
 	ObjectInventoryCurrent     = "current"
 	ObjectInventoryAllVersions = "all_versions"
+	InventoryVersionCurrent    = "current"
+	InventoryVersionRetained   = "retained"
+	InventoryVersionMarker     = "delete_marker"
 )
 
 type ObjectVersionAccountingStatus struct {
@@ -25,6 +28,7 @@ type ObjectVersionAccountingStatus struct {
 type ObjectVersionInventoryRecord struct {
 	Identity string `json:"identity"`
 	Bytes    int64  `json:"bytes"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 type ObjectVersionInventoryStore interface {
@@ -38,6 +42,11 @@ func validVersionInventoryPage(cursor string, items []ObjectVersionInventoryReco
 	}
 	seen := map[string]bool{}
 	for _, item := range items {
+		switch item.Kind {
+		case "", InventoryVersionCurrent, InventoryVersionRetained, InventoryVersionMarker:
+		default:
+			return false
+		}
 		decoded, err := hex.DecodeString(item.Identity)
 		if err != nil || len(decoded) != 32 || strings.ToLower(item.Identity) != item.Identity || seen[item.Identity] || item.Bytes < 0 || item.Bytes > api.MaxObjectUploadBytes {
 			return false
