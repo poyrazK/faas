@@ -102,6 +102,8 @@ export type { AlertRuleResponse } from './AlertRuleResponse.js';
 export type { AppAgentBinding } from './AppAgentBinding.js';
 export type { AppBindingInventory } from './AppBindingInventory.js';
 export type { AppBindingInventoryItem } from './AppBindingInventoryItem.js';
+export type { AppBlockedEgressDestination } from './AppBlockedEgressDestination.js';
+export type { AppBlockedEgressResponse } from './AppBlockedEgressResponse.js';
 export type { AppConfiguredResources } from './AppConfiguredResources.js';
 export type { AppCostCoverage } from './AppCostCoverage.js';
 export type { AppCostMeter } from './AppCostMeter.js';

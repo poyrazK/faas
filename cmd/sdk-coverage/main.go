@@ -3286,6 +3286,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/network/private":         "GetAppPrivateNetworkAttachment",
 	"PUT /v1/apps/{slug}/network/private":         "SetAppPrivateNetworkAttachment",
 	"DELETE /v1/apps/{slug}/network/private":      "ClearAppPrivateNetworkAttachment",
+	"GET /v1/apps/{slug}/egress/blocked":          "GetAppBlockedEgress",
 	"GET /v1/networks":                            "ListPrivateNetworks",
 	"POST /v1/networks":                           "CreatePrivateNetwork",
 	"GET /v1/networks/{id}":                       "GetPrivateNetwork",
