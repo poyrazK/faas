@@ -938,8 +938,11 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	// not on the app layer, so it runs while the layer is built and is
 	// joined before the stamp below (0.5–18 s of each deploy on prod,
 	// 2026-11-29, which used to follow the layer build).
-	waitRuntimeBase, stopRuntimeBase := h.stageRuntimeBaseAsync(ctx, app, runtime)
-	defer stopRuntimeBase()
+	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
+		selected := app
+		selected.Runtime = runtime
+		return h.ensureDeploymentRuntimeBase(ctx, selected)
+	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
 	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
@@ -1002,30 +1005,25 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 }
 
 // stageRuntimeBaseAsync starts staging the runner base an app layer boots on
-// (empty runtime: nothing to stage). wait reports the staging result and
-// may be called more than once. stop cancels a staging nobody waited for
-// and waits for it to end, so it never outlives the request; the caller
-// defers it.
-func (h *Handler) stageRuntimeBaseAsync(ctx context.Context, app state.App, runtime string) (wait func() error, stop func()) {
+// (empty runtime: nothing to stage) and returns a wait for its result, which
+// may be called more than once. The staging is detached from ctx's
+// cancellation: the base is node-wide and other deploys boot on it, staging
+// waits on runtimeBaseMu without watching ctx, and stopping it between its
+// pull, publish and digest steps would only leave work for the next deploy.
+// A deploy whose layer build fails returns at once and leaves it to finish.
+func stageRuntimeBaseAsync(ctx context.Context, runtime string, stage func(context.Context) error) (wait func() error) {
 	if runtime == "" {
-		return func() error { return nil }, func() {}
+		return func() error { return nil }
 	}
-	selected := app
-	selected.Runtime = runtime
-	ctx, cancel := context.WithCancel(ctx)
+	ctx = context.WithoutCancel(ctx)
 	done := make(chan struct{})
 	var err error
 	go func() {
 		defer close(done)
-		err = h.ensureDeploymentRuntimeBase(ctx, selected)
+		err = stage(ctx)
 	}()
-	wait = func() error {
+	return func() error {
 		<-done
 		return err
 	}
-	stop = func() {
-		cancel()
-		<-done
-	}
-	return wait, stop
 }
