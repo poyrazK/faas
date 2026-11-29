@@ -2649,6 +2649,17 @@ const (
 	PlatformAlertRetention = 30 * 24 * time.Hour
 )
 
+// cron_missed_runs alerts (ADR-045 amendment 2). A scheduled time counts as
+// missed once CronMissedRunGrace has passed (plus a command cron's timeout)
+// without a successful run since; runs normally start within seconds. The
+// count stops at CronMissedRunsMax, which also bounds a rule's threshold, so
+// a minute cron down for a week costs the evaluator 1,000 schedule steps,
+// not 10,000.
+const (
+	CronMissedRunGrace = 15 * time.Minute
+	CronMissedRunsMax  = 1000
+)
+
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,
 // amendment 2026-11-16). A check or SLO a customer created alerted nobody
 // unless they also wrote an alert rule with a channel: a store's checkout
