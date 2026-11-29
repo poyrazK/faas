@@ -12178,6 +12178,19 @@ func (q *Queries) CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Contex
 	return column_1, err
 }
 
+const countProjectEnvironmentCloneAppStoredWorkflows = `-- name: CountProjectEnvironmentCloneAppStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows WHERE app_id = $1::uuid
+`
+
+// Every environment's stored workflows of an app: the per-app plan limit
+// counts them all.
+func (q *Queries) CountProjectEnvironmentCloneAppStoredWorkflows(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppStoredWorkflows, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectEnvironmentCloneDatabaseAccount = `-- name: CountProjectEnvironmentCloneDatabaseAccount :one
 SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(d.org_id,d.account_id)=$1::uuid AND d.state<>'deleted')
@@ -12369,6 +12382,28 @@ type CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams struct {
 // does not copy.
 func (q *Queries) CountProjectEnvironmentCloneUncapturedEventSubscriptions(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams) (int64, error) {
 	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedEventSubscriptions, arg.ProjectID, arg.Scope, arg.AppIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneUncapturedStoredWorkflows = `-- name: CountProjectEnvironmentCloneUncapturedStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows w JOIN apps a ON a.id = w.app_id
+WHERE a.project_id = $1::uuid AND a.status <> 'deleted'
+  AND w.environment_id IS NOT DISTINCT FROM $2::uuid
+  AND NOT (w.app_id = ANY($3::uuid[]))
+`
+
+type CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams struct {
+	ProjectID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AppIds        []pgtype.UUID
+}
+
+// Stored workflows of the source environment on project apps the clone does
+// not copy.
+func (q *Queries) CountProjectEnvironmentCloneUncapturedStoredWorkflows(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedStoredWorkflows, arg.ProjectID, arg.EnvironmentID, arg.AppIds)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -16701,16 +16736,18 @@ func (q *Queries) DeleteReadinessSubscription(ctx context.Context, db DBTX, arg 
 }
 
 const deleteStageWorkflowScheduleCursor = `-- name: DeleteStageWorkflowScheduleCursor :exec
-DELETE FROM stage_workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2
+DELETE FROM stage_workflow_schedule_cursors WHERE environment_id = $1::uuid AND workflow_name = $2::text
 `
 
 type DeleteStageWorkflowScheduleCursorParams struct {
-	AppID        pgtype.UUID
-	WorkflowName string
+	EnvironmentID pgtype.UUID
+	WorkflowName  string
 }
 
+// One stage's cursor: a stage may reuse another environment's workflow name
+// (ADR-20261104120000 amendment 2026-11-29).
 func (q *Queries) DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error {
-	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.AppID, arg.WorkflowName)
+	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.EnvironmentID, arg.WorkflowName)
 	return err
 }
 
@@ -31442,7 +31479,7 @@ func (q *Queries) GetStoredWorkflowHealthSummary(ctx context.Context, db DBTX, a
 }
 
 const getStoredWorkflowPublishDraftVersion = `-- name: GetStoredWorkflowPublishDraftVersion :one
-SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2
+SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL
 `
 
 type GetStoredWorkflowPublishDraftVersionParams struct {
@@ -31450,6 +31487,7 @@ type GetStoredWorkflowPublishDraftVersionParams struct {
 	Name  string
 }
 
+// Publish checks run on production's workflows (ADR-20261104120000).
 func (q *Queries) GetStoredWorkflowPublishDraftVersion(ctx context.Context, db DBTX, arg GetStoredWorkflowPublishDraftVersionParams) (int64, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowPublishDraftVersion, arg.AppID, arg.Name)
 	var version int64
@@ -31626,7 +31664,7 @@ func (q *Queries) GetStoredWorkflowQueueHealth(ctx context.Context, db DBTX, arg
 }
 
 const getStoredWorkflowRevision = `-- name: GetStoredWorkflowRevision :one
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
 `
 
 type GetStoredWorkflowRevisionParams struct {
@@ -31635,6 +31673,8 @@ type GetStoredWorkflowRevisionParams struct {
 	Version int64
 }
 
+// Versions come from one sequence, so (app, name, version) is one revision
+// even when a stage reuses a production name; apid checks its environment.
 func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg GetStoredWorkflowRevisionParams) (StoredWorkflowRevision, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowRevision, arg.AppID, arg.Name, arg.Version)
 	var i StoredWorkflowRevision
@@ -31649,6 +31689,7 @@ func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg Ge
 		&i.PublishedByApiKeyID,
 		&i.CheckEvidence,
 		&i.EnvironmentID,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -59168,7 +59209,7 @@ func (q *Queries) ListSoonestExpiringCustomDomainCerts(ctx context.Context, db D
 }
 
 const listStageStoredWorkflows = `-- name: ListStageStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
 `
 
 type ListStageStoredWorkflowsParams struct {
@@ -59197,6 +59238,7 @@ func (q *Queries) ListStageStoredWorkflows(ctx context.Context, db DBTX, arg Lis
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59566,7 +59608,7 @@ func (q *Queries) ListStoredWorkflowNamesOutsideEnvironment(ctx context.Context,
 }
 
 const listStoredWorkflowRevisions = `-- name: ListStoredWorkflowRevisions :many
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions
 WHERE app_id=$1 AND name=$2
   AND environment_id IS NOT DISTINCT FROM $3::uuid
 ORDER BY version DESC
@@ -59609,6 +59651,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 			&i.PublishedByApiKeyID,
 			&i.CheckEvidence,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59621,7 +59664,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 }
 
 const listStoredWorkflows = `-- name: ListStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
 `
 
 // Production's workflows; a stage's are read by ListStageStoredWorkflows
@@ -59647,6 +59690,7 @@ func (q *Queries) ListStoredWorkflows(ctx context.Context, db DBTX, appID pgtype
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -94521,6 +94565,52 @@ func (q *Queries) ReadProjectEnvironmentCloneSourceRelease(ctx context.Context, 
 	return release_id, err
 }
 
+const readProjectEnvironmentCloneStoredWorkflows = `-- name: ReadProjectEnvironmentCloneStoredWorkflows :many
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows
+WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
+ORDER BY name
+`
+
+type ReadProjectEnvironmentCloneStoredWorkflowsParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+// One environment's stored workflows of an app (NULL is production), which a
+// full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
+func (q *Queries) ReadProjectEnvironmentCloneStoredWorkflows(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneStoredWorkflowsParams) ([]StoredWorkflow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneStoredWorkflows, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StoredWorkflow{}
+	for rows.Next() {
+		var i StoredWorkflow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Name,
+			&i.Version,
+			&i.Draft,
+			&i.Published,
+			&i.PublishedVersion,
+			&i.Enabled,
+			&i.UpdatedAt,
+			&i.TestSuite,
+			&i.TestReport,
+			&i.EnvironmentID,
+			&i.EnvironmentKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readProjectEnvironmentCloneTargetArtifact = `-- name: ReadProjectEnvironmentCloneTargetArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
 FROM deployments d WHERE d.id = $1::uuid
@@ -111738,7 +111828,7 @@ func (q *Queries) SaveStoredWorkflow(ctx context.Context, db DBTX, arg SaveStore
 
 const saveStoredWorkflowTestReport = `-- name: SaveStoredWorkflowTestReport :execrows
 UPDATE stored_workflows SET test_report=$4
-WHERE app_id=$1 AND name=$2 AND version=$3
+WHERE app_id=$1 AND name=$2 AND version=$3 AND environment_id IS NULL
 `
 
 type SaveStoredWorkflowTestReportParams struct {
@@ -114378,22 +114468,35 @@ func (q *Queries) StopUncertainCustomerOperationWorkflow(ctx context.Context, db
 	return err
 }
 
-const storedWorkflowEnvironmentByName = `-- name: StoredWorkflowEnvironmentByName :one
-SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2
+const storedWorkflowEnvironmentsByName = `-- name: StoredWorkflowEnvironmentsByName :many
+SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2 ORDER BY environment_id NULLS FIRST
 `
 
-type StoredWorkflowEnvironmentByNameParams struct {
+type StoredWorkflowEnvironmentsByNameParams struct {
 	AppID pgtype.UUID
 	Name  string
 }
 
-// Names are unique per app until the contract release, so a name finds its
-// workflow's environment (NULL is production).
-func (q *Queries) StoredWorkflowEnvironmentByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentByNameParams) (pgtype.UUID, error) {
-	row := db.QueryRow(ctx, storedWorkflowEnvironmentByName, arg.AppID, arg.Name)
-	var environment_id pgtype.UUID
-	err := row.Scan(&environment_id)
-	return environment_id, err
+// Every environment holding the app's workflow name (NULL is production):
+// after the contract release a stage may reuse a production name.
+func (q *Queries) StoredWorkflowEnvironmentsByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentsByNameParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, storedWorkflowEnvironmentsByName, arg.AppID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var environment_id pgtype.UUID
+		if err := rows.Scan(&environment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, environment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const storedWorkflowFailurePaused = `-- name: StoredWorkflowFailurePaused :one

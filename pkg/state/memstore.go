@@ -4662,8 +4662,16 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	for key, workflow := range m.storedWorkflows {
 		if workflow.EnvironmentID == environmentID {
 			delete(m.storedWorkflows, key)
-			delete(m.storedWorkflowRevisions, key)
 			m.deleteStageWorkflowScheduleLocked(environmentID, workflow.Name)
+		}
+	}
+	// Revisions outlive a deleted workflow; the stage's go with the stage.
+	for key, revisions := range m.storedWorkflowRevisions {
+		kept := slices.DeleteFunc(revisions, func(r StoredWorkflowRevision) bool { return r.EnvironmentID == environmentID })
+		if len(kept) == 0 {
+			delete(m.storedWorkflowRevisions, key)
+		} else {
+			m.storedWorkflowRevisions[key] = kept
 		}
 	}
 	m.deleteProjectEnvironmentBranchLocked(environmentID)

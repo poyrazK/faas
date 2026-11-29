@@ -31009,6 +31009,20 @@ $_$;
 
 
 --
+-- Name: stored_workflow_environment_key(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.stored_workflow_environment_key() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.environment_key := COALESCE(NEW.environment_id, '00000000-0000-0000-0000-000000000000'::uuid);
+  RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: stored_workflow_revision_environment(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -64925,6 +64939,7 @@ CREATE TABLE public.stored_workflow_live_baseline_promotions (
     suite_id uuid NOT NULL,
     receipt jsonb NOT NULL,
     promoted_at timestamp with time zone NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_baseline_promotion_baseline_name_check CHECK ((((octet_length(baseline_name) >= 1) AND (octet_length(baseline_name) <= 63)) AND (baseline_name ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text))),
     CONSTRAINT stored_workflow_live_baseline_promotions_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT stored_workflow_live_baseline_promotions_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
@@ -64946,6 +64961,7 @@ CREATE TABLE public.stored_workflow_live_baseline_retirements (
     name text NOT NULL,
     baseline_name text NOT NULL,
     receipt jsonb NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_baseline_retiremen_baseline_name_check CHECK ((((octet_length(baseline_name) >= 1) AND (octet_length(baseline_name) <= 63)) AND (baseline_name ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'::text))),
     CONSTRAINT stored_workflow_live_baseline_retiremen_retirement_id_check CHECK ((retirement_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT stored_workflow_live_baseline_retirements_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -64969,6 +64985,7 @@ CREATE TABLE public.stored_workflow_live_suites (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     managed boolean DEFAULT false NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_suites_cases_check CHECK (((jsonb_typeof(cases) = 'array'::text) AND ((jsonb_array_length(cases) >= 1) AND (jsonb_array_length(cases) <= 32)) AND (octet_length((cases)::text) <= 16384))),
     CONSTRAINT stored_workflow_live_suites_check CHECK (((published_version > 0) AND (published_version <= workflow_version))),
     CONSTRAINT stored_workflow_live_suites_deployment_id_check CHECK ((deployment_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -64996,6 +65013,7 @@ CREATE TABLE public.stored_workflow_live_verifications (
     request_fingerprint bytea NOT NULL,
     report jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_live_verification_request_fingerprint_check CHECK ((octet_length(request_fingerprint) = 32)),
     CONSTRAINT stored_workflow_live_verifications_case_name_check CHECK (((octet_length(case_name) >= 1) AND (octet_length(case_name) <= 128))),
     CONSTRAINT stored_workflow_live_verifications_check CHECK (((published_version > 0) AND (published_version <= workflow_version))),
@@ -65057,6 +65075,7 @@ CREATE TABLE public.stored_workflow_revisions (
     published_by_api_key_id uuid,
     check_evidence jsonb,
     environment_id uuid,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_revisions_check CHECK (((jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'name'::text) = name))),
     CONSTRAINT stored_workflow_revisions_name_check CHECK ((length(name) > 0)),
     CONSTRAINT stored_workflow_revisions_version_check CHECK ((version > 0))
@@ -65091,6 +65110,7 @@ CREATE TABLE public.stored_workflows (
     test_suite jsonb,
     test_report jsonb,
     environment_id uuid,
+    environment_key uuid DEFAULT '00000000-0000-0000-0000-000000000000'::uuid NOT NULL,
     CONSTRAINT stored_workflow_test_report_shape CHECK (((test_report IS NULL) OR (jsonb_typeof(test_report) = 'object'::text))),
     CONSTRAINT stored_workflow_test_suite_shape CHECK (((test_suite IS NULL) OR (jsonb_typeof(test_suite) = 'object'::text))),
     CONSTRAINT stored_workflows_check CHECK (((jsonb_typeof(draft) = 'object'::text) AND ((draft ->> 'name'::text) = name))),
@@ -81757,7 +81777,7 @@ ALTER TABLE ONLY public.stored_workflow_publish_receipts
 --
 
 ALTER TABLE ONLY public.stored_workflow_revisions
-    ADD CONSTRAINT stored_workflow_revisions_pkey PRIMARY KEY (app_id, name, version);
+    ADD CONSTRAINT stored_workflow_revisions_pkey PRIMARY KEY (app_id, name, environment_key, version);
 
 
 --
@@ -81773,7 +81793,7 @@ ALTER TABLE public.stored_workflows
 --
 
 ALTER TABLE ONLY public.stored_workflows
-    ADD CONSTRAINT stored_workflows_pkey PRIMARY KEY (app_id, name);
+    ADD CONSTRAINT stored_workflows_pkey PRIMARY KEY (app_id, name, environment_key);
 
 
 --
@@ -102811,6 +102831,20 @@ CREATE TRIGGER stored_workflow_revision_environment BEFORE INSERT OR UPDATE OF e
 
 
 --
+-- Name: stored_workflow_revisions stored_workflow_revisions_environment_key; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflow_revisions_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflow_revisions FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
+-- Name: stored_workflows stored_workflows_environment_key; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER stored_workflows_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflows FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_emit_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -120617,19 +120651,19 @@ ALTER TABLE ONLY public.stored_workflow_failure_policies
 
 
 --
--- Name: stored_workflow_live_baseline_promotions stored_workflow_live_baseline_promotions_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_baseline_promotions stored_workflow_live_baseline_promotions_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_baseline_promotions
-    ADD CONSTRAINT stored_workflow_live_baseline_promotions_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_baseline_promotions_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
--- Name: stored_workflow_live_baseline_retirements stored_workflow_live_baseline_retirements_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_baseline_retirements stored_workflow_live_baseline_retirements_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_baseline_retirements
-    ADD CONSTRAINT stored_workflow_live_baseline_retirements_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_baseline_retirements_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
@@ -120641,11 +120675,11 @@ ALTER TABLE ONLY public.stored_workflow_live_suites
 
 
 --
--- Name: stored_workflow_live_suites stored_workflow_live_suites_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: stored_workflow_live_suites stored_workflow_live_suites_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_suites
-    ADD CONSTRAINT stored_workflow_live_suites_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
+    ADD CONSTRAINT stored_workflow_live_suites_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --
@@ -120657,19 +120691,19 @@ ALTER TABLE ONLY public.stored_workflow_live_verifications
 
 
 --
--- Name: stored_workflow_live_verifications stored_workflow_live_verifications_app_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.stored_workflow_live_verifications
-    ADD CONSTRAINT stored_workflow_live_verifications_app_id_name_fkey FOREIGN KEY (app_id, name) REFERENCES public.stored_workflows(app_id, name) ON DELETE CASCADE;
-
-
---
 -- Name: stored_workflow_live_verifications stored_workflow_live_verifications_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.stored_workflow_live_verifications
     ADD CONSTRAINT stored_workflow_live_verifications_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: stored_workflow_live_verifications stored_workflow_live_verifications_workflow_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stored_workflow_live_verifications
+    ADD CONSTRAINT stored_workflow_live_verifications_workflow_fkey FOREIGN KEY (app_id, name, environment_key) REFERENCES public.stored_workflows(app_id, name, environment_key) ON DELETE CASCADE;
 
 
 --

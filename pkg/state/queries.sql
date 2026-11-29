@@ -8268,6 +8268,26 @@ WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
   AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
 
+-- name: ReadProjectEnvironmentCloneStoredWorkflows :many
+-- One environment's stored workflows of an app (NULL is production), which a
+-- full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
+SELECT * FROM stored_workflows
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+ORDER BY name;
+
+-- name: CountProjectEnvironmentCloneAppStoredWorkflows :one
+-- Every environment's stored workflows of an app: the per-app plan limit
+-- counts them all.
+SELECT count(*)::bigint FROM stored_workflows WHERE app_id = sqlc.arg(app_id)::uuid;
+
+-- name: CountProjectEnvironmentCloneUncapturedStoredWorkflows :one
+-- Stored workflows of the source environment on project apps the clone does
+-- not copy.
+SELECT count(*)::bigint FROM stored_workflows w JOIN apps a ON a.id = w.app_id
+WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
+  AND w.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+  AND NOT (w.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
 -- name: ReadProjectEnvironmentCloneObjectMutationAuthority :one
 SELECT coalesce(attempt_count = 0 AND lease_token IS NULL, false)::boolean AS legacy_allowed,
        coalesce(lease_token = nullif(sqlc.arg(worker_token)::text, '')::uuid
@@ -21101,15 +21121,17 @@ ON CONFLICT (environment_id, workflow_name) DO UPDATE SET
     status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now();
 
 -- name: DeleteStageWorkflowScheduleCursor :exec
-DELETE FROM stage_workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2;
+-- One stage's cursor: a stage may reuse another environment's workflow name
+-- (ADR-20261104120000 amendment 2026-11-29).
+DELETE FROM stage_workflow_schedule_cursors WHERE environment_id = sqlc.arg(environment_id)::uuid AND workflow_name = sqlc.arg(workflow_name)::text;
 
 -- name: ListStageStoredWorkflows :many
 SELECT * FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name;
 
--- name: StoredWorkflowEnvironmentByName :one
--- Names are unique per app until the contract release, so a name finds its
--- workflow's environment (NULL is production).
-SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2;
+-- name: StoredWorkflowEnvironmentsByName :many
+-- Every environment holding the app's workflow name (NULL is production):
+-- after the contract release a stage may reuse a production name.
+SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2 ORDER BY environment_id NULLS FIRST;
 
 -- name: ListStoredWorkflowRevisions :many
 -- One environment's revisions (NULL is production): a name freed in one
@@ -21191,6 +21213,8 @@ ORDER BY failed_run_count DESC, step_name
 LIMIT sqlc.arg(max_steps)::int;
 
 -- name: GetStoredWorkflowRevision :one
+-- Versions come from one sequence, so (app, name, version) is one revision
+-- even when a stage reuses a production name; apid checks its environment.
 SELECT * FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3;
 
 -- name: InsertStoredWorkflowRevision :exec
@@ -27267,7 +27291,8 @@ INSERT INTO stored_workflow_publish_policies(app_id,mode,version) VALUES($1,$2,$
 ON CONFLICT(app_id) DO UPDATE SET mode=EXCLUDED.mode,version=EXCLUDED.version;
 
 -- name: GetStoredWorkflowPublishDraftVersion :one
-SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2;
+-- Publish checks run on production's workflows (ADR-20261104120000).
+SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL;
 
 -- name: UpsertStoredWorkflowPublishReceipt :exec
 INSERT INTO stored_workflow_publish_receipts(app_id,name,account_id,api_key_id,token_hash,policy_version,expires_at,evidence)
@@ -29712,7 +29737,7 @@ WHERE j.account_id = sqlc.arg(account_id)::uuid
 -- Observation only: suite/definition changes advance version through SaveStoredWorkflow.
 -- name: SaveStoredWorkflowTestReport :execrows
 UPDATE stored_workflows SET test_report=$4
-WHERE app_id=$1 AND name=$2 AND version=$3;
+WHERE app_id=$1 AND name=$2 AND version=$3 AND environment_id IS NULL;
 
 -- name: JobRunAttachSession :one
 -- ADR-1330: an interactive image run's session, read by schedd at dispatch.

@@ -274,6 +274,9 @@ func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.T
 			return nil, err
 		}
 		snapshot.AlertRules = &rules
+		if snapshot.StoredWorkflows, err = captureCloneStoredWorkflowsDB(ctx, tx, appID, identityEnvironment); err != nil {
+			return nil, err
+		}
 		raw, hash, err := encodeCloneWorkloadSnapshot(snapshot)
 		if err != nil {
 			return nil, err
@@ -299,6 +302,9 @@ func captureCloneConfigurationWorkloadsForScopesTx(ctx context.Context, tx pgx.T
 		return nil, err
 	}
 	if err := requireCloneIdentitiesCapturedDB(ctx, tx, op.ProjectID, identityEnvironment, appIDs); err != nil {
+		return nil, err
+	}
+	if err := requireCloneStoredWorkflowsCapturedDB(ctx, tx, op.ProjectID, identityEnvironment, appIDs); err != nil {
 		return nil, err
 	}
 	if err := requireCloneNotificationDestinations(records); err != nil {

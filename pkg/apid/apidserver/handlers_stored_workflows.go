@@ -444,6 +444,7 @@ func (s *server) applyStoredWorkflowMutation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	mutation.EnvironmentID = storedWorkflowEnvironment(r.Context())
+	mutation.ReuseName = s.storedWorkflowNameReuse()
 	if problem := s.storedWorkflowEventsRefusal(r.Context(), store, account, app, r.PathValue("name"), mutation); mutation.EnvironmentID == "" && problem != nil {
 		api.WriteProblem(w, problem)
 		return

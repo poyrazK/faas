@@ -45,6 +45,8 @@ type ProjectEnvironmentClone struct {
 	// only: consumers active, alert rules paused.
 	capturedConsumers  map[string]projectCloneConsumers
 	capturedAlertRules map[string]projectCloneAlertRules
+	// capturedStoredWorkflows are copied disabled by a full clone only.
+	capturedStoredWorkflows map[string]projectCloneStoredWorkflows
 	// branch makes the target an environment branch of the source, recorded in
 	// the same transaction (ADR-20261031193635); branchOut receives its row.
 	branch    *ProjectEnvironmentBranchCreate
@@ -80,7 +82,10 @@ type ProjectEnvironmentCloneResult struct {
 	ConsumerKeysCopied       int
 	AlertRulesCopied         int
 	AlertRulesLeftWithSource int
-	SharedResources          []string
+	// StoredWorkflowsCopied counts the stored workflows a full clone copied
+	// disabled (ADR-20261104120000 amendment 2026-11-29).
+	StoredWorkflowsCopied int
+	SharedResources       []string
 }
 
 // ProjectEnvironmentCloneManagedBindingsError prevents provider credentials
@@ -155,6 +160,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		clone.capturedEventSubscriptions = capturedCloneEventSubscriptions(records)
 		clone.capturedConsumers = capturedCloneConsumers(records)
 		clone.capturedAlertRules = capturedCloneAlertRules(records)
+		clone.capturedStoredWorkflows = capturedCloneStoredWorkflows(records)
 		if err := m.checkCloneCronQuotaLocked(clone.capturedCrons, limits); err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
@@ -162,6 +168,9 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 		if err := m.checkCloneAlertRuleQuotaLocked(clone.capturedAlertRules, limits); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
+		if err := m.checkCloneStoredWorkflowQuotaLocked(clone.capturedStoredWorkflows, limits); err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 	} else if clone.branch != nil {
@@ -433,6 +442,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		m.copyCapturedEventSubscriptionsLocked(clone, created, created.CreatedAt, &result)
 		m.copyCapturedConsumersLocked(clone, created, created.CreatedAt, &result)
 		m.copyCapturedAlertRulesLocked(clone, created, created.CreatedAt, &result)
+		m.copyCapturedStoredWorkflowsLocked(clone, created, created.CreatedAt, &result)
 		if result.RoutesCopied < result.WorkloadsCopied {
 			result.SharedResources = append(result.SharedResources, "routes")
 		}
