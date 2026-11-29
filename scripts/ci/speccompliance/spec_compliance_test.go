@@ -2376,6 +2376,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
+		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {

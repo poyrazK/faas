@@ -36936,7 +36936,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitSecrets' }
         '409':
-          description: 'env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.'
+          description: 'env_key_kind_conflict: the key is a plain variable in this scope; repeat with ?replace_kind=true to seal it instead.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -38948,7 +38948,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitEnvVars' }
         '409':
-          description: 'env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.'
+          description: 'env_key_kind_conflict: the key is a sealed secret in this scope; repeat with ?replace_kind=true to replace it with a plain value (takes the secret-write gate).'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -135152,6 +135152,7 @@ components:
         current_version: { type: integer, format: int64 }
     EnvExecResponse:
       type: object
+      description: 'The values `gregale env exec` sets for a non-production environment: plain values merged under sealed ones, as at runtime (ADR-20261128195037 §3). Never cached.'
       required: [app, scope, variables, sealed_keys]
       properties:
         app: { type: string }
