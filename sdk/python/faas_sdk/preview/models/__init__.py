@@ -329,6 +329,9 @@ from .app_binding_inventory_item import AppBindingInventoryItem
 from .app_binding_inventory_item_type import AppBindingInventoryItemType
 from .app_binding_inventory_service_binding_source import AppBindingInventoryServiceBindingSource
 from .app_binding_inventory_service_targets import AppBindingInventoryServiceTargets
+from .app_blocked_egress_destination import AppBlockedEgressDestination
+from .app_blocked_egress_destination_reason import AppBlockedEgressDestinationReason
+from .app_blocked_egress_response import AppBlockedEgressResponse
 from .app_change_event import AppChangeEvent
 from .app_change_event_source import AppChangeEventSource
 from .app_change_timeline_response import AppChangeTimelineResponse
@@ -1141,6 +1144,10 @@ from .create_notification_channel_request_kind import CreateNotificationChannelR
 from .create_notification_channel_request_pagerduty_region import CreateNotificationChannelRequestPagerdutyRegion
 from .create_object_bucket_body import CreateObjectBucketBody
 from .create_object_multipart_upload_request import CreateObjectMultipartUploadRequest
+from .create_object_multipart_upload_request_checksum_algorithm import (
+    CreateObjectMultipartUploadRequestChecksumAlgorithm,
+)
+from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
 from .create_object_storage_compute_binding_request import CreateObjectStorageComputeBindingRequest
@@ -3026,6 +3033,7 @@ from .list_job_tasks_response import ListJobTasksResponse
 from .list_jobs_response import ListJobsResponse
 from .list_managed_realtime_schedules_status import ListManagedRealtimeSchedulesStatus
 from .list_mcp_admission_history_outcome import ListMCPAdmissionHistoryOutcome
+from .list_object_lifecycle_deletions_outcome import ListObjectLifecycleDeletionsOutcome
 from .list_object_write_receipts_status import ListObjectWriteReceiptsStatus
 from .list_operator_runtime_config_response_200 import ListOperatorRuntimeConfigResponse200
 from .list_operator_runtime_config_revisions_response_200 import ListOperatorRuntimeConfigRevisionsResponse200
@@ -3721,6 +3729,8 @@ from .object_bucket_object_lock_state import ObjectBucketObjectLockState
 from .object_bucket_retry import ObjectBucketRetry
 from .object_bucket_retry_reason import ObjectBucketRetryReason
 from .object_bucket_state import ObjectBucketState
+from .object_bucket_upload_capacity import ObjectBucketUploadCapacity
+from .object_bucket_upload_capacity_billing_scope import ObjectBucketUploadCapacityBillingScope
 from .object_bucket_versioning import ObjectBucketVersioning
 from .object_bucket_versioning_desired_status import ObjectBucketVersioningDesiredStatus
 from .object_bucket_versioning_observed_status import ObjectBucketVersioningObservedStatus
@@ -3734,27 +3744,53 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_resume_range import ObjectDownloadResumeRange
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_encryption_capabilities import ObjectEncryptionCapabilities
 from .object_encryption_capabilities_algorithms_item import ObjectEncryptionCapabilitiesAlgorithmsItem
+from .object_lifecycle_delete_marker_preview import ObjectLifecycleDeleteMarkerPreview
+from .object_lifecycle_delete_marker_preview_reason import ObjectLifecycleDeleteMarkerPreviewReason
+from .object_lifecycle_delete_marker_preview_status import ObjectLifecycleDeleteMarkerPreviewStatus
+from .object_lifecycle_deletion_entry import ObjectLifecycleDeletionEntry
+from .object_lifecycle_deletion_entry_effect import ObjectLifecycleDeletionEntryEffect
+from .object_lifecycle_deletion_entry_outcome import ObjectLifecycleDeletionEntryOutcome
+from .object_lifecycle_deletion_entry_reason import ObjectLifecycleDeletionEntryReason
+from .object_lifecycle_deletion_entry_rule_kind import ObjectLifecycleDeletionEntryRuleKind
+from .object_lifecycle_deletion_list import ObjectLifecycleDeletionList
 from .object_lifecycle_expiration import ObjectLifecycleExpiration
 from .object_lifecycle_filter import ObjectLifecycleFilter
 from .object_lifecycle_filter_tags import ObjectLifecycleFilterTags
+from .object_lifecycle_multipart_upload_preview import ObjectLifecycleMultipartUploadPreview
+from .object_lifecycle_multipart_upload_preview_status import ObjectLifecycleMultipartUploadPreviewStatus
 from .object_lifecycle_noncurrent_expiration import ObjectLifecycleNoncurrentExpiration
+from .object_lifecycle_object_outcomes import ObjectLifecycleObjectOutcomes
+from .object_lifecycle_preview import ObjectLifecyclePreview
+from .object_lifecycle_preview_match import ObjectLifecyclePreviewMatch
+from .object_lifecycle_preview_match_action import ObjectLifecyclePreviewMatchAction
+from .object_lifecycle_protection_deferral import ObjectLifecycleProtectionDeferral
+from .object_lifecycle_protection_deferral_reason import ObjectLifecycleProtectionDeferralReason
 from .object_lifecycle_rule import ObjectLifecycleRule
 from .object_lifecycle_rule_status import ObjectLifecycleRuleStatus
 from .object_lifecycle_scan import ObjectLifecycleScan
+from .object_lifecycle_scan_list import ObjectLifecycleScanList
 from .object_lifecycle_scan_phase import ObjectLifecycleScanPhase
 from .object_lifecycle_scan_state import ObjectLifecycleScanState
+from .object_lifecycle_scan_summary import ObjectLifecycleScanSummary
+from .object_lifecycle_version_preview import ObjectLifecycleVersionPreview
+from .object_lifecycle_version_preview_reason import ObjectLifecycleVersionPreviewReason
+from .object_lifecycle_version_preview_status import ObjectLifecycleVersionPreviewStatus
 from .object_lock_capabilities import ObjectLockCapabilities
 from .object_lock_default_retention import ObjectLockDefaultRetention
 from .object_lock_default_retention_mode import ObjectLockDefaultRetentionMode
 from .object_multipart_completed_part import ObjectMultipartCompletedPart
+from .object_multipart_download_checksum import ObjectMultipartDownloadChecksum
+from .object_multipart_download_part import ObjectMultipartDownloadPart
 from .object_multipart_part import ObjectMultipartPart
 from .object_multipart_part_list import ObjectMultipartPartList
 from .object_multipart_part_sign_request import ObjectMultipartPartSignRequest
 from .object_multipart_upload import ObjectMultipartUpload
+from .object_multipart_upload_if_none_match import ObjectMultipartUploadIfNoneMatch
 from .object_multipart_upload_list import ObjectMultipartUploadList
 from .object_multipart_upload_state import ObjectMultipartUploadState
 from .object_notification_rule import ObjectNotificationRule
@@ -3769,6 +3805,7 @@ from .object_s3_credential_secret import ObjectS3CredentialSecret
 from .object_s3_credential_secret_addressing_style import ObjectS3CredentialSecretAddressingStyle
 from .object_s3_credential_status import ObjectS3CredentialStatus
 from .object_sign_request import ObjectSignRequest
+from .object_sign_request_checksum_mode import ObjectSignRequestChecksumMode
 from .object_sign_request_if_none_match import ObjectSignRequestIfNoneMatch
 from .object_sign_request_metadata import ObjectSignRequestMetadata
 from .object_sign_request_method import ObjectSignRequestMethod
@@ -3801,6 +3838,7 @@ from .object_upload_route import ObjectUploadRoute
 from .object_upload_route_list import ObjectUploadRouteList
 from .object_version import ObjectVersion
 from .object_version_delete_result import ObjectVersionDeleteResult
+from .object_version_inventory_breakdown import ObjectVersionInventoryBreakdown
 from .object_version_legal_hold import ObjectVersionLegalHold
 from .object_version_legal_hold_request import ObjectVersionLegalHoldRequest
 from .object_version_legal_hold_result import ObjectVersionLegalHoldResult
@@ -7945,6 +7983,9 @@ __all__ = (
     "AppBindingInventoryItemType",
     "AppBindingInventoryServiceBindingSource",
     "AppBindingInventoryServiceTargets",
+    "AppBlockedEgressDestination",
+    "AppBlockedEgressDestinationReason",
+    "AppBlockedEgressResponse",
     "AppChangeEvent",
     "AppChangeEventSource",
     "AppChangeTimelineResponse",
@@ -8738,6 +8779,8 @@ __all__ = (
     "CreateNotificationChannelRequestPagerdutyRegion",
     "CreateObjectBucketBody",
     "CreateObjectMultipartUploadRequest",
+    "CreateObjectMultipartUploadRequestChecksumAlgorithm",
+    "CreateObjectMultipartUploadRequestIfNoneMatch",
     "CreateObjectS3CredentialRequest",
     "CreateObjectS3CredentialRequestPermission",
     "CreateObjectStorageComputeBindingRequest",
@@ -10554,6 +10597,7 @@ __all__ = (
     "ListJobTasksResponse",
     "ListManagedRealtimeSchedulesStatus",
     "ListMCPAdmissionHistoryOutcome",
+    "ListObjectLifecycleDeletionsOutcome",
     "ListObjectWriteReceiptsStatus",
     "ListOperatorRuntimeConfigResponse200",
     "ListOperatorRuntimeConfigRevisionsResponse200",
@@ -11195,6 +11239,8 @@ __all__ = (
     "ObjectBucketRetry",
     "ObjectBucketRetryReason",
     "ObjectBucketState",
+    "ObjectBucketUploadCapacity",
+    "ObjectBucketUploadCapacityBillingScope",
     "ObjectBucketVersioning",
     "ObjectBucketVersioningDesiredStatus",
     "ObjectBucketVersioningObservedStatus",
@@ -11208,27 +11254,53 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadResumeRange",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectEncryptionCapabilities",
     "ObjectEncryptionCapabilitiesAlgorithmsItem",
+    "ObjectLifecycleDeleteMarkerPreview",
+    "ObjectLifecycleDeleteMarkerPreviewReason",
+    "ObjectLifecycleDeleteMarkerPreviewStatus",
+    "ObjectLifecycleDeletionEntry",
+    "ObjectLifecycleDeletionEntryEffect",
+    "ObjectLifecycleDeletionEntryOutcome",
+    "ObjectLifecycleDeletionEntryReason",
+    "ObjectLifecycleDeletionEntryRuleKind",
+    "ObjectLifecycleDeletionList",
     "ObjectLifecycleExpiration",
     "ObjectLifecycleFilter",
     "ObjectLifecycleFilterTags",
+    "ObjectLifecycleMultipartUploadPreview",
+    "ObjectLifecycleMultipartUploadPreviewStatus",
     "ObjectLifecycleNoncurrentExpiration",
+    "ObjectLifecycleObjectOutcomes",
+    "ObjectLifecyclePreview",
+    "ObjectLifecyclePreviewMatch",
+    "ObjectLifecyclePreviewMatchAction",
+    "ObjectLifecycleProtectionDeferral",
+    "ObjectLifecycleProtectionDeferralReason",
     "ObjectLifecycleRule",
     "ObjectLifecycleRuleStatus",
     "ObjectLifecycleScan",
+    "ObjectLifecycleScanList",
     "ObjectLifecycleScanPhase",
     "ObjectLifecycleScanState",
+    "ObjectLifecycleScanSummary",
+    "ObjectLifecycleVersionPreview",
+    "ObjectLifecycleVersionPreviewReason",
+    "ObjectLifecycleVersionPreviewStatus",
     "ObjectLockCapabilities",
     "ObjectLockDefaultRetention",
     "ObjectLockDefaultRetentionMode",
     "ObjectMultipartCompletedPart",
+    "ObjectMultipartDownloadChecksum",
+    "ObjectMultipartDownloadPart",
     "ObjectMultipartPart",
     "ObjectMultipartPartList",
     "ObjectMultipartPartSignRequest",
     "ObjectMultipartUpload",
+    "ObjectMultipartUploadIfNoneMatch",
     "ObjectMultipartUploadList",
     "ObjectMultipartUploadState",
     "ObjectNotificationRule",
@@ -11246,6 +11318,7 @@ __all__ = (
     "ObjectSignedRequestHeaders",
     "ObjectSignedRequestMethod",
     "ObjectSignRequest",
+    "ObjectSignRequestChecksumMode",
     "ObjectSignRequestIfNoneMatch",
     "ObjectSignRequestMetadata",
     "ObjectSignRequestMethod",
@@ -11275,6 +11348,7 @@ __all__ = (
     "ObjectUploadRouteList",
     "ObjectVersion",
     "ObjectVersionDeleteResult",
+    "ObjectVersionInventoryBreakdown",
     "ObjectVersionLegalHold",
     "ObjectVersionLegalHoldRequest",
     "ObjectVersionLegalHoldResult",

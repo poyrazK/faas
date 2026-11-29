@@ -228,11 +228,14 @@ func encryptionMultipartWorker(t *testing.T, s *apidserver.Server, st state.Stor
 	}
 }
 
-func seedEncryptionJournalStorage(t *testing.T, s *apidserver.Server, st state.Store, account state.Account, endpoint string) (func() *objectstorage.Registry, state.ObjectBucket, objectstorage.Backend, api.ObjectStoragePolicy) {
+func seedEncryptionJournalStorage(t *testing.T, s *apidserver.Server, st state.Store, account state.Account, endpoint string, options ...func(*objectstorage.BackendConfig)) (func() *objectstorage.Registry, state.ObjectBucket, objectstorage.Backend, api.ObjectStoragePolicy) {
 	t.Helper()
 	ctx := t.Context()
 	policy := api.ObjectStoragePolicy{MaxAccountBytes: 100, MaxBucketBytes: 100, MaxAccountKeys: 100, MaxMonthlyCostMillicents: 100, MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 100, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 3600}
 	config := objectstorage.Config{Accounting: &policy, DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "test"}, Backends: []objectstorage.BackendConfig{{ID: "test", Driver: "s3", Region: "us-east-1", Namespace: "test", Endpoint: endpoint, S3Region: "us-east-1", PathStyle: true, AllowHTTP: true, AccessKeyEnv: "TEST_KEY", SecretKeyEnv: "TEST_SECRET", Encryption: objectstorage.EncryptionConfig{KMSEndpoint: endpoint, Algorithms: []string{"aws:kms"}, Keys: []objectstorage.EncryptionKeyBinding{{ID: uuid.NewString(), AccountID: uuid.MustParse(account.ID).String(), ProviderKeyID: journalNativeKMSKey}}}}}}
+	for _, option := range options {
+		option(&config.Backends[0])
+	}
 	registry := func() *objectstorage.Registry {
 		t.Helper()
 		r, err := objectstorage.NewRegistry(config, func(string) string { return "fixture-secret" }, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})

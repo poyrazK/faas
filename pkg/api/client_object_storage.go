@@ -15,6 +15,13 @@ func (c *Client) GetObjectStorageUsage(ctx context.Context) (ObjectStorageUsageR
 	return out, err
 }
 
+func (c *Client) GetObjectBucketUploadCapacity(ctx context.Context, slug, bucket string) (ObjectBucketUploadCapacity, error) {
+	var out ObjectBucketUploadCapacity
+	path := "/v1/apps/" + url.PathEscape(slug) + "/buckets/" + url.PathEscape(bucket) + "/upload-capacity"
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 // RecordObjectStorageUsage requires an authenticated operator session with
 // recent step-up; ordinary bearer API keys cannot import provider accounting.
 func (c *Client) RecordObjectStorageUsage(ctx context.Context, report ObjectStorageUsageReport) error {
@@ -36,6 +43,7 @@ type CreateObjectBucketRequest struct {
 // BucketObject is one item from the upstream object listing, not a usage bill.
 type BucketObject struct {
 	Key          string    `json:"key"`
+	ETag         string    `json:"etag,omitempty"`
 	SizeBytes    int64     `json:"size_bytes"`
 	LastModified time.Time `json:"last_modified"`
 }

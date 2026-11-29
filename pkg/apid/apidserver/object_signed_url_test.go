@@ -1,6 +1,8 @@
 package apidserver_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,16 +20,22 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const signedURLNativeReadVersion = "native-read-version"
+
 type signedURLNative struct {
-	mu             sync.Mutex
-	headers        http.Header
-	writes, keys   int
-	lost, disabled bool
+	mu              sync.Mutex
+	headers         http.Header
+	versionHeaders  http.Header
+	attributesXML   string
+	currentReadETag string
+	writes, keys    int
+	lost, disabled  bool
 }
 
 type signedURLResponse struct {
@@ -67,6 +75,9 @@ func (f *signedURLNative) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut {
 		f.writes++
 		f.headers = r.Header.Clone()
+		if f.writes == 1 {
+			f.versionHeaders = f.headers.Clone()
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		if f.lost {
 			w.WriteHeader(200)
@@ -77,12 +88,44 @@ func (f *signedURLNative) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		return
 	}
-	for name, values := range f.headers {
+	if r.Method == http.MethodGet && r.URL.Query().Has("attributes") {
+		if f.attributesXML == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, f.attributesXML)
+		return
+	}
+	headers := f.headers
+	version := r.URL.Query().Get("versionId")
+	if r.Method == http.MethodGet && version != "" {
+		if version != signedURLNativeReadVersion || f.versionHeaders == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-Amz-Version-Id", version)
+		headers = f.versionHeaders
+	}
+	for name, values := range headers {
 		if strings.HasPrefix(strings.ToLower(name), "x-amz-") || name == "Content-Type" {
 			w.Header()[name] = append([]string(nil), values...)
 		}
 	}
-	w.Header().Set("ETag", `"signed-url"`)
+	etag := `"signed-url"`
+	if r.Method == http.MethodGet && version == "" && f.currentReadETag != "" {
+		etag = f.currentReadETag
+	}
+	w.Header().Set("ETag", etag)
+	if r.Method == http.MethodGet && r.Header.Get("Range") == "bytes=1-2" {
+		w.Header().Del("X-Amz-Checksum-Sha256")
+		w.Header().Del("X-Amz-Checksum-Type")
+		w.Header().Set("Content-Range", "bytes 1-2/3")
+		w.Header().Set("Content-Length", "2")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, "bc")
+		return
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		w.Header().Set("Content-Length", "3")
 	}
@@ -107,7 +150,12 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	native := &signedURLNative{}
 	upstream := httptest.NewServer(http.HandlerFunc(native.serve))
 	defer upstream.Close()
-	_, b, backend, _ := seedEncryptionJournalStorage(t, s, st, acct, upstream.URL)
+	_, b, backend, _ := seedEncryptionJournalStorage(t, s, st, acct, upstream.URL, func(config *objectstorage.BackendConfig) {
+		config.SignedPutChecksumSHA256 = true
+		config.VerifiedDownloadSHA256 = true
+		config.VerifiedMultipartDownloadSHA256 = true
+		config.ResumableVerifiedDownloads = true
+	})
 	if _, err := st.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: apidserver.RuntimeConfigS3, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: apidserver.BoolJSON(true), ApplyMode: state.RuntimeConfigApplyHot, Reason: "signed URL test"}); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +181,18 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	}
 	gateway = h
 	apiHandler := s.Handler()
+	readReceipt := func(id string) api.ObjectWriteReceipt {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/v1/apps/encrypted-journal/buckets/"+b.ID+"/write-receipts/"+id, nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		apiHandler.ServeHTTP(w, r)
+		var receipt api.ObjectWriteReceipt
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &receipt) != nil {
+			t.Fatal("read write receipt", w.Code, w.Body.String())
+		}
+		return receipt
+	}
 	issue := func(req api.ObjectSignRequest) api.ObjectSignedRequest {
 		t.Helper()
 		body, e := json.Marshal(req)
@@ -180,8 +240,13 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 		return signedURLResponse{StatusCode: response.StatusCode, Header: response.Header.Clone(), Data: string(data)}
 	}
 	size := int64(3)
+	checksum := func(body string) string {
+		value := sha256.Sum256([]byte(body))
+		return base64.StdEncoding.EncodeToString(value[:])
+	}
 	request := api.ObjectSignRequest{Method: "PUT", Key: "file +%ü", SizeBytes: &size, ContentType: "text/html", Metadata: map[string]string{"Color": "blue"}, Encryption: &api.ObjectEncryption{Algorithm: "aws:kms", KeyID: backend.Encryption.Keys[0].Reference}}
 	request.IfNoneMatch = "*"
+	request.ChecksumSHA256 = checksum("abc")
 	put := issue(request)
 	if put.UploadID == "" {
 		t.Fatal("PUT receipt missing")
@@ -189,7 +254,25 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	if put.Headers["If-None-Match"] != "*" {
 		t.Fatal("signed capability lost the conditional write")
 	}
+	if put.Headers["X-Amz-Checksum-Sha256"] != request.ChecksumSHA256 {
+		t.Fatal("signed capability lost the checksum")
+	}
+	if receipt := readReceipt(put.UploadID); receipt.Status != "pending" || receipt.ChecksumSHA256 != "" {
+		t.Fatal("prepared receipt exposed unverified checksum", receipt)
+	}
+	wrongBody := func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("xyz")) }
+	if bad := send(put, wrongBody); bad.StatusCode != http.StatusBadRequest || !strings.Contains(bad.Data, "BadDigest") {
+		t.Fatal("same-size body with changed bytes was accepted", bad)
+	}
+	native.mu.Lock()
+	writes := native.writes
+	native.mu.Unlock()
+	if writes != 0 {
+		t.Fatal("rejected body reached the provider")
+	}
 	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Del("X-Amz-Checksum-Sha256") },
+		func(r *http.Request) { r.Header.Set("X-Amz-Checksum-Sha256", checksum("xyz")) },
 		func(r *http.Request) { r.Header.Del("If-None-Match") },
 		func(r *http.Request) { r.Header.Set("If-None-Match", `"changed"`) },
 		func(r *http.Request) { r.Header.Set("If-Match", `"extra"`) },
@@ -204,12 +287,12 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	}
 	response := send(put, nil)
 	native.mu.Lock()
-	preserved := native.headers.Get("If-None-Match") == "*"
+	preserved := native.headers.Get("If-None-Match") == "*" && native.headers.Get("X-Amz-Checksum-Sha256") == request.ChecksumSHA256
 	native.mu.Unlock()
 	if !preserved {
-		t.Fatal("provider PUT lost the signed condition")
+		t.Fatal("provider PUT lost the signed condition or checksum")
 	}
-	if response.StatusCode != 200 || response.Header.Get("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id") != request.Encryption.KeyID {
+	if response.StatusCode != 200 || response.Header.Get("X-Amz-Checksum-Sha256") != request.ChecksumSHA256 || response.Header.Get("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id") != request.Encryption.KeyID {
 		t.Fatal("owned upload acknowledgment", response.StatusCode, response.Header)
 	}
 	for range 2 {
@@ -231,6 +314,70 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	if response = send(get, func(r *http.Request) { r.Method = http.MethodHead }); response.StatusCode != http.StatusForbidden {
 		t.Fatal("GET URL permitted a different method", response.StatusCode)
 	}
+	verified := issue(api.ObjectSignRequest{Method: "GET", Key: request.Key, ChecksumMode: "ENABLED", IfMatch: `"signed-url"`})
+	response = send(verified, nil)
+	if response.StatusCode != http.StatusOK || response.Data != "abc" || response.Header.Get("X-Amz-Checksum-Sha256") != checksum("abc") || response.Header.Get("Cache-Control") != "private, no-store, no-transform" {
+		t.Fatal("verified current download", response)
+	}
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Del("If-Match") },
+		func(r *http.Request) { r.Header.Set("If-Match", `"replacement"`) },
+		func(r *http.Request) { r.Header.Del("X-Amz-Checksum-Mode") },
+		func(r *http.Request) { r.Header.Set("Range", "bytes=0-1") },
+	} {
+		if bad := send(verified, change); bad.StatusCode != http.StatusForbidden {
+			t.Fatal("verified read capability was altered", bad)
+		}
+	}
+	native.mu.Lock()
+	native.headers.Set("X-Amz-Checksum-Type", "COMPOSITE")
+	native.headers.Set("X-Amz-Checksum-Sha256", checksum("abc")+"-2")
+	native.mu.Unlock()
+	if bad := send(verified, nil); bad.StatusCode != http.StatusNotImplemented {
+		t.Fatal("composite checksum accepted", bad)
+	}
+	first, second := sha256.Sum256([]byte("a")), sha256.Sum256([]byte("bc"))
+	composite := checksum(string(first[:])+string(second[:])) + "-2"
+	native.mu.Lock()
+	native.headers.Set("X-Amz-Checksum-Sha256", composite)
+	native.attributesXML = fmt.Sprintf(`<GetObjectAttributesResponse><ETag>signed-url</ETag><ObjectSize>3</ObjectSize><Checksum><ChecksumSHA256>%s</ChecksumSHA256><ChecksumType>COMPOSITE</ChecksumType></Checksum><ObjectParts><IsTruncated>false</IsTruncated><MaxParts>1000</MaxParts><PartsCount>2</PartsCount><Part><PartNumber>1</PartNumber><Size>1</Size><ChecksumSHA256>%s</ChecksumSHA256></Part><Part><PartNumber>2</PartNumber><Size>2</Size><ChecksumSHA256>%s</ChecksumSHA256></Part></ObjectParts></GetObjectAttributesResponse>`, composite, checksum("a"), checksum("bc"))
+	native.mu.Unlock()
+	multipart := issue(api.ObjectSignRequest{Method: "GET", Key: request.Key, ChecksumMode: "ENABLED", IfMatch: `"signed-url"`, VerifyMultipart: true})
+	if manifest := multipart.MultipartChecksum; manifest == nil || manifest.ChecksumSHA256 != composite || len(manifest.Parts) != 2 || manifest.Parts[1].SizeBytes != 2 || manifest.Parts[1].ChecksumSHA256 != checksum("bc") {
+		t.Fatal("signed multipart read did not contain the expected proof", manifest)
+	}
+	response = send(multipart, nil)
+	if response.StatusCode != http.StatusOK || response.Data != "abc" || response.Header.Get("X-Amz-Checksum-Sha256") != composite || response.Header.Get("X-Amz-Checksum-Type") != "COMPOSITE" {
+		t.Fatal("verified multipart download", response)
+	}
+	resumed := issue(api.ObjectSignRequest{
+		Method: "GET", Key: request.Key, ChecksumMode: "ENABLED", IfMatch: `"signed-url"`, VerifyMultipart: true,
+		ResumeRange: &api.ObjectDownloadResumeRange{Offset: 1, SizeBytes: size},
+	})
+	if resumed.Headers["Range"] != "bytes=1-2" || resumed.MultipartChecksum == nil || resumed.MultipartChecksum.ChecksumSHA256 != composite {
+		t.Fatal("resume did not sign the verified remainder", resumed.Headers)
+	}
+	if response = send(resumed, nil); response.StatusCode != http.StatusPartialContent || response.Data != "bc" || response.Header.Get("Content-Range") != "bytes 1-2/3" {
+		t.Fatal("verified multipart resume", response)
+	}
+	native.mu.Lock()
+	native.headers.Del("X-Amz-Checksum-Type")
+	native.headers.Set("X-Amz-Checksum-Sha256", checksum("abc"))
+	// The provider deliberately ignores If-Match to exercise the gateway's response check.
+	native.currentReadETag = `"replacement"`
+	native.mu.Unlock()
+	if bad := send(verified, nil); bad.StatusCode != http.StatusPreconditionFailed {
+		t.Fatal("changed current revision accepted", bad)
+	}
+	if bad := send(multipart, nil); bad.StatusCode != http.StatusPreconditionFailed {
+		t.Fatal("changed multipart revision accepted", bad)
+	}
+	if bad := send(resumed, nil); bad.StatusCode != http.StatusPreconditionFailed {
+		t.Fatal("changed multipart revision after resume accepted", bad)
+	}
+	native.mu.Lock()
+	native.currentReadETag = ""
+	native.mu.Unlock()
 	head := issue(api.ObjectSignRequest{Method: "HEAD", Key: request.Key})
 	response = send(head, nil)
 	if response.StatusCode != http.StatusOK || response.Data != "" || response.Header.Get("Content-Length") != "3" || response.Header.Get("Content-Type") != "text/html" || response.Header.Get("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id") != request.Encryption.KeyID || strings.Contains(fmt.Sprint(response.Header), journalNativeKMSKey) {
@@ -240,9 +387,11 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	native.mu.Lock()
 	native.lost = true
 	native.mu.Unlock()
-	request.Key = "lost"
-	lost := issue(request)
-	if response = send(lost, nil); response.StatusCode != 503 {
+	replacement := request
+	replacement.IfMatch, replacement.IfNoneMatch = `"signed-url"`, ""
+	replacement.ChecksumSHA256 = checksum("xyz")
+	lost := issue(replacement)
+	if response = send(lost, wrongBody); response.StatusCode != 503 {
 		t.Fatal("lost acknowledgment accepted", response.StatusCode)
 	}
 	if response = send(lost, nil); response.StatusCode != 409 {
@@ -256,6 +405,15 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	c, _, err := st.(state.ObjectS3CredentialStore).ResolveObjectS3Credential(t.Context(), access)
 	if err != nil {
 		t.Fatal(err)
+	}
+	forged, err := st.(state.ObjectTrackedUploadStore).GetObjectUploadReceipt(t.Context(), acct.ID, b.AppID, "", c.ID, lost.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.Status, forged.ETag = "completed", `"unverified"`
+	forged.VerifiedEncryption = forged.Encryption.Clone().Selection
+	if _, err = st.(state.ObjectTrackedUploadStore).FinishTrackedObjectUpload(t.Context(), forged); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("write settled without provider checksum proof", err)
 	}
 	native.mu.Lock()
 	native.disabled = true
@@ -272,11 +430,16 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 		t.Fatal(err)
 	}
 	done, err := (*s.Store()).(state.ObjectTrackedUploadStore).GetObjectUploadReceipt(t.Context(), acct.ID, b.AppID, "", c.ID, lost.UploadID)
-	if err != nil || done.Status != "completed" || done.ETag != `"signed-url"` {
+	if err != nil || done.Status != "completed" || done.ETag != `"signed-url"` || !done.ChecksumVerified || done.ChecksumSHA256 != replacement.ChecksumSHA256 {
 		t.Fatal("URL recovery", done, err)
 	}
-	if response = send(lost, nil); response.StatusCode != 200 {
+	if response = send(lost, wrongBody); response.StatusCode != 200 || response.Header.Get("X-Amz-Checksum-Sha256") != replacement.ChecksumSHA256 {
 		t.Fatal("recovered URL replay", response.StatusCode)
+	}
+	for id, want := range map[string]string{put.UploadID: request.ChecksumSHA256, lost.UploadID: replacement.ChecksumSHA256} {
+		if receipt := readReceipt(id); receipt.Status != "completed" || receipt.ChecksumSHA256 != want {
+			t.Fatal("receipt did not retain the original bytes' checksum", receipt)
+		}
 	}
 	// Change the grant while the authenticated body is being staged. The
 	// gateway must stop before another native KMS probe or PUT.
@@ -289,9 +452,11 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	if _, err = accessStore.SetObjectBucketAccessGrant(t.Context(), acct.ID, b.ID, issuer.ID, state.ObjectBucketPermissionWrite); err != nil {
 		t.Fatal(err)
 	}
+	ownerBearer := bearer
 	bearer = scoped
-	request.Key = "revoked-during-staging"
-	revoked := issue(request)
+	revokedRequest := request
+	revokedRequest.Key = "revoked-during-staging"
+	revoked := issue(revokedRequest)
 	body := &signedURLBody{reader: strings.NewReader("abc")}
 	r := httptest.NewRequest(http.MethodPut, revoked.URL, body)
 	r.ContentLength = 3
@@ -307,6 +472,18 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatal("revoked staged URL reached provider", w.Code, w.Body.String())
+	}
+	bearer = ownerBearer
+	refs, err := st.(state.ObjectVersionReferenceStore).RecordObjectVersions(t.Context(), acct.ID, b.ID, []state.ObjectVersionIdentity{
+		{Key: request.Key, ProviderVersionID: signedURLNativeReadVersion},
+	})
+	if err != nil || len(refs) != 1 {
+		t.Fatal("record historical version", refs, err)
+	}
+	version := issue(api.ObjectSignRequest{Method: "GET", Key: request.Key, ChecksumMode: "ENABLED", VersionID: refs[0].ID})
+	response = send(version, nil)
+	if response.StatusCode != http.StatusOK || response.Data != "abc" || response.Header.Get("X-Amz-Version-Id") != refs[0].ID || response.Header.Get("X-Amz-Checksum-Sha256") != checksum("abc") || response.Header.Get("ETag") != `"signed-url"` {
+		t.Fatal("exact version download after replacement", response)
 	}
 	native.mu.Lock()
 	defer native.mu.Unlock()

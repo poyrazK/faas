@@ -13016,6 +13016,27 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/upload-capacity:
+    parameters:
+      - { name: slug, description: Slug of the application that owns the bucket., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket to check for available capacity., in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getObjectBucketUploadCapacity
+      summary: Read the available upload capacity for a bucket
+      description: Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+      tags: [storage]
+      responses:
+        '200':
+          description: Upload capacity snapshot with Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectBucketUploadCapacity' }
+        default:
+          description: Bucket unavailable or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/objects:
     parameters:
       - { name: slug, description: App containing the objects being managed., in: path, required: true, schema: { type: string } }
@@ -13047,6 +13068,7 @@ paths:
                         key: { type: string }
                         size_bytes: { type: integer, format: int64 }
                         last_modified: { type: string, format: date-time }
+                        etag: { type: string }
                         from_parent: { type: boolean, description: "In an environment branch's bucket, the object is read from the parent environment's bucket." }
                   next_cursor: { type: string }
         default:
@@ -13741,10 +13763,55 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/lifecycle/preview:
+    parameters:
+      - { name: slug, description: Slug of the application whose bucket rules are being previewed., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket used to evaluate the draft rules., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: previewObjectBucketLifecycle
+      summary: Preview expiration and incomplete multipart cleanup for draft bucket rules
+      description: Requires storage manage scope and bucket read and write grants. Evaluates enabled expiration rules against a bounded provider listing and multipart abort rules against a bounded page of owned active uploads. Abort-only previews do not contact the provider. Changes no bucket data, uploads, reservations, policy, cleanup journals or version references. Observations may change before cleanup runs.
+      tags: [storage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectBucketLifecycleRequest' }
+      responses:
+        '200':
+          description: Object expiration and multipart abort eligibility and preview completeness
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectLifecyclePreview' }
+        default:
+          description: Invalid draft, denied access, unavailable provider metadata or unsettled versioning
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans:
     parameters:
       - { name: slug, in: path, required: true, description: App requesting lifecycle discovery., schema: { type: string } }
       - { name: bucket, in: path, required: true, description: Bucket requesting due lifecycle discovery., schema: { type: string, format: uuid } }
+    get:
+      operationId: listObjectLifecycleScans
+      summary: List recent lifecycle scans and cleanup outcomes
+      description: Requires storage manage scope and the bucket write grant. Returns retained history newest first without contacting the storage provider. Discovery progress, object deletion outcomes, and verified multipart aborts update independently. Available while ingress is disabled.
+      tags: [storage]
+      parameters:
+        - { name: limit, description: Maximum number of scan summaries in a page., in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
+        - { name: cursor, in: query, description: Use next_cursor from this bucket's previous page., schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Lifecycle scan history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectLifecycleScanList' }
+        default:
+          description: History access denied or invalid pagination
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
     post:
       operationId: createObjectLifecycleScan
       summary: Start or resume due lifecycle discovery
@@ -13780,6 +13847,33 @@ paths:
               schema: { $ref: '#/components/schemas/ObjectLifecycleScan' }
         default:
           description: Scan access denied or owned scan not found
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions:
+    parameters:
+      - { name: slug, description: Slug of the application that owns the recorded lifecycle scan., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket whose deletion receipts are requested., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: scan, description: Identifier of the scan that recorded the deletion receipts., in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listObjectLifecycleDeletions
+      summary: List recorded object and version deletions for a lifecycle scan
+      description: Requires storage manage scope and both bucket read and write grants. Returns retained receipts in object key and receipt ID order without contacting the storage provider. Available while ingress is disabled.
+      tags: [storage]
+      parameters:
+        - { name: prefix, in: query, description: Literal key prefix of at most 1024 UTF-8 bytes., schema: { type: string, maxLength: 1024 } }
+        - { name: outcome, description: Return only deletion receipts in the specified state., in: query, schema: { type: string, enum: [pending, deferred, completed, failed] } }
+        - { name: limit, description: Maximum number of deletion receipts in a page., in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
+        - { name: cursor, in: query, description: Use next_cursor from the previous page with the same scan and filters., schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Recorded lifecycle deletion receipts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectLifecycleDeletionList' }
+        default:
+          description: Scan access denied, scan not found, or invalid pagination or filters
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -13956,9 +14050,10 @@ paths:
       description: |
         Requires storage:write or admin and a matching bucket grant. Gregale
         reserves the complete declared size before creating billable provider
-        parts. A retry with the same live bucket/key, size, and content type
-        returns the existing session; conflicting parameters return 409. The
-        provider upload ID remains private. Sessions expire after 24 hours.
+        parts. A retry with the same live bucket/key, size, content type and
+        optional resume fingerprint returns the existing session. A different
+        or missing fingerprint on a bound upload returns 409. The provider
+        upload ID remains private. Sessions expire after 24 hours.
       tags: [storage]
       requestBody:
         required: true
@@ -14088,9 +14183,10 @@ paths:
       description: |
         Requires storage:write or admin and a matching bucket grant. Supply one
         ETag for every part in ascending order. Completion intent is persisted
-        before contacting the provider and recovered after crashes. An identical
-        retry after completion returns the completed session without repeating
-        the provider operation.
+        before contacting the provider and recovered after crashes. The same
+        destination condition supplied at initiation applies on every attempt.
+        An identical retry returns the stored receipt or the same terminal
+        failure without repeating the provider operation.
       tags: [storage]
       requestBody:
         required: true
@@ -37582,6 +37678,52 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/egress/blocked:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [networking]
+      operationId: getAppBlockedEgress
+      summary: List outbound connections the egress policy blocked.
+      description: |
+        Returns the destinations the app's instances tried to reach and the
+        egress policy blocked, grouped by address, port and protocol, most
+        recently blocked first. Each destination carries a `reason`, a
+        plain-language `detail`, a `fix`, and when a setting would allow it
+        the CLI command that changes that setting (`fix_command`).
+
+        The platform records the destination of a blocked attempt, not the
+        rule that blocked it; the reason is inferred from the destination
+        and the app's current egress settings. Repeats from one instance
+        within 10 minutes are logged once. ICMP is not recorded.
+
+        A `since` beyond 7 days or a `limit` above 200 is refused with the
+        limit and the value sent.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: How far back to look, such as `1h`, `24h` or `7d`. Default `24h`, at most `7d`.
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          description: Most destinations to return. Default 50, at most 200.
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: Blocked destinations in the window.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppBlockedEgressResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '503':
+          description: Blocked connection history is temporarily unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/apps/{slug}/network/private:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -78276,6 +78418,28 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
+    parameters:
+      - { name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: Slug of the organization application that owns the bucket., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the organization bucket whose upload capacity is requested., in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getOrgObjectBucketUploadCapacity
+      summary: Read the upload capacity of an organization bucket
+      description: Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+      tags: [storage]
+      responses:
+        '200':
+          description: Organization bucket capacity snapshot with Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectBucketUploadCapacity' }
+        default:
+          description: Organization bucket unavailable or caller lacks access
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/objects:
     parameters:
     - name: organization
@@ -78353,6 +78517,8 @@ paths:
                         last_modified:
                           type: string
                           format: date-time
+                        etag:
+                          type: string
                   next_cursor:
                     type: string
         default:
@@ -102236,6 +102402,12 @@ components:
         serve_at: { type: string }
         created_at: { type: string, format: date-time }
         retry: { $ref: '#/components/schemas/ObjectBucketRetry' }
+        conditional_multipart: { type: boolean, description: Whether this bucket supports guarded management multipart uploads. }
+        multipart_checksum_sha256: { type: boolean, description: Whether this bucket supports SHA-256 checksums on managed multipart uploads. }
+        signed_put_checksum_sha256: { type: boolean, description: Whether this bucket supports SHA-256 checksums on managed single-request uploads. }
+        verified_download_sha256: { type: boolean, description: Whether this bucket supports verified downloads with full-object SHA-256. }
+        verified_multipart_download_sha256: { type: boolean, description: Whether verified downloads also support composite SHA-256 from multipart uploads. }
+        resumable_verified_downloads: { type: boolean, description: Whether verified multipart downloads can request signed retries from a verified part boundary. }
     ObjectBucketRetry:
       description: Set while a bucket create or delete has failed and Gregale is retrying it. Reason is a bounded code, never a provider message.
       type: object
@@ -102485,6 +102657,30 @@ components:
         requests_millicents: { type: integer, format: int64, minimum: 0 }
         egress_millicents: { type: integer, format: int64, minimum: 0 }
         total_millicents: { type: integer, format: int64, minimum: 0 }
+    ObjectBucketUploadCapacity:
+      type: object
+      description: Upload admission and inventory snapshot for a bucket and its billing scope.
+      required: [fresh, billing_scope, unfinished_uploads]
+      properties:
+        fresh: { type: boolean }
+        billing_scope: { type: string, enum: [account, organization] }
+        bucket_available_bytes: { type: integer, format: int64, minimum: 0, description: Remaining bucket capacity after reservations. Omitted when accounting is stale. }
+        shared_available_bytes: { type: integer, format: int64, minimum: 0, description: Remaining account or organization capacity after reservations. Omitted when accounting is stale. }
+        unfinished_uploads: { type: integer, format: int64, minimum: 0, description: Live multipart uploads in the selected bucket. }
+        inventory_bytes: { type: integer, format: int64, minimum: 0, description: Bytes in the last completed bucket inventory. Omitted until an inventory is recorded. }
+        inventory_observed_at: { type: string, format: date-time, description: When the last completed bucket inventory was recorded. }
+        bucket_capacity_bytes: { type: integer, format: int64, minimum: 0, description: Bytes counted toward the bucket limit by upload admission including reservations. Omitted when accounting is stale. }
+        multipart_reserved_bytes: { type: integer, format: int64, minimum: 0, description: Bytes held in multipart part reservations in this bucket. }
+        fixed_multipart_upload_bytes: { type: integer, format: int64, minimum: 0, description: Total declared bytes of unfinished fixed-size multipart uploads. Upload admission accounts for these within write reservations. }
+        version_inventory: { $ref: '#/components/schemas/ObjectVersionInventoryBreakdown' }
+    ObjectVersionInventoryBreakdown:
+      type: object
+      description: Classified storage bytes from the same completed inventory as inventory_observed_at. Omitted when any data version could not be classified.
+      required: [current_bytes, retained_version_bytes, delete_marker_bytes]
+      properties:
+        current_bytes: { type: integer, format: int64, minimum: 0, description: Bytes in current object data versions. }
+        retained_version_bytes: { type: integer, format: int64, minimum: 0, description: Bytes in noncurrent object data versions. }
+        delete_marker_bytes: { type: integer, format: int64, minimum: 0, description: Delete marker overhead counted toward storage. }
     ObjectStorageUsageResponse:
       description: Current UTC-month accounting, customer charge estimate, billing rollout state, and operator safety policy.
       type: object
@@ -102560,6 +102756,15 @@ components:
         next_key_marker: { type: string }
         next_version_id_marker: { type: string, description: Owned public version selector to resume with next_key_marker. }
 
+    ObjectDownloadResumeRange:
+      type: object
+      additionalProperties: false
+      description: Retry the remaining bytes of a verified multipart GET. Requires checksum_mode ENABLED and verify_multipart true. Use the same exact ETag or immutable version as the original request.
+      required: [offset, size_bytes]
+      properties:
+        offset: { type: integer, format: int64, minimum: 1, maximum: 5497558138879, description: Zero-based start of an original upload part. }
+        size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5497558138880, description: Total size of the selected object in bytes. }
+
     ObjectSignRequest:
       description: Exact object operation to authorize at the branded S3 gateway. PUT binds one durable receipt and supports an explicit owned encryption selection.
       type: object
@@ -102569,10 +102774,14 @@ components:
         method: { type: string, enum: [GET, HEAD, PUT] }
         key: { type: string, minLength: 1, maxLength: 1024 }
         version_id: { type: string, format: uuid, description: GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are rejected. Omit for the current object. }
-        if_match: { type: string, minLength: 1, maxLength: 256, description: 'PUT only. Mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
+        if_match: { type: string, minLength: 1, maxLength: 256, description: 'For GET with checksum_mode, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
         if_none_match: { type: string, enum: ['*'], description: PUT only. Create only if no live object exists. Mutually exclusive with if_match. }
         expires_in: { type: integer, minimum: 0, maximum: 900, default: 300 }
         size_bytes: { type: integer, format: int64, minimum: 0, description: Required for PUT; forbidden for GET. }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$', description: Base64 SHA-256 of the entire body for an enrolled signed PUT. The returned request signs x-amz-checksum-sha256. }
+        checksum_mode: { type: string, enum: [ENABLED], description: GET only. Requires either an exact If-Match ETag for the current object or a public version ID. }
+        verify_multipart: { type: boolean, description: Requires checksum_mode ENABLED and a backend with multipart verification. Return the part manifest when the object has composite SHA-256. }
+        resume_range: { $ref: '#/components/schemas/ObjectDownloadResumeRange' }
         content_type: { type: string, maxLength: 255, description: PUT only. }
         cache_control: { type: string, maxLength: 255, description: Cache-Control value for PUT. }
         content_disposition: { type: string, maxLength: 255, description: Content-Disposition value for PUT. }
@@ -102593,6 +102802,29 @@ components:
         headers: { type: object, additionalProperties: { type: string } }
         expires_at: { type: string, format: date-time }
         upload_id: { type: string, format: uuid, description: Durable write receipt for an object PUT URL. Omitted for reads and multipart part URLs. }
+        multipart_checksum: { $ref: '#/components/schemas/ObjectMultipartDownloadChecksum' }
+
+    ObjectMultipartDownloadChecksum:
+      type: object
+      description: Ordered proof for one selected object revision with composite SHA-256.
+      required: [checksum_sha256, parts]
+      properties:
+        checksum_sha256: { type: string, maxLength: 50, description: Base64 composite SHA-256 with the part count suffix. }
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          items: { $ref: '#/components/schemas/ObjectMultipartDownloadPart' }
+
+    ObjectMultipartDownloadPart:
+      type: object
+      description: Part number, length and SHA-256 checksum for one part of a verified multipart download.
+      required: [part_number, size_bytes, checksum_sha256]
+      properties:
+        part_number: { type: integer, minimum: 1, maximum: 10000 }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' }
+
 
     ObjectBucketNotificationsRequest:
       type: object
@@ -102729,6 +102961,85 @@ components:
       properties:
         noncurrent_days: { type: integer, format: int32, minimum: 1, maximum: 2147483647 }
         newer_noncurrent_versions: { type: integer, format: int32, minimum: 1, maximum: 100 }
+    ObjectLifecyclePreview:
+      type: object
+      description: Bounded evaluation of draft lifecycle rules against stored objects, versions and active multipart uploads.
+      additionalProperties: false
+      required: [evaluated_at, scanned_objects, partial, matches]
+      properties:
+        evaluated_at: { type: string, format: date-time }
+        scanned_objects: { type: integer, format: int32, minimum: 0, maximum: 50, description: Current data objects evaluated within the bounded version listing. }
+        partial: { type: boolean, description: 'Additional object entries, version history, or active uploads remain outside the preview.' }
+        matches:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ObjectLifecyclePreviewMatch' }
+        scanned_versions: { type: integer, format: int32, minimum: 0, maximum: 50, description: Older data versions considered when enabled noncurrent expiration rules are present. }
+        older_versions:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ObjectLifecycleVersionPreview' }
+        scanned_delete_markers: { type: integer, format: int32, minimum: 0, maximum: 50, description: Latest delete markers considered under applicable expiration rules. }
+        delete_markers:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ObjectLifecycleDeleteMarkerPreview' }
+        scanned_uploads: { type: integer, format: int32, minimum: 0, maximum: 32, description: Owned active multipart uploads checked when an enabled abort rule is present. }
+        multipart_uploads:
+          type: array
+          maxItems: 32
+          items: { $ref: '#/components/schemas/ObjectLifecycleMultipartUploadPreview' }
+    ObjectLifecycleMultipartUploadPreview:
+      type: object
+      description: An active multipart upload evaluated against a draft abort rule.
+      additionalProperties: false
+      required: [upload_id, key, created_at, rule_id, status, reserved_part_bytes]
+      properties:
+        upload_id: { type: string, format: uuid, description: Gregale multipart session ID. }
+        key: { type: string }
+        created_at: { type: string, format: date-time }
+        rule_id: { type: string }
+        status: { type: string, enum: [eligible, busy], description: 'Busy indicates an active upload lease, an undrained signed part URL, or a pending part write.' }
+        reserved_part_bytes: { type: integer, format: int64, minimum: 0, description: Tracked part reservations reclaimed after verified abort cleanup. }
+    ObjectLifecycleDeleteMarkerPreview:
+      type: object
+      description: A current delete marker evaluated for expiration using observed version history.
+      additionalProperties: false
+      required: [key, last_modified, status]
+      properties:
+        key: { type: string }
+        last_modified: { type: string, format: date-time }
+        rule_id: { type: string, description: Rule matching the marker age and key prefix. }
+        status: { type: string, enum: [eligible, older_versions_remain, unverified] }
+        reason: { type: string, enum: [history_unavailable, protection_unavailable, deletion_unavailable] }
+    ObjectLifecyclePreviewMatch:
+      type: object
+      description: A current data object and the expected effect of its matching expiration rule.
+      additionalProperties: false
+      required: [key, rule_id, action]
+      properties:
+        key: { type: string }
+        rule_id: { type: string }
+        action:
+          type: string
+          enum: [permanently_delete, create_delete_marker, create_null_delete_marker, retain_noncurrent, remove_current]
+          description: Effect of current expiration under the observed versioning state. A null delete marker replaces any existing null version.
+    ObjectLifecycleVersionPreview:
+      type: object
+      description: A noncurrent data version evaluated for expiration and observed protection.
+      additionalProperties: false
+      required: [key, last_modified, size_bytes, status]
+      properties:
+        key: { type: string }
+        last_modified: { type: string, format: date-time }
+        size_bytes: { type: integer, format: int64, minimum: 0 }
+        rule_id: { type: string, description: A confirmed matching rule ID when eligibility can be evaluated. }
+        noncurrent_since: { type: string, format: date-time, description: Noncurrent age basis from validated version history. }
+        status: { type: string, enum: [eligible, protected, unverified] }
+        reason:
+          type: string
+          enum: [legal_hold, event_hold, retention, history_unavailable, metadata_unavailable, protection_unavailable, deletion_unavailable]
+        retain_until: { type: string, format: date-time, description: Observed deadline for active fixed retention. }
     ObjectLifecycleScan:
       type: object
       description: Discovery progress; completed discovery does not imply admitted cleanup has completed.
@@ -102745,6 +103056,93 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+
+    ObjectLifecycleDeletionEntry:
+      type: object
+      description: Recorded lifecycle attempt with a customer-facing key and rule identity.
+      additionalProperties: false
+      required: [id, key, rule_id, rule_kind, outcome, verified, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        rule_id: { type: string }
+        rule_kind: { type: string, enum: [current, noncurrent, expired_marker] }
+        version_id: { type: string, description: Gregale version selector for an exact target when available. }
+        outcome: { type: string, enum: [pending, deferred, completed, failed] }
+        effect: { type: string, enum: [permanent_delete, create_delete_marker, remove_expired_delete_marker, remove_noncurrent_delete_marker, expire_current_without_marker, remove_version_unknown_type], description: Recorded effect of a completed attempt. }
+        verified: { type: boolean, description: The receipt records exact-version absence proof. }
+        reason: { type: string, enum: [object_protected, provider_uncertain, configuration, preparation_failed, preparation_expired, provider_rejected] }
+        updated_at: { type: string, format: date-time }
+        protection_deferral: { $ref: '#/components/schemas/ObjectLifecycleProtectionDeferral' }
+    ObjectLifecycleProtectionDeferral:
+      type: object
+      description: Protection observed for the exact version when cleanup deferred a deletion.
+      additionalProperties: false
+      required: [reason, observed_at]
+      properties:
+        reason: { type: string, enum: [legal_hold, event_hold, retention] }
+        observed_at: { type: string, format: date-time }
+        retain_until: { type: string, format: date-time, description: Observed retain-until deadline for fixed retention. }
+    ObjectLifecycleDeletionList:
+      type: object
+      description: One page of retained object and version deletion receipts for a lifecycle scan.
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 25
+          items: { $ref: '#/components/schemas/ObjectLifecycleDeletionEntry' }
+        next_cursor: { type: string, format: uuid }
+
+    ObjectLifecycleScanSummary:
+      type: object
+      description: Discovery progress and independent outcomes for lifecycle deletion and multipart cleanup.
+      additionalProperties: false
+      required: [scan, pending_multipart_aborts, verified_multipart_aborts]
+      properties:
+        scan: { $ref: '#/components/schemas/ObjectLifecycleScan' }
+        pending_multipart_aborts: { type: integer, format: int64, minimum: 0, description: Admitted aborts still awaiting verified settlement. }
+        verified_multipart_aborts: { type: integer, format: int64, minimum: 0, description: Aborts that reached verified settlement. }
+        released_part_bytes:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          description: Exact decimal total of tracked part reservations released by verified aborts. Omitted when any verified abort lacks a recorded release amount.
+        object_outcomes: { $ref: '#/components/schemas/ObjectLifecycleObjectOutcomes' }
+    ObjectLifecycleObjectOutcomes:
+      type: object
+      description: Retained object deletion journal outcomes for this scan. Empty outcome groups are omitted from the parent summary.
+      additionalProperties: false
+      required:
+        - permanent_deletions
+        - delete_markers_created
+        - expired_delete_markers_removed
+        - noncurrent_delete_markers_removed
+        - current_expirations_without_marker
+        - exact_version_absences_verified
+        - pending
+        - deferred_by_object_lock
+      properties:
+        permanent_deletions: { type: integer, format: int64, minimum: 0, description: Completed permanent deletions of data objects or versions. }
+        delete_markers_created: { type: integer, format: int64, minimum: 0, description: Completed current-object expirations that created delete markers. }
+        expired_delete_markers_removed: { type: integer, format: int64, minimum: 0, description: Completed removals of expired delete markers. }
+        noncurrent_delete_markers_removed: { type: integer, format: int64, minimum: 0, description: Completed removals of noncurrent delete markers. }
+        current_expirations_without_marker: { type: integer, format: int64, minimum: 0, description: Current-object expirations completed using a native generation fence without creating a marker. }
+        unclassified_version_removals: { type: integer, format: int64, minimum: 0, description: Completed noncurrent version removals without a recorded target type. }
+        exact_version_absences_verified: { type: integer, format: int64, minimum: 0, description: Subset of completed version and marker removals whose receipt records explicit proof of exact-version absence. }
+        pending: { type: integer, format: int64, minimum: 0, description: Admitted deletions awaiting completion or confirmation. }
+        deferred_by_object_lock: { type: integer, format: int64, minimum: 0, description: Deletion receipts deferred by Object Lock during this scan. }
+    ObjectLifecycleScanList:
+      type: object
+      description: One page of retained lifecycle scan summaries ordered newest first.
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 25
+          items: { $ref: '#/components/schemas/ObjectLifecycleScanSummary' }
+        next_cursor: { type: string, format: uuid }
 
     ObjectBucketEncryptionRequest:
       type: object
@@ -102994,6 +103392,7 @@ components:
         bytes: { type: integer, format: int64, minimum: 0 }
         content_type: { type: string }
         etag: { type: string, description: Confirmed ETag; empty until completion. }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$', description: Provider-verified SHA-256 for the completed signed PUT. }
         status: { type: string, enum: [pending, completed, failed] }
         error_code:
           type: string
@@ -103023,6 +103422,11 @@ components:
         part_size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5368709120 }
         part_count: { type: integer, minimum: 1, maximum: 10000 }
         content_type: { type: string, maxLength: 255 }
+        resume_fingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: File fingerprint bound at session creation. }
+        checksum_algorithm: { type: string, description: Checksum algorithm bound when the upload was created. }
+        checksum_sha256: { type: string, maxLength: 50, description: Provider-verified composite SHA-256 for a completed upload. }
+        if_match: { type: string, description: Exact destination ETag bound when the upload was created. }
+        if_none_match: { type: string, enum: ['*'], description: Create-only condition bound when the upload was created. }
         state: { type: string, enum: [initiating, active, completing, completing_conditional, aborting, completed, aborted] }
         completion_error_code: { type: string, description: Persisted conditional completion rejection; retries retain the outcome. }
         etag: { type: string, description: Actual committed ETag when completion is confirmed. }
@@ -103048,6 +103452,10 @@ components:
         key: { type: string, minLength: 1, maxLength: 1024 }
         size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5497558138880 }
         content_type: { type: string, maxLength: 255 }
+        resume_fingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload. }
+        checksum_algorithm: { type: string, enum: [SHA256], description: Require SHA-256 for every part on a supported bucket. }
+        if_match: { type: string, maxLength: 256, description: A single strong quoted ETag. The provider must match it at completion. Mutually exclusive with if_none_match. }
+        if_none_match: { type: string, enum: ['*'], description: The provider must find no current object at completion. Mutually exclusive with if_match. }
         protection:
           $ref: '#/components/schemas/ObjectWriteProtection'
         encryption: { $ref: '#/components/schemas/ObjectEncryption' }
@@ -103057,6 +103465,7 @@ components:
       additionalProperties: false
       properties:
         expires_in: { type: integer, minimum: 0, maximum: 900, default: 300 }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$', description: Base64 SHA-256 of the part. Required for SHA-256 sessions and signed into the returned request. }
     ObjectMultipartCompletedPart:
       description: Provider ETag returned after uploading one numbered part.
       type: object
@@ -103065,6 +103474,7 @@ components:
       properties:
         part_number: { type: integer, minimum: 1, maximum: 10000 }
         etag: { type: string, minLength: 1, maxLength: 256 }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$', description: Expected base64 SHA-256 of the part. Required for SHA-256 sessions. }
     ObjectMultipartPart:
       description: A part confirmed by the upstream object storage provider.
       type: object
@@ -103075,6 +103485,7 @@ components:
         etag: { type: string, minLength: 1, maxLength: 256 }
         size_bytes: { type: integer, format: int64, minimum: 1 }
         last_modified: { type: string, format: date-time }
+        checksum_sha256: { type: string, pattern: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$', description: Provider-confirmed base64 SHA-256 of the part }
     ObjectMultipartPartList:
       description: A page of provider-confirmed parts for an active upload.
       type: object
@@ -140989,6 +141400,7 @@ components:
         detail: { type: string }
         limit: { type: [integer, "null"] }
         observed: { type: [integer, "null"] }
+        limit_kind: { type: string, description: Machine-readable quota identifier for the limit and observed fields. }
         limit_bytes: { type: [integer, "null"], description: "Explicit byte limit for request-body and other byte-oriented errors." }
         observed_bytes: { type: [integer, "null"], description: "Observed byte count for request-body and other byte-oriented errors." }
         docs_url: { type: string, format: uri }
@@ -141694,6 +142106,54 @@ components:
           type: string
           format: date-time
 
+    AppBlockedEgressResponse:
+      description: Destinations an app tried to reach and the egress policy blocked.
+      type: object
+      required: [app, since, until, destinations, total, truncated]
+      properties:
+        app: { type: string, description: Slug of the app whose blocked connections are listed. }
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        destinations:
+          type: array
+          items: { $ref: '#/components/schemas/AppBlockedEgressDestination' }
+        total:
+          type: integer
+          description: Number of blocked destinations in the window.
+        truncated:
+          type: boolean
+          description: More destinations were blocked than `destinations` holds; raise `limit` to see the rest.
+    AppBlockedEgressDestination:
+      description: One blocked destination with why it was blocked and how to allow it.
+      type: object
+      required: [remote_ip, remote_port, protocol, attempts, first_seen, last_seen, reason, detail, fix]
+      properties:
+        remote_ip: { type: string }
+        remote_port: { type: integer }
+        protocol: { type: string, description: 'Transport protocol, such as `tcp` or `udp`.' }
+        attempts:
+          type: integer
+          description: Logged attempts in the window. Repeats from one instance within 10 minutes count once.
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        reason:
+          type: string
+          enum: [metadata_address, internal_address, non_tcp, mail_port, forbidden_port, port_not_open, outside_allowlist, unresolved_address, other]
+          description: |
+            Why the attempt was blocked: `metadata_address` (link-local or
+            cloud metadata), `internal_address` (private or other internal
+            range), `non_tcp` (only TCP may leave an app), `mail_port` (SMTP
+            25, or 465/587 to a destination outside the allowlist),
+            `forbidden_port` (a port closed on every plan), `port_not_open`
+            (outside 80, 443 and the app's extra ports), `outside_allowlist`,
+            `unresolved_address` (an address the app never looked up through
+            the platform resolver), or `other` (allowed by the current
+            settings).
+        detail: { type: string }
+        fix: { type: string }
+        fix_command:
+          type: string
+          description: CLI command that changes the setting which would allow the destination, when one exists.
     AppPrivateNetworkAttachmentResponse:
       description: Capability metadata and the current private-network intent.
       type: object
