@@ -114433,6 +114433,7 @@ components:
 
     ImageBase:
       type: object
+      description: "The app's latest uploaded local image: its manifest digest and the layers a redeploy may leave out with reuse_image_base."
       required: [manifest_digest, layers]
       properties:
         manifest_digest: { type: string }
