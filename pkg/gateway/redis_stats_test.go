@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,7 +146,7 @@ func startSampledRedisSession(t *testing.T, f *fakeRedis) (*redisTestClient, *Re
 func TestRedisSessionSamplesOnAttachedLegWithoutForwarding(t *testing.T) {
 	f := newFakeRedis()
 	c, r := startSampledRedisSession(t, f)
-	// The first command attaches; nothing is sampled on a leg not yet up.
+	// The first command attaches the leg.
 	if got := c.do("SET", "k", "v"); got != "+OK\r\n" {
 		t.Fatalf("SET = %q", got)
 	}
@@ -189,17 +190,26 @@ func TestRedisSessionSamplesOnAttachedLegWithoutForwarding(t *testing.T) {
 func TestRedisSessionDoesNotSampleInsideMulti(t *testing.T) {
 	f := newFakeRedis()
 	c, r := startSampledRedisSession(t, f)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC).UnixNano())
+	r.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	// A command on a fresh leg may be sampled before it is forwarded.
 	c.do("MULTI")
+	// Due again, but inside the transaction: no INFO may join it.
+	clock.Add(int64(2 * redisStatsInterval))
 	c.do("SET", "k", "v")
-	select {
-	case sample := <-r.queue:
-		t.Fatalf("sampled inside MULTI: %+v", sample)
-	case <-time.After(50 * time.Millisecond):
-	}
+	c.do("SET", "k2", "v")
 	legs, _ := f.snapshot()
+	inMulti := false
 	for _, cmd := range legs[0] {
-		if strings.HasPrefix(cmd, "INFO") {
+		switch {
+		case cmd == "MULTI":
+			inMulti = true
+		case inMulti && strings.HasPrefix(cmd, "INFO"):
 			t.Fatalf("INFO sent inside MULTI: %v", legs[0])
 		}
+	}
+	if !inMulti {
+		t.Fatalf("MULTI not forwarded: %v", legs[0])
 	}
 }
