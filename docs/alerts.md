@@ -518,6 +518,39 @@ gregale alert create --app shop --name "Boot failures" \
   --channel OPS_SLACK_ID
 ```
 
+## Missed cron runs
+
+`cron_missed_runs` counts a [cron](crons.md)'s scheduled times since its last
+successful run. It fires however the cron stopped working: its runs fail,
+Gregale paused it after its runs kept failing, the app has no live
+deployment, a budget hold stops it, or its runs never start. A failing cron
+also shows up in `failed_invocations`; a cron that stopped running does not.
+
+A scheduled time counts as missed 15 minutes after it passed (plus the
+command timeout for a command cron) if no run has succeeded since. Changing
+the schedule, enabling the cron, or the end of a pause starts the count
+again.
+
+Without `--cron`, the rule watches every enabled production cron of the app
+and reports the cron that missed the most. Crons you disabled yourself are
+not watched. Add `--cron <id>` to watch one cron. The window does not apply;
+the comparison is `gt` or `gte` and the threshold is a whole number of
+scheduled times. Stage crons are not watched yet, so the rule cannot be
+created with `--env`.
+
+```bash
+gregale alert preset enable cron_missed --app shop --channel OPS_SLACK_ID
+
+# Or for one cron, after two missed hourly runs:
+gregale alert create --app shop --name "Billing cron stopped" \
+  --metric cron_missed_runs --cron 3f2c9d1e-0b7a-4c55-9f1e-2d6a8b4c7e10 \
+  --comparison gte --threshold 2 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+The notification names the late crons, up to 5: what each runs, how many
+scheduled times it missed, its last success, and why Gregale paused it, if
+it did. The rule supports the webhook action only.
+
 The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.

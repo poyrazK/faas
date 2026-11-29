@@ -4034,6 +4034,11 @@ const (
 	// not an app, so a rule on any app counts every job, like
 	// account_spend_eur.
 	AlertMetricJobFailures AlertMetric = "job_failures"
+	// AlertMetricCronMissedRuns counts a production cron's scheduled times
+	// since its last successful run (ADR-045 amendment 2): a cron that
+	// stopped running or stopped succeeding. An app rule without a cron
+	// filter reports its latest enabled cron.
+	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"

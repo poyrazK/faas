@@ -165,6 +165,19 @@ var catalog = map[string]row{
 				"• check `gregale logs <slug>` for the crash at startup (missing secret, bad config, failed migration)\n• if the last deploy introduced it, roll back with `gregale rollback <slug>`\n• an app killed for memory while starting also fails to boot; if `oom_kills` fires too, raise the app's RAM"
 		},
 	},
+	"cron_missed": {
+		Explanation: Explanation{
+			Title:   "A cron stopped succeeding",
+			Hint:    "a cron of this app has not succeeded for 3 or more of its scheduled times",
+			Why:     "each scheduled time of an enabled cron should end in a successful run; one cron of this app reached 3 or more scheduled times since its last success. Its runs may be failing, or not starting at all: Gregale pauses a cron whose runs keep failing, and holds crons while the app has no live deployment",
+			Fix:     "• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy",
+			DocsURL: "/docs/alerts#missed-cron-runs",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("each scheduled time of an enabled cron should end in a successful run; one cron of this app has gone %.0f scheduled times without one, at or past the threshold of 3. Its runs may be failing, or not starting at all", observed),
+				"• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy"
+		},
+	},
 	"job_failures": {
 		Explanation: Explanation{
 			Title:   "Job runs are failing",
