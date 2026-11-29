@@ -1,4 +1,4 @@
--- filename: 20261129123725100_sandbox_browser_profiles.sql
+-- filename: 20261129153006100_sandbox_browser_profiles.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -59,7 +59,7 @@ COMMENT ON TABLE sandbox_browser_profile_saves IS
 -- session holds.
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_id uuid;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_mode text;
--- Validated by 20261129123725600_sandbox_browser_profiles_validate.
+-- Validated by 20261129153006600_sandbox_browser_profiles_validate.
 ALTER TABLE sandbox_sessions ADD CONSTRAINT sandbox_sessions_browser_profile_mode_check
     CHECK (browser_profile_mode IS NULL OR browser_profile_mode IN ('read_write', 'read_only')) NOT VALID;
 -- +goose StatementEnd

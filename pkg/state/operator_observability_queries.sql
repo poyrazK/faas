@@ -700,7 +700,11 @@ WITH evidence AS (
     AND operation.lease_expires_at>sqlc.arg(observed_at)::timestamptz
     AND operation.attempt_deadline>sqlc.arg(observed_at))) AS exclusive_current,
   EXISTS (SELECT 1 FROM schedule_occurrences occurrence
-   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started
+   WHERE occurrence.id=task.occurrence_id AND occurrence.started_at IS NOT NULL) AS occurrence_started,
+  -- ADR-230: queued past the account's concurrency cap, by design.
+  (task.status='queued' AND task.run_limit IS NOT NULL AND (SELECT count(*) FROM app_tasks active
+   WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+   AND active.status IN ('restoring','running'))>=task.run_limit) AS plan_limit_wait
  FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status NOT IN ('succeeded','failed','timed_out','cancelled')
 ), classified AS (
@@ -717,7 +721,7 @@ WITH evidence AS (
     OR started_at IS NOT NULL THEN 'unknown'
    WHEN cancel_requested_at IS NOT NULL THEN 'cancellation_pending'
    WHEN start_deadline_at<sqlc.arg(observed_at) AND NOT occurrence_started THEN 'deadline_overdue'
-   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' THEN 'held'
+   WHEN admission_held OR NOT exclusive_current OR app_status='deleted' OR plan_limit_wait THEN 'held'
    WHEN retry_at>sqlc.arg(observed_at) THEN 'retry_wait'
    ELSE 'queued' END
   WHEN status NOT IN ('restoring','running') OR lease_token IS NULL OR lease_owner IS NULL

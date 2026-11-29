@@ -2904,6 +2904,7 @@
       "retry_at",
       "retry_backoff_seconds",
       "retry_max",
+      "run_limit",
       "scheduled_for",
       "start_deadline_at",
       "started_at",
