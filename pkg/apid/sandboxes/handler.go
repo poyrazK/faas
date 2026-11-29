@@ -82,6 +82,10 @@ type Handler struct {
 	// boots, the glibc sandbox computer (ADR-20261128180407). Empty, the
 	// preset is sandbox_unsupported.
 	UbuntuImage string
+	// UbuntuBase is FAAS_SANDBOX_UBUNTU_BASE=1: preset ubuntu is a preset
+	// session booting the platform Ubuntu base that agent-pool imaged
+	// stages, ahead of UbuntuImage (ADR-20261128180407 amendment 2).
+	UbuntuBase bool
 	// EphemeralShape returns the operator's sandbox_ephemeral_shape for a
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
@@ -101,6 +105,14 @@ type Handler struct {
 // the glibc sandbox computer (ADR-20261128180407). Each is
 // sandbox_unsupported until the operator names its published image.
 func (h *Handler) platformImage(body *createBody) *api.Problem {
+	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
+		// The base is the preset's own drive0: no image run, and the
+		// browser runs only on the agent base.
+		if body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser {
+			return api.ErrValidation("preset " + body.Preset + " takes no image, template, pull, registry_auth or browser")
+		}
+		return nil
+	}
 	var image, what string
 	switch body.Preset {
 	case api.SandboxPresetCodeInterpreter:

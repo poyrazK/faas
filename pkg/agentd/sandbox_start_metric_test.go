@@ -62,6 +62,8 @@ func TestSandboxStartLabels(t *testing.T) {
 		{agentstore.SandboxClaim{ImageKey: "k", StartCmd: "serve"}, "template"},
 		{agentstore.SandboxClaim{Browser: true}, "browser"},
 		{agentstore.SandboxClaim{ForkOf: "sb_1", Browser: true}, "fork"},
+		{agentstore.SandboxClaim{Preset: "ubuntu"}, "base"},
+		{agentstore.SandboxClaim{Preset: "codex"}, "preset"},
 	} {
 		if got := sandboxStartSource(tc.claim); got != tc.want {
 			t.Errorf("source(%+v) = %q, want %q", tc.claim, got, tc.want)
@@ -69,6 +71,26 @@ func TestSandboxStartLabels(t *testing.T) {
 	}
 	if sandboxStartMethod(vmmdWakeRestore) != "restore" || sandboxStartMethod("COLD_BOOT") != "cold" {
 		t.Error("method labels")
+	}
+}
+
+// adr: 20261128180407 amendment 2 — only an ubuntu preset session without an
+// image boots the Ubuntu base; one admitted through the image path boots
+// its image.
+func TestSandboxBase(t *testing.T) {
+	for _, tc := range []struct {
+		claim agentstore.SandboxClaim
+		want  string
+	}{
+		{agentstore.SandboxClaim{Preset: "ubuntu"}, "ubuntu"},
+		{agentstore.SandboxClaim{Preset: "ubuntu", ImageKey: "jobs/x.ext4"}, ""},
+		{agentstore.SandboxClaim{Preset: "image", ImageKey: "jobs/x.ext4"}, ""},
+		{agentstore.SandboxClaim{Preset: "codex"}, ""},
+		{agentstore.SandboxClaim{}, ""},
+	} {
+		if got := sandboxBase(tc.claim); got != tc.want {
+			t.Errorf("sandboxBase(%+v) = %q, want %q", tc.claim, got, tc.want)
+		}
 	}
 }
 

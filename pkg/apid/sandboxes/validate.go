@@ -277,6 +277,9 @@ func validPreset(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.S
 			return api.ErrValidation("name one of preset, image or template")
 		}
 		a.Preset = api.SandboxPresetTemplate
+	case a.Preset == api.SandboxPresetUbuntu:
+		// Only platformImage lets ubuntu through as a preset: with the
+		// Ubuntu base on (ADR-20261128180407 amendment 2).
 	default:
 		preset, ok := agentpresets.Lookup(a.Preset)
 		if !ok {

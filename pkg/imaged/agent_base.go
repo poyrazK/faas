@@ -17,6 +17,12 @@ import (
 // (images/agent-base.Dockerfile) an agent-pool imaged stages (ADR-20261027090010 §2).
 const AgentBaseRefEnv = "FAAS_AGENT_BASE_REF"
 
+// SandboxUbuntuBaseRefEnv names the digest-pinned linux/amd64 Ubuntu sandbox
+// image (images/sandbox-ubuntu.Dockerfile) an agent-pool imaged stages as a
+// second drive0 beside the agent base, for preset ubuntu sessions
+// (ADR-20261128180407 amendment 2). Unset stages nothing.
+const SandboxUbuntuBaseRefEnv = "FAAS_SANDBOX_UBUNTU_BASE_REF"
+
 const (
 	agentLayerLabel = "agent-layer"
 	// agentLayerMB sizes drive1. The marker is its only file; the rest is the
@@ -69,7 +75,13 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 	if arch != "amd64" {
 		return nil, errors.New("imaged: the agent base image requires amd64")
 	}
-	bases, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}, envLookup)
+	refs := []RuntimeBaseRef{{Runtime: storagekey.AgentRunBaseRuntime, Ref: ref, EnvOverride: AgentBaseRefEnv}}
+	if ubuntu := strings.TrimSpace(envLookup(SandboxUbuntuBaseRefEnv)); ubuntu != "" {
+		// The same digest-verified path: guest-init as PID 1 and the scan
+		// sidecar vmmd's admission gate reads.
+		refs = append(refs, RuntimeBaseRef{Runtime: storagekey.SandboxUbuntuBaseRuntime, Ref: ubuntu, EnvOverride: SandboxUbuntuBaseRefEnv})
+	}
+	bases, err := h.EnsureBases(ctx, arch, refs, envLookup)
 	if err != nil {
 		return nil, err
 	}

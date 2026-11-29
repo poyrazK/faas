@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -57,7 +58,23 @@ func agentRunConfigFromEnv(getenv func(string) string) sched.AgentRunConfig {
 		if large := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_LARGE_NODES")); large != "" {
 			cfg.LargeNodes = strings.Split(large, ",")
 		}
-
+		// ADR-20261128180407 amendment 2: platform bases preset sessions
+		// may boot in place of the agent base.
+		if names := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_BASES")); names != "" {
+			var unknown []string
+			cfg.SandboxBases, unknown = sched.SandboxBaseKeysForArch(strings.Split(names, ","), agentRunArch)
+			if len(unknown) > 0 {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_BASES names unknown bases; sessions naming them are refused", "unknown", unknown)
+			}
+		}
+		// ADR-20261128180407 amendment 2 §5: shapes kept warm on every node.
+		if prewarm := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_PREWARM")); prewarm != "" {
+			shapes, err := sched.ParseSandboxPrewarm(prewarm)
+			if err != nil {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_PREWARM is invalid; nothing is prewarmed", "err", err)
+			}
+			cfg.SandboxPrewarm = shapes
+		}
 	}
 	return cfg
 }

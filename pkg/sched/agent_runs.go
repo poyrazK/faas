@@ -64,6 +64,16 @@ type AgentRunConfig struct {
 	// api.SandboxLargeShapeRAMMB or api.SandboxLargeShapeVCPU runs only on
 	// them. None: large sessions find no node and queue.
 	LargeNodes []string
+	// SandboxBases are the platform drive0s preset sessions may boot in
+	// place of BaseKey, by the name agentd sends (SandboxAdmission.Base):
+	// "ubuntu" is storagekey.BaseForArch("sandbox-ubuntu", arch)
+	// (ADR-20261128180407 amendment 2). A name not here is refused.
+	SandboxBases map[string]string
+	// SandboxPrewarm are the session shapes schedd keeps warm on every
+	// active agent-pool node, with SandboxSnapshots on
+	// (ADR-20261128180407 amendment 2 §5). None: only cold sessions'
+	// captures fill the slots.
+	SandboxPrewarm []SandboxPrewarmShape
 }
 
 // AgentRunAdmission is one run's machine (ADR-20261027090010 §5), already checked

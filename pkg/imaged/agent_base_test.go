@@ -109,6 +109,26 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 	if err != nil || len(got) != 1 || !got[0].Skipped || len(builder.published) != 2 {
 		t.Fatalf("restage = %+v, %v with %d layer publications; want both reused", got, err, len(builder.published))
 	}
+
+	// adr: 20261128180407 amendment 2 — the Ubuntu sandbox base stages beside
+	// the agent base, through the same digest-pinned path.
+	env[SandboxUbuntuBaseRefEnv] = "ghcr.io/poyrazk/sandbox-ubuntu:latest"
+	if _, err := hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup); err == nil {
+		t.Fatal("an unpinned Ubuntu base staged")
+	}
+	env[SandboxUbuntuBaseRefEnv] = "ghcr.io/poyrazk/sandbox-ubuntu@sha256:" + strings.Repeat("d", 64)
+	got, err = hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup)
+	if err != nil || len(got) != 2 || got[1].Runtime != storagekey.SandboxUbuntuBaseRuntime || got[1].Skipped {
+		t.Fatalf("ubuntu base staging = %+v, %v", got, err)
+	}
+	ubuntuKey := storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
+	for _, key := range []string{ubuntuKey, wire.ScanKeyForBaseKey(ubuntuKey)} {
+		rc, err := hs.be.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("%s not published: %v", key, err)
+		}
+		_ = rc.Close()
+	}
 }
 
 // adr: 20261027090010 — a builder that cannot publish platform layers fails the

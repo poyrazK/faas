@@ -166,6 +166,9 @@ const (
 	// sandboxOutcomeEgressPolicy: the session has a domain policy and the
 	// node's vmmd cannot enforce one (ADR-20261117091026 §3).
 	sandboxOutcomeEgressPolicy = "egress_policy_unsupported"
+	// sandboxOutcomeBase: the session boots a platform base and schedd did
+	// not confirm booting it (ADR-20261128180407 amendment 2).
+	sandboxOutcomeBase = "base_unsupported"
 	// sandboxOutcomeEvacuated: an ephemeral session's node drained or its
 	// vmmd stopped (ADR-20261122132055 §7); a persistent one pauses instead.
 	sandboxOutcomeEvacuated = "node_evacuated"
@@ -414,7 +417,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
-		Persistent: persistent,
+		Persistent: persistent, Base: sandboxBase(claim),
 	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
@@ -575,6 +578,14 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetBooted() != nil:
 			if placed == nil {
 				return status.Error(codes.Internal, "schedd booted a session it never placed")
+			}
+			// A session on a platform base runs only where schedd booted
+			// that base: an older schedd boots the agent base (fails closed).
+			if want := sandboxBase(ss.claim); ev.GetBooted().GetBase() != want {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeBase, "the scheduler did not boot the session's "+want+" base") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
 			}
 			// A policy the node cannot enforce must not run (fails closed).
 			if len(ss.claim.EgressAllow)+len(ss.claim.EgressDeny) > 0 && !ev.GetBooted().GetEgressPolicy() {
@@ -998,6 +1009,17 @@ func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
 		booted: s.now(), vmm: time.Duration(bootMs) * time.Millisecond}
 }
 
+// sandboxBase is the platform base a session boots in place of the agent
+// base: "ubuntu" for an Ubuntu preset session, empty otherwise
+// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
+// image path records preset "image" and boots its image instead.
+func sandboxBase(c agentstore.SandboxClaim) string {
+	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
+		return api.SandboxPresetUbuntu
+	}
+	return ""
+}
+
 // sandboxStartSource is the source label of a fresh session's start.
 func sandboxStartSource(c agentstore.SandboxClaim) string {
 	switch {
@@ -1009,6 +1031,8 @@ func sandboxStartSource(c agentstore.SandboxClaim) string {
 		return "template"
 	case c.ImageKey != "":
 		return "image"
+	case sandboxBase(c) != "":
+		return "base"
 	}
 	return "preset"
 }

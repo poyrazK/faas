@@ -79,3 +79,37 @@ Startup is measured before a warm pool or a shared Ubuntu drive0 is built. agent
 - `method`: `restore` (vmmd's `WAKE_RESTORE`) or `cold`.
 
 `created` is the session row's `created_at`, written by Postgres; a stage whose instants are out of order (clock skew) is skipped rather than recorded negative. The metric is internal telemetry and changes nothing customers see. The agent runs dashboard shows its p95.
+
+## Amendment 2 (2026-11-29): Ubuntu as a shared base, and pre-captured warm snapshots
+
+### Measurements
+
+`TestMetalSandboxStartBench` (pkg/fcvm, nested virtualization, so relative numbers only; 1 GB, 1 vCPU, 10 starts each, ready p50/p95):
+
+| source | cold | restore |
+|---|---|---|
+| preset (Alpine agent base) | 679 / 1159 ms | 293 / 328 ms |
+| Debian seller image | 4.05 / 4.33 s | 290 / 327 ms |
+| `ubuntu` as an image session (this ADR's first design) | 8.72 / 10.4 s | 487 / 498 ms |
+| Ubuntu as a drive0 under the platform sandbox layer | 677 / 704 ms | 295 / 321 ms |
+
+An image session's cold start grows with the image, and each account's first `ubuntu` session also waits for its own image run (pull and conversion). Warm snapshots are per account for image sessions, and schedd captures one only after a shape's first cold session on a node ends cleanly; it keeps them in memory, so every schedd restart starts cold.
+
+### Decision
+
+1. **Ubuntu is a platform base.** On agent-pool nodes, imaged stages `FAAS_SANDBOX_UBUNTU_BASE_REF` (the digest-pinned `images/sandbox-ubuntu.Dockerfile` publication) through the same digest-verified base path as the agent base: guest-init as PID 1, the Grype sidecar vmmd's admission gate reads, at `storagekey.BaseForArch("sandbox-ubuntu", arch)`. Unset stages nothing.
+2. **`ubuntu` is a preset session.** With `FAAS_SANDBOX_UBUNTU_BASE=1`, apid admits `preset: "ubuntu"` as a preset session (no image run), which takes precedence over `FAAS_SANDBOX_UBUNTU_IMAGE`. The session row already records its preset; agentd's claim reads it and sends `SandboxRunStart.base = "ubuntu"`. The browser goes only with the agent base.
+3. **schedd maps base names to keys.** `FAAS_SCHEDD_SANDBOX_BASES` names the bases schedd boots besides the agent base (`ubuntu`); a session naming another is refused as invalid. schedd sets the spec's `BaseKey` from the name, so the warm-snapshot shape, which already includes the base, keeps the two apart. Snapshots stay in the platform `sandbox-preset` namespace: they hold no session data, like the agent preset's.
+4. **Fails closed across versions.** schedd echoes the base it booted in `AgentRunBooted.base`; agentd closes a session whose requested base is not echoed, so an older schedd can never hand an `ubuntu` session the Alpine base. vmmd needs no change: it already boots any signed base.
+5. **Pre-captured warm snapshots.** `FAAS_SCHEDD_SANDBOX_PREWARM` lists shapes as `base:ram_mb:vcpu:network` (for example `agent:1024:1:registries,ubuntu:2048:2:registries`). At start and every five minutes, schedd captures each listed shape on each active agent-pool node whose slot is empty: it admits the capture VM pinned to that node like a session, under a platform account ID (the nil UUID), and skips a node without room, so a capture never displaces a session. A cold session's capture still fills the slots nobody listed. Slots stay in memory and count against `SandboxWarmSnapshotsMax`; a restart re-captures (the owner chose this over a table).
+
+### Rollout (all dark)
+
+Migrations: none. Release imaged, then schedd, then agentd, then apid. Then on a test fleet: set the imaged ref, `FAAS_SCHEDD_SANDBOX_BASES=ubuntu` and the prewarm list, and finally `FAAS_SANDBOX_UBUNTU_BASE=1` on apid.
+
+### Consequences
+
+- The first `ubuntu` session of every account starts like a preset: no image run, no per-account snapshot.
+- Each prewarmed shape costs one snapshot's disk per node (about the shape's RAM), and its capture briefly holds the shape's RAM on that node.
+- The Ubuntu base is a second large drive0 on agent-pool nodes (about 1.2 GB), kept fresh by the same base refresh and scan as the agent base.
+- `code-interpreter` keeps its image path; it can move to a base the same way later.
