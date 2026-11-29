@@ -1418,7 +1418,11 @@ type APIKey struct {
 	// organization and acts with this role, whether or not the member who
 	// minted it still belongs (ADR-20261129100000). The auth read loads it;
 	// other key reads leave it empty. Personal and legacy keys have none.
-	OrgRole       OrgRole
+	OrgRole OrgRole
+	// OrgRoleChosen: the minter picked OrgRole when minting. A chosen role
+	// only narrows with the minter; otherwise the key follows the minter's
+	// role while they are a member.
+	OrgRoleChosen bool
 	Hash          []byte
 	Label         string
 	Scopes        []string

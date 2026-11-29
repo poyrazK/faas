@@ -818,7 +818,11 @@ func cmdOrgsKeysList(args []string) int {
 		return 0
 	}
 	for _, k := range resp.Keys {
-		fmt.Printf("%-32s %-20s %s\n", k.ID, k.Prefix, k.Label)
+		role := k.Role
+		if role == "" {
+			role = "-"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-36s %-20s %-10s %s\n", k.ID, k.Prefix, role, k.Label)
 	}
 	return 0
 }
@@ -829,13 +833,14 @@ func cmdOrgsKeysList(args []string) int {
 // returned ONCE on the create call — the CLI prints it to stdout
 // immediately and never persists it (consistent with the
 // cmdKeysAdd contract).
-const orgKeyCreateUsage = "usage: gregale org key create <label> --org <slug> [--scopes admin,apps:read,...] [--projects slug,...] [--approvals category,...|none]"
+const orgKeyCreateUsage = "usage: gregale org key create <label> --org <slug> [--scopes admin,apps:read,...] [--role admin|developer|viewer|billing] [--projects slug,...] [--approvals category,...|none]"
 
 func cmdOrgsKeysAdd(args []string) int {
 	fs := newFlagSet("orgs keys add", flag.ContinueOnError)
 	slug := fs.String("org", "", "org slug (required)")
 	label := fs.String("label", "", "key label (required)")
 	scopesCSV := fs.String("scopes", "", "comma-separated scopes (default: [admin])")
+	role := fs.String("role", "", "organization role the key acts with: admin|developer|viewer|billing (default: yours; an owner's key acts as admin)")
 	projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
 	approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -875,7 +880,7 @@ func cmdOrgsKeysAdd(args []string) int {
 	if err != nil {
 		return printErr("Invalid approvals", err)
 	}
-	k, err := client.CreateOrgAPIKeyWith(context.Background(), *slug, api.CreateOrgAPIKeyRequest{Label: *label, Scopes: scopes, Projects: projects, ApprovalCategories: approvals})
+	k, err := client.CreateOrgAPIKeyWith(context.Background(), *slug, api.CreateOrgAPIKeyRequest{Label: *label, Scopes: scopes, Role: *role, Projects: projects, ApprovalCategories: approvals})
 	if err != nil {
 		return printErr("Could not create org API key", err)
 	}
@@ -886,6 +891,9 @@ func cmdOrgsKeysAdd(args []string) int {
 	PrintProgress(osStdout, "  id:     %s", k.ID)
 	PrintProgress(osStdout, "  prefix: %s", k.Prefix)
 	PrintProgress(osStdout, "  label:  %s", k.Label)
+	if k.Role != "" {
+		PrintProgress(osStdout, "  role:   %s (belongs to the organization; keeps working if you leave)", k.Role)
+	}
 	return 0
 }
 

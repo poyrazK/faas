@@ -133164,6 +133164,7 @@ components:
         status: { type: string, enum: [active, grace, revoked], description: "Status state machine. `active` = ready; `grace` = in the post-rotation window; `revoked` = terminal." }
         revoked_at: { type: [string, "null"], format: date-time, description: "When the key was revoked (RFC 3339). Absent on active/grace keys." }
         rotated_from_id: { type: [string, "null"], description: "Predecessor key id when this row was minted by rotateKey. Absent on a fresh mint." }
+        role: { type: string, enum: [admin, developer, viewer, billing], description: "Organization role an organization-owned key acts with. Absent on personal keys." }
         plaintext:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
@@ -133278,6 +133279,7 @@ components:
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
         approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action the organization's agent key must have a person approve; the organization's floor applies on top. Omit for every kind, empty for none." }
+        role: { type: string, enum: [admin, developer, viewer, billing], description: "Organization role the key acts with. Omit for the creator's role; an owner's key acts as admin. The key belongs to the organization and keeps working when its creator leaves." }
 
     ListOrgAPIKeysResponse:
       description: "GET /v1/orgs/{slug}/keys body. Returns every key minted against the org (active + grace + revoked). Newest first; matches the legacy `GET /v1/keys` ordering."

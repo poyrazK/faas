@@ -45,12 +45,28 @@ func (s *PgStore) CheckOrgAccess(ctx context.Context) error {
 }
 
 func (s *PgStore) OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (OrgAccessSnapshot, error) {
-	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
-		return OrgAccessSnapshot{Role: p.Role}, nil
-	}
-	row, err := accesssql.New().Snapshot(ctx, s.pool.Pool, accesssql.SnapshotParams{
+	q := accesssql.New()
+	row, err := q.Snapshot(ctx, s.pool.Pool, accesssql.SnapshotParams{
 		OrgID: mustPgUUID(orgID), AccountID: mustPgUUID(accountID),
 	})
+	p, isKey := orgKeyPrincipalFor(ctx, orgID, accountID)
+	if isKey && err == nil {
+		return OrgAccessSnapshot{Role: p.actingRole(OrgRole(row.Role)), Revision: row.AccessRevision}, nil
+	}
+	if isKey && errors.Is(err, pgx.ErrNoRows) {
+		// A minter who is still a member but held out (two-factor policy)
+		// holds the key out too; one who left leaves the key on its own
+		// role, fenced by the key row (Revision 0, ADR-20261129100000).
+		active, aerr := q.MemberIsActive(ctx, s.pool.Pool, accesssql.MemberIsActiveParams{
+			OrgID: mustPgUUID(orgID), AccountID: mustPgUUID(accountID),
+		})
+		if aerr != nil {
+			return OrgAccessSnapshot{}, aerr
+		}
+		if !active {
+			return OrgAccessSnapshot{Role: p.keylessRole()}, nil
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OrgAccessSnapshot{}, ErrNotFound
 	}
@@ -126,7 +142,9 @@ func checkOrgAccessSnapshot(ctx context.Context, tx pgx.Tx, f OrgAccessFence) er
 		return lockSupportGrant(ctx, tx, f, false)
 	}
 	if p, ok := orgKeyPrincipalFor(ctx, f.OrgID, f.AccountID); ok {
-		return lockOrgKey(ctx, tx, p, false)
+		if err := lockOrgKey(ctx, tx, p, false); err != nil || f.Revision == 0 {
+			return err
+		}
 	}
 	row, err := accesssql.New().Snapshot(ctx, tx, accesssql.SnapshotParams{OrgID: mustPgUUID(f.OrgID), AccountID: mustPgUUID(f.AccountID)})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.AccessRevision != f.Revision {
@@ -139,10 +157,13 @@ func lockOrgAccess(ctx context.Context, tx pgx.Tx, f OrgAccessFence) error {
 	if f.SupportGrantID != "" {
 		return lockSupportGrant(ctx, tx, f, true)
 	}
-	// An organization-owned key is fenced by itself, not by its minter's
-	// membership (ADR-20261129100000).
+	// An organization-owned key is fenced by its own row, and also by its
+	// minter's membership while the minter was a member when the request
+	// began (Revision 0 means it was not; ADR-20261129100000).
 	if p, ok := orgKeyPrincipalFor(ctx, f.OrgID, f.AccountID); ok {
-		return lockOrgKey(ctx, tx, p, true)
+		if err := lockOrgKey(ctx, tx, p, true); err != nil || f.Revision == 0 {
+			return err
+		}
 	}
 	q := accesssql.New()
 	row, err := q.LockMembership(ctx, tx, accesssql.LockMembershipParams{OrgID: mustPgUUID(f.OrgID), AccountID: mustPgUUID(f.AccountID)})

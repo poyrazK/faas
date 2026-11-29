@@ -192,6 +192,26 @@ func (q *Queries) LockSupportGrant(ctx context.Context, db DBTX, arg LockSupport
 	return id, err
 }
 
+const memberIsActive = `-- name: MemberIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM org_memberships
+    WHERE org_id = $1 AND account_id = $2 AND removed_at IS NULL
+)
+`
+
+type MemberIsActiveParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// MemberIsActive tells a minter who left from one held out by a policy.
+func (q *Queries) MemberIsActive(ctx context.Context, db DBTX, arg MemberIsActiveParams) (bool, error) {
+	row := db.QueryRow(ctx, memberIsActive, arg.OrgID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const notifyIntent = `-- name: NotifyIntent :exec
 SELECT pg_notify($1::text, $2::text)
 `

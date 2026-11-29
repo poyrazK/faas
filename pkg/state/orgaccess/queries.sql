@@ -7,6 +7,13 @@ WHERE m.org_id = $1 AND m.account_id = $2 AND m.removed_at IS NULL
     SELECT 1 FROM org_security_policies p JOIN accounts a ON a.id = m.account_id
     WHERE p.org_id = m.org_id AND p.require_mfa AND a.mfa_enrolled_at IS NULL);
 
+-- MemberIsActive tells a minter who left from one held out by a policy.
+-- name: MemberIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM org_memberships
+    WHERE org_id = $1 AND account_id = $2 AND removed_at IS NULL
+);
+
 -- name: LockMembership :one
 SELECT m.role, m.access_revision FROM org_memberships m
 WHERE m.org_id = $1 AND m.account_id = $2 AND m.removed_at IS NULL

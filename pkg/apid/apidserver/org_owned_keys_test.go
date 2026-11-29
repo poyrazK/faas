@@ -2,6 +2,7 @@
 package apidserver_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -47,5 +48,40 @@ func TestOrgKeyOutlivesItsMinter(t *testing.T) {
 	}
 	if rec := e.Do(t, http.MethodGet, base+"/apps", nil, auth); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
 		t.Fatalf("revoked org key = %d %s, want refused", rec.Code, rec.Body)
+	}
+}
+
+// An owner can mint a key with a narrower role; the key acts with it and
+// lists it.
+func TestOrgKeyRoleChosenAtCreate(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	org := apidserver.SeedSharedOrgWithOwner(t, e, "org-key-role", "Org Key Role", api.PlanPro)
+	base := "/v1/orgs/" + org.Slug
+
+	if rec := e.Do(t, http.MethodPost, base+"/keys", api.CreateOrgAPIKeyRequest{Label: "bad", Role: "owner"}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("create with role owner = %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec := e.Do(t, http.MethodPost, base+"/keys", api.CreateOrgAPIKeyRequest{Label: "reader", Role: "viewer"}, nil)
+	var created api.APIKeyResponse
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil || created.Role != "viewer" {
+		t.Fatalf("create viewer key = %d %s, want 201 with role viewer", rec.Code, rec.Body)
+	}
+	auth := map[string]string{"Authorization": "Bearer " + created.Plaintext}
+	invite := api.InviteMemberRequest{Email: "x@team.example", Role: "developer"}
+	if rec := e.Do(t, http.MethodPost, base+"/members", invite, auth); rec.Code != http.StatusForbidden {
+		t.Fatalf("invite through a viewer key = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodGet, base+"/apps", nil, auth); rec.Code != http.StatusOK {
+		t.Fatalf("list apps through a viewer key = %d %s, want 200", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodGet, base+"/keys", nil, nil)
+	var list api.ListOrgAPIKeysResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil {
+		t.Fatalf("list keys = %d %s", rec.Code, rec.Body)
+	}
+	for _, k := range list.Keys {
+		if k.ID == created.ID && k.Role != "viewer" {
+			t.Fatalf("listed role = %q, want viewer", k.Role)
+		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 
 var _ OrgActivityAPIKeyMutationStore = (*MemStore)(nil)
 
-func (m *MemStore) CreateOrgAPIKeyWithActivity(_ context.Context, orgID, accountID string, hash []byte, label string, scopes []string, expiresAt *time.Time, createdIP, createdUA string, parent *string, activity OrgActivity) (APIKey, int64, error) {
+func (m *MemStore) CreateOrgAPIKeyWithActivity(ctx context.Context, orgID, accountID string, hash []byte, label string, scopes []string, expiresAt *time.Time, createdIP, createdUA string, parent *string, activity OrgActivity) (APIKey, int64, error) {
 	hash = storedCredential(credTagAPIKey, hash)
 	activity, err := normalizeOrgActivity(activity, time.Now())
 	if err != nil {
@@ -39,7 +39,10 @@ func (m *MemStore) CreateOrgAPIKeyWithActivity(_ context.Context, orgID, account
 	if err != nil {
 		return APIKey{}, 0, err
 	}
-	key.OrgRole = m.orgKeyRoleLocked(key)
+	m.assignOrgKeyRoleLocked(&key)
+	if role := orgKeyRoleFrom(ctx); role != "" && key.OrgRole != "" {
+		key.OrgRole, key.OrgRoleChosen = role, true
+	}
 	m.keys[key.ID] = key
 	m.keyByHash[hashKey] = key
 	return key, m.enqueueOrgActivityOutboxLocked(activity), nil
@@ -131,7 +134,7 @@ func (m *MemStore) RotateOrgAPIKeyWithActivity(_ context.Context, orgID, oldKeyI
 		deadline := now.Add(graceWindow)
 		old.ExpiresAt = &deadline
 	}
-	newKey.OrgRole = m.orgKeyRoleLocked(newKey)
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)

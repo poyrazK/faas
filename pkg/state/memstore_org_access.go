@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 )
 
@@ -16,16 +17,21 @@ func (m *MemStore) CheckOrgAccess(ctx context.Context) error {
 }
 
 func (m *MemStore) OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (OrgAccessSnapshot, error) {
-	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
-		return OrgAccessSnapshot{Role: p.Role}, nil
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mem, ok := m.memberships[orgAccountKey{OrgID: orgID, AccountID: accountID}]
+	p, isKey := orgKeyPrincipalFor(ctx, orgID, accountID)
+	if isKey && (!ok || mem.RemovedAt != nil) {
+		return OrgAccessSnapshot{Role: p.keylessRole()}, nil
+	}
 	if !ok || mem.RemovedAt != nil || m.orgMFABlocksLocked(orgID, accountID) {
 		return OrgAccessSnapshot{}, ErrNotFound
 	}
-	return OrgAccessSnapshot{Role: mem.Role, Revision: m.orgAccessRevisions[orgAccountKey{OrgID: orgID, AccountID: accountID}]}, nil
+	role := mem.Role
+	if isKey {
+		role = p.actingRole(role)
+	}
+	return OrgAccessSnapshot{Role: role, Revision: m.orgAccessRevisions[orgAccountKey{OrgID: orgID, AccountID: accountID}]}, nil
 }
 
 func (m *MemStore) setOrgMembershipLocked(key orgAccountKey, member OrgMembership) {
@@ -39,8 +45,31 @@ func (m *MemStore) setOrgMembershipLocked(key orgAccountKey, member OrgMembershi
 		m.revokeObjectMemberCredentialsLocked(member.OrgID, member.AccountID)
 	}
 	m.memberships[key] = member
+	if exists && old.Role != member.Role {
+		m.followOrgKeysLocked(member.OrgID, member.AccountID, member.Role, false)
+	}
 	if member.RemovedAt != nil && old.RemovedAt == nil {
+		m.followOrgKeysLocked(member.OrgID, member.AccountID, OrgRoleAdmin, true)
 		m.revokeOrgMemberCredentialsLocked(member.OrgID, member.AccountID)
+	}
+}
+
+// followOrgKeysLocked updates the organization keys a member minted when the
+// member's role changes, as the org_memberships role trigger does
+// (ADR-20261129100000): a key with the minter's role takes the new one, a key
+// whose role was chosen only narrows. narrowOnly caps every key at role, for
+// a minter who leaves.
+func (m *MemStore) followOrgKeysLocked(orgID, accountID string, role OrgRole, narrowOnly bool) {
+	for id, key := range m.keys {
+		if key.OrgID != orgID || key.AccountID != accountID || key.OrgRole == "" {
+			continue
+		}
+		if key.OrgRoleChosen || narrowOnly {
+			key.OrgRole = NarrowerOrgRole(key.OrgRole, role)
+		} else {
+			key.OrgRole = role
+		}
+		m.keys[id], m.keyByHash[hex.EncodeToString(key.Hash)] = key, key
 	}
 }
 
@@ -86,7 +115,9 @@ func (m *MemStore) checkOrgAccessLocked(ctx context.Context) error {
 			key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) {
 			return rejectOrgAccess(ctx)
 		}
-		return nil
+		if f.Revision == 0 {
+			return nil
+		}
 	}
 	mem, exists := m.memberships[orgAccountKey{OrgID: f.OrgID, AccountID: f.AccountID}]
 	if !exists || mem.RemovedAt != nil || m.orgAccessRevisions[orgAccountKey{OrgID: f.OrgID, AccountID: f.AccountID}] != f.Revision ||
@@ -141,29 +172,29 @@ func (m *MemStore) checkOrgCredentialMemberLocked(orgID, accountID string) error
 	return nil
 }
 
-// orgKeyRoleLocked is the organization role a new key gets, as the
-// api_keys default trigger assigns it (ADR-20261129100000): a rotation keeps
-// its predecessor's role; a key minted in a shared organization by an active
-// member takes the member's role, an owner's as admin. Personal keys get none.
-func (m *MemStore) orgKeyRoleLocked(k APIKey) OrgRole {
+// assignOrgKeyRoleLocked gives a new key its organization role, as the
+// api_keys default trigger does (ADR-20261129100000): a rotation keeps its
+// predecessor's role and choice; a key minted in a shared organization by an
+// active member takes the member's role. Personal keys and an agent's
+// sign-in key (mcp-login) get none.
+func (m *MemStore) assignOrgKeyRoleLocked(k *APIKey) {
 	if k.OrgRole != "" {
-		return k.OrgRole
+		return
 	}
 	if k.RotatedFromID != nil {
-		return m.keys[*k.RotatedFromID].OrgRole
+		prev := m.keys[*k.RotatedFromID]
+		k.OrgRole, k.OrgRoleChosen = prev.OrgRole, prev.OrgRoleChosen
+		return
 	}
 	org, ok := m.orgs[k.OrgID]
 	if !ok || org.Personal {
-		return ""
+		return
 	}
 	member, ok := m.memberships[orgAccountKey{OrgID: k.OrgID, AccountID: k.AccountID}]
-	if !ok || member.RemovedAt != nil {
-		return ""
+	if !ok || member.RemovedAt != nil || k.Label == api.MCPLoginKeyLabel {
+		return
 	}
-	if member.Role == OrgRoleOwner {
-		return OrgRoleAdmin
-	}
-	return member.Role
+	k.OrgRole = member.Role
 }
 
 // checkOrgKeyRotationLocked lets an organization-owned key rotate whoever

@@ -509,7 +509,7 @@ func (s *pgCore) apiKeyByStoredHash(ctx context.Context, hash []byte) (APIKey, e
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
 		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
-		        runs_principal_id, coalesce(org_role, '')
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys where key_sha256 = $1`, hash)
 	return scanAPIKeyWithRunsPrincipal(row)
 }
@@ -904,12 +904,13 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 		parent        *string
 		runsPrincipal pgtype.UUID
 		orgRole       string
+		orgRoleChosen bool
 	)
 	dest := []any{&k.ID, &k.AccountID, &k.OrgID, &hashBytes, &k.Label, &k.Scopes, &k.CreatedAt, &k.LastUsedAt,
 		&expiresAt, &k.Status, &revokedAt, &rotated, &createdIP, &k.CreatedUA, &parent}
 	if withRunsPrincipal {
 		// The auth read also loads the organization role (ADR-20261129100000).
-		dest = append(dest, &runsPrincipal, &orgRole)
+		dest = append(dest, &runsPrincipal, &orgRole, &orgRoleChosen)
 	}
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -933,7 +934,7 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 	k.ParentKeyID = parent
 	if withRunsPrincipal {
 		k.RunsPrincipalID = pgUUIDString(runsPrincipal)
-		k.OrgRole = OrgRole(orgRole)
+		k.OrgRole, k.OrgRoleChosen = OrgRole(orgRole), orgRoleChosen
 	}
 	return k, nil
 }
@@ -2149,7 +2150,8 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where org_id = $1
 		   and status in ('active','grace')
@@ -2161,7 +2163,7 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 	defer rows.Close()
 	var out []APIKey
 	for rows.Next() {
-		k, err := scanAPIKey(rows)
+		k, err := scanAPIKeyWithRunsPrincipal(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -2186,11 +2188,12 @@ func (s *PgStore) GetOrgAPIKey(ctx context.Context, orgID, keyID string) (APIKey
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where id = $1 and org_id = $2`,
 		keyID, orgID)
-	return scanAPIKey(row)
+	return scanAPIKeyWithRunsPrincipal(row)
 }
 
 // RevokeOrgAPIKey is the org-scoped soft-delete path. Same
@@ -30974,17 +30977,18 @@ func (s *PgStore) CountActiveOrgMembers(ctx context.Context, orgID string) (int,
 
 // OrgMemberByAccount returns the single (org, account) row.
 func (s *PgStore) OrgMemberByAccount(ctx context.Context, orgID, accountID string) (OrgMembership, error) {
-	// An organization-owned key acts with its own role, whatever its
-	// minter's membership (ADR-20261129100000).
-	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok {
-		return p.membership(), nil
-	}
 	row := s.pool.QueryRow(ctx, `
 		select org_id, account_id, role, invited_by_account_id, joined_at, removed_at
 		  from org_memberships
 		 where org_id = $1 and account_id = $2
 	`, orgID, accountID)
-	return scanOrgMembership(row)
+	m, err := scanOrgMembership(row)
+	// An organization-owned key acts with its role, narrowed by its live
+	// minter's (ADR-20261129100000).
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok && (err == nil || errors.Is(err, ErrNotFound)) {
+		return p.actingMembership(m, err == nil), nil
+	}
+	return m, err
 }
 
 // scanOrgMembership reads one membership row.

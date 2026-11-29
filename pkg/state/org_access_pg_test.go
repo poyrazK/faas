@@ -18,6 +18,10 @@ func TestPostgresOrgOffboardingCredentialsAndFence(t *testing.T) {
 	offboardingCredentials(t, state.NewPgStore(pgtest.OpenMigrated(t)))
 }
 
+func TestPostgresOrgOwnedKeyRoles(t *testing.T) {
+	orgOwnedKeyRoles(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}
+
 func TestPostgresInvitationFollowsInviter(t *testing.T) {
 	invitationFollowsInviter(t, state.NewPgStore(pgtest.OpenMigrated(t)))
 }
