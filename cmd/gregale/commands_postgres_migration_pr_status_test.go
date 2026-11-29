@@ -65,6 +65,29 @@ func TestPostgresMigrationWaitStopsOnTerminalEvidence(t *testing.T) {
 	}
 }
 
+func TestPostgresMigrationWaitForCurrentPair(t *testing.T) {
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	for _, status := range []string{"checking", "stale"} {
+		t.Run(status, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reads := 0
+				result, err := observePostgresMigrationPRStatus(t.Context(), func(context.Context) (postgresMigrationPRStatusResult, error) {
+					reads++
+					out := passingPostgresMigrationPR(base, head)
+					if reads == 1 {
+						out.Status, out.Code, out.Run = status, "commit_pair_changed", nil
+					}
+					assessment := postgresrehearsal.AssessPullRequest(out, base, head)
+					return postgresMigrationPRStatusResult{PostgresMigrationPullRequest: out, Readiness: &assessment.Readiness}, nil
+				}, true)
+				if err != nil || reads != 2 || result.Readiness == nil || !result.Readiness.Passed {
+					t.Fatalf("wait ended before the current pair passed: reads=%d result=%+v err=%v", reads, result, err)
+				}
+			})
+		})
+	}
+}
+
 func TestPostgresMigrationWaitKeepsObservationOnInterrupt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

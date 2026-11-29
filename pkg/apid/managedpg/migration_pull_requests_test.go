@@ -35,7 +35,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyRehearsalTestMigration(t, catalog, "20261129125255200_managed_postgres_rehearsal_pull_requests.sql")
-	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders"}
+	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders", RootDir: "apps/orders"}
 	binding := state.GitHubBinding{AppID: app.ID, AccountID: app.AccountID, BindingID: uuid.NewString(), InstallID: 17,
 		RepoID: 39, RepoFullName: "acme/orders", ProductionBranch: "main"}
 	if _, err := catalog.Exec(ctx, "INSERT INTO apps(id) VALUES($1)", app.ID); err != nil {
@@ -52,11 +52,13 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	sourceDB := uuid.NewString()
 	baseSQL := "CREATE TABLE orders(id int primary key, fulfillment_note text);"
 	started := 0
+	migrationBindingReady := true
+	apps := &rehearsalAppFixture{app, binding}
 	var published []api.PostgresMigrationPullRequest
 	p := MigrationPullRequests{
-		Runs: store, Apps: rehearsalAppFixture{app, binding}, Rollout: rollout,
+		Runs: store, Apps: apps, Rollout: rollout,
 		Resolve: func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error) { return live, nil },
-		Source: func(_ context.Context, _ state.GitHubBinding, sha, _ string, base bool) (postgresrehearsal.PRSource, error) {
+		Source: func(_ context.Context, _ state.GitHubBinding, sha, root string, base bool) (postgresrehearsal.PRSource, error) {
 			source := postgresrehearsal.PRSource{Migrations: map[string]string{"001.sql": baseSQL}}
 			if base {
 				source.Config = &postgresrehearsal.PRConfig{SourceDatabaseID: sourceDB}
@@ -68,12 +70,20 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			} else {
 				source.Migrations["002.sql"] = "ALTER TABLE orders ADD COLUMN shipping_note text; UPDATE orders SET shipping_note = fulfillment_note;"
 				source.Smoke = "SELECT shipping_note = 'synthetic' FROM orders WHERE id = 1"
+				if root == "apps/checkout" {
+					source.Smoke = "SELECT shipping_note = 'expected by checkout' FROM orders WHERE id = 1"
+				}
 			}
 			return source, nil
 		},
 		Start: func(ctx context.Context, app state.App, plan api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error) {
-			started++
-			return store.Start(ctx, app.AccountID, app.ID, plan, func() error { return nil })
+			return store.Start(ctx, app.AccountID, app.ID, plan, func() error {
+				if !migrationBindingReady {
+					return api.NewProblem(409, "rehearsal_migration_binding_required", "Migration binding required", "")
+				}
+				started++
+				return nil
+			})
 		},
 		Publish: func(_ context.Context, _ state.GitHubBinding, _ state.App, _ ci.PullRequestState, view api.PostgresMigrationPullRequest) error {
 			published = append(published, view)
@@ -96,7 +106,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	read := func() api.PostgresMigrationPullRequest {
 		t.Helper()
-		pr, err := p.Get(ctx, app, binding, live.Number)
+		pr, err := p.Get(ctx, apps.app, binding, live.Number)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,15 +141,18 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 
 	live.BaseSHA = secondBase
 	stale := read()
-	if stale.Status != "stale" || stale.Run != nil || stale.HeadSHA != head || stale.BaseSHA != secondBase {
+	if stale.Status != "checking" || stale.Run != nil || stale.HeadSHA != head || stale.BaseSHA != secondBase {
 		t.Fatalf("previous result remained current: %+v", stale)
+	}
+	if verdict := postgresrehearsal.AssessPullRequest(stale, secondBase, head).Readiness; verdict.Passed || verdict.Status != "pending" {
+		t.Fatalf("the gate stopped waiting for the live pair: %+v", verdict)
 	}
 	if verdict := postgresrehearsal.AssessPullRequest(stale, firstBase, head).Readiness; verdict.Passed ||
 		verdict.Status != "stale" || verdict.Code != "commit_pair_changed" {
 		t.Fatalf("gate accepted old evidence after a base-only advance: %+v", verdict)
 	}
 	poll()
-	if last := published[len(published)-1]; last.Status != "stale" || last.BaseSHA != secondBase || last.HeadSHA != head || last.Run != nil || started != 1 {
+	if last := published[len(published)-1]; last.Status != "checking" || last.BaseSHA != secondBase || last.HeadSHA != head || last.Run != nil || started != 1 {
 		t.Fatalf("previous green check was not invalidated first: %+v, starts=%d", last, started)
 	}
 	poll()
@@ -166,6 +179,38 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	if run, err := store.Get(ctx, app.AccountID, app.ID, second.Run.RunID); err != nil || run.Status != "failed" {
 		t.Fatalf("historical run: %+v %v", run, err)
+	}
+
+	apps.app.RootDir = "apps/checkout"
+	migrationBindingReady = false
+	pending := read()
+	if pending.Status != "checking" || pending.Code != "rehearsal_source_changed" || pending.Run != nil {
+		t.Fatalf("old source directory's evidence was reused: %+v", pending)
+	}
+	poll()
+	if last := published[len(published)-1]; last.Status != "checking" || last.Code != "rehearsal_source_changed" || last.Run != nil {
+		t.Fatalf("previous check was not invalidated after the source change: %+v", last)
+	}
+	poll()
+	waiting := read()
+	if waiting.Status != "waiting" || waiting.Code != "rehearsal_migration_binding_required" || waiting.Run != nil || started != 2 {
+		t.Fatalf("missing migration binding should wait without a run: %+v, starts=%d", waiting, started)
+	}
+	migrationBindingReady = true
+	poll()
+	execute()
+	poll()
+	changed := read()
+	if changed.Status != "failed" || changed.Run == nil || changed.Run.RunID == first.Run.RunID ||
+		changed.Run.HeadSmoke == nil || changed.Run.HeadSmoke.Code != "assertion_failed" || started != 3 {
+		t.Fatalf("binding recovery did not rehearse the new source on the same commits: %+v, starts=%d", changed, started)
+	}
+
+	apps.app.RootDir = app.RootDir
+	poll()
+	poll()
+	if current := read(); current.Status != "passed" || current.Run == nil || current.Run.RunID != first.Run.RunID {
+		t.Fatalf("returning to the same source inputs should reuse the original receipt: %+v", current)
 	}
 
 	if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_migration_rehearsals SET cleaned_at=now()-interval '15 days' WHERE run_id=$1", first.Run.RunID); err != nil {

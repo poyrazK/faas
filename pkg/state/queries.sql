@@ -16751,6 +16751,10 @@ WHERE clone_resource_role='target' AND (state IN ('deleting','updating') OR (sql
     AND (lease_until IS NULL OR lease_until<=sqlc.arg(at)::timestamptz)
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_snapshot_restores r WHERE r.adopted_database_id=managed_postgres_databases.id AND r.state<>'deleted')
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=managed_postgres_databases.id AND c.state<>'retired')
+    -- Active drills reconcile their copies separately. The branch TTL still
+    -- lets the ordinary lifecycle finish an overdue purge as a backstop.
+    AND NOT EXISTS(SELECT 1 FROM managed_postgres_restore_drills r
+        WHERE r.target_database_id=managed_postgres_databases.id AND r.step<>'complete' AND managed_postgres_databases.expires_at>sqlc.arg(at)::timestamptz)
 ORDER BY CASE WHEN state='deleting' AND purge_after>sqlc.arg(at)::timestamptz AND last_error_code='deletion_hold_pending'
     THEN updated_at ELSE retry_at END,id LIMIT sqlc.arg(row_limit)::integer;
 

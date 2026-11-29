@@ -68,7 +68,7 @@ export type ManagedPostgresDatabase = {
    */
   hold?: 'compute_ceiling' | 'egress' | 'inactive' | 'plan_excess' | 'preview';
   /**
-   * Single-database reads report observed retention bounds here when available. Other responses can project the configured window.
+   * A database detail read can report observed retention bounds. This field falls back to configured bounds when retention is unknown.
    */
   restore_range?: ManagedPostgresRestoreRange;
   restore_readiness?: ManagedPostgresRestoreReadiness;

@@ -569,7 +569,7 @@ func cmdPostgresGet(args []string) int {
 		return printErr("Could not load managed PostgreSQL database", err)
 	}
 	readiness := result.RestoreEvidence()
-	result.RestoreReadiness, result.RestoreRange = &readiness, readiness.Range
+	result.RestoreReadiness = &readiness
 	verification := result.RestoreVerificationEvidence()
 	result.LatestRestoreVerification = &verification
 	if jsonOutput {
@@ -1048,8 +1048,9 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 	}
 	if database.RestoreReadiness != nil {
 		renderPostgresRestoreReadiness(w, *database.RestoreReadiness)
-	} else if database.RestoreRange != nil {
-		_, _ = fmt.Fprintf(w, "  restore_range:    %s to %s\n", database.RestoreRange.Earliest, database.RestoreRange.Latest)
+	}
+	if database.RestoreRange != nil && (database.RestoreReadiness == nil || database.RestoreReadiness.Status == "unknown") {
+		_, _ = fmt.Fprintf(w, "  restore_range:    %s to %s (configured bounds)\n", database.RestoreRange.Earliest, database.RestoreRange.Latest)
 	}
 	if database.LatestRestoreVerification != nil {
 		renderPostgresRestoreVerification(w, *database.LatestRestoreVerification)

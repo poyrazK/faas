@@ -124,14 +124,37 @@ func TestPostgresRestoreDrillIsResumableAndCleansUp(t *testing.T) {
 		t.Fatalf("missing first attempt or success: %+v %+v", attempt, last)
 	}
 
+	reconciler, err := NewReconciler(service, ReconcilerOptions{
+		Now: func() time.Time { return clock }, IncludeProvisioning: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	provider.queryErr = &QueryError{SQLState: "42P01", Message: "private table detail"}
 	provider.deleteDone = false
+	provider.provisionStatus = ProviderStatusPending
 	req.RunID = uuid.NewString()
 	if _, created, err := service.StartRestoreDrill(ctx, account, source.ID, req, nil); err != nil || !created {
 		t.Fatalf("start failing drill: %v %v", created, err)
 	}
-	if err := service.sweepRestoreDrills(ctx, 4); err != nil {
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil {
 		t.Fatal(err)
+	}
+	pending, err := service.GetRestoreDrill(ctx, account, source.ID, req.RunID)
+	if err != nil || pending.Step != "restore" || provider.restoreCalls != 2 {
+		t.Fatalf("pending provider restore: %+v %v", pending, err)
+	}
+	provider.inspectStatus = ProviderStatusReady
+	clock = clock.Add(time.Minute)
+	if _, err := pool.Exec(ctx, "UPDATE managed_postgres_restore_drills SET retry_at=statement_timestamp() WHERE source_database_id=$1 AND run_id=$2", source.ID, req.RunID); err != nil {
+		t.Fatal(err)
+	}
+	inspections := provider.inspectCalls
+	if _, err := reconciler.Sweep(ctx); err != nil || provider.inspectCalls != inspections {
+		t.Fatalf("the general lifecycle sweep tried to advance the pending drill: %v", err)
+	}
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil || provider.inspectCalls != inspections+1 {
+		t.Fatalf("the drill sweeper did not inspect the pending restore: %v", err)
 	}
 	failed, err := service.GetRestoreDrill(ctx, account, source.ID, req.RunID)
 	if err != nil || failed.Status != "failed" || failed.Code != "restore_drill_sql_check_failed" ||
@@ -167,11 +190,14 @@ func TestPostgresRestoreDrillIsResumableAndCleansUp(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE managed_postgres_restore_drills SET retry_at=statement_timestamp() WHERE source_database_id=$1 AND run_id=$2", source.ID, req.RunID); err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := NewReconciler(service, ReconcilerOptions{Now: func() time.Time { return clock }})
-	if err != nil {
+	deletes := provider.deleteCalls
+	if _, err := reconciler.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconciler.Sweep(ctx); err != nil {
+	if provider.deleteCalls != deletes {
+		t.Fatal("the general lifecycle sweep tried to delete the drill copy")
+	}
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil {
 		t.Fatal(err)
 	}
 	failed, err = service.GetRestoreDrill(ctx, account, source.ID, req.RunID)

@@ -149,8 +149,11 @@ func TestManagedPostgresRestoreReadinessUsesProviderMetadata(t *testing.T) {
 				t.Fatalf("unexpected readiness: %+v", got)
 			}
 			if tc.readErr != nil {
-				if got.Range != nil || db.RestoreRange != nil || got.EffectiveWindowSeconds != nil || got.ObservedAt != "" {
-					t.Fatalf("reported bounds without evidence: %+v", got)
+				if got.Range != nil || got.EffectiveWindowSeconds != nil || got.ObservedAt != "" {
+					t.Fatalf("reported observed bounds without evidence: %+v", got)
+				}
+				if db.RestoreRange == nil || db.RestoreRange.Earliest == "" || db.RestoreRange.Latest == "" {
+					t.Fatalf("provider lookup erased the configured bounds: %+v", db)
 				}
 				return
 			}

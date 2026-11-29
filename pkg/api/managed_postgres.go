@@ -157,8 +157,8 @@ type ManagedPostgresDatabase struct {
 	// from the same rules as the cap sweep, which applies them within a few
 	// minutes.
 	Hold string `json:"hold,omitempty"`
-	// RestoreRange contains retention-based restore bounds. On a database
-	// detail read it reflects the provider observation in RestoreReadiness.
+	// RestoreRange contains retention-based restore bounds. When provider
+	// retention is unknown, it can contain the configured bounds.
 	RestoreRange *ManagedPostgresRestoreRange `json:"restore_range,omitempty"`
 	// RestoreReadiness is produced by the single-database metadata read.
 	RestoreReadiness *ManagedPostgresRestoreReadiness `json:"restore_readiness,omitempty"`

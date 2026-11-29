@@ -88,7 +88,7 @@ func TestPostgresRestoreReadinessGetAndDoctor(t *testing.T) {
 			}
 			var got api.ManagedPostgresDatabase
 			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || !reflect.DeepEqual(got.RestoreReadiness, &tc.want) ||
-				!reflect.DeepEqual(got.RestoreRange, tc.want.Range) || !reflect.DeepEqual(got.LatestRestoreVerification, &tc.wantVerification) {
+				!reflect.DeepEqual(got.RestoreRange, tc.rangeView) || !reflect.DeepEqual(got.LatestRestoreVerification, &tc.wantVerification) {
 				t.Fatalf("get restore evidence: %s (%v)", &stdout, err)
 			}
 			stdout.Reset()
@@ -108,6 +108,10 @@ func TestPostgresRestoreReadinessGetAndDoctor(t *testing.T) {
 				if code := run(append([]string{"--org", "acme", "postgres"}, command...)); code != 0 ||
 					!strings.Contains(stdout.String(), tc.wantVerification.Code) {
 					t.Fatalf("%s text exit=%d output=%s", command[0], code, &stdout)
+				}
+				if command[0] == "get" && tc.readiness == nil && (!strings.Contains(stdout.String(), tc.rangeView.Earliest) ||
+					!strings.Contains(stdout.String(), "(configured bounds)")) {
+					t.Fatalf("get did not display the legacy configured range: %s", &stdout)
 				}
 				if tc.verification != nil && (!strings.Contains(stdout.String(), "restored-copy (deleted)") ||
 					!strings.Contains(stdout.String(), verified.VerifiedAt) || !strings.Contains(stdout.String(), verified.PointInTime)) {

@@ -445,6 +445,8 @@ and the time bounds, with the earliest clamped to database creation. A
 `restore_history_limited` result means the provider reports a 24-hour
 window shorter than configured. If the provider cannot confirm retention,
 the result is `restore_window_unknown` and the effective range is omitted.
+The legacy `restore_range` field still reports configured bounds in that case.
+Use `restore_readiness.range` for observed bounds.
 
 The observation leaves sleeping databases idle. The bounds reflect the
 current retention settings and the age of the database. History already

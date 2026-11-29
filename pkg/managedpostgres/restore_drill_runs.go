@@ -253,8 +253,8 @@ func (s *Service) advanceRestoreDrill(ctx context.Context, run *restoreDrillRun)
 		return s.checkRestoreDrillCopy(ctx, run, copy, found)
 	case "cleanup":
 		if found && copy.State != StateDeleted {
-			// A pending deletion belongs to the regular lifecycle reconciler.
-			if copy.State == StateDeleting {
+			// Preserve the lifecycle backoff when retrying a pending purge.
+			if copy.State == StateDeleting && copy.RetryAt.After(s.now()) {
 				return true, nil
 			}
 			deleted, err := s.delete(ctx, copy)
@@ -298,6 +298,17 @@ func (s *Service) restoreDrillCopy(ctx context.Context, run *restoreDrillRun, co
 		run.Step = "check"
 	case StateFailed, StateDeleting, StateDeleted:
 		run.Status, run.Code, run.Step = "failed", "restore_drill_restore_failed", "cleanup"
+	case StateProvisioning:
+		// A provider can accept a restore before the copy becomes ready.
+		// Continue polling it here while this run owns the copy.
+		if found && !copy.RetryAt.After(s.now()) {
+			ready, err := s.Reconcile(ctx, copy.AccountID, copy.ID)
+			if err == nil && ready.State == StateReady {
+				run.Step = "check"
+				return false, nil
+			}
+		}
+		return true, nil
 	default:
 		return true, nil
 	}

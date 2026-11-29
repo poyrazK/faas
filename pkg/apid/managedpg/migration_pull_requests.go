@@ -52,7 +52,7 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 		return out, nil
 	}
 	out.BaseSHA, out.HeadSHA = pr.BaseSHA, pr.HeadSHA
-	out.Status, out.Code = migrationPullRequestStatus(row, binding, pr)
+	out.Status, out.Code = migrationPullRequestStatus(row, binding, pr, app.RootDir)
 	if row.AttemptID.Valid && exposesMigrationRun(out.Status, out.Code) {
 		run, err := p.Runs.Get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -67,7 +67,15 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 	return out, nil
 }
 
-func migrationPullRequestStatus(row sqlc.ManagedPostgresRehearsalPullRequest, binding state.GitHubBinding, pr ci.PullRequestState) (string, string) {
+// migrationPRAttempt identifies the exact inputs, including the app's source
+// directory. Include a delimiter before the root even for root-level apps so
+// uncoupled receipts from older workers are refreshed once.
+func migrationPRAttempt(row sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string) pgtype.UUID {
+	attempt := uuid.NewSHA1(uuid.UUID(row.AttemptNamespace.Bytes), []byte(pr.BaseSHA+":"+pr.HeadSHA+":"+root))
+	return pgtype.UUID{Bytes: attempt, Valid: true}
+}
+
+func migrationPullRequestStatus(row sqlc.ManagedPostgresRehearsalPullRequest, binding state.GitHubBinding, pr ci.PullRequestState, root string) (string, string) {
 	if code := ineligibleMigrationPR(binding, pr); code != "" {
 		return "inactive", code
 	}
@@ -75,7 +83,13 @@ func migrationPullRequestStatus(row sqlc.ManagedPostgresRehearsalPullRequest, bi
 		return "checking", ""
 	}
 	if row.BaseSha != pr.BaseSHA || row.HeadSha != pr.HeadSHA {
-		return "stale", "commit_pair_changed"
+		return "checking", "commit_pair_changed"
+	}
+	if row.AttemptID != migrationPRAttempt(row, pr, root) {
+		return "checking", "rehearsal_source_changed"
+	}
+	if row.Status == "blocked" && retryableMigrationAdmission(row.Code) {
+		return "waiting", row.Code
 	}
 	return row.Status, row.Code
 }
@@ -187,28 +201,31 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 		return -1, nil
 	}
 
-	if row.BaseSha != pr.BaseSHA || row.HeadSha != pr.HeadSHA {
-		resetMigrationPR(row, pr)
+	attempt := migrationPRAttempt(*row, pr, app.RootDir)
+	if row.AttemptID != attempt || row.BaseSha != pr.BaseSHA || row.HeadSha != pr.HeadSHA {
+		resetMigrationPR(row, pr, attempt)
 		if row.OptedIn {
-			// GitHub keys a Check Run to the head SHA. Neutralize the
-			// previous result before fetching or running a new base.
+			// GitHub keys a Check Run to the head SHA. Update the previous
+			// result before preparing a rehearsal for the new inputs.
 			if err := p.publish(ctx, row, binding, app, pr); err != nil {
 				return 0, err
 			}
 		}
 		return 0, nil
 	}
-	if row.Status == "stale" && row.Published == "" {
+	if row.OptedIn && row.Published == "" && row.Status == "checking" {
 		if err := p.publish(ctx, row, binding, app, pr); err != nil {
 			return 0, err
 		}
 	}
 
 	switch row.Status {
-	case "checking", "stale", "waiting":
+	case "checking", "waiting":
 		p.prepare(ctx, row, binding, app, pr)
 	case "queued", "running", "passed", "failed", "blocked", "expired":
-		if exposesMigrationRun(row.Status, row.Code) {
+		if row.Status == "blocked" && retryableMigrationAdmission(row.Code) {
+			p.prepare(ctx, row, binding, app, pr)
+		} else if exposesMigrationRun(row.Status, row.Code) {
 			run, err := p.Runs.Get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
@@ -239,17 +256,19 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 	return time.Minute, nil
 }
 
-func resetMigrationPR(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState) {
-	// Opt-in on the preceding pair authorizes neutralizing a check on the
-	// same head while the new base is being read.
-	row.OptedIn = row.OptedIn && row.HeadSha == pr.HeadSHA
-	row.BaseSha, row.HeadSha = pr.BaseSHA, pr.HeadSHA
-	row.Status, row.Code, row.Published = "checking", "", ""
-	attempt := uuid.NewSHA1(uuid.UUID(row.AttemptNamespace.Bytes), []byte(pr.BaseSHA+":"+pr.HeadSHA))
-	row.AttemptID = pgtype.UUID{Bytes: attempt, Valid: true}
-	if row.OptedIn {
-		row.Status, row.Code = "stale", "commit_pair_changed"
+func resetMigrationPR(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, attempt pgtype.UUID) {
+	code := ""
+	if row.HeadSha != "" {
+		code = "commit_pair_changed"
+		if row.BaseSha == pr.BaseSHA && row.HeadSha == pr.HeadSHA {
+			code = "rehearsal_source_changed"
+		}
 	}
+	// Previous opt-in authorizes updating the check on the same head while
+	// the new source inputs are being read.
+	row.OptedIn = row.OptedIn && row.HeadSha == pr.HeadSHA
+	row.BaseSha, row.HeadSha, row.AttemptID = pr.BaseSHA, pr.HeadSHA, attempt
+	row.Status, row.Code, row.Published = "checking", code, ""
 }
 
 func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, binding state.GitHubBinding, app state.App, pr ci.PullRequestState) {
@@ -303,10 +322,19 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 		return
 	}
 	if live.BaseSHA != pr.BaseSHA || live.HeadSHA != pr.HeadSHA || ineligibleMigrationPR(binding, live) != "" {
-		row.Status, row.Code = "stale", "commit_pair_changed"
+		row.Status, row.Code = "waiting", "commit_pair_changed"
 		return
 	}
-	run, err = p.Start(ctx, app, plan)
+	currentApp, err := p.Apps.AppByID(ctx, app.ID)
+	if err != nil || currentApp.AccountID != app.AccountID {
+		row.Status, row.Code = "waiting", "rehearsal_unavailable"
+		return
+	}
+	if currentApp.RootDir != app.RootDir {
+		row.Status, row.Code = "waiting", "rehearsal_source_changed"
+		return
+	}
+	run, err = p.Start(ctx, currentApp, plan)
 	switch {
 	case errors.Is(err, ErrMigrationRehearsalConflict):
 		row.Status, row.Code = "waiting", "active_rehearsal_exists"
@@ -314,10 +342,18 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 		row.Status, row.Code = managedRunConclusion(run)
 	default:
 		row.Status, row.Code = "waiting", "rehearsal_unavailable"
-		if problem := api.AsProblem(err); problem != nil && (problem.Code == "rehearsal_migration_binding_required" || problem.Code == "rehearsal_database_unavailable" || problem.Code == "rehearsal_app_unavailable") {
-			row.Status, row.Code = "blocked", problem.Code
+		if problem := api.AsProblem(err); problem != nil {
+			if retryableMigrationAdmission(problem.Code) {
+				row.Code = problem.Code
+			} else if problem.Code == "rehearsal_app_unavailable" {
+				row.Status, row.Code = "blocked", problem.Code
+			}
 		}
 	}
+}
+
+func retryableMigrationAdmission(code string) bool {
+	return code == "rehearsal_migration_binding_required" || code == "rehearsal_database_unavailable"
 }
 
 func migrationSourceFailure(err error) (string, string) {

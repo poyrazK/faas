@@ -161,6 +161,9 @@ branch. Open or push to a pull request after enrollment to start tracking it.
 The check's details link opens the run's authenticated evidence when available. A change to either commit invalidates the previous verdict. The
 CLI and MCP verify both commits on read. GitHub refreshes open, opted-in
 PRs on the worker's poll, normally within about a minute of a base update.
+Changing the app's source directory also requires a rehearsal with the new
+inputs. If the database or its migration binding is unavailable during
+admission, the worker checks again for the same commits.
 
 ```sh
 gregale --non-interactive --json postgres migration status --app my-api --pr 42
@@ -223,7 +226,8 @@ base and the new pair has already passed, `status` can be `passed` while
 `readiness.status` is `stale`.
 
 `--wait` polls every five seconds while the tracked PR's verdict is
-`pending`. It stops when either commit changes or a final verdict arrives.
+`pending`. It stops when the live pair differs from the requested pair or a
+final verdict arrives.
 The default timeout is five minutes, including status requests. On timeout,
 the command exits 3 and sets `wait.code` to `rehearsal_wait_timeout`. An
 interrupt exits 130 with `rehearsal_wait_interrupted`. The final JSON

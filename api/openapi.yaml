@@ -101377,7 +101377,7 @@ components:
           description: "Set while the platform stops this database's compute and refuses its connections although its state is ready: compute_ceiling once the account used its monthly compute ceiling; egress once this database sent its own monthly egress allowance (500 GB); inactive while the account is suspended; plan_excess (see plan_excess); preview for a PR preview database once the account used 80% of its compute. Its data is kept. Omitted while nothing holds it; the platform applies a change within a few minutes."
         restore_range:
           $ref: '#/components/schemas/ManagedPostgresRestoreRange'
-          description: Single-database reads report observed retention bounds here when available. Other responses can project the configured window.
+          description: A database detail read can report observed retention bounds. This field falls back to configured bounds when retention is unknown.
         restore_readiness:
           $ref: '#/components/schemas/ManagedPostgresRestoreReadiness'
         latest_restore_verification:

@@ -2,8 +2,8 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE public.managed_postgres_restore_drills (
-    source_database_id uuid NOT NULL REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE,
+CREATE TABLE managed_postgres_restore_drills (
+    source_database_id uuid NOT NULL REFERENCES managed_postgres_databases(id) ON DELETE CASCADE,
     run_id uuid NOT NULL,
     account_id uuid NOT NULL,
     org_id uuid NOT NULL,
@@ -28,12 +28,12 @@ CREATE TABLE public.managed_postgres_restore_drills (
 );
 
 CREATE INDEX managed_postgres_restore_drills_due
-    ON public.managed_postgres_restore_drills (retry_at, source_database_id, run_id)
+    ON managed_postgres_restore_drills (retry_at, source_database_id, run_id)
     WHERE step <> 'complete';
 
 CREATE INDEX managed_postgres_restore_drills_latest
-    ON public.managed_postgres_restore_drills (source_database_id, checked_at DESC, run_id DESC)
+    ON managed_postgres_restore_drills (source_database_id, checked_at DESC, run_id DESC)
     WHERE status = 'passed';
 
 -- +goose Down
-DROP TABLE public.managed_postgres_restore_drills;
+DROP TABLE managed_postgres_restore_drills;

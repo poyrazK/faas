@@ -170,15 +170,15 @@ func (r *Reconciler) Sweep(ctx context.Context) (ReconcileSummary, error) {
 			sweepErrors = append(sweepErrors, err)
 		}
 	}
-	if err := r.service.sweepRestoreDrills(ctx, min(r.batchSize, 4)); err != nil {
-		sweepErrors = append(sweepErrors, err)
-	}
 	return summary, errors.Join(sweepErrors...)
 }
 
 func (r *Reconciler) Run(ctx context.Context) error {
 	if r.service.autoGrowAllowance != nil {
 		go r.runAutoGrow(ctx)
+	}
+	if _, ok := r.service.store.(restoreDrillStore); ok {
+		go r.runRestoreDrills(ctx)
 	}
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
@@ -189,6 +189,26 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// SweepRestoreDrills advances the private copy lifecycle independently of Sweep.
+func (r *Reconciler) SweepRestoreDrills(ctx context.Context) error {
+	return r.service.sweepRestoreDrills(ctx, min(r.batchSize, 4))
+}
+
+func (r *Reconciler) runRestoreDrills(ctx context.Context) {
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := r.SweepRestoreDrills(ctx); err != nil && ctx.Err() == nil {
+			r.logger.Warn("managed postgres restore drill sweep failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
 		}
 	}

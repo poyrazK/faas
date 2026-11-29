@@ -42,6 +42,11 @@ func assessPullRequest(result api.PostgresMigrationPullRequest, baseSHA, headSHA
 	if ValidExpectedPair(result.BaseSHA, result.HeadSHA) && (result.BaseSHA != baseSHA || result.HeadSHA != headSHA) {
 		return PullRequestReadiness{Status: "stale", Code: "commit_pair_changed"}
 	}
+	// Older servers can label a live, matching pair stale while their
+	// rehearsal worker still has evidence for the preceding pair.
+	if result.Status == "stale" && result.Code == "commit_pair_changed" && result.BaseSHA == baseSHA && result.HeadSHA == headSHA {
+		return PullRequestReadiness{Status: "pending", Code: result.Code}
+	}
 	switch result.Status {
 	case "passed":
 		if result.BaseSHA != baseSHA || result.HeadSHA != headSHA {

@@ -160,7 +160,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconciler.Sweep(ctx); err != nil {
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil {
 		t.Fatal(err)
 	}
 	run := e.Do(t, http.MethodGet, path, nil, nil)
