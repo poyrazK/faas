@@ -58,7 +58,7 @@ func queueProfileSandbox(t *testing.T, s *agentstore.Store, mode string) string 
 }
 
 func TestBrowserProfileSavesAreRecorded(t *testing.T) {
-	_, store := openStore(t)
+	pool, store := openStore(t)
 	id := queueProfileSandbox(t, store, agentstore.BrowserProfileReadWrite)
 	fake := &fakeSandboxSchedd{scripts: map[string]string{id: "profile-save"}}
 	artifacts := &memStore{blob: map[string][]byte{}}
@@ -93,8 +93,19 @@ func TestBrowserProfileSavesAreRecorded(t *testing.T) {
 	if prof.Generation != 2 || prof.StorageKey != second.grant.GetStorageKey() || string(prof.SealedKey) != "sealed-p2" || prof.Bytes != 256 {
 		t.Fatalf("profile after two saves %+v", prof)
 	}
-	// The first generation is swept with its sealed archive.
+	// The first generation is swept with its sealed archive, once a
+	// session that started on it can no longer be reading it.
 	artifacts.blob[first.grant.GetStorageKey()+crashcrypt.Suffix] = []byte("old")
+	if err := sbx.SweepOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := artifacts.blob[first.grant.GetStorageKey()+crashcrypt.Suffix]; !ok {
+		t.Fatal("a just-replaced generation's archive was swept")
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE sandbox_browser_profile_saves SET created_at=now()-interval '2 hours' WHERE state='old'`); err != nil {
+		t.Fatal(err)
+	}
 	if err := sbx.SweepOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
