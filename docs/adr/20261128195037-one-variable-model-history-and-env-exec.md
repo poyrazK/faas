@@ -135,8 +135,15 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
 7. Platform-managed credentials (rows carrying a managed Postgres or object
    storage binding) are not versioned: their source of truth is the binding
    generation.
-8. The guard keeps its own `app_config_guard_secrets` until slice 4 moves guard
-   restore onto version history.
+8. The guard keeps its own `app_config_guard_secrets`.
+
+   **Amendment (2026-11-29, owner decision):** slice 4 is dropped. Moving guard
+   restore onto version history would only save a second copy of ciphertext
+   that lives while a guard is open, and it would make automatic rollback
+   depend on retention: a key rotated more than 10 times inside one guard
+   window would lose the version the guard needs. The guard's own copy stays
+   the source for guard restore; version history serves `env rollback` and
+   `env rotate --undo`.
 
 ### 3. `gregale env exec`
 
@@ -215,5 +222,6 @@ gregale env exec --app api --env staging -- python manage.py shell
    `env unset --plain`.
 3b. `env push --plain`, plain variables in `env list --json`.
 3c. `environment env` verbs.
-4. Guard restore uses version history; `app_config_guard_secrets` retired.
+4. ~~Guard restore uses version history; `app_config_guard_secrets` retired.~~
+   Dropped (amendment to §2.8).
 5. `env exec`: permission, route, secretd RPC, CLI, docs.
