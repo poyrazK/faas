@@ -4577,9 +4577,11 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			return ProjectEnvironmentCleanupJob{}, ErrConflict
 		}
 	}
-
+	// Prod hunt r89: a confirmed teardown retires the deployments after every
+	// other check passes, so a refusal leaves them serving.
+	retire := environmentDeleteRetiresDeployments(ctx)
 	for _, app := range m.apps {
-		if app.ProjectID != projectID || app.Status == AppDeleted {
+		if retire || app.ProjectID != projectID || app.Status == AppDeleted {
 			continue
 		}
 		for _, deployment := range m.deployments {
@@ -4607,6 +4609,9 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		}
 	}
 
+	if retire {
+		m.retireProjectEnvironmentDeploymentsLocked(projectID, slug)
+	}
 	m.deleteEnvironmentInvocationsLocked(environmentID)
 	// Retirement is atomic with deletion: history keeps its terminal outcome,
 	// but a recreated slug cannot reactivate a release whose settings are gone.

@@ -6148,6 +6148,11 @@ func (s *PgStore) deleteProjectEnvironmentOnce(
 	if hasBranches {
 		return ProjectEnvironmentCleanupJob{}, ErrProjectEnvironmentBranchChildren
 	}
+	if !retireBranch && environmentDeleteRetiresDeployments(ctx) {
+		if err := retireProjectEnvironmentDeploymentsTx(ctx, tx, accountID, projectID, slug, "system:environment-delete"); err != nil {
+			return ProjectEnvironmentCleanupJob{}, err
+		}
+	}
 
 	hasActiveDeployment, err := sqlc.New().ProjectEnvironmentHasActiveDeployments(ctx, tx, sqlc.ProjectEnvironmentHasActiveDeploymentsParams{
 		ProjectID: mustPgUUID(projectID), Scope: slug,

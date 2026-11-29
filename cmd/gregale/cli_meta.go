@@ -7294,7 +7294,7 @@ var cliCommands = []cliCommand{
 					{Name: "protected", Short: "protect the environment from promotion", Bool: true},
 					{Name: "share-resources", Short: "explicitly share managed database and object-storage data", Bool: true},
 				}},
-				{Name: "delete", Short: "Delete a non-production environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "yes", Bool: true, Req: true, Short: "confirm environment deletion"}}},
+				{Name: "delete", Short: "Delete a non-production environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "yes", Bool: true, Short: "delete, stopping and removing the environment's deployments; without it the command lists what would go"}}},
 				{Name: "branch", Short: "Branch an environment; workloads start on first request", Notes: []string{
 					"Deleted at its TTL or with `environment delete`.",
 					"`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.",

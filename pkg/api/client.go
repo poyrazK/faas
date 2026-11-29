@@ -2409,6 +2409,13 @@ func (c *Client) DeleteProjectEnvironment(ctx context.Context, projectSlug, envi
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
+// DeleteProjectEnvironmentRetiringDeployments deletes the environment and
+// stops and removes its deployments in the same transaction (prod hunt r89).
+func (c *Client) DeleteProjectEnvironmentRetiringDeployments(ctx context.Context, projectSlug, environmentSlug string) error {
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?retire_deployments=true"
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
 // DeleteProjectsSlugEnvironmentsEnvironment is the route-shaped alias used by
 // the SDK coverage contract. Prefer DeleteProjectEnvironment for new callers.
 func (c *Client) DeleteProjectsSlugEnvironmentsEnvironment(ctx context.Context, projectSlug, environmentSlug string) error {
