@@ -3631,8 +3631,10 @@
       "routes": [
         "/dashboard/apps/{}/analytics",
         "/dashboard/apps/{}/metrics",
+        "=/v1/analytics/slow-routes",
         "/v1/apps/metrics",
         "/v1/apps/{}/analytics",
+        "=/v1/apps/{}/deployments/{}/efficiency",
         "/v1/apps/{}/metrics"
       ],
       "cli": [
@@ -4769,7 +4771,8 @@
       "acceptance_test": "pkg/routemonitor/monitor_test.go::TestProductionRouteMonitorBudgets",
       "routes": [
         "/dashboard/apps/{}/route-monitor",
-        "/v1/apps/{}/route-monitor"
+        "/v1/apps/{}/route-monitor",
+        "/v1/analytics/route-regressions"
       ],
       "cli": [
         "routes monitor"
