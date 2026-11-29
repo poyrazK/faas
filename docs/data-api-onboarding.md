@@ -2,9 +2,7 @@
 
 Start with a working typed application, then replace its domain and policies
 with your own. The local journey requires Node.js 22+, npm, a running local
-Docker daemon, Gregale and an approved matching CLI/SDK bundle. It needs no
-Gregale account or hosted credentials. Bundle creation and verification are
-described in [Data API packaging](data-api-packaging.md).
+Docker daemon and Gregale. It needs no Gregale account or hosted credentials.
 
 ## Create and verify
 
@@ -13,19 +11,20 @@ local identity selector, add `--start`. It prints one private browser link; no
 token copying or second server is required:
 
 ```sh
-gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json --start
+gregale data-api onboard --path notes --start
 # Start an existing project:
 gregale data-api serve --directory notes --port 0 --browser
 ```
 
-Once the SDK version is published to npm, `--sdk-version 0.1.0` can replace
-`--bundle`. It installs that exact public version with lifecycle scripts disabled
-and records npm integrity in the client lockfile. It does not fall back to an
-unpublished version. Bundle installation and its stronger CLI/SDK pairing remain
-available. Node 22+, npm and a local Docker daemon are still required.
+The command installs the exact published `@gregale/data` version this CLI was
+built with, with lifecycle scripts disabled, and records npm integrity in the
+client lockfile. `--sdk-version VERSION` picks another exact published version.
+For offline or regulated installs, `--bundle /path/to/data-api-bundle.json`
+installs a checksum-verified CLI/SDK pair instead; see
+[Data API packaging](data-api-packaging.md).
 
 ```sh
-gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json
+gregale data-api onboard --path notes
 cd notes
 ```
 
@@ -45,17 +44,15 @@ does not count as activation. Existing nonempty projects are refused by
 For an existing npm TypeScript project, preview the integration first:
 
 ```sh
-gregale --json data-api integrate --directory ./my-app \
-  --bundle /approved/data-api-bundle.json --dry-run
-gregale data-api integrate --directory ./my-app \
-  --bundle /approved/data-api-bundle.json
+gregale --json data-api integrate --directory ./my-app --dry-run
+gregale data-api integrate --directory ./my-app
 ```
 
 Use `--client-directory web` when the npm package is in `my-app/web`. The
 flow supports standalone npm packages and npm workspace members, with
 TypeScript 5+ declared in the client or workspace root. Other package-manager
-lockfiles are refused before any writes. Once the SDK is published, an exact
-`--sdk-version` can replace `--bundle`, as for onboarding.
+lockfiles are refused before any writes. As for onboarding, the published SDK
+is the default; `--sdk-version` or `--bundle` choose another source.
 
 Use `--numeric-mode exact` when integrating a client that handles large integer
 IDs or precise decimals. The integration records `"numeric_mode": "exact"` in
@@ -130,13 +127,13 @@ The generated read returns at most 100 rows.
 export NOTES_JWT='APPLICATION_JWT'
 gregale data-api integrate --hosted notes-data --receipt .gregale-data-api-notes-data.connect.json \
   --directory ./my-app --client-directory apps/web \
-  --bundle /approved/data-api-bundle.json --relation notes --order-by id \
+  --relation notes --order-by id \
   --assertion /private/path/expected-notes.json --token-env NOTES_JWT --dry-run
 # Repeat without --dry-run to install, generate, type-check and verify.
 ```
 
-Use an exact `--sdk-version` instead of `--bundle` when that SDK is published.
-Preview is offline and does not require the JWT to be set; apply requires a
+The published SDK is the default; `--sdk-version` or `--bundle` choose another
+source. Preview is offline and does not require the JWT to be set; apply requires a
 real application JWT, the unchanged verified connection, Node.js and npm.
 The assertion file is read locally and its digest is recorded; its contents,
 JWT and database credentials are not written into generated source. Protect the

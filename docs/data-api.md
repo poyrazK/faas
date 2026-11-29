@@ -1728,16 +1728,22 @@ and leaves the SQL deadline in place.
 
 ## Single-app projects
 
-A Data API normally uses two apps: the API and a migration app whose release
-task applies your SQL. A single-app project runs both in one app, which fits
-plans with one deployed app:
+A new Data API is a single-app project: one app serves the API and its release
+task applies your SQL. Run `create` from the directory holding `migrations/`
+(or pass `--migrations DIR`):
 
 ```sh
 gregale data-api create shop-data --database shop-db \
   --issuer https://identity.example.com/ \
   --jwks-url https://identity.example.com/.well-known/jwks.json \
-  --audience shop --migrations migrations
+  --audience shop
 ```
+
+Without a `migrations/` directory, `create` still attaches the migration
+connection and deploys the runtime alone; ship migrations later with
+`data-api deploy`. `--separate-migrations` keeps the two-app layout, where a
+separate migration app applies the SQL; coordinated refresh needs it.
+`--read-only` APIs never get a migration connection.
 
 The app holds two bindings to the same database:
 

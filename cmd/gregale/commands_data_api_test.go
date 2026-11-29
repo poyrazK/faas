@@ -45,19 +45,24 @@ func TestDataAPICreateDeploysRuntimeAfterScopedConfiguration(t *testing.T) {
 		name, mode string
 		resume     bool
 		readOnly   bool
+		separate   bool
+		bindings   string
 	}{
-		{name: "create"},
-		{name: "read-only", readOnly: true},
-		{name: "resume-bearer", resume: true, mode: "bearer"},
-		{name: "resume-ip-allowlist", resume: true, mode: "ip_allowlist"},
+		// New APIs are single-app (ADR-20261129120000): the serving login
+		// plus the release-only migration credential.
+		{name: "create", bindings: "data_api:DATABASE_URL,migration:MIGRATION_DATABASE_URL"},
+		{name: "separate-migrations", separate: true, bindings: "data_api:DATABASE_URL"},
+		{name: "read-only", readOnly: true, bindings: "read_only:DATABASE_URL"},
+		{name: "resume-bearer", resume: true, mode: "bearer", bindings: "data_api:DATABASE_URL"},
+		{name: "resume-ip-allowlist", resume: true, mode: "ip_allowlist", bindings: "data_api:DATABASE_URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataAPICreateDeploysRuntime(t, tc.resume, tc.mode, tc.readOnly)
+			testDataAPICreateDeploysRuntime(t, tc.resume, tc.mode, tc.readOnly, tc.separate, tc.bindings)
 		})
 	}
 }
 
-func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, readOnly bool) {
+func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, readOnly, separate bool, wantBindings string) {
 	resetJSONOut(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -72,6 +77,7 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	// The CLI deploys the runtime the control plane serves, not its own copy.
 	served := servedDataAPIRuntime(t, "served-by-the-control-plane")
 	var uploaded map[string]string
+	var bindings []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/notes-data/data-api/runtime":
@@ -97,13 +103,7 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
-			expected := "data_api"
-			if readOnly {
-				expected = "read_only"
-			}
-			if req.Access != expected {
-				t.Errorf("binding access=%s want %s", req.Access, expected)
-			}
+			bindings = append(bindings, req.Access+":"+req.EnvironmentKey)
 			writeJSONTest(w, api.ManagedPostgresBinding{ID: "binding", State: "ready"})
 		case r.Method == "PATCH" || r.Method == "PUT":
 			if r.Method == "PATCH" && r.URL.Path == "/v1/apps/notes-data" {
@@ -155,8 +155,14 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 	if resume {
 		args = append(args, "--resume")
 	}
+	if separate {
+		args = append(args, "--separate-migrations")
+	}
 	if code := cmdDataAPI(args); code != 0 {
 		t.Fatal("create failed", code)
+	}
+	if got := strings.Join(bindings, ","); got != wantBindings {
+		t.Fatalf("bindings %s, want %s", got, wantBindings)
 	}
 	wantCreated := 1
 	if resume {
