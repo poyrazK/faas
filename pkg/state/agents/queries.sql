@@ -1618,9 +1618,11 @@ UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=sqlc.ar
 DELETE FROM sandbox_browser_profile_saves WHERE id=sqlc.arg(save_id)::text::uuid;
 
 -- name: ListSweepableSandboxBrowserProfileSaves :many
--- Old generations, and reservations never completed within pending_ttl.
+-- Reservations never completed within pending_ttl, and generations a save
+-- replaced pending_ttl ago: a session that started on one may still be
+-- reading it.
 SELECT id::text AS id, storage_key FROM sandbox_browser_profile_saves
- WHERE state='old' OR created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
+ WHERE created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
  ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: MarkIdleSandboxBrowserProfiles :execrows

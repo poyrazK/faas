@@ -418,7 +418,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent,
 	}
-	profile, profileStart := s.sessionBrowserProfile(ctx, claim)
+	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if err != nil {
+		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
 	start.BrowserProfile = profileStart
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a

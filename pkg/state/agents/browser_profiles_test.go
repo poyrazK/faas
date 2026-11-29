@@ -117,6 +117,13 @@ func TestBrowserProfileSaves(t *testing.T) {
 	if err := s.CompleteBrowserProfileSave(ctx, third.ID, sb.ID, 70, digest, []byte("sealed-2")); err != nil {
 		t.Fatal(err)
 	}
+	// A session that started on the first may still be reading it.
+	if due, err := s.SweepableBrowserProfileSaves(ctx, time.Hour, 10); err != nil || len(due) != 0 {
+		t.Fatalf("a just-replaced generation is sweepable: %+v, %v", due, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_profile_saves SET created_at=now()-interval '2 hours' WHERE state='old'`); err != nil {
+		t.Fatal(err)
+	}
 	due, err := s.SweepableBrowserProfileSaves(ctx, time.Hour, 10)
 	if err != nil || len(due) != 1 || due[0].StorageKey != first.StorageKey {
 		t.Fatalf("sweepable saves %+v, %v", due, err)

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -245,4 +245,12 @@ test('a control viewer takes control back once its holder left', () => {
   assert.equal(mayTakeControl({ holder: 1, since: 1 }, 2), false);
   // The holder reloaded: its old socket left, the grace keeps the agent out.
   assert.equal(mayTakeControl({ holder: 1, since: 1, until: Date.now() + 60_000 }, 2), true);
+});
+
+test('the live view takes only gateway connections', () => {
+  assert.equal(liveMode({}), null);
+  assert.equal(liveMode({ 'gregale-preview-mode': '' }), null);
+  assert.equal(liveMode({ 'gregale-preview-mode': 'view' }), 'view');
+  assert.equal(liveMode({ 'gregale-preview-mode': 'control' }), 'control');
+  assert.equal(liveMode({ 'gregale-preview-mode': 'CONTROL' }), 'view');
 });

@@ -21,6 +21,7 @@
 //                                            caches and with its cookies,
 //                                            to the profile area's save/
 //                                            (ADR-20261128180713 §2)
+//   gregale-browser profile-save-clear       remove the copy once it is archived
 //   gregale-browser profile-load             restart Chromium on the profile
 //                                            in the profile area's load/
 //   gregale-browser profile-handback         print and clear whether a person
@@ -239,9 +240,17 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       return;
     }
     reloading = true;
-    reloadProfile(chromium, run).then((status) => {
+    const done = (status) => {
       reloading = false;
       writeFileSync(join(stateDir(), 'reloaded'), JSON.stringify(status), { mode: 0o600 });
+    };
+    reloadProfile(chromium, run).then(done, (err) => {
+      // A load that failed part way still leaves a browser running, on
+      // whatever profile it got, and profile-load gets the failure.
+      if (chromium.exitCode !== null || chromium.signalCode !== null) {
+        run();
+      }
+      done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
   relay();
@@ -1086,6 +1095,19 @@ function controlFile(dir = stateDir()) {
   return join(dir, 'control.json');
 }
 
+// liveMode is a live view connection's mode from the Gregale-Preview-Mode
+// header the gateway sets from the preview token, or null without it. A
+// web page cannot set that header on a WebSocket handshake, so a page the
+// session's browser loads gets nothing from 127.0.0.1; anything but
+// control is view.
+export function liveMode(headers) {
+  const mode = headers['gregale-preview-mode'];
+  if (typeof mode !== 'string' || mode === '') {
+    return null;
+  }
+  return mode === 'control' ? 'control' : 'view';
+}
+
 // mayTakeControl reports whether a control-mode viewer may take control:
 // nobody holds it, the viewer does, or its holder left (until is set) and
 // the grace keeps it only from the agent. A person who reloads the live
@@ -1427,7 +1449,13 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
       socket.end('HTTP/1.1 429 Too Many Requests\r\ncontent-type: text/plain\r\n\r\nthe session has its most live viewers\n');
       return;
     }
-    const mode = (req.headers['gregale-preview-mode'] || 'control') === 'view' ? 'view' : 'control';
+    const mode = liveMode(req.headers);
+    if (!mode) {
+      // Not through the gateway: a page the session's own browser loaded
+      // must neither watch nor control (ADR-20261128180713 §1).
+      socket.end('HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nthe live view is reached through its preview link\n');
+      return;
+    }
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${wsAccept(key)}\r\n\r\n`);
     const v = { id: ++nextID, socket, mode };
     viewers.set(v.id, v);
@@ -1588,7 +1616,7 @@ export function copyProfile(from, to) {
   let bytes = 0;
   let files = 0;
   let entries = 0;
-  for (const entry of readdirSync(from, { withFileTypes: true })) {
+  for (const entry of gone(() => readdirSync(from, { withFileTypes: true })) || []) {
     if (PROFILE_SKIP.has(entry.name)) {
       continue;
     }
@@ -1600,13 +1628,33 @@ export function copyProfile(from, to) {
       files += sub.files;
       entries += sub.entries + 1;
     } else if (entry.isFile()) {
-      cpSync(src, dst);
-      bytes += statSync(dst).size;
+      const size = gone(() => {
+        cpSync(src, dst);
+        return statSync(dst).size;
+      });
+      if (size === undefined) {
+        continue;
+      }
+      bytes += size;
       files++;
       entries++;
     }
   }
   return { bytes, files, entries };
+}
+
+// gone runs fn, answering undefined when what it reads vanished: Chromium
+// keeps writing a running profile (journals, leveldb logs, temp files), and
+// a file it removed mid-copy is simply not in the copy.
+function gone(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return undefined;
+    }
+    throw err;
+  }
 }
 
 // browserCDP runs fn on a CDP session with the browser target.
@@ -1722,6 +1770,10 @@ async function main(argv) {
   }
   if (argv[0] === 'profile-save') {
     await profileSave();
+    return;
+  }
+  if (argv[0] === 'profile-save-clear') {
+    rmSync(join(profileArea(), 'save'), { recursive: true, force: true });
     return;
   }
   if (argv[0] === 'profile-load') {

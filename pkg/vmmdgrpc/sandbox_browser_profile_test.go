@@ -160,7 +160,7 @@ func TestBrowserProfileSaveIsSealedAndRecorded(t *testing.T) {
 	if req := vmm.archives[0]; req.Area != sandboxproto.AreaBrowserProfile || req.Path != "save" || req.MaxBytes != 1<<20 {
 		t.Fatalf("guest archive request %+v", req)
 	}
-	if got := vmm.commands(); len(got) != 1 || got[0] != "gregale-browser profile-save" {
+	if got := vmm.commands(); !slices.Equal(got, []string{"gregale-browser profile-save", "gregale-browser profile-save-clear"}) {
 		t.Fatalf("guest commands %v", got)
 	}
 }

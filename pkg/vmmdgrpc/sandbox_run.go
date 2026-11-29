@@ -87,9 +87,10 @@ type sandboxActivity struct {
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
-	// for a session that takes none; actionMu runs them one at a time.
-	runAction func(ctx context.Context, a *vmmdpb.RunSandboxAction)
-	actionMu  sync.Mutex
+	// for a session that takes none; actionLock runs them and profile
+	// saves one at a time, its wait bounded by the caller's context.
+	runAction  func(ctx context.Context, a *vmmdpb.RunSandboxAction)
+	actionLock chan struct{}
 	// saveProfile saves the session's browser profile (ADR-20261128180713
 	// §2), or is nil for a session holding none read_write.
 	saveProfile func(ctx context.Context) (sandboxproto.ArchiveResult, error)
@@ -113,9 +114,22 @@ type sandboxActivity struct {
 }
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
-	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1),
+	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
 		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{})}
 }
+
+// lockActions waits for the session's action lock until ctx ends: a save
+// stuck on a stalled guest never blocks a close past its deadline.
+func (a *sandboxActivity) lockActions(ctx context.Context) error {
+	select {
+	case a.actionLock <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *sandboxActivity) unlockActions() { <-a.actionLock }
 
 func (a *sandboxActivity) begin() {
 	a.mu.Lock()
@@ -1100,8 +1114,10 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
-	act.actionMu.Lock()
-	defer act.actionMu.Unlock()
+	if err := act.lockActions(ctx); err != nil {
+		return actionDone(a.GetActionId(), "the session is closing")
+	}
+	defer act.unlockActions()
 	if !act.tryBegin() {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}

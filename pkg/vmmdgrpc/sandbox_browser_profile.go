@@ -223,8 +223,10 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	if s.sandboxStorage == nil || !ok || runner == nil {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd saves no browser profiles")
 	}
-	act.actionMu.Lock()
-	defer act.actionMu.Unlock()
+	if err := act.lockActions(ctx); err != nil {
+		return sandboxproto.ArchiveResult{}, status.Error(codes.DeadlineExceeded, "another browser action or profile save is still running; retry")
+	}
+	defer act.unlockActions()
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
 	if err := s.thawSandbox(ctx, wake.Instance, act); err != nil {
@@ -257,6 +259,12 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	sealedStore := crashcrypt.Backend{Inner: s.sandboxStorage, Identity: identity, Chunked: true}
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile, Path: "save", MaxBytes: grant.GetMaxBytes()}
 	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, sealedStore, grant.GetStorageKey())
+	// The archived (or failed) copy is a second profile in the guest's
+	// memory; it goes now rather than at the next save.
+	if _, clearErr := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-save-clear"},
+		browserProfileCommandTimeout, browserProfileCommandOutput); clearErr != nil {
+		s.log.Warn("sandbox: clear the browser profile copy failed", "instance", wake.Instance, "err", clearErr)
+	}
 	if err != nil {
 		s.persistFailed(ctx, act, grant)
 		return sandboxproto.ArchiveResult{}, err
@@ -288,9 +296,11 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 		if !act.tryBegin() {
 			continue
 		}
-		if _, err := act.saveProfile(ctx); err != nil {
+		saveCtx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
+		if _, err := act.saveProfile(saveCtx); err != nil {
 			s.log.Warn("sandbox: browser profile save after hand-back failed", "instance", wake.Instance, "err", err)
 		}
+		cancel()
 		act.end(time.Now())
 	}
 }

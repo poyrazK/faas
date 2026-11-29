@@ -4098,7 +4098,7 @@ func (q *Queries) ListSupersededSandboxVolumeBackups(ctx context.Context, db DBT
 
 const listSweepableSandboxBrowserProfileSaves = `-- name: ListSweepableSandboxBrowserProfileSaves :many
 SELECT id::text AS id, storage_key FROM sandbox_browser_profile_saves
- WHERE state='old' OR created_at < now()-make_interval(secs=>$1::double precision)
+ WHERE created_at < now()-make_interval(secs=>$1::double precision)
  ORDER BY created_at LIMIT $2::integer
 `
 
@@ -4112,7 +4112,9 @@ type ListSweepableSandboxBrowserProfileSavesRow struct {
 	StorageKey string
 }
 
-// Old generations, and reservations never completed within pending_ttl.
+// Reservations never completed within pending_ttl, and generations a save
+// replaced pending_ttl ago: a session that started on one may still be
+// reading it.
 func (q *Queries) ListSweepableSandboxBrowserProfileSaves(ctx context.Context, db DBTX, arg ListSweepableSandboxBrowserProfileSavesParams) ([]ListSweepableSandboxBrowserProfileSavesRow, error) {
 	rows, err := db.Query(ctx, listSweepableSandboxBrowserProfileSaves, arg.PendingTtlSeconds, arg.MaxRows)
 	if err != nil {

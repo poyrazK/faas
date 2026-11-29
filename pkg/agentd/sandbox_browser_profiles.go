@@ -14,7 +14,9 @@ package agentd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,24 +55,35 @@ func (s *Sandboxes) profileStore() browserProfileStore {
 // never replaces the profile with an empty browser; a session restored from
 // a capture (resume or fork) or reattached has its browser in memory
 // already, and keeps the profile only to save it.
-func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.SandboxClaim) (*agentstore.SessionBrowserProfile, *scheddpb.SandboxBrowserProfile) {
+//
+// A store error is returned: a session that holds a profile never starts
+// without it, since a read_write one would then save an empty browser over
+// it. The load is bounded by the largest plan's profile size, not the
+// account's, so a downgrade never makes a saved profile unloadable; the
+// plan's size bounds new saves.
+func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.SandboxClaim) (*agentstore.SessionBrowserProfile, *scheddpb.SandboxBrowserProfile, error) {
 	store := s.profileStore()
 	if store == nil || !claim.Browser {
-		return nil, nil
+		return nil, nil, nil
 	}
 	p, err := store.SessionBrowserProfile(ctx, claim.ID)
-	if err != nil {
-		if !errors.Is(err, agentstore.ErrNotFound) {
-			s.log.Warn("agentd: read session browser profile failed", "sandbox_id", claim.ID, "err", err)
-		}
-		return nil, nil
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return nil, nil, nil
 	}
-	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode,
-		MaxBytes: int64(api.SandboxBrowserProfileMaxMB[api.Plan(claim.Plan).PlanIndex()]) << 20}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read session browser profile: %w", err)
+	}
+	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes()}
 	if bootsNewBrowser(claim) {
 		out.StorageKey, out.SealedKey = p.StorageKey, p.SealedKey
 	}
-	return &p, out
+	return &p, out, nil
+}
+
+// browserProfileLoadMaxBytes bounds a profile load: the largest plan's
+// profile size, which any save fit under.
+func browserProfileLoadMaxBytes() int64 {
+	return int64(slices.Max(api.SandboxBrowserProfileMaxMB[:])) << 20
 }
 
 // bootsNewBrowser reports whether a claim starts a browser with nothing in

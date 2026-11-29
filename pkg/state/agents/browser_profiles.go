@@ -318,7 +318,8 @@ type SweepableArchive struct {
 	StorageKey string
 }
 
-// SweepableBrowserProfileSaves are old generations and reservations never
+// SweepableBrowserProfileSaves are old generations (kept pendingTTL, for a
+// session still loading one) and reservations never
 // completed within pendingTTL.
 func (s *Store) SweepableBrowserProfileSaves(ctx context.Context, pendingTTL time.Duration, limit int) ([]SweepableArchive, error) {
 	rows, err := s.q.ListSweepableSandboxBrowserProfileSaves(ctx, s.pool, sqlc.ListSweepableSandboxBrowserProfileSavesParams{
