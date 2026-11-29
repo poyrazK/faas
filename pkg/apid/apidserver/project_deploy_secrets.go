@@ -118,7 +118,7 @@ func (s *server) applyProjectDeploySecrets(r *http.Request, acct state.Account, 
 			}
 			if plain {
 				return api.ErrEnvKeyKindConflict(key, false).
-					WithHint("Remove the plain variable with `gregale env unset --plain " + key + "`, then deploy again.")
+					WithHint("Remove the plain variable with `gregale env unset --plain --app " + app.Slug + " --scope " + scopeOrDefault(scope) + " " + key + "`, then deploy again.")
 			}
 			if !exists {
 				added++

@@ -182,7 +182,37 @@ func (s *server) envExecScopeProblem(ctx context.Context, app state.App, scope s
 	if protected {
 		return api.ErrEnvExecProductionRefused(scope)
 	}
+	known, err := s.envExecScopeKnown(ctx, app, scope)
+	if err != nil {
+		return api.ErrCapacity("could not read the environment")
+	}
+	if !known {
+		// A mistyped name would otherwise run with only the default scope's
+		// (production's) plain values (review round 6).
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Environment not found",
+			fmt.Sprintf("app %s has no environment or values named %q; check --env", app.Slug, scope))
+	}
 	return nil
+}
+
+// envExecScopeKnown reports whether scope names one of the app's
+// environments: its project's environment, or a scope holding values.
+func (s *server) envExecScopeKnown(ctx context.Context, app state.App, scope string) (bool, error) {
+	if lookup, ok := s.store.(projectEnvironmentLookup); ok && app.ProjectID != "" {
+		_, err := lookup.ProjectEnvironmentBySlug(ctx, app.AccountID, app.ProjectID, scope)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, state.ErrNotFound) {
+			return false, err
+		}
+	}
+	plain, err := s.store.ListAppEnvInScope(ctx, app.AccountID, app.ID, scope)
+	if err != nil || len(plain) > 0 {
+		return len(plain) > 0, err
+	}
+	sealed, err := s.store.ListAppSecretsInScope(ctx, app.AccountID, app.ID, scope)
+	return len(sealed) > 0, err
 }
 
 func envExecOpenProblem(scope string, err error) *api.Problem {

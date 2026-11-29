@@ -3,9 +3,6 @@ package api
 import (
 	"fmt"
 	"regexp"
-	"strings"
-	"sync/atomic"
-	"unicode"
 )
 
 const (
@@ -300,23 +297,7 @@ func ValidateSecretKey(key string) *Problem {
 	if !re.MatchString(key) {
 		return ErrSecretInvalidKey("must start with a letter and contain only letters, digits and underscore")
 	}
-	if hook := sealedKeyMixedCase.Load(); hook != nil && !(*hook)() && strings.ContainsFunc(key, unicode.IsLower) {
-		return ErrSecretInvalidKey("lower-case letters in sealed keys are not enabled on this platform yet; use upper case, or store the value with --plain")
-	}
 	return nil
-}
-
-// sealedKeyMixedCase gates lower-case letters in sealed keys during the
-// rollout (ADR-20261128195037 §1.1): release N-1 runtime units reject them
-// when they open an envelope, so apid refuses them until every runtime unit
-// runs a release that accepts them. apid installs the hook at startup
-// (wiring); without one, as in the CLI and tests, mixed case is allowed.
-var sealedKeyMixedCase atomic.Pointer[func() bool]
-
-// SetSealedKeyMixedCase installs the rollout gate for lower-case letters in
-// sealed keys. enabled is read on every validation.
-func SetSealedKeyMixedCase(enabled func() bool) {
-	sealedKeyMixedCase.Store(&enabled)
 }
 
 // RotateAppSecretRequest is the body of POST /v1/apps/{slug}/secrets/{key}

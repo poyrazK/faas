@@ -526,6 +526,10 @@ func TestSecrets_InvalidKey_400(t *testing.T) {
 func TestSecrets_MixedCaseKey(t *testing.T) {
 	e := setupSecrets(t, api.PlanHobby)
 	app := createApp(t, e, "key-mixed")
+	// New lower-case sealed keys wait for the runtime rollout flag.
+	if err := e.s.runtimeConfig.Apply(runtimeConfigMixedCaseSecretKeys, json.RawMessage("true")); err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []string{"DOTNET_gcServer", "next_public_url"} {
 		rec := e.do(t, "PUT", "/v1/apps/"+app.Slug+"/secrets/"+key, api.PutAppSecretRequest{Value: "v"}, nil)
 		if rec.Code/100 != 2 {

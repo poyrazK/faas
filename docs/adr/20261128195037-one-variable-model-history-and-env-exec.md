@@ -264,12 +264,17 @@ gregale env exec --app api --env staging -- python manage.py shell
   letters, so apid refuses lower-case letters in new sealed keys until an
   operator turns on the hot runtime flag `mixed_case_secret_keys_enabled`,
   once every compute node runs this release. Plain variables are not gated.
+  Only a write that creates a key is refused (review round 6): an existing
+  lower-case key can still be rotated, undone or removed with the flag off,
+  so turning it back off never locks customers out of the cleanup.
 - The duplicate-key migration writes a config revision (source `env.batch`,
   actor `migration:one-kind-per-key`) for each scope it changes, so the
   latest revision matches the live configuration and guarded writes keep
   working.
-- A rollback to a revision that held a key in both kinds keeps the sealed
-  value only when it is restored or already current; otherwise it restores
-  the plain value and reports the sealed one as not restored.
+- A rollback to a revision that held a key in both kinds never revokes the
+  key's current sealed value for the old plain one: it restores the old
+  sealed value when retained, or keeps the current one and reports the old
+  one as not restored. Only a key with no sealed value now and none
+  retained gets its plain value back (review round 6).
 - `env unset <word> KEY...` without `--app` in a checkout linked to an app
   reads the leading word as the app only when it names the linked app.

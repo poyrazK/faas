@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // ADR-20261128195037 §2: re-creating a removed sealed key from history
@@ -57,6 +58,42 @@ func TestConfigRollbackPrefersSealedWhenRevisionHeldBothKinds(t *testing.T) {
 	}
 	if f.plainExists("LOG_LEVEL") || !f.secretExists("LOG_LEVEL") || f.secretHash("LOG_LEVEL") != sealed {
 		t.Fatal("the rollback did not keep the sealed LOG_LEVEL alone")
+	}
+}
+
+// A revision that held a key in both kinds never revokes the key's current
+// sealed value for the old plain one when the old sealed value has aged out
+// of history: the current sealed value stays and the old one is reported as
+// not restored.
+func TestConfigRollbackKeepsCurrentSealedWhenOldIsGone(t *testing.T) {
+	f := newConfigGuardFixture(t, "kind-both-rotated", true)
+	ctx := context.Background()
+	store := *f.e.Store()
+	f.write(http.MethodPut, "/secrets/API_KEY?guard=false", api.PutAppSecretRequest{Value: "sk_live_A"}, http.StatusOK)
+	if err := store.UpsertAppEnvInScope(ctx, f.app.AccountID, f.app.ID, "default", "API_KEY", "changeme"); err != nil {
+		t.Fatal(err)
+	}
+	target := f.write(http.MethodPut, "/env/OTHER?guard=false", api.PutAppEnvRequest{Value: "x"}, http.StatusOK)
+	if err := store.DeleteAppEnvInScope(ctx, f.app.AccountID, f.app.ID, "default", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	f.write(http.MethodPut, "/secrets/API_KEY?guard=false", api.PutAppSecretRequest{Value: "sk_live_B"}, http.StatusOK)
+	current := f.secretHash("API_KEY")
+	var versions state.SecretVersionStore = store
+	if _, err := versions.PurgeAppSecretVersions(ctx, f.app.AccountID, f.app.ID, "default", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.e.Do(t, http.MethodPost, "/v1/apps/"+f.app.Slug+"/config/rollback", api.ConfigRollbackRequest{Revision: target.Revision}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rollback = %d %s", rec.Code, rec.Body.String())
+	}
+	if f.plainExists("API_KEY") || f.secretHash("API_KEY") != current {
+		t.Fatal("the rollback replaced the current sealed API_KEY with the old plain value")
+	}
+	out := decodeRollback(t, rec.Body.Bytes())
+	if len(out.SecretsRemoved) != 0 || !slices.ContainsFunc(out.SecretsNotRestored, func(d api.ConfigSecretDifference) bool { return d.Key == "API_KEY" }) {
+		t.Fatalf("rollback report = %+v, want API_KEY not restored and nothing removed", out)
 	}
 }
 

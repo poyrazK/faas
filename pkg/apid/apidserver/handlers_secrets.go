@@ -431,6 +431,9 @@ func (s *server) setAppSecret(r *http.Request, acct state.Account, app state.App
 // HMAC key is a misconfiguration that must surface as a 5xx, not
 // a silently empty value_hash.
 func (s *server) sealAndPersist(c stdctx, acct state.Account, app state.App, scope, key, value, secretClass string, limits api.Limits) *api.Problem {
+	if problem := s.newAppSealedKeyProblem(c, acct.ID, app.ID, scope, key); problem != nil {
+		return problem
+	}
 	ciphertext, kid, valueHash, problem := s.sealSecretValue("app secret", app.AccountID, key, value, limits.SecretValueMaxBytes)
 	if problem != nil {
 		return problem

@@ -102,7 +102,10 @@ func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app stat
 // target holds the sealed keys of the revision being restored (nil for an
 // undo). A revision from before one kind per key may hold a key in both
 // kinds; the sealed value is what ran then, so its plain value is not
-// restored and the sealed value is kept.
+// restored and the key's current sealed value is kept (reported as not
+// restored when the old one is gone). Only when the key holds no sealed
+// value now and the old one cannot be restored does the plain value return,
+// so the key is not left unset.
 func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope string, restore *state.ConfigRestore, variables map[string]string, secrets, target map[string]state.ConfigSecretFingerprint) error {
 	restoring := map[string]bool{}
 	for _, sec := range restore.Secrets {
@@ -112,12 +115,12 @@ func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope 
 	}
 	kept := restore.Variables[:0]
 	for _, v := range restore.Variables {
-		// The sealed value replaces the plain one only when it is actually
-		// restored or already current; otherwise the plain value is restored
-		// and the unrestorable sealed one is reported as not restored.
-		held, sealed := target[v.Key]
-		current := sealed && held.ValueHash != "" && secrets[v.Key].ValueHash == held.ValueHash
-		if sealed && !v.Delete && (restoring[v.Key] || current) {
+		// A key the revision held sealed keeps a sealed value: the restored
+		// one, or else the current one, which is never revoked for a plain
+		// value that did not run then.
+		_, heldSealed := target[v.Key]
+		_, sealedNow := secrets[v.Key]
+		if heldSealed && !v.Delete && (restoring[v.Key] || sealedNow) {
 			continue
 		}
 		kept = append(kept, v)

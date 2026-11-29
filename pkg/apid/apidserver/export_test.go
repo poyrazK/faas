@@ -273,6 +273,7 @@ const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace

@@ -1698,8 +1698,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithTriggerBatchDeliveryEnabled(deps.getenv("FAAS_TRIGGER_BATCH_DELIVERY_PREVIEW_ENABLED") == "1").
 		WithGitHubDeploysAvailable(githubDeploysAvailabilityProbe(deps.getenv, resolveGithubdBridgeSock(deps.getenv, cfg)))
 	srv.promotionRollout = promotionrollout.FromEnv(deps.getenv, wire.GitSHA)
-	// Lower-case sealed keys wait for every runtime unit (ADR-20261128195037).
-	api.SetSealedKeyMixedCase(func() bool { return srv.runtimeBool(runtimeConfigMixedCaseSecretKeys, false) })
 	if err := srv.configureMailOutbox(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: producer mail outbox: %w", err)
 	}

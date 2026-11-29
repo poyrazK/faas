@@ -57,6 +57,8 @@ func TestEnvExecOpensNonProductionScopes(t *testing.T) {
 	for _, scope := range []string{"production", "default"} {
 		apidserver.AssertProblem(t, send(scope, cookieAt(time.Now())), http.StatusForbidden, api.CodeEnvExecProductionRefused)
 	}
+	// A mistyped environment is refused, not run with production's plain values.
+	apidserver.AssertProblem(t, send("stagign", cookieAt(time.Now())), http.StatusNotFound, api.CodeNotFound)
 	if len(opener.calls) != 0 {
 		t.Fatalf("refused requests reached secretd: %v", opener.calls)
 	}
