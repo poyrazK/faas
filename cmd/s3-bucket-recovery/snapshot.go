@@ -246,7 +246,7 @@ func readObject(ctx context.Context, source store, key, etag string, expected in
 	if err != nil {
 		return nil, nil, err
 	}
-	defer object.Body.Close()
+	defer func() { _ = object.Body.Close() }()
 	limit := expected
 	if expected < 0 {
 		limit = maxManifestBytes
