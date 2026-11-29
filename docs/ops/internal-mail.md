@@ -3193,7 +3193,7 @@ gates the weekly awake emails of
 apid, maild and private reconciliation. Units and examples keep it off. Apply
 [`20261126134203100_managed_postgres_activity.sql`](../../migrations/20261126134203100_managed_postgres_activity.sql)
 and
-[`20261129193150100_platform_mail_managed_postgres_awake.sql`](../../migrations/20261129193150100_platform_mail_managed_postgres_awake.sql)
+[`20261129201955100_platform_mail_managed_postgres_awake.sql`](../../migrations/20261129201955100_platform_mail_managed_postgres_awake.sql)
 before opting in. It has the same gate, transport and reader requirements as
 the compute cap notices above. With the gate off apid still records notices but
 mails none; turning it on mails those recorded within the email's lifetime.
