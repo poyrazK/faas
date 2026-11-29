@@ -16,6 +16,12 @@ type MultipartChecksumProvider interface {
 	SupportsMultipartChecksum(objectchecksum.Policy) bool
 }
 
+func supportsManagedMultipartSHA256(p Provider) bool {
+	checksums, ok := p.(MultipartChecksumProvider)
+	_, verifiesCompletion := p.(MultipartResultCompleter)
+	return ok && verifiesCompletion && checksums.SupportsMultipartChecksum(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite})
+}
+
 func (p *S3) SupportsMultipartChecksum(policy objectchecksum.Policy) bool { return policy.Valid() }
 
 func checksumValue(algorithm string, crc32, crc32c, crc64, sha1, sha256 *string) string {

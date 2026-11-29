@@ -5,6 +5,14 @@
 set -euo pipefail
 umask 077
 
+if [[ -n "${GREGALE_S3_RELEASE_CONFIG:-}" ]]; then
+  repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+  python3 "$repo_root/scripts/ops/s3_download_qualification.py" check \
+    --config "$GREGALE_S3_RELEASE_CONFIG" \
+    --commit "${GREGALE_S3_RELEASE_COMMIT:?set the candidate release commit}" \
+    --evidence-dir "${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
+fi
+
 : "${FAAS_TOKEN:?set FAAS_TOKEN to a storage:manage or admin bearer token}"
 : "${GREGALE_APP_SLUG:?set GREGALE_APP_SLUG to a disposable test app}"
 

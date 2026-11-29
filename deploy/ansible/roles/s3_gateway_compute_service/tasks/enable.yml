@@ -204,6 +204,13 @@
       {{ faas_cloudflared_install_dir }}/cloudflared is missing; the
       gatewayd_public_edge_service role installs it before this role.
 
+- name: s3_gateway_compute_service — pick up an updated shared connector binary
+  ansible.builtin.debug:
+    msg: The installed connector binary changed.
+  changed_when: true
+  notify: restart faas-cloudflared-s3
+  when: (faas_cloudflared_binary | default({})).changed | default(false) | bool
+
 - name: s3_gateway_compute_service — create the connector token directory
   ansible.builtin.file:
     path: "{{ faas_cloudflared_s3_token_path | dirname }}"

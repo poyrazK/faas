@@ -17255,6 +17255,8 @@ const (
 	MaxObjectLifecycleXMLNodes               = MaxObjectLifecycleRules*(MaxObjectTags*3+24) + 1
 	ObjectLifecycleBatch                     = 32
 	ObjectLifecycleDiscoveryPageSize   int32 = 1
+	ObjectLifecyclePreviewPageSize     int32 = 50
+	ObjectLifecyclePreviewTimeout            = 10 * time.Second
 	ObjectLifecycleMultipartPageSize   int32 = 32
 	ObjectLifecycleActionsPerStep            = 32
 	ObjectLifecycleLease                     = 2 * time.Minute
@@ -17262,6 +17264,8 @@ const (
 	ObjectLifecycleFinishTimeout             = 5 * time.Second
 	ObjectLifecycleRetry                     = 30 * time.Second
 	ObjectLifecycleSweepInterval             = time.Hour
+	ObjectLifecycleHistoryPageDefault        = 10
+	ObjectLifecycleHistoryPageMax            = 25
 )
 
 // Notification configuration is bounded independently of object upload bodies.

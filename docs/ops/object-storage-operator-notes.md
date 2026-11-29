@@ -553,6 +553,49 @@ metadata, tagging, checksum, and conditional headers. Subsequent requests requir
 normal SigV4 authentication. Existing provider buckets still need CORS updates
 when provider CORS configuration changes.
 
+#### Verified download rollout
+
+The **S3 signed downloads and resume** CI job requires individual passes for
+both the in-memory and PostgreSQL API fixtures. It also checks that a retry is
+signed for an original part boundary, that replacing the current object blocks
+the stale read, and that the gateway rejects a provider response that ignores
+the requested range.
+
+With that check green, use a clean checkout of the candidate commit and an
+isolated provider account. Give the isolated registry the target backend ID,
+region, endpoint, signing region, addressing mode, and gateway credential
+arrangement. Supply isolated credentials through the environment names in
+that registry. The command creates and cleans up disposable buckets.
+
+```sh
+FAAS_OBJECT_STORAGE_LIVE_TEST=1 \
+FAAS_OBJECT_STORAGE_CONFIG=/path/to/isolated-object-storage.json \
+FAAS_OBJECT_STORAGE_TEST_BACKEND=s3-download-primary \
+FAAS_OBJECT_STORAGE_TEST_REGION=eu-west-1 \
+GREGALE_S3_DOWNLOAD_EVIDENCE_DIR=/path/to/download-qualification \
+make object-storage-download-qualify
+```
+
+The report records the tested commit, backend ID, region, and a digest of the
+provider connection settings. It requires passes for full-object SHA-256,
+multipart part metadata and composite SHA-256, and an exact ranged retry with
+the gateway's read credentials. It omits credentials, raw provider logs,
+and the isolated account namespace.
+
+After recording a pass, prepare the candidate registry with
+`resumable_verified_downloads` enabled for that backend. Run the read-only gate
+for every candidate release with resume enabled.
+
+```sh
+GREGALE_S3_RELEASE_CONFIG=/path/to/candidate-object-storage.json \
+GREGALE_S3_RELEASE_COMMIT="$(git rev-parse HEAD)" \
+GREGALE_S3_DOWNLOAD_EVIDENCE_DIR=/path/to/download-qualification \
+make object-storage-download-preflight
+```
+
+Supply the same three variables to `make object-storage-release-preflight`
+to include the evidence check before its API probes.
+
 ### Bucket CORS for your own sites
 
 A bucket can allow your own sites' browsers to use its presigned URLs and

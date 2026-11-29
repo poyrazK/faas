@@ -1,11 +1,25 @@
 package state
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+type ObjectLifecycleMultipartPreviewCandidate struct {
+	ID, Key           string
+	CreatedAt         time.Time
+	LeaseUntil        time.Time
+	ReservedPartBytes int64
+}
+
+// ObjectLifecycleMultipartPreviewStore reads a bounded page of owned active
+// uploads without starting or claiming a cleanup scan.
+type ObjectLifecycleMultipartPreviewStore interface {
+	ListObjectLifecycleMultipartPreview(context.Context, ObjectBucket, time.Time) ([]ObjectLifecycleMultipartPreviewCandidate, bool, error)
+}
 
 // An immutable, private receipt of admission. Recovery owns the abort after
 // admission, even if the scan is cancelled or the rule subsequently changes.
@@ -18,7 +32,12 @@ type ObjectLifecycleMultipartBinding struct {
 }
 
 func lifecycleMultipartCandidate(j ObjectLifecycleScan, u ObjectMultipartUpload) bool {
-	return u.AccountID == j.AccountID && u.AppID == j.AppID && u.BucketID == j.BucketID && u.State == ObjectMultipartActive && u.ProviderUploadID != "" && !u.CreatedAt.After(j.CreatedAt) && u.ID > j.LastUploadID
+	return lifecycleMultipartOwnedActive(u, j.AccountID, j.AppID, j.BucketID, j.CreatedAt) && u.ID > j.LastUploadID
+}
+
+func lifecycleMultipartOwnedActive(u ObjectMultipartUpload, account, app, bucket string, asOf time.Time) bool {
+	return u.AccountID == account && u.AppID == app && u.BucketID == bucket &&
+		u.State == ObjectMultipartActive && u.ProviderUploadID != "" && !u.CreatedAt.After(asOf)
 }
 
 func checkpointLifecycleMultipart(j ObjectLifecycleScan, token string, old, expected ObjectMultipartUpload, now time.Time) (ObjectLifecycleScan, ObjectMultipartUpload, error) {

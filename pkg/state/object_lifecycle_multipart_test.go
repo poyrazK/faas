@@ -18,7 +18,7 @@ func TestObjectLifecycleMultipartMem(t *testing.T) {
 	m := state.NewMemStore()
 	var offset time.Duration
 	m.SetClockForTest(func() time.Time { return time.Now().UTC().Add(offset) })
-	objectLifecycleMultipartSuite(t, m, func(string) { offset += 4 * 24 * time.Hour }, func() state.ObjectLifecycleStore { return m })
+	objectLifecycleMultipartSuite(t, m, func(string) { offset += 4 * 24 * time.Hour }, func() state.ObjectLifecycleStore { return m }, nil)
 }
 
 // adr: 550
@@ -26,10 +26,15 @@ func TestObjectLifecycleMultipartPG(t *testing.T) {
 	s, pool, _ := pgStoreWithPool(t)
 	objectLifecycleMultipartSuite(t, s, func(id string) {
 		ageMultipartCreationFixture(t, pool, id)
-	}, func() state.ObjectLifecycleStore { return state.NewPgStore(pool) })
+	}, func() state.ObjectLifecycleStore { return state.NewPgStore(pool) }, func(id string) {
+		// Reproduce an abort verified before release-byte capture existed.
+		if _, err := pool.Exec(t.Context(), `DELETE FROM object_lifecycle_multipart_releases WHERE upload_id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
-func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(string), reopen func() state.ObjectLifecycleStore) {
+func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(string), reopen func() state.ObjectLifecycleStore, omitRelease func(string)) {
 	t.Helper()
 	ctx := t.Context()
 	l := st.(state.ObjectLifecycleStore)
@@ -46,6 +51,29 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 	u, err := sessions.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	preview := st.(state.ObjectLifecycleMultipartPreviewStore)
+	observation, partial, err := preview.ListObjectLifecycleMultipartPreview(ctx, b, u.CreatedAt)
+	if err != nil || partial || len(observation) != 1 || observation[0].ID != u.ID ||
+		observation[0].ReservedPartBytes != 30 || !observation[0].CreatedAt.Equal(u.CreatedAt) ||
+		!observation[0].LeaseUntil.Equal(u.LeaseUntil) {
+		t.Fatalf("preview observation = %+v, partial=%t, %v", observation, partial, err)
+	}
+	for _, check := range []struct {
+		bucket state.ObjectBucket
+		asOf   time.Time
+	}{
+		{b, u.CreatedAt.Add(-time.Second)},
+		{state.ObjectBucket{ID: b.ID, AppID: b.AppID, AccountID: uuid.NewString()}, u.CreatedAt},
+	} {
+		if rows, partial, err := preview.ListObjectLifecycleMultipartPreview(ctx, check.bucket, check.asOf); err != nil || partial || len(rows) != 0 {
+			t.Fatalf("out-of-scope preview = %+v, partial=%t, %v", rows, partial, err)
+		}
+	}
+	afterPreview, err := sessions.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
+	if err != nil || afterPreview.State != u.State || afterPreview.LifecycleAbort != u.LifecycleAbort ||
+		afterPreview.LeaseToken != u.LeaseToken || !afterPreview.UpdatedAt.Equal(u.UpdatedAt) {
+		t.Fatalf("preview changed session: %+v %v", afterPreview, err)
 	}
 	days := int32(1)
 	rules := []api.ObjectLifecycleRule{
@@ -123,6 +151,20 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 		}
 	}
 	assertReserved(30)
+	history := st.(state.ObjectLifecycleHistoryStore)
+	assertHistory := func(status string, pending, verified int64, released string) {
+		t.Helper()
+		page, e := history.ListObjectLifecycleScans(ctx, b, 1, "")
+		if e != nil || len(page.Items) != 1 || page.NextCursor != "" {
+			t.Fatalf("history page: %+v %v", page, e)
+		}
+		entry := page.Items[0]
+		if entry.Scan.ID != j.ID || entry.Scan.State != status || entry.Scan.ScannedUploads != 1 ||
+			entry.PendingMultipartAborts != pending || entry.VerifiedMultipartAborts != verified || entry.ReleasedPartBytes != released {
+			t.Fatalf("history entry: %+v", entry)
+		}
+	}
+	assertHistory("scanning", 1, 0, "0")
 	j, err = reopen().GetObjectLifecycleScan(ctx, b.AccountID, b.ID, j.ID)
 	if err != nil || j.LastUploadID != u.ID || j.ScannedUploads != 1 || j.Token != "" {
 		t.Fatal("restart lost checkpoint", j, err)
@@ -133,6 +175,7 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 	if _, err = reopen().ClaimObjectLifecycleScan(ctx, j.ID, "stale"); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("cancelled rule admitted more work", err)
 	}
+	assertHistory("cancelled", 1, 0, "0")
 	claimed, err := sessions.ClaimObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID, "recovery", state.ObjectMultipartAborting, nil, true)
 	if err != nil || claimed.LifecycleAbort != stored.LifecycleAbort {
 		t.Fatal("rule replacement lost cleanup receipt", claimed, err)
@@ -140,7 +183,23 @@ func objectLifecycleMultipartSuite(t *testing.T, st accountingStore, age func(st
 	if err = transfers.FinishVerifiedObjectMultipartAbort(ctx, u.ID, claimed.LeaseToken); err != nil {
 		t.Fatal(err)
 	}
+	if err = transfers.FinishVerifiedObjectMultipartAbort(ctx, u.ID, claimed.LeaseToken); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("abort settlement replay: %v", err)
+	}
+	assertHistory("cancelled", 0, 1, "30")
+	if omitRelease != nil {
+		omitRelease(u.ID)
+		assertHistory("cancelled", 0, 1, "")
+	}
+	foreign := b
+	foreign.AppID = uuid.NewString()
+	if page, err := history.ListObjectLifecycleScans(ctx, foreign, 1, ""); err != nil || len(page.Items) != 0 || page.NextCursor != "" {
+		t.Fatalf("history crossed app scope: %+v %v", page, err)
+	}
 	assertReserved(0)
+	if rows, partial, err := preview.ListObjectLifecycleMultipartPreview(ctx, b, time.Now()); err != nil || partial || len(rows) != 0 {
+		t.Fatalf("preview included terminal upload: %+v, partial=%t, %v", rows, partial, err)
+	}
 }
 
 // adr: 550
@@ -159,6 +218,10 @@ func TestObjectLifecycleMultipartBoundsPG(t *testing.T) {
 		if err = s.ActivateObjectMultipartUpload(ctx, u.ID, "init", "native"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	preview, partial, err := s.ListObjectLifecycleMultipartPreview(ctx, b, time.Now().UTC())
+	if err != nil || !partial || len(preview) != int(api.ObjectLifecycleMultipartPageSize) {
+		t.Fatalf("unbounded preview: count=%d partial=%t err=%v", len(preview), partial, err)
 	}
 	if _, err := s.SetObjectBucketLifecycle(ctx, b.AccountID, b.AppID, b.ID, []api.ObjectLifecycleRule{{ID: "abort", Status: "Enabled", AbortIncompleteMultipartDays: &days}}); err != nil {
 		t.Fatal(err)

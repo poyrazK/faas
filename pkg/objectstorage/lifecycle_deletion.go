@@ -109,12 +109,16 @@ func (s DeletionService) lifecycleTags(ctx context.Context, b state.ObjectBucket
 	}
 	native := j.Lifecycle.ExpectedProviderVersionID
 	unversioned := j.ProviderStatus == "" && j.Selector == "" && native == "null"
-	if p, ok := s.Provider.(ObjectVersionTagger); ok {
+	return readLifecycleTags(ctx, s.Provider, b.PhysicalName, j.Key, native, unversioned)
+}
+
+func readLifecycleTags(ctx context.Context, provider Provider, bucket, key, native string, unversioned bool) (map[string]string, error) {
+	if p, ok := provider.(ObjectVersionTagger); ok {
 		selector := native
 		if unversioned {
 			selector = ""
 		}
-		result, err := p.GetObjectVersionTags(ctx, b.PhysicalName, j.Key, selector)
+		result, err := p.GetObjectVersionTags(ctx, bucket, key, selector)
 		if err != nil {
 			return nil, err
 		}
@@ -126,8 +130,8 @@ func (s DeletionService) lifecycleTags(ctx context.Context, b state.ObjectBucket
 		}
 		return result.Tags, nil
 	}
-	if p, ok := s.Provider.(ObjectTagger); ok && unversioned {
-		tags, err := p.GetObjectTags(ctx, b.PhysicalName, j.Key)
+	if p, ok := provider.(ObjectTagger); ok && unversioned {
+		tags, err := p.GetObjectTags(ctx, bucket, key)
 		if err != nil {
 			return nil, err
 		}

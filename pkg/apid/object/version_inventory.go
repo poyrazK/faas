@@ -47,7 +47,16 @@ func (s *Service) scanObjectVersionCapacity(ctx context.Context, st state.Object
 				return j, objectstorage.ErrInvalid
 			}
 			hash := sha256.Sum256([]byte(item.Key + "\x00" + item.ProviderVersionID))
-			records = append(records, state.ObjectVersionInventoryRecord{Identity: hex.EncodeToString(hash[:]), Bytes: item.SizeBytes})
+			record := state.ObjectVersionInventoryRecord{Identity: hex.EncodeToString(hash[:]), Bytes: item.SizeBytes}
+			switch {
+			case item.DeleteMarker:
+				record.Kind = state.InventoryVersionMarker
+			case item.IsLatest != nil && *item.IsLatest:
+				record.Kind = state.InventoryVersionCurrent
+			case item.IsLatest != nil:
+				record.Kind = state.InventoryVersionRetained
+			}
+			records = append(records, record)
 		}
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectUploadSettlementTimeout)
 		next, e := versions.StageObjectVersionInventoryPage(finishCtx, j.ID, j.Token, page.NextCursor, records)

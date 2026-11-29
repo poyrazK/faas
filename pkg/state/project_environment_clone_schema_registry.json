@@ -13940,6 +13940,16 @@
     "kind": "operational"
   },
   {
+    "table": "object_lifecycle_multipart_releases",
+    "columns": ["released_part_bytes", "upload_id"],
+    "kind": "operational"
+  },
+  {
+    "table": "object_lifecycle_protection_deferrals",
+    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "kind": "operational"
+  },
+  {
     "table": "object_lifecycle_scans",
     "columns": [
       "bucket_id",
