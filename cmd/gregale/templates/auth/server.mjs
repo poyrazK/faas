@@ -22,7 +22,7 @@ import { signupRefusal } from './signups.mjs'
 import { impersonated, impersonationBlocked } from './impersonation.mjs'
 import { setDomainJoin } from './orgsso.mjs'
 import { goMemoryLimit, gotrue, limits, pagePolicy, runtimeConfig } from './config.mjs'
-import { matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody } from './testusers.mjs'
+import { matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody, withoutTestRecipients } from './testusers.mjs'
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
 
@@ -586,7 +586,9 @@ function withClientCredentials(response, res, headers) {
 export function start(env = process.env) {
   const config = runtimeConfig(env)
   const secret = newHookSecret()
-  const mailer = createMailer(config.email)
+  // Nothing is sent to test addresses on any path (codes, invitations,
+  // new-device alerts, admin emails) while test users are on.
+  const mailer = withoutTestRecipients(createMailer(config.email), config.testUsers)
   // Short idle lifetime: a parked or restored instance must not reuse a
   // connection that the database closed while it slept.
   const pool = new pg.Pool({ connectionString: config.gotrueEnv.DATABASE_URL, max: limits.frontPool, idleTimeoutMillis: 5000 })

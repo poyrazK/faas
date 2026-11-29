@@ -145,6 +145,8 @@ func TestPasswordSessionLifecycle(t *testing.T) {
 	if refreshed["refresh_token"] == signedIn["refresh_token"] {
 		t.Fatal("refresh token was not rotated")
 	}
+	// Past the reuse interval the rotated token is refused.
+	e.now = e.now.Add(time.Minute)
 	e.must(400, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": signedIn["refresh_token"].(string)})
 	sessions := e.must(200, "GET", "/authz/v1/sessions", token, nil)["sessions"].([]any)
 	if len(sessions) != 2 {
@@ -180,8 +182,7 @@ func TestTestAddressesGetTheTestCodeAndLinksReturnWithASession(t *testing.T) {
 		t.Fatal("a real address got the test code")
 	}
 	link := linkPattern.FindStringSubmatch(e.out.String())[1]
-	u, _ := url.Parse(link)
-	req := httptest.NewRequest("GET", u.RequestURI(), nil)
+	req := httptest.NewRequest("GET", link, nil)
 	rec := httptest.NewRecorder()
 	e.srv.ServeHTTP(rec, req)
 	location := rec.Header().Get("Location")
@@ -343,4 +344,31 @@ func TestPhonePasswordFindsTheNumberAndRefusalsChangeNothing(t *testing.T) {
 	}
 	// A phone without a number makes no user.
 	e.must(400, "POST", "/auth/v1/otp", "", map[string]any{"phone": "abc", "create_user": true})
+}
+
+func TestOnlyLoopbackHostsAreAnswered(t *testing.T) {
+	e := newEmu(t)
+	for host, want := range map[string]int{"localhost:9999": 200, "127.0.0.1:9999": 200, "[::1]:9999": 200, "evil.example": 421, "evil.example:9999": 421} {
+		req := httptest.NewRequest("GET", "http://localhost:9999/healthz", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		e.srv.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %s: %d, want %d", host, rec.Code, want)
+		}
+	}
+}
+
+func TestARefreshTokenMayBeReusedBriefly(t *testing.T) {
+	e := newEmu(t)
+	first := e.signUp("ann@shop.test")
+	old := first["refresh_token"].(string)
+	a := e.must(200, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": old})
+	b := e.must(200, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": old})
+	if a["refresh_token"] != b["refresh_token"] {
+		t.Fatal("a reused token did not answer with the current one")
+	}
+	e.now = e.now.Add(time.Minute)
+	e.must(400, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": old})
+	e.must(200, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": a["refresh_token"].(string)})
 }

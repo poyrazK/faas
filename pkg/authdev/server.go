@@ -16,6 +16,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// loopbackHost reports a Host header naming localhost or a loopback address.
+func loopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // Options configure an emulator.
 type Options struct {
 	// Origin is where the emulator is reached, http://localhost:PORT.
@@ -118,6 +131,12 @@ func (s *Server) KeyID() string { return s.st.kid() }
 
 // ServeHTTP answers the hosted pages, the settings and the APIs.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A page that rebinds its own name to 127.0.0.1 would be same-origin
+	// with the emulator; only loopback names are answered.
+	if !loopbackHost(r.Host) {
+		writeJSON(w, http.StatusMisdirectedRequest, problem(http.StatusMisdirectedRequest, "host_not_allowed"))
+		return
+	}
 	s.cors(w, r)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -174,7 +193,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		req := &request{r: r, params: m[1:]}
 		if r.Body != nil && r.ContentLength != 0 && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
-			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req.body); err != nil && err != io.EOF {
+			if err := json.NewDecoder(io.LimitReader(r.Body, api.AuthMaxRequestBytes)).Decode(&req.body); err != nil && err != io.EOF {
 				writeJSON(w, http.StatusBadRequest, gotrueError(400, "bad_json", "The request body is not JSON."))
 				return
 			}

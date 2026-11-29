@@ -50,6 +50,13 @@ export function testUsersConfig(env, log = console.error) {
   return { code: env.AUTH_TEST_CODE, testApp, scope }
 }
 
+// withoutTestRecipients wraps a mailer so mail to test addresses is dropped
+// while test users are on; otherwise it returns the mailer unchanged.
+export function withoutTestRecipients(mailer, testUsers) {
+  if (!mailer || !testUsers) return mailer
+  return { ...mailer, async send(m, idempotencyKey) { if (testEmail(m?.to)) return undefined; return mailer.send(m, idempotencyKey) } }
+}
+
 // matchesTestCode compares a submitted code with the test code in constant
 // time.
 export function matchesTestCode(testUsers, token) {

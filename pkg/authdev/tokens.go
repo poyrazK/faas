@@ -10,10 +10,12 @@ import (
 	"math/big"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // accessTokenTTL matches the Auth app (limits.accessTokenSeconds).
-const accessTokenTTL = 10 * time.Minute
+const accessTokenTTL = api.AuthAccessTokenTTLSeconds * time.Second
 
 var b64 = base64.RawURLEncoding
 

@@ -796,8 +796,12 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes")
 	}
 	if result.local {
-		return append([]string{"Start the local Auth app in another terminal: gregale auth dev (sign in as anyone@app.test with code " + authDevTestCode + ")"}, append(steps,
-			"When you are ready to deploy, run gregale auth init again without --local: it creates the Auth app and gives the URL to put in "+authFirstNonEmpty(authEnvFileName(result), "your env file"))...)
+		deploy := "When you are ready to deploy, run gregale auth init again without --local: it creates the Auth app and gives the URL to put in " + authFirstNonEmpty(authEnvFileName(result), "your env file")
+		if project.Framework == "html" {
+			// The script holds the URL itself, and init never overwrites it.
+			deploy = "Before you deploy, delete gregale-auth.js and run gregale auth init again without --local: the script points at http://localhost:9999 until it is rewritten with the Auth app's URL"
+		}
+		return append([]string{"Start the local Auth app in another terminal: gregale auth dev (sign in as anyone@app.test with code " + authDevTestCode + ")"}, append(steps, deploy)...)
 	}
 	if key := authEnvKeys[project.Framework]; key != "" {
 		steps = append(steps, fmt.Sprintf("When you deploy the app to Gregale: gregale env set --app APP --plain %s=%s", key, result.URL))

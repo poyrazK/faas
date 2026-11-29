@@ -4,7 +4,7 @@ import http from 'node:http'
 import { once } from 'node:events'
 import { createServer } from '../server.mjs'
 import { adminRoute, requiredScope } from '../admin.mjs'
-import { createTestSession, matchesTestCode, testEmail, testOTPEnv, testPhone, testPhoneNumbers, testUsersConfig, testVerifyBody } from '../testusers.mjs'
+import { createTestSession, withoutTestRecipients, matchesTestCode, testEmail, testOTPEnv, testPhone, testPhoneNumbers, testUsersConfig, testVerifyBody } from '../testusers.mjs'
 
 const on = { code: '424242', testApp: false, scope: 'staging' }
 
@@ -172,4 +172,16 @@ test('wrong codes for test addresses spend a per-network budget', async t => {
   const held = await post({ type: 'email', email: 'ann@shop.test', token: '424242' })
   assert.equal(held.status, 429)
   assert.equal((await held.json()).code, 'too_many_attempts')
+})
+
+test('no path mails a test address while test users are on', async () => {
+  const sent = []
+  const mailer = { send: async m => { sent.push(m.to) }, other: 1 }
+  assert.equal(withoutTestRecipients(mailer, null), mailer)
+  assert.equal(withoutTestRecipients(null, on), null)
+  const wrapped = withoutTestRecipients(mailer, on)
+  await wrapped.send({ to: 'ci@shop.test' }, 'k1')
+  await wrapped.send({ to: 'ann@shop.com' }, 'k2')
+  assert.deepEqual(sent, ['ann@shop.com'])
+  assert.equal(wrapped.other, 1)
 })

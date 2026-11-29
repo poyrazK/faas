@@ -20,7 +20,9 @@ const (
 	otpTTL = time.Hour
 	// recentSignIn is how fresh a sign-in must be to change a password
 	// without the current one, or to delete the account (as the Auth app).
-	recentSignIn = 10 * time.Minute
+	recentSignIn = api.AuthReauthenticationSeconds * time.Second
+	// refreshReuse is GoTrue's default refresh-token reuse interval.
+	refreshReuse = 10 * time.Second
 	minPassword  = api.AuthPasswordMinLengthFloor
 )
 
@@ -207,14 +209,21 @@ func (s *Server) passwordGrant(req *request) (int, any) {
 func (s *Server) refreshGrant(req *request) (int, any) {
 	given := str(req.body, "refresh_token")
 	for _, sess := range s.st.Sessions {
-		if given == "" || subtle.ConstantTimeCompare([]byte(sess.Refresh), []byte(given)) != 1 {
+		current := given != "" && subtle.ConstantTimeCompare([]byte(sess.Refresh), []byte(given)) == 1
+		reused := given != "" && sess.PrevRefresh != "" && req.now.Before(sess.PrevUntil) && subtle.ConstantTimeCompare([]byte(sess.PrevRefresh), []byte(given)) == 1
+		if !current && !reused {
 			continue
 		}
 		u := s.st.Users[sess.UserID]
 		if u == nil {
 			break
 		}
-		sess.Refresh, sess.LastActive = randomHex(16), req.now
+		// A token just rotated answers with the session's current one.
+		if current {
+			sess.PrevRefresh, sess.PrevUntil = sess.Refresh, req.now.Add(refreshReuse)
+			sess.Refresh = randomHex(16)
+		}
+		sess.LastActive = req.now
 		body, err := s.tokenResponse(u, sess, req.now)
 		if err != nil {
 			return 500, gotrueError(500, "unexpected_failure", err.Error())

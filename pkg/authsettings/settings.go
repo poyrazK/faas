@@ -617,7 +617,7 @@ func (c Change) testUserSecrets(set map[string]string) error {
 	}
 	if c.TestUsers != nil {
 		if *c.TestUsers && c.TestCode == nil {
-			return errors.New("turning test users on needs the test code they sign in with (--test-code)")
+			return errors.New("turning test users on needs the test code they sign in with (--test-code); a stored code cannot be read back, so pass it again even if it is unchanged")
 		}
 		set[secretTestUsers] = flag(*c.TestUsers)
 		if *c.TestUsers {

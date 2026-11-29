@@ -5,10 +5,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // invitationTTL is the Auth app's default (limits.invitationSeconds).
-const invitationTTL = 7 * 24 * time.Hour
+const invitationTTL = api.AuthInvitationTTLSeconds * time.Second
 
 var (
 	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)

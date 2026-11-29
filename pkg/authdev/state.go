@@ -56,17 +56,21 @@ type amr struct {
 }
 
 type session struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"user_id"`
-	AAL        string    `json:"aal"`
-	AMR        []amr     `json:"amr"`
-	Refresh    string    `json:"refresh"`
-	OrgID      string    `json:"org_id,omitempty"`
-	UserAgent  string    `json:"user_agent,omitempty"`
-	IP         string    `json:"ip,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	SignedInAt time.Time `json:"signed_in_at"`
-	LastActive time.Time `json:"last_active"`
+	ID      string `json:"id"`
+	UserID  string `json:"user_id"`
+	AAL     string `json:"aal"`
+	AMR     []amr  `json:"amr"`
+	Refresh string `json:"refresh"`
+	// PrevRefresh stays good until PrevUntil, as GoTrue's reuse interval
+	// lets two tabs or a retry refresh with one token.
+	PrevRefresh string    `json:"prev_refresh,omitempty"`
+	PrevUntil   time.Time `json:"prev_until,omitempty"`
+	OrgID       string    `json:"org_id,omitempty"`
+	UserAgent   string    `json:"user_agent,omitempty"`
+	IP          string    `json:"ip,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	SignedInAt  time.Time `json:"signed_in_at"`
+	LastActive  time.Time `json:"last_active"`
 }
 
 type org struct {

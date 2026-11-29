@@ -1,9 +1,11 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -106,5 +108,56 @@ func TestAuthTestSessionSignsATestAddressIn(t *testing.T) {
 		if code := main.Run(append([]string{"auth", "test-session"}, args...)); code == 0 {
 			t.Errorf("test-session %v was accepted", args)
 		}
+	}
+}
+
+func TestAuthConfigTestUsersRefusedInAProtectedEnvironment(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	resetJSONEnv(t)
+	writes := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth":
+			main.WriteJSONTest(w, map[string]any{"id": "auth-app", "slug": "shop-auth", "type": "app", "url": "https://shop-auth.gregale.app", "project_id": "p1"})
+		case r.Method == "GET" && r.URL.Path == "/v1/projects":
+			main.WriteJSONTest(w, []map[string]any{{"id": "p1", "slug": "shop"}})
+		case r.Method == "GET" && r.URL.Path == "/v1/projects/shop/environments/live":
+			main.WriteJSONTest(w, map[string]any{"id": "e1", "project_id": "p1", "slug": "live", "protected": true})
+		case r.Method == "GET" && r.URL.Path == "/v1/projects/shop/environments/qa":
+			w.WriteHeader(http.StatusNotFound)
+			main.WriteJSONTest(w, map[string]any{"status": 404, "code": "not_found"})
+		default:
+			writes++
+			main.WriteJSONTest(w, map[string]any{})
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	captureAuthStdout(t)
+	// "live" is not named production, but the project protects it.
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--scope", "live", "--test-users", "on", "--test-code", "424242"}); code == 0 || writes != 0 {
+		t.Fatalf("protected environment accepted: exit %d, %d writes", code, writes)
+	}
+	// An environment the project does not register is not production.
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--scope", "qa", "--test-users", "on", "--test-code", "424242"}); code != 0 || writes == 0 {
+		t.Fatalf("unregistered environment refused: exit %d, %d writes", code, writes)
+	}
+}
+
+func TestAuthConfigTestUsersSaysWhenSettingsCannotBeRead(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	resetJSONEnv(t)
+	sealed, _, _ := authSettingsWorld(t, nil, nil)
+	captureAuthStdout(t)
+	var stderr bytes.Buffer
+	old := *main.OsStderr
+	*main.OsStderr = &stderr
+	t.Cleanup(func() { *main.OsStderr = old })
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--test-users", "on", "--test-code", "424242"}); code == 0 || len(sealed) != 0 {
+		t.Fatalf("accepted without reading the settings: exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "pass --test-app on") {
+		t.Errorf("the refusal does not say how to mark a test app:\n%s", stderr.String())
 	}
 }

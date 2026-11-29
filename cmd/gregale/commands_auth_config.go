@@ -237,7 +237,7 @@ func cmdAuthConfig(args []string) int {
 	if len(set) == 0 && len(unset) == 0 {
 		return showAuthConfig(ctx, app)
 	}
-	if err := checkAuthTestUsersScope(ctx, app, *scope, change); err != nil {
+	if err := checkAuthTestUsersScope(ctx, client, app, *scope, change); err != nil {
 		return printErr("Test users stay off in production", err)
 	}
 	if set["AUTH_SSO"] == "1" {
@@ -294,9 +294,22 @@ func (f authTestUserFlags) apply(given map[string]bool, change *authsettings.Cha
 }
 
 // checkAuthTestUsersScope refuses test users in a scope that may serve real
-// users, unless the app is (or is being) marked as a test app.
-func checkAuthTestUsersScope(ctx context.Context, app api.AppResponse, scope string, change authsettings.Change) error {
-	if change.TestUsers == nil || !*change.TestUsers || !authsettings.ProductionScope(scope) {
+// users (default, production, or a protected environment of the app's
+// project, whatever its name), unless the app is (or is being) marked as a
+// test app.
+func checkAuthTestUsersScope(ctx context.Context, client *api.Client, app api.AppResponse, scope string, change authsettings.Change) error {
+	if change.TestUsers == nil || !*change.TestUsers {
+		return nil
+	}
+	production := authsettings.ProductionScope(scope)
+	if !production {
+		protected, err := authProtectedEnvironment(ctx, client, app, scope)
+		if err != nil {
+			return fmt.Errorf("could not check whether the %s environment is protected: %w", scope, err)
+		}
+		production = protected
+	}
+	if !production {
 		return nil
 	}
 	if change.TestApp != nil {
@@ -306,11 +319,42 @@ func checkAuthTestUsersScope(ctx context.Context, app api.AppResponse, scope str
 	} else if scope == api.DefaultEnvScope {
 		// The running settings the CLI can read are the default scope's; any
 		// other production scope must be marked in the same change.
-		if running, err := fetchAuthSettings(ctx, app); err == nil && running.TestUsers.TestApp {
+		running, err := fetchAuthSettings(ctx, app)
+		if err != nil {
+			return fmt.Errorf("could not read %s's settings to see whether it is a test app (%w); if it is, pass --test-app on with --test-users on", app.Slug, err)
+		}
+		if running.TestUsers.TestApp {
 			return nil
 		}
 	}
-	return fmt.Errorf("the %s scope may serve real users; turn test users on in a staging or preview environment (--env staging), or mark %s as a test app with --test-app on if it never serves real users", scope, app.Slug)
+	return fmt.Errorf("the %s environment may serve real users; turn test users on in a staging or preview environment (--env staging), or mark %s as a test app with --test-app on if it never serves real users", scope, app.Slug)
+}
+
+// authProtectedEnvironment reports whether scope is a protected environment
+// of the app's project. A standalone app, or a scope the project does not
+// register, has none.
+func authProtectedEnvironment(ctx context.Context, client *api.Client, app api.AppResponse, scope string) (bool, error) {
+	if app.ProjectID == "" {
+		return false, nil
+	}
+	projects, err := client.ListProjects(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, project := range projects {
+		if project.ID != app.ProjectID {
+			continue
+		}
+		env, err := client.GetProjectEnvironment(ctx, project.Slug, scope)
+		if isNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return env.Protected, nil
+	}
+	return false, nil
 }
 
 // ensureAuthSAMLKey adds the SAML signing key the first time SSO is turned
