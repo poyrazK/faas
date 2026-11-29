@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/webproxy"
 	"github.com/onebox-faas/faas/pkg/disposableemail"
 	"github.com/onebox-faas/faas/pkg/geoip"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -97,6 +98,33 @@ func (g *signupGeo) signupFacts(accountID, email, method, ip, userAgent string, 
 	return f
 }
 
+// openWebProxy reads the web tier's shared secret (FAAS_WEB_PROXY_SECRET,
+// ADR-20261129074240). Unset, or too short, trusts no forwarded visitor
+// address: sign-up records keep the edge's client address.
+func openWebProxy(getenv func(string) string, log *slog.Logger) *webproxy.Trust {
+	trust, err := webproxy.New(getenv("FAAS_WEB_PROXY_SECRET"))
+	if err != nil {
+		log.Error("apid: FAAS_WEB_PROXY_SECRET ignored; sign-up records keep the edge address", "err", err)
+		return nil
+	}
+	return trust
+}
+
+// signupClientIP is the address the sign-up record keeps. A browser sign-up
+// on gregale.dev reaches apid through the web tier's proxy, whose egress
+// address says nothing about the visitor, so the visitor address the web
+// tier vouched for wins (ADR-20261129074240). Anything else keeps the
+// rate limits' middleware.ClientIP.
+func signupClientIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if addr, ok := webproxy.VisitorIP(r.Context()); ok {
+		return addr.String()
+	}
+	return clientIPFromRequest(r)
+}
+
 // recordSignupFacts stores the sign-up record. It is best effort: the account
 // already exists, so a failure is logged and counted, never returned. It
 // returns how many abuse-held accounts the new one was linked to.
@@ -105,7 +133,7 @@ func (s *server) recordSignupFacts(ctx context.Context, r *http.Request, account
 	if !ok {
 		return 0
 	}
-	facts := s.signupGeo.signupFacts(accountID, email, method, clientIPFromRequest(r), r.UserAgent(), timeNow())
+	facts := s.signupGeo.signupFacts(accountID, email, method, signupClientIP(r), r.UserAgent(), timeNow())
 	ctx = context.WithoutCancel(ctx)
 	if err := store.RecordAccountSignupFacts(ctx, facts); err != nil {
 		s.log.Warn("apid: signup facts not recorded", "account", accountID, "err", err)
