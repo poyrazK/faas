@@ -14,7 +14,7 @@ import (
 )
 
 type pinnedExecutionPathStore struct {
-	*state.MemStore // teststorecheck:allow implements the optional execution path history reader the handler type-asserts
+	*state.MemStore   // teststorecheck:allow implements the optional execution path history reader the handler type-asserts
 	arg               sqlc.RequestAnalyticsExecutionPathHoursParams
 	previous, current time.Time
 	calls             int

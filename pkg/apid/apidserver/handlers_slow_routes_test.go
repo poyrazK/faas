@@ -16,10 +16,10 @@ import (
 
 type slowRoutesTestStore struct {
 	*state.MemStore // teststorecheck:allow implements the optional slow-route readers the handler type-asserts
-	param       sqlc.RequestTelemetrySlowRoutesParams
-	calls       int
-	impactParam sqlc.RequestAnalyticsRegressionImpactParams
-	impactCalls int
+	param           sqlc.RequestTelemetrySlowRoutesParams
+	calls           int
+	impactParam     sqlc.RequestAnalyticsRegressionImpactParams
+	impactCalls     int
 }
 
 func (s *slowRoutesTestStore) RequestTelemetrySlowRoutes(_ context.Context, arg sqlc.RequestTelemetrySlowRoutesParams) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
