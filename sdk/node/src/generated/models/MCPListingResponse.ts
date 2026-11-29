@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { MCPListingTool } from './MCPListingTool.js';
+import type { MCPToolScan } from './MCPToolScan.js';
 /**
  * A sold MCP server's published listing, as its owner sees it.
  */
@@ -38,5 +39,6 @@ export type MCPListingResponse = {
    * The app secret the gate sends as a bearer token.
    */
   probe_secret?: string;
+  tool_scan?: MCPToolScan;
 };
 

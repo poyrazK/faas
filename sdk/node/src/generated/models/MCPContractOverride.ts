@@ -3,10 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * An audited permission for one breaking or unverified candidate.
+ * An audited permission for one breaking or unverified candidate (kind contract) or one candidate with unreviewed high tool safety scan findings (kind tool_scan).
  */
 export type MCPContractOverride = {
   id: string;
+  kind: 'contract' | 'tool_scan';
   reason: string;
   created_by: string;
   created_at: string;

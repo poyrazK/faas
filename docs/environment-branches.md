@@ -64,7 +64,7 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
   `409 environment_branch_lifetime_exceeded`, which names the limit.
 - `--reset` deletes the branch and makes it again from its parent, with the
   same slug, egress, private-network mode and lifetime. Its workloads come
-  from the parent's current builds and its data is copied again as of now.
+  from the parent's current builds and its data is copied again as of 2 s before the reset.
   Everything done in the branch (deploys, configuration changes, data
   written) is discarded. **Its workloads keep their URLs**, so links in
   pull requests and test configuration still work. The API also returns
@@ -78,7 +78,7 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
 | --- | --- |
 | Configuration | The parent's environment variables, secrets and workload settings at the moment of branching. Later changes to the parent do not reach the branch. |
 | Workloads | One deployment per live parent workload, from the parent's build. |
-| Managed PostgreSQL | A copy of each database the parent binds, as of the moment of branching, with new credentials. Writes stay in the copy; the parent is never touched. |
+| Managed PostgreSQL | A copy of each database the parent binds, as of 2 s before the branch was made (the newest moment the provider can restore), with new credentials. Writes stay in the copy; the parent is never touched. |
 | Object storage | An overlay bucket per bucket the parent binds. Reads of objects the branch has not written fall through to the parent; writes and deletes stay in the branch. |
 | Private networks | Off by default. `--private-networks join` puts the branch's workloads on the parent's private networks with addresses of their own. |
 
@@ -99,8 +99,9 @@ parent bucket. How it reads the parent depends on the parent bucket's
 versioning when the branch is made:
 
 - **Versioning on** (`as_of`): the branch sees each object as it was at the
-  branch point, like its database copies. An object written after branching
-  is missing in the branch, and one deleted before branching stays deleted.
+  branch point (2 s before the branch was made), like its database copies.
+  An object written after the branch point is missing in the branch, and one
+  deleted before it stays deleted.
   If the version the branch reads is later removed by a lifecycle rule, the
   object reads as missing; the branch never shows a newer one instead.
 - **Versioning off** (`live_parent`): the branch sees the parent's current
