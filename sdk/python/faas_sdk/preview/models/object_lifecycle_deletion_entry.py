@@ -42,15 +42,15 @@ class ObjectLifecycleDeletionEntry:
     rule_kind: ObjectLifecycleDeletionEntryRuleKind
     outcome: ObjectLifecycleDeletionEntryOutcome
     verified: bool
-    """ The receipt records exact-version absence proof. """
+    """The receipt records exact-version absence proof."""
     updated_at: datetime.datetime
     version_id: str | Unset = UNSET
-    """ Gregale version selector for an exact target when available. """
+    """Gregale version selector for an exact target when available."""
     effect: ObjectLifecycleDeletionEntryEffect | Unset = UNSET
-    """ Recorded effect of a completed attempt. """
+    """Recorded effect of a completed attempt."""
     reason: ObjectLifecycleDeletionEntryReason | Unset = UNSET
     protection_deferral: ObjectLifecycleProtectionDeferral | Unset = UNSET
-    """ Protection observed for the exact version when cleanup deferred a deletion. """
+    """Protection observed for the exact version when cleanup deferred a deletion."""
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)

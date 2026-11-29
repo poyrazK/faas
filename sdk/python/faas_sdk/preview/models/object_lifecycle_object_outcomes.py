@@ -15,24 +15,24 @@ class ObjectLifecycleObjectOutcomes:
     """Retained object deletion journal outcomes for this scan. Empty outcome groups are omitted from the parent summary."""
 
     permanent_deletions: int
-    """ Completed permanent deletions of data objects or versions. """
+    """Completed permanent deletions of data objects or versions."""
     delete_markers_created: int
-    """ Completed current-object expirations that created delete markers. """
+    """Completed current-object expirations that created delete markers."""
     expired_delete_markers_removed: int
-    """ Completed removals of expired delete markers. """
+    """Completed removals of expired delete markers."""
     noncurrent_delete_markers_removed: int
-    """ Completed removals of noncurrent delete markers. """
+    """Completed removals of noncurrent delete markers."""
     current_expirations_without_marker: int
-    """ Current-object expirations completed using a native generation fence without creating a marker. """
+    """Current-object expirations completed using a native generation fence without creating a marker."""
     exact_version_absences_verified: int
-    """ Subset of completed version and marker removals whose receipt records explicit proof of exact-version
-    absence. """
+    """Subset of completed version and marker removals whose receipt records explicit proof of exact-version
+    absence."""
     pending: int
-    """ Admitted deletions awaiting completion or confirmation. """
+    """Admitted deletions awaiting completion or confirmation."""
     deferred_by_object_lock: int
-    """ Deletion receipts deferred by Object Lock during this scan. """
+    """Deletion receipts deferred by Object Lock during this scan."""
     unclassified_version_removals: int | Unset = UNSET
-    """ Completed noncurrent version removals without a recorded target type. """
+    """Completed noncurrent version removals without a recorded target type."""
 
     def to_dict(self) -> dict[str, Any]:
         permanent_deletions = self.permanent_deletions

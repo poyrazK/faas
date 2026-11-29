@@ -26,12 +26,12 @@ class ObjectLifecycleVersionPreview:
     size_bytes: int
     status: ObjectLifecycleVersionPreviewStatus
     rule_id: str | Unset = UNSET
-    """ A confirmed matching rule ID when eligibility can be evaluated. """
+    """A confirmed matching rule ID when eligibility can be evaluated."""
     noncurrent_since: datetime.datetime | Unset = UNSET
-    """ Noncurrent age basis from validated version history. """
+    """Noncurrent age basis from validated version history."""
     reason: ObjectLifecycleVersionPreviewReason | Unset = UNSET
     retain_until: datetime.datetime | Unset = UNSET
-    """ Observed deadline for active fixed retention. """
+    """Observed deadline for active fixed retention."""
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key

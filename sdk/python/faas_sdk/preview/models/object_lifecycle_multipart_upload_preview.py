@@ -18,14 +18,14 @@ T = TypeVar("T", bound="ObjectLifecycleMultipartUploadPreview")
 @_attrs_define
 class ObjectLifecycleMultipartUploadPreview:
     upload_id: UUID
-    """ Gregale multipart session ID. """
+    """Gregale multipart session ID."""
     key: str
     created_at: datetime.datetime
     rule_id: str
     status: ObjectLifecycleMultipartUploadPreviewStatus
-    """ Busy means an active session lease would defer abort admission. """
+    """Busy indicates an active upload lease, an undrained signed part URL, or a pending part write."""
     reserved_part_bytes: int
-    """ Tracked part reservations reclaimed after verified abort cleanup. """
+    """Tracked part reservations reclaimed after verified abort cleanup."""
 
     def to_dict(self) -> dict[str, Any]:
         upload_id = str(self.upload_id)

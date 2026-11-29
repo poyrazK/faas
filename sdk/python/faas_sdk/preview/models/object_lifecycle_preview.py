@@ -22,18 +22,18 @@ T = TypeVar("T", bound="ObjectLifecyclePreview")
 class ObjectLifecyclePreview:
     evaluated_at: datetime.datetime
     scanned_objects: int
-    """ Current data objects evaluated within the bounded version listing. """
+    """Current data objects evaluated within the bounded version listing."""
     partial: bool
-    """ Additional object entries """
+    """Additional object entries, version history, or active uploads remain outside the preview."""
     matches: list[ObjectLifecyclePreviewMatch]
     scanned_versions: int | Unset = UNSET
-    """ Older data versions considered when enabled noncurrent expiration rules are present. """
+    """Older data versions considered when enabled noncurrent expiration rules are present."""
     older_versions: list[ObjectLifecycleVersionPreview] | Unset = UNSET
     scanned_delete_markers: int | Unset = UNSET
-    """ Latest delete markers considered under applicable expiration rules. """
+    """Latest delete markers considered under applicable expiration rules."""
     delete_markers: list[ObjectLifecycleDeleteMarkerPreview] | Unset = UNSET
     scanned_uploads: int | Unset = UNSET
-    """ Owned active multipart uploads checked when an enabled abort rule is present. """
+    """Owned active multipart uploads checked when an enabled abort rule is present."""
     multipart_uploads: list[ObjectLifecycleMultipartUploadPreview] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:

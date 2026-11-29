@@ -25,7 +25,7 @@ class ObjectLifecycleDeleteMarkerPreview:
     last_modified: datetime.datetime
     status: ObjectLifecycleDeleteMarkerPreviewStatus
     rule_id: str | Unset = UNSET
-    """ Rule matching the marker age and key prefix. """
+    """Rule matching the marker age and key prefix."""
     reason: ObjectLifecycleDeleteMarkerPreviewReason | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:

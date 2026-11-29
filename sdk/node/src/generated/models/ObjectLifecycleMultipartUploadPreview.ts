@@ -11,7 +11,7 @@ export type ObjectLifecycleMultipartUploadPreview = {
   created_at: string;
   rule_id: string;
   /**
-   * Busy means an active session lease would defer abort admission.
+   * Busy indicates an active upload lease, an undrained signed part URL, or a pending part write.
    */
   status: 'eligible' | 'busy';
   /**

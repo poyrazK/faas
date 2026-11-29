@@ -18,8 +18,8 @@ class ObjectLifecyclePreviewMatch:
     key: str
     rule_id: str
     action: ObjectLifecyclePreviewMatchAction
-    """ Effect of current expiration under the observed versioning state. A null delete marker replaces any existing
-    null version. """
+    """Effect of current expiration under the observed versioning state. A null delete marker replaces any existing
+    null version."""
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key

@@ -102916,7 +102916,7 @@ components:
       properties:
         evaluated_at: { type: string, format: date-time }
         scanned_objects: { type: integer, format: int32, minimum: 0, maximum: 50, description: Current data objects evaluated within the bounded version listing. }
-        partial: { type: boolean, description: Additional object entries, version history, or active uploads remain outside the preview. }
+        partial: { type: boolean, description: 'Additional object entries, version history, or active uploads remain outside the preview.' }
         matches:
           type: array
           maxItems: 50
@@ -102945,7 +102945,7 @@ components:
         key: { type: string }
         created_at: { type: string, format: date-time }
         rule_id: { type: string }
-        status: { type: string, enum: [eligible, busy], description: Busy means an active session lease would defer abort admission. }
+        status: { type: string, enum: [eligible, busy], description: 'Busy indicates an active upload lease, an undrained signed part URL, or a pending part write.' }
         reserved_part_bytes: { type: integer, format: int64, minimum: 0, description: Tracked part reservations reclaimed after verified abort cleanup. }
     ObjectLifecycleDeleteMarkerPreview:
       type: object

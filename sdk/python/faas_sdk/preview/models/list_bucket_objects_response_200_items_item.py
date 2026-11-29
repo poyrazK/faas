@@ -42,11 +42,10 @@ class ListBucketObjectsResponse200ItemsItem:
                 "last_modified": last_modified,
             }
         )
-        if from_parent is not UNSET:
-            field_dict["from_parent"] = from_parent
-
         if etag is not UNSET:
             field_dict["etag"] = etag
+        if from_parent is not UNSET:
+            field_dict["from_parent"] = from_parent
 
         return field_dict
 

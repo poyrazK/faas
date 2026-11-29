@@ -13,7 +13,7 @@ export type ObjectLifecyclePreview = {
    */
   scanned_objects: number;
   /**
-   * Additional object entries
+   * Additional object entries, version history, or active uploads remain outside the preview.
    */
   partial: boolean;
   matches: Array<ObjectLifecyclePreviewMatch>;

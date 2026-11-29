@@ -22,7 +22,7 @@ class ObjectLifecycleProtectionDeferral:
     reason: ObjectLifecycleProtectionDeferralReason
     observed_at: datetime.datetime
     retain_until: datetime.datetime | Unset = UNSET
-    """ Observed retain-until deadline for fixed retention. """
+    """Observed retain-until deadline for fixed retention."""
 
     def to_dict(self) -> dict[str, Any]:
         reason: str = self.reason

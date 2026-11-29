@@ -1141,7 +1141,9 @@ from .create_notification_channel_request_kind import CreateNotificationChannelR
 from .create_notification_channel_request_pagerduty_region import CreateNotificationChannelRequestPagerdutyRegion
 from .create_object_bucket_body import CreateObjectBucketBody
 from .create_object_multipart_upload_request import CreateObjectMultipartUploadRequest
-from .create_object_multipart_upload_request_checksum_algorithm import CreateObjectMultipartUploadRequestChecksumAlgorithm
+from .create_object_multipart_upload_request_checksum_algorithm import (
+    CreateObjectMultipartUploadRequestChecksumAlgorithm,
+)
 from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
@@ -3760,13 +3762,13 @@ from .object_lifecycle_multipart_upload_preview import ObjectLifecycleMultipartU
 from .object_lifecycle_multipart_upload_preview_status import ObjectLifecycleMultipartUploadPreviewStatus
 from .object_lifecycle_noncurrent_expiration import ObjectLifecycleNoncurrentExpiration
 from .object_lifecycle_object_outcomes import ObjectLifecycleObjectOutcomes
-from .object_lifecycle_rule import ObjectLifecycleRule
-from .object_lifecycle_rule_status import ObjectLifecycleRuleStatus
 from .object_lifecycle_preview import ObjectLifecyclePreview
 from .object_lifecycle_preview_match import ObjectLifecyclePreviewMatch
 from .object_lifecycle_preview_match_action import ObjectLifecyclePreviewMatchAction
 from .object_lifecycle_protection_deferral import ObjectLifecycleProtectionDeferral
 from .object_lifecycle_protection_deferral_reason import ObjectLifecycleProtectionDeferralReason
+from .object_lifecycle_rule import ObjectLifecycleRule
+from .object_lifecycle_rule_status import ObjectLifecycleRuleStatus
 from .object_lifecycle_scan import ObjectLifecycleScan
 from .object_lifecycle_scan_list import ObjectLifecycleScanList
 from .object_lifecycle_scan_phase import ObjectLifecycleScanPhase
@@ -11267,13 +11269,13 @@ __all__ = (
     "ObjectLifecycleMultipartUploadPreviewStatus",
     "ObjectLifecycleNoncurrentExpiration",
     "ObjectLifecycleObjectOutcomes",
-    "ObjectLifecycleRule",
-    "ObjectLifecycleRuleStatus",
     "ObjectLifecyclePreview",
     "ObjectLifecyclePreviewMatch",
     "ObjectLifecyclePreviewMatchAction",
     "ObjectLifecycleProtectionDeferral",
     "ObjectLifecycleProtectionDeferralReason",
+    "ObjectLifecycleRule",
+    "ObjectLifecycleRuleStatus",
     "ObjectLifecycleScan",
     "ObjectLifecycleScanList",
     "ObjectLifecycleScanPhase",

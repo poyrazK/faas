@@ -20,17 +20,17 @@ class ObjectLifecycleScanSummary:
     """Discovery progress and independent outcomes for lifecycle deletion and multipart cleanup."""
 
     scan: ObjectLifecycleScan
-    """ Discovery progress; completed discovery does not imply admitted cleanup has completed. """
+    """Discovery progress; completed discovery does not imply admitted cleanup has completed."""
     pending_multipart_aborts: int
-    """ Admitted aborts still awaiting verified settlement. """
+    """Admitted aborts still awaiting verified settlement."""
     verified_multipart_aborts: int
-    """ Aborts that reached verified settlement. """
+    """Aborts that reached verified settlement."""
     released_part_bytes: str | Unset = UNSET
-    """ Exact decimal total of tracked part reservations released by verified aborts. Omitted when any verified
-    abort lacks a recorded release amount. """
+    """Exact decimal total of tracked part reservations released by verified aborts. Omitted when any verified
+    abort lacks a recorded release amount."""
     object_outcomes: ObjectLifecycleObjectOutcomes | Unset = UNSET
-    """ Retained object deletion journal outcomes for this scan. Empty outcome groups are omitted from the parent
-    summary. """
+    """Retained object deletion journal outcomes for this scan. Empty outcome groups are omitted from the parent
+    summary."""
 
     def to_dict(self) -> dict[str, Any]:
         scan = self.scan.to_dict()
