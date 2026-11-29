@@ -51,6 +51,20 @@ the inactive pin after a downgrade, a wake refused while the address's node is
 down (`static_egress_node`), and operator inventory changes (both need an
 operator session).
 
+Route resource peaks and route splits (ADR-20261121170000, dark behind the
+`route_resource_peaks` flag) are not a GA row. `TestRouteSplit` (full tier,
+about 25 minutes) skips when the account records no resource minutes. Over 12
+minutes the probe's `/grow` retains 256 MB in three of them while `/` is
+called in every one (`heavy_route_traffic`); then `app scale --suggest` names
+`/grow` (`suggests_the_heavy_route`), `--apply-split` reaches `done`
+(`apply_split`), `/grow` on the app's URL is served by the route's app, as its
+logs show (`route_served_by_the_route_app`), `/` stays (`other_paths_stay`),
+the route's app refuses requests on its own URL (`route_app_not_served_directly`),
+and `--undo-split` brings `/grow` back (`undo_split`, `route_back_on_the_app`)
+and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
+apps with bindings, the main app's resize, custom domains on the route's app,
+and the post-split rule guard.
+
 Flags, experiments and product analytics are not GA rows either: no
 capability registry entry lists them. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service

@@ -21,6 +21,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -447,6 +448,7 @@ func cmdAccountsEgressFlows(args []string) int {
 	const label = "accounts egress-flows"
 	fs := flag.NewFlagSet(label, flag.ContinueOnError)
 	remote := fs.String("remote", "", "remote IP address or CIDR")
+	source := fs.String("source", "", "static egress address the flows left from (who used it in the window)")
 	accountID := fs.String("account-id", "", "account id (uuid)")
 	verdict := fs.String("verdict", "", "allowed or blocked (default: both)")
 	from := fs.String("from", "", "window start, RFC 3339 (default: 24h before --to)")
@@ -458,6 +460,14 @@ func cmdAccountsEgressFlows(args []string) int {
 	query := url.Values{}
 	if value := strings.TrimSpace(*remote); value != "" {
 		query.Set("remote", value)
+	}
+	if value := strings.TrimSpace(*source); value != "" {
+		addr, err := netip.ParseAddr(value)
+		if err != nil || !addr.Is4() {
+			_, _ = fmt.Fprintf(osStderr, "gregalectl %s: --source must be an IPv4 address\n", label)
+			return 2
+		}
+		query.Set("source", addr.String())
 	}
 	if value := strings.TrimSpace(*accountID); value != "" {
 		id, ok := validOperatorUUID(label, "account-id", value)
@@ -511,9 +521,13 @@ func cmdAccountsEgressFlows(args []string) int {
 		if protocol == "" {
 			protocol = "tcp"
 		}
-		_, _ = fmt.Fprintf(osStdout, "observed_at=%s verdict=%s node=%s account_id=%s app_id=%s instance_id=%s protocol=%s remote=%s\n",
+		sourceField := ""
+		if f.SourceIP != "" {
+			sourceField = " source=" + f.SourceIP
+		}
+		_, _ = fmt.Fprintf(osStdout, "observed_at=%s verdict=%s node=%s account_id=%s app_id=%s instance_id=%s protocol=%s remote=%s%s\n",
 			f.ObservedAt.UTC().Format(time.RFC3339), verdict, f.Node, f.AccountID, f.AppID, f.InstanceID, protocol,
-			net.JoinHostPort(f.RemoteIP, strconv.Itoa(f.RemotePort)))
+			net.JoinHostPort(f.RemoteIP, strconv.Itoa(f.RemotePort)), sourceField)
 	}
 	if response.Truncated {
 		_, _ = fmt.Fprintln(osStdout, "truncated=true (narrow the window or filter to see more)")

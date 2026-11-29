@@ -3,8 +3,9 @@ package main
 // App task history (ADR-230).
 //
 //	gregale app tasks [list] <app> [--limit N] [--offset N]
-//	gregale app tasks show <app> <task-id>
+//	gregale app tasks show <app> <task-id> [--follow]
 //	gregale app tasks cancel <app> <task-id>
+//	gregale app tasks retry <app> <task-id>
 //
 // `app exec --detach`, release commands and binding probes leave task receipts
 // behind; until these commands the CLI printed a task ID that nothing could
@@ -13,8 +14,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -24,7 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const appTasksUsage = "usage: gregale app tasks [list] <app> [--limit N] [--offset N]\n       gregale app tasks show <app> <task-id>\n       gregale app tasks cancel <app> <task-id>"
+const appTasksUsage = "usage: gregale app tasks [list] <app> [--limit N] [--offset N]\n       gregale app tasks show <app> <task-id> [--follow] [--poll-interval D] [--wait-timeout D]\n       gregale app tasks cancel <app> <task-id>\n       gregale app tasks retry <app> <task-id>"
 
 func cmdAppTasks(slug string, args []string) int {
 	verb := "list"
@@ -38,8 +42,10 @@ func cmdAppTasks(slug string, args []string) int {
 		return cmdAppTaskShow(slug, args)
 	case "cancel":
 		return cmdAppTaskCancel(slug, args)
+	case "retry":
+		return cmdAppTaskRetry(slug, args)
 	default:
-		return printErr("Unknown tasks command", fmt.Errorf("%q is not a tasks command; use list, show or cancel\n%s", verb, appTasksUsage))
+		return printErr("Unknown tasks command", fmt.Errorf("%q is not a tasks command; use list, show, cancel or retry\n%s", verb, appTasksUsage))
 	}
 }
 
@@ -87,9 +93,21 @@ func cmdAppTasksList(slug string, args []string) int {
 }
 
 func cmdAppTaskShow(slug string, args []string) int {
-	slug, id, ok := appTaskIDArg(slug, args, "show")
+	fs := newFlagSet("app-tasks-show", flag.ContinueOnError)
+	follow := fs.Bool("follow", false, "wait for the task to finish, then print its result")
+	pollInterval := fs.Duration("poll-interval", executionPollIntervalDefault, "status polling interval with --follow")
+	waitTimeout := fs.Duration("wait-timeout", appTaskWaitTimeoutDefault, "how long --follow waits")
+	flags, positionals := splitArgsForFlags(args, "follow")
+	if err := fs.Parse(flags); err != nil {
+		PrintUsage(osStderr, appTasksUsage, "apps")
+		return 1
+	}
+	slug, id, ok := appTaskIDArg(slug, positionals, "show")
 	if !ok {
 		return 1
+	}
+	if *follow && (*pollInterval <= 0 || *waitTimeout <= 0) {
+		return printErr("Invalid --follow timing", fmt.Errorf("--poll-interval and --wait-timeout must be positive"))
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -99,11 +117,61 @@ func cmdAppTaskShow(slug string, args []string) int {
 	if err != nil {
 		return printErr("Could not load app task", err)
 	}
+	if *follow {
+		return followAppTask(client, slug, task, *pollInterval, *waitTimeout)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(task))
 	}
 	renderAppTaskDetails(task)
 	return 0
+}
+
+// followAppTask polls a task until it finishes, reporting each status change
+// on stderr, then prints its result the way attached app exec does and exits
+// with the task's exit code. Interrupting stops following; the task keeps
+// running. Output is read when the task finishes: the runtime returns it
+// whole, not line by line.
+func followAppTask(client *Client, slug string, task api.AppTaskResponse, pollInterval, waitTimeout time.Duration) int {
+	interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(interrupt, waitTimeout)
+	defer cancel()
+	last := task.Status
+	if !jsonOutput && !task.Status.Terminal() {
+		_, _ = fmt.Fprintf(osStderr, "Task %s is %s; waiting for it to finish (Ctrl-C stops following, not the task)\n", task.ID, task.Status)
+	}
+	for !task.Status.Terminal() {
+		select {
+		case <-ctx.Done():
+			hint := fmt.Sprintf("gregale app tasks show %s %s --follow", quoteCLIArg(slug), task.ID)
+			if errors.Is(interrupt.Err(), context.Canceled) {
+				PrintWarn(osStderr, "stopped following task %s (status=%s); it keeps running. Resume with %s", task.ID, task.Status, hint)
+				return 130
+			}
+			return printErr("Stopped following; the task is still "+string(task.Status), fmt.Errorf("waited %s; resume with %s", waitTimeout, hint))
+		case <-time.After(pollInterval):
+		}
+		next, err := client.GetAppTask(ctx, slug, task.ID)
+		if err != nil {
+			if ctx.Err() != nil {
+				continue
+			}
+			return printErr("Could not load app task", err)
+		}
+		task = next
+		if task.Status != last && !jsonOutput && !task.Status.Terminal() {
+			_, _ = fmt.Fprintf(osStderr, "Task %s is %s\n", task.ID, task.Status)
+		}
+		last = task.Status
+	}
+	if jsonOutput {
+		if err := writeJSON(task); err != nil {
+			return jsonOut(err)
+		}
+		return appTaskExitCode(task)
+	}
+	return renderAppTaskTerminal(task)
 }
 
 func cmdAppTaskCancel(slug string, args []string) int {
@@ -134,7 +202,60 @@ func cmdAppTaskCancel(slug string, args []string) int {
 	return 0
 }
 
-// appTaskIDArg returns the app and task ID for show and cancel. In a linked
+// cmdAppTaskRetry runs a finished manual task's command again as a new task
+// on the app's current live deployment, with the same shell mode, timeout and
+// output limit. It does not wait; the new task is read back with show.
+func cmdAppTaskRetry(slug string, args []string) int {
+	slug, id, ok := appTaskIDArg(slug, args, "retry")
+	if !ok {
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx := context.Background()
+	previous, err := client.GetAppTask(ctx, slug, id)
+	if err != nil {
+		return printErr("Could not load app task", err)
+	}
+	if err := appTaskRetryable(previous, slug); err != nil {
+		return printErr("Cannot retry this task", err)
+	}
+	task, err := client.CreateAppTask(ctx, slug, api.CreateAppTaskRequest{
+		Command:        previous.Command,
+		CommandShell:   previous.CommandShell,
+		TimeoutSeconds: previous.TimeoutSeconds,
+		MaxOutputBytes: previous.MaxOutputBytes,
+	})
+	if err != nil {
+		return printErr("Could not retry app task", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(task))
+	}
+	PrintOK(osStdout, "Retrying task %s as %s (%s); follow it with gregale app tasks show %s %s", previous.ID, task.ID, appTaskCommandLine(task, 60), quoteCLIArg(slug), task.ID)
+	return 0
+}
+
+// appTaskRetryable refuses what a plain re-submit cannot reproduce: unfinished
+// tasks, interactive sessions (they need a terminal; run app exec -it again),
+// release and cron tasks (the platform runs those), and platform probes.
+func appTaskRetryable(task api.AppTaskResponse, slug string) error {
+	switch {
+	case !task.Status.Terminal():
+		return fmt.Errorf("task %s is still %s; wait for it or cancel it with gregale app tasks cancel %s %s", task.ID, task.Status, quoteCLIArg(slug), task.ID)
+	case task.Interactive:
+		return fmt.Errorf("task %s was an interactive session; start a new one with gregale app exec -it %s -- %s", task.ID, quoteCLIArg(slug), appTaskCommandLine(task, 0))
+	case task.Kind != api.AppTaskKindManual:
+		return fmt.Errorf("task %s is a %s task, which the platform runs; only app exec tasks can be retried", task.ID, task.Kind)
+	case len(task.Command) == 0 || strings.HasPrefix(task.Command[0], "__gregale_"):
+		return fmt.Errorf("task %s is a platform command; rerun the command that started it instead", task.ID)
+	}
+	return nil
+}
+
+// appTaskIDArg returns the app and task ID for show, cancel and retry. In a linked
 // checkout `app tasks show <task-id>` reaches here with the task ID in the
 // app position (a UUID is a valid slug), so a lone UUID names the task and
 // the linked app is used.

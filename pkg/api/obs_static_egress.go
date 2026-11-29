@@ -13,6 +13,9 @@ type ObsStaticEgressAddress struct {
 	AccountID   string    `json:"account_id,omitempty"`
 	Note        string    `json:"note,omitempty"`
 	PinnedAppID string    `json:"pinned_app_id,omitempty"`
+	// RestartRequested is set on a move when the pinning app still ran on
+	// another node and a restart onto the new node was queued.
+	RestartRequested bool `json:"restart_requested,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

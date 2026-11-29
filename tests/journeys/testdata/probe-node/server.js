@@ -28,15 +28,23 @@
 //                     (never a caller-chosen target) and reports the answer
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
+//   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
+//                     reports it with the VM's memory, so a route split
+//                     journey sees which app, sized how, served it
+//   GET  /release     drops what /grow retained
 
 import http from "node:http";
 import net from "node:net";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import os from "node:os";
 
 const version = readFileSync(new URL("./version.txt", import.meta.url), "utf8").trim();
 const started = Date.now();
 let cronHits = 0;
+// Memory /grow holds until /release.
+let retained = [];
+const vmMB = () => Math.round(os.totalmem() / (1024 * 1024));
 
 // In-process secret reload (docs/secrets.md): on SIGHUP reread the atomic
 // snapshot, adopt its secrets map and acknowledge its revision.
@@ -244,6 +252,23 @@ const server = http.createServer((req, res) => {
       setTimeout(() => json(res, 200, { slept_ms: ms }), ms);
       return;
     }
+    case "/grow": {
+      const mb = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("mb")) || 0), 1), 128);
+      const add = Math.min(mb, 384 - retained.length);
+      for (let i = 0; i < add; i++) {
+        // fill() touches every page, so the memory is resident, not reserved.
+        retained.push(Buffer.alloc(1024 * 1024).fill(i + 1));
+      }
+      // The marker's log line shows which app served the request.
+      const marker = url.searchParams.get("marker") || "";
+      if (/^[a-z0-9-]{1,64}$/.test(marker)) {
+        console.log(`e2e-probe-marker ${marker}`);
+      }
+      return json(res, 200, { retained_mb: retained.length, vm_mb: vmMB(), version });
+    }
+    case "/release":
+      retained = [];
+      return json(res, 200, { retained_mb: 0, vm_mb: vmMB(), version });
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).
