@@ -11737,6 +11737,18 @@ type ObjectInventorySchedule struct {
 	ActiveSince pgtype.Timestamptz
 }
 
+type ObjectLifecycleMultipartRelease struct {
+	UploadID          pgtype.UUID
+	ReleasedPartBytes int64
+}
+
+type ObjectLifecycleProtectionDeferral struct {
+	DeletionID  pgtype.UUID
+	Reason      string
+	ObservedAt  pgtype.Timestamptz
+	RetainUntil pgtype.Timestamptz
+}
+
 type ObjectLifecycleScan struct {
 	ID             pgtype.UUID
 	BucketID       pgtype.UUID
@@ -11879,18 +11891,22 @@ type ObjectStorageBillingProgress struct {
 }
 
 type ObjectStorageBucketUsage struct {
-	BucketID       pgtype.UUID
-	BaselineBytes  int64
-	BaselineKeys   int64
-	GrantedBytes   int64
-	GrantedKeys    int64
-	ObservedBytes  int64
-	ObservedKeys   int64
-	ObservedAt     pgtype.Timestamptz
-	AttemptAt      pgtype.Timestamptz
-	LeaseUntil     pgtype.Timestamptz
-	Token          string
-	InventoryScope string
+	BucketID                   pgtype.UUID
+	BaselineBytes              int64
+	BaselineKeys               int64
+	GrantedBytes               int64
+	GrantedKeys                int64
+	ObservedBytes              int64
+	ObservedKeys               int64
+	ObservedAt                 pgtype.Timestamptz
+	AttemptAt                  pgtype.Timestamptz
+	LeaseUntil                 pgtype.Timestamptz
+	Token                      string
+	InventoryScope             string
+	VersionBreakdownObservedAt pgtype.Timestamptz
+	CurrentVersionBytes        pgtype.Int8
+	RetainedVersionBytes       pgtype.Int8
+	DeleteMarkerBytes          pgtype.Int8
 }
 
 type ObjectStorageCapacityReconciliation struct {
@@ -12139,9 +12155,10 @@ type ObjectStorageVersionInventoryCursor struct {
 }
 
 type ObjectStorageVersionInventoryEntry struct {
-	JobID        pgtype.UUID
-	IdentityHash string
-	Bytes        int64
+	JobID         pgtype.UUID
+	IdentityHash  string
+	Bytes         int64
+	InventoryKind pgtype.Text
 }
 
 // Short-lived per-instance S3 credentials for buckets granted by gregale.yaml uses:; written by apid, resolved by s3-gatewayd, swept by apid after expiry (ADR-20261122191423).
@@ -12210,6 +12227,8 @@ type ObjectUploadCompletion struct {
 	ProtectionSnapshot        []byte
 	ProtectionDispatched      bool
 	ProtectionVerified        bool
+	ChecksumSha256            string
+	ChecksumVerified          bool
 }
 
 type ObjectUploadRoute struct {

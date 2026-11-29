@@ -56,6 +56,9 @@ func (s *Service) confirmObjectUpload(ctx context.Context, st state.ObjectTracke
 	probeCtx, cancel := context.WithTimeout(ctx, api.ObjectUploadRecoveryProbeTimeout)
 	result, err := s.ProbeObjectUpload(probeCtx, c)
 	cancel()
+	if err == nil && result.ChecksumSHA256 != c.ChecksumSHA256 {
+		err = objectstorage.ErrUnavailable
+	}
 	c.RecoveryCursor = result.Cursor
 	c.RecoveryVersionsObserved = c.RecoveryVersionsObserved || result.VersionsObserved
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectUploadSettlementTimeout)
@@ -65,12 +68,14 @@ func (s *Service) confirmObjectUpload(ctx context.Context, st state.ObjectTracke
 		c.Status, c.ErrorCode = "completed", ""
 		c.ETag, c.ProviderVersionID = result.ETag, result.ProviderVersionID
 		c.VerifiedProtection, c.VerifiedEncryption = result.VerifiedProtection, result.Encryption
+		c.VerifiedChecksumSHA256 = result.ChecksumSHA256
 		if errors.Is(err, objectstorage.ErrWriteRejected) {
 			outcome = "failed"
 			c.Status, c.ErrorCode = "failed", "provider_write_rejected"
 			c.ETag, c.ProviderVersionID = "", ""
 			c.VerifiedProtection = ""
 			c.VerifiedEncryption = api.ObjectEncryption{}
+			c.VerifiedChecksumSHA256 = ""
 		}
 		_, err = st.FinishTrackedObjectUploadRecovery(finishCtx, c)
 		if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) {
@@ -135,6 +140,7 @@ func (s *Service) ProbeObjectUpload(ctx context.Context, c state.ObjectUploadCom
 	if err != nil {
 		return page, err
 	}
+	ctx = objectstorage.WithExpectedPutSHA256(ctx, c.ChecksumSHA256)
 	if err = before(ctx); err != nil {
 		return page, err
 	}

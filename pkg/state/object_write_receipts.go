@@ -30,6 +30,9 @@ func ViewObjectWriteReceipt(c ObjectUploadCompletion) api.ObjectWriteReceipt {
 		code = c.ErrorCode
 	}
 	out := api.ObjectWriteReceipt{ID: c.ID, BucketID: c.BucketID, Key: c.Key, Operation: operation, Bytes: c.Bytes, ContentType: c.ContentType, ETag: c.ETag, Status: c.Status, ErrorCode: code, CreatedAt: c.CreatedAt}
+	if c.Status == "completed" && c.ChecksumVerified {
+		out.ChecksumSHA256 = c.ChecksumSHA256
+	}
 	if !c.Encryption.Empty() {
 		selection := c.Encryption.Clone().Selection
 		out.Encryption = &selection
