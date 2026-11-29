@@ -17,12 +17,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/dataapi/clientgen"
 )
 
-func cmdDataAPI(args []string) int {
-	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale data-api <connect|write-readiness|write-check|create|delete|deploy|configure|server-key|usage|live|storage|hooks|types|diff|check|refresh|sync|status|rotation|health|replay|diagnostics|dev|install|onboard|integrate|migration|fixture|explain|verify|transaction|policy>", "data-api")
+// dataAPIEverydayUsage lists the verbs `gregale data-api` shows; the rest
+// live under `data-api advanced` (ADR-20261129120000).
+const dataAPIEverydayUsage = "usage: gregale data-api <create|deploy|delete|configure|status|health|diagnostics|usage|types|sync|policy|server-key|live|storage|hooks|dev|onboard|integrate|advanced>"
+
+// dataAPIAdvancedVerbs run under `data-api advanced`. Their earlier
+// top-level names keep dispatching, so scripts and CI do not break.
+var dataAPIAdvancedVerbs = []string{"connect", "write-readiness", "write-check", "rotation", "transaction", "verify", "explain", "fixture", "migration", "install", "check", "diff", "refresh", "replay"}
+
+func cmdDataAPIAdvanced(args []string) int {
+	if len(args) == 0 || !slices.Contains(dataAPIAdvancedVerbs, args[0]) {
+		PrintUsage(os.Stderr, "usage: gregale data-api advanced <"+strings.Join(dataAPIAdvancedVerbs, "|")+">", "data-api")
 		return 1
 	}
+	return cmdDataAPI(args)
+}
+
+func cmdDataAPI(args []string) int {
+	if len(args) == 0 {
+		PrintUsage(os.Stderr, dataAPIEverydayUsage, "data-api")
+		return 1
+	}
+	// Earlier tree spellings of verbs now under `advanced` (`data-api write
+	// readiness`, `data-api rotation check`) keep running their command.
+	if args[0] != "advanced" {
+		if alias, used, ok := matchCliTreeAlias(append([]string{"data-api", "advanced"}, args...)); ok && used > 2 {
+			if rewritten := joinTreeRewrite(alias, args[used-2:]); len(rewritten) > 1 && rewritten[1] == "advanced" {
+				return cmdDataAPI(rewritten[1:])
+			}
+		}
+	}
 	switch args[0] {
+	case "advanced":
+		return cmdDataAPIAdvanced(args[1:])
 	case "connect":
 		return cmdDataAPIConnect(args[1:])
 	case "write-readiness":
@@ -88,7 +115,7 @@ func cmdDataAPI(args []string) int {
 	case "policy":
 		return cmdDataAPIPolicy(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use connect, write readiness, write check, create, delete, deploy, configure, server-key, usage, live, storage, hooks, types, diff, refresh, sync, status, rotation, health, replay, diagnostics, check, dev, install, onboard, integrate, migration, fixture, explain, verify, transaction or policy"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 

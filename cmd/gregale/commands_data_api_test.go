@@ -194,6 +194,40 @@ func TestDataAPIRefreshUsesFreshLifecycle(t *testing.T) {
 	}
 }
 
+// ADR-20261129120000: qualification and recovery verbs run under
+// `data-api advanced`, and their earlier names keep working.
+func TestDataAPIAdvancedVerbsKeepTheirEarlierNames(t *testing.T) {
+	for _, args := range [][]string{{"advanced", "refresh", "notes"}, {"refresh", "notes"}} {
+		resetJSONOut(t)
+		f := authedFakeAPI(t, `{"app_id":"id","wake_id":"wake"}`, http.StatusOK)
+		if code := cmdDataAPI(args); code != 0 {
+			t.Fatalf("%v failed: %d", args, code)
+		}
+		if f.sawPath != "/v1/apps/notes/restart" {
+			t.Fatalf("%v ran %s", args, f.sawPath)
+		}
+	}
+	// Earlier tree spellings still reach their command: write readiness
+	// without a collection fails its own usage check, not "unknown command".
+	for _, args := range [][]string{{"write", "readiness"}, {"advanced", "write", "readiness"}} {
+		resetJSONOut(t)
+		var stderr strings.Builder
+		old := osStderr
+		osStderr = &stderr
+		_ = cmdDataAPI(args)
+		osStderr = old
+		if strings.Contains(stderr.String(), "Unknown Data API command") {
+			t.Fatalf("%v is no longer a command: %s", args, stderr.String())
+		}
+	}
+	resetJSONOut(t)
+	for _, args := range [][]string{{"advanced"}, {"advanced", "create", "notes"}, {"advanced", "nope"}} {
+		if code := cmdDataAPI(args); code == 0 {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+}
+
 func TestDataAPIRefreshJSON(t *testing.T) {
 	resetJSONOut(t)
 	jsonOutput = true

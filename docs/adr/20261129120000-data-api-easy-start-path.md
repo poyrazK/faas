@@ -66,10 +66,15 @@ Owner decisions (2026-11-29), all for the first improvement batch:
    using the JWT claims the runtime already exposes. It only writes a file;
    the customer reviews and deploys it.
 
-5. **A smaller everyday CLI.** Help for `gregale data-api` lists the
-   everyday verbs. Qualification, recovery and local tooling move under
-   `gregale data-api advanced …`. The old names keep working as hidden
-   aliases, so scripts and CI do not break.
+5. **A smaller everyday CLI.** Help for `gregale data-api` lists 18
+   everyday verbs (create, deploy, delete, configure, status, health,
+   diagnostics, usage, types, sync, policy, server-key, live, storage,
+   hooks, dev, onboard, integrate) and `advanced`. Qualification, recovery,
+   rehearsal and packaging tools (connect, write-readiness, write-check,
+   rotation, transaction, verify, explain, fixture, migration, install,
+   check, diff, refresh, replay) move under `gregale data-api advanced …`.
+   Their earlier top-level names keep dispatching, without help entries, so
+   scripts and CI do not break.
 
 ## Consequences
 
