@@ -620,10 +620,10 @@ Each step is one PR on a local branch until the owner asks for PRs, all behind t
    - **Use.** `GET …/files:download?gregale_file_token=…` streams the file as an attachment (`Content-Disposition`, `Cache-Control: no-store`). `PUT` or `POST …/files:upload?gregale_file_token=…` writes the body, or a multipart form's first file, creating parent directories. The path is the link's own; a `path` parameter is ignored. A link for another session or direction, a forged or expired one, answers 404 like an absent route.
    - **Placement.** gatewayd-internal asks apid on every use: `Auth.ResumeSandboxForFileLink(file_token)` verifies the token and answers where the session runs, resuming a paused one as for a call (ADR-20261122132055 amendment "implicit resume"). A link therefore outlives a pause, an upload is never sent to a stale VM, and the gateway still reads no database. It costs one apid call per link request. A gateway without the apid client answers 503.
    - **Exposure.** The token rides in the query string, as an S3 presigned URL's does. The gateways log paths, not query strings. A link is scoped to one path and one direction, expires, and stops working when its session ends.
-   - **Clients.** Both E2B shims add `downloadUrl`/`download_url` and `uploadUrl`/`upload_url` with `useSignatureExpiration`/`use_signature_expiration` (seconds), answering an absolute URL; a path outside `/workspace` is refused. The Agents SDK is unchanged.
+   - **Clients.** Both E2B shims add `downloadUrl`/`download_url` and `uploadUrl`/`upload_url` with `useSignatureExpiration`/`use_signature_expiration` (seconds), answering an absolute URL; a path outside `/workspace` is refused. The Agents SDK adds `session.fileLink(path, { op, expiresInS })`, answering `{url, path, op, expiresAt}`; the URL is never kept in the session state.
    - **Skew.** An apid of the previous release has no route (404) or RPC (Unimplemented: the gateway answers like a gateway without apid). The data-plane routes ship in the edge release.
    - **Tested.** The token's kind and expiry; the apid route's defaults and refusals; the gateway's download, raw and multipart upload, refusals and a paused session's link; the shims. **Not tested** on metal or a deployed Gregale.
-   - **Not built:** links that outlive the session (a copy in object storage), and the Agents SDK.
+   - **Not built:** links that outlive the session (a copy in object storage).
 
 Long-lived paused sessions (E2B-style memory pause) need their own ADR.
 

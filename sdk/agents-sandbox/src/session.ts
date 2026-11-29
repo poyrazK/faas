@@ -110,6 +110,17 @@ export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
+/** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
+export interface GregaleFileLink {
+  /** Absolute URL; it carries the link's token. */
+  url: string;
+  /** The file, relative to /workspace. */
+  path: string;
+  op: 'read' | 'write';
+  /** RFC 3339. */
+  expiresAt: string;
+}
+
 /** The workspace-relative path of p, or undefined when p is outside it. */
 export function workspaceRelative(p: string): string | undefined {
   let rel: string;
@@ -688,6 +699,29 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       headers: view.preview_token ? { Authorization: `Bearer ${view.preview_token}` } : {},
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gregale only: a short-lived signed URL that reads (`op: 'read'`, the
+   * default) or writes (`op: 'write'`) one file inside /workspace with no API
+   * key or session token, for a browser, a CI job or an end user
+   * (ADR-20261027090013 item 15). GET a read link; PUT the bytes, or POST
+   * them raw or as a form's file, to a write link. `expiresInS` defaults to
+   * 900 and is at most 86,400. A link stops working when the session ends;
+   * a request on it resumes a paused persistent session. The URL carries
+   * its token, so it is never kept in the session's state.
+   */
+  async fileLink(path: string, options: { op?: 'read' | 'write'; expiresInS?: number } = {}): Promise<GregaleFileLink> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new SandboxError(`a file link reaches one file inside ${WORKSPACE_ROOT}; ${path} is not one`, 'workspace_read_not_found', { path });
+    }
+    const view = await this.#api.control<{ path: string; op: 'read' | 'write'; url: string; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/file-links`,
+      { json: { path: rel, op: options.op, expires_in_s: options.expiresInS } },
+    );
+    return { url: new URL(view.url, `${this.#api.apiBase}/`).toString(), path: view.path, op: view.op, expiresAt: view.expires_at };
   }
 
   /**

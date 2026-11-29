@@ -34,6 +34,7 @@ class FakeGregale {
   commands: Command[] = [];
   created?: Record<string, unknown>;
   ports: Record<string, unknown>[] = [];
+  fileLinks: Record<string, unknown>[] = [];
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
   inputs: { handle: string; data: string }[] = [];
@@ -55,6 +56,12 @@ class FakeGregale {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
+    }
+    if (control && method === 'POST' && path === `${base}/file-links`) {
+      const req = JSON.parse(text);
+      this.fileLinks.push(req);
+      const verb = req.op === 'write' ? 'upload' : 'download';
+      return json(201, { path: req.path, op: req.op ?? 'read', url: `${base}/files:${verb}?gregale_file_token=sbxf1.secret`, expires_at: '2026-11-30T00:15:00Z' });
     }
     if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
       this.controls.push(path.slice(base.length));
@@ -327,6 +334,24 @@ test('ports carry their token outside the session state', async () => {
   assert.equal(session.state.exposedPorts, undefined);
   const serialized = JSON.stringify(await client.serializeSessionState(session.state));
   assert.ok(!serialized.includes('secret') && !serialized.includes('sbx-'));
+});
+
+// adr: 20261027090013 item 15 — a file link is minted on the control plane
+// for one workspace file and is never kept in the session state.
+test('file links reach one workspace file', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const read = await session.fileLink('/workspace/out/report.csv', { expiresInS: 600 });
+  assert.equal(read.url, `${API}/v1/sandboxes/${ID}/files:download?gregale_file_token=sbxf1.secret`);
+  assert.equal(read.op, 'read');
+  assert.equal(read.path, 'out/report.csv');
+  const write = await session.fileLink('in/data.bin', { op: 'write' });
+  assert.ok(write.url.includes('/files:upload?'));
+  assert.deepEqual(fake.fileLinks, [{ path: 'out/report.csv', expires_in_s: 600 }, { path: 'in/data.bin', op: 'write' }]);
+  await assert.rejects(session.fileLink('/etc/passwd'), /inside \/workspace/);
+  await assert.rejects(session.fileLink('/workspace'), /inside \/workspace/);
+  assert.equal(fake.fileLinks.length, 2);
+  assert.ok(!JSON.stringify(await client.serializeSessionState(session.state)).includes('sbxf1'));
 });
 
 test('the browser starts once and is reached over a private CDP port', async () => {

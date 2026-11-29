@@ -4,6 +4,7 @@ export {
   GregaleSandboxSession,
   WORKSPACE_ROOT,
   type GregaleBrowser,
+  type GregaleFileLink,
   type GregaleSandboxSessionState,
   type GregaleSessionOptions,
   type GregaleWorkspaceSnapshot,
