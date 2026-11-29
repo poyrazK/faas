@@ -219,6 +219,8 @@ var memDispatched = map[string]bool{
 	"AIBudgetAlertsSince":                                     true,
 	"CountAccountFailedJobRuns":                               true,
 	"CountFailedCronInvocations":                              true,
+	"CronLastSuccesses":                                       true,
+	"ListCronsForApp":                                         true,
 	"ListAppBootFailures":                                     true,
 	"ListAccountFailedJobRuns":                                true,
 	"ListFailedInvocations":                                   true,
@@ -955,6 +957,24 @@ func (s *Mem) CountFailedCronInvocations(p0 context.Context, p1, p2, p3, p4 stri
 		return o.CountFailedCronInvocations(p0, p1, p2, p3, p4, p5)
 	}
 	return s.MemStore.CountFailedCronInvocations(p0, p1, p2, p3, p4, p5)
+}
+
+func (s *Mem) CronLastSuccesses(p0 context.Context, p1 string) (map[string]time.Time, error) {
+	if o, ok := s.over.(interface {
+		CronLastSuccesses(context.Context, string) (map[string]time.Time, error)
+	}); ok {
+		return o.CronLastSuccesses(p0, p1)
+	}
+	return s.MemStore.CronLastSuccesses(p0, p1)
+}
+
+func (s *Mem) ListCronsForApp(p0 context.Context, p1 string) ([]state.Cron, error) {
+	if o, ok := s.over.(interface {
+		ListCronsForApp(context.Context, string) ([]state.Cron, error)
+	}); ok {
+		return o.ListCronsForApp(p0, p1)
+	}
+	return s.MemStore.ListCronsForApp(p0, p1)
 }
 
 func (s *Mem) ListAppBootFailures(p0 context.Context, p1 string, p2, p3 time.Time, p4 int) ([]state.FailedBoot, error) {
