@@ -316,9 +316,20 @@ closed by a later slice:
 - **No password** (see "Addressing and auth"). A binding writes
   `redis://<name>.svc.gregale:6379`. An earlier build derived a per-cache
   password from apid's host HMAC key; it was removed with this decision.
-- **Hobby's largest cache is 448 MB, not 512.** Hobby's largest instance is
-  512 MB, and the VM needs 64 MB on top of `maxmemory`. Pro and Scale get
-  512 MB. `api.ManagedValkeyMaxMemoryFor` derives this from plan RAM.
+- **Hobby's largest cache is 384 MB, not 512.** Hobby's largest instance is
+  512 MB, and the VM needs 64 MB plus `maxmemory`/8 on top of `maxmemory`.
+  Pro and Scale get 512 MB. `api.ManagedValkeyMaxMemoryFor` derives this
+  from plan RAM.
+- **Amendment 1 (2026-11-28): fragmentation headroom scales with size.**
+  A flat 64 MB was too little: a 128 MB cache filled with 1 MB values was
+  OOM-killed in its 192 MB VM at 138 MB RSS and restarted empty (prod hunt).
+  The VM is now `maxmemory + 64 + maxmemory/8` MB
+  (`api.ManagedValkeyVMRAMMB`): 128 → 208 MB, 512 → 640 MB. Billing and
+  admission follow the VM RAM, so a cache costs more per advertised MB; the
+  alternative, keeping the VM size and lowering Valkey's `maxmemory` below
+  the size the customer chose, would advertise memory the cache can't use.
+  Existing caches move to the new VM size on their next `redis update` or
+  resize (the handoff recomputes RAM).
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session

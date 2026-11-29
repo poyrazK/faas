@@ -3330,6 +3330,9 @@ var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
 
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
 // gregale auth init (ADR-1190 amendment "Quickstart").
 type AuthProject = authProject
 type AuthFile = authFile
