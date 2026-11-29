@@ -18008,6 +18008,13 @@ const (
 	MemoryDownsizeFloorMB          = 128
 	MemoryDownsizeMinSavingMB      = 64
 	MemoryDownsizeMaxRows          = 20000
+	// Awake share (ADR-20261107122928 amendment 9): app health and debug
+	// status report how much of the last AwakeShareWindowHours an app had an
+	// instance awake, from the same resource minutes, once the minutes reach
+	// back past the window. At AwakeShareNeverSleepsPercent or more, app
+	// health names what kept it awake.
+	AwakeShareWindowHours        = 24
+	AwakeShareNeverSleepsPercent = 90
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost

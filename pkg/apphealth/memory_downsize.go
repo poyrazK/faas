@@ -33,20 +33,28 @@ type ResourceMinuteReader interface {
 // api.MemoryDownsizeWindowHours. Only minutes at the newest minute's guest
 // limit count, so a resize inside the window starts the evidence over.
 func ReadMemoryPeak(ctx context.Context, store any, appID string, now time.Time) MemoryPeakEvidence {
+	peak, _ := ReadResourceEvidence(ctx, store, appID, now)
+	return peak
+}
+
+// ReadResourceEvidence reads appID's resource minutes over the last
+// api.MemoryDownsizeWindowHours once and folds them into its memory peak and
+// how much of the last api.AwakeShareWindowHours it was awake.
+func ReadResourceEvidence(ctx context.Context, store any, appID string, now time.Time) (MemoryPeakEvidence, AwakeEvidence) {
 	reader, ok := store.(ResourceMinuteReader)
 	if !ok {
-		return MemoryPeakEvidence{}
+		return MemoryPeakEvidence{}, AwakeEvidence{}
 	}
 	id, err := uuid.Parse(appID)
 	if err != nil {
-		return MemoryPeakEvidence{}
+		return MemoryPeakEvidence{}, AwakeEvidence{}
 	}
 	from := now.Add(-api.MemoryDownsizeWindowHours * time.Hour)
 	rows, _, err := reader.InstanceResourceMinutes(ctx, id, from, now, api.MemoryDownsizeMaxRows)
 	if err != nil {
-		return MemoryPeakEvidence{}
+		return MemoryPeakEvidence{}, AwakeEvidence{}
 	}
-	return memoryPeakFrom(rows, now)
+	return memoryPeakFrom(rows, now), awakeFrom(rows, now)
 }
 
 // memoryPeakFrom folds resource minutes, newest first, into the evidence.

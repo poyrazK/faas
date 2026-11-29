@@ -46699,6 +46699,7 @@ CREATE TABLE public.instance_resource_minutes (
     cpu_ms bigint NOT NULL,
     cpu_peak_millicores integer NOT NULL,
     cpu_limit_millicores integer NOT NULL,
+    awake_reason text DEFAULT ''::text NOT NULL,
     CONSTRAINT instance_resource_minutes_check CHECK ((mem_peak_mb >= mem_start_mb)),
     CONSTRAINT instance_resource_minutes_check1 CHECK (((mem_end_mb >= 0) AND (mem_end_mb <= mem_peak_mb))),
     CONSTRAINT instance_resource_minutes_cpu_limit_millicores_check CHECK ((cpu_limit_millicores >= 0)),
@@ -73695,6 +73696,14 @@ ALTER TABLE ONLY public.instance_billing_intervals
 
 ALTER TABLE ONLY public.instance_quiet_pauses
     ADD CONSTRAINT instance_quiet_pauses_pkey PRIMARY KEY (instance_id, started_at);
+
+
+--
+-- Name: instance_resource_minutes instance_resource_minutes_awake_reason_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.instance_resource_minutes
+    ADD CONSTRAINT instance_resource_minutes_awake_reason_check CHECK ((awake_reason = ANY (ARRAY[''::text, 'requests'::text, 'cpu'::text, 'net'::text, 'pausable'::text, 'not_paused'::text]))) NOT VALID;
 
 
 --

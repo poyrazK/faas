@@ -25,6 +25,7 @@ func TestCmdDebugStatusShowsMemoryPressureAndSuggestion(t *testing.T) {
 			CurrentMB: 512, SuggestedMB: 704, Plan: "pro", PlanMB: 1024, FitsPlan: true,
 			Advice: "Raise ram_mb from 512 MB: about 704 MB would have kept 30% free, and the pro plan allows up to 1024 MB.",
 		},
+		Awake: &api.DebugStatusAwake{Percent: 97, WindowHours: 24, Reason: api.AwakeReasonCPU, Advice: "Awake 97% of the last 24 h, mostly idle but using CPU."},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/shop/debug/status" {
@@ -50,6 +51,8 @@ func TestCmdDebugStatusShowsMemoryPressureAndSuggestion(t *testing.T) {
 		"Memory pressure ",
 		"available fell to 40 of 480 MB (8%), 3 episodes in the last day, newest 2026-11-05 10:00 UTC\n",
 		"Memory:\n  • upgrade from a 512 MB plan\n  Raise ram_mb from 512 MB: about 704 MB would have kept 30% free, and the pro plan allows up to 1024 MB.\n",
+		"97% of the last 24h; kept awake by its own CPU use\n",
+		"  Awake 97% of the last 24 h, mostly idle but using CPU.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("status output missing %q:\n%s", want, got)

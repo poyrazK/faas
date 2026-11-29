@@ -16,7 +16,7 @@ const addInstanceResourceMinutes = `-- name: AddInstanceResourceMinutes :exec
 INSERT INTO instance_resource_minutes AS t
     (app_id, instance_id, minute, account_id, deployment_id, samples,
      mem_start_mb, mem_peak_mb, mem_end_mb, mem_limit_mb,
-     cpu_ms, cpu_peak_millicores, cpu_limit_millicores)
+     cpu_ms, cpu_peak_millicores, cpu_limit_millicores, awake_reason)
 SELECT unnest($1::uuid[]),
        unnest($2::text[]),
        unnest($3::timestamptz[]),
@@ -29,7 +29,8 @@ SELECT unnest($1::uuid[]),
        unnest($10::int[]),
        unnest($11::bigint[]),
        unnest($12::int[]),
-       unnest($13::int[])
+       unnest($13::int[]),
+       unnest($14::text[])
 ON CONFLICT (app_id, minute, instance_id) DO UPDATE SET
     samples = t.samples + EXCLUDED.samples,
     mem_peak_mb = GREATEST(t.mem_peak_mb, EXCLUDED.mem_peak_mb),
@@ -37,7 +38,8 @@ ON CONFLICT (app_id, minute, instance_id) DO UPDATE SET
     mem_limit_mb = GREATEST(t.mem_limit_mb, EXCLUDED.mem_limit_mb),
     cpu_ms = t.cpu_ms + EXCLUDED.cpu_ms,
     cpu_peak_millicores = GREATEST(t.cpu_peak_millicores, EXCLUDED.cpu_peak_millicores),
-    cpu_limit_millicores = GREATEST(t.cpu_limit_millicores, EXCLUDED.cpu_limit_millicores)
+    cpu_limit_millicores = GREATEST(t.cpu_limit_millicores, EXCLUDED.cpu_limit_millicores),
+    awake_reason = CASE WHEN EXCLUDED.awake_reason <> '' THEN EXCLUDED.awake_reason ELSE t.awake_reason END
 `
 
 type AddInstanceResourceMinutesParams struct {
@@ -54,6 +56,7 @@ type AddInstanceResourceMinutesParams struct {
 	CpuMs              []int64
 	CpuPeakMillicores  []int32
 	CpuLimitMillicores []int32
+	AwakeReasons       []string
 }
 
 // Route resource peaks (ADR-20261121170000).
@@ -74,6 +77,7 @@ func (q *Queries) AddInstanceResourceMinutes(ctx context.Context, db DBTX, arg A
 		arg.CpuMs,
 		arg.CpuPeakMillicores,
 		arg.CpuLimitMillicores,
+		arg.AwakeReasons,
 	)
 	return err
 }
@@ -125,7 +129,7 @@ func (q *Queries) AddInstanceRouteMinutes(ctx context.Context, db DBTX, arg AddI
 
 const listInstanceResourceMinutes = `-- name: ListInstanceResourceMinutes :many
 SELECT instance_id, minute, samples, mem_start_mb, mem_peak_mb, mem_end_mb, mem_limit_mb,
-       cpu_ms, cpu_peak_millicores, cpu_limit_millicores
+       cpu_ms, cpu_peak_millicores, cpu_limit_millicores, awake_reason
 FROM instance_resource_minutes
 WHERE app_id = $1 AND minute >= $2 AND minute < $3
 ORDER BY minute DESC, instance_id
@@ -150,6 +154,7 @@ type ListInstanceResourceMinutesRow struct {
 	CpuMs              int64
 	CpuPeakMillicores  int32
 	CpuLimitMillicores int32
+	AwakeReason        string
 }
 
 func (q *Queries) ListInstanceResourceMinutes(ctx context.Context, db DBTX, arg ListInstanceResourceMinutesParams) ([]ListInstanceResourceMinutesRow, error) {
@@ -177,6 +182,7 @@ func (q *Queries) ListInstanceResourceMinutes(ctx context.Context, db DBTX, arg 
 			&i.CpuMs,
 			&i.CpuPeakMillicores,
 			&i.CpuLimitMillicores,
+			&i.AwakeReason,
 		); err != nil {
 			return nil, err
 		}

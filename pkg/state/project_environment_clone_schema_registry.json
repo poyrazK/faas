@@ -704,6 +704,7 @@
     "columns": [
       "account_id",
       "app_id",
+      "awake_reason",
       "cpu_limit_millicores",
       "cpu_ms",
       "cpu_peak_millicores",

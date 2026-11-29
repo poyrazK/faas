@@ -60,6 +60,9 @@ type Evidence struct {
 	// MemoryPeak is the app's measured memory peak, for the down-sizing
 	// suggestion (ADR-20261107122928 amendment 8).
 	MemoryPeak MemoryPeakEvidence
+	// Awake is how much of the last day the app was awake, from the same
+	// minutes (ADR-20261107122928 amendment 9).
+	Awake AwakeEvidence
 	// Plan is the account's plan; with it the memory check says how much RAM
 	// the app needs (ADR-20261102124306 step 3).
 	Plan api.Plan
@@ -78,6 +81,7 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 		evaluateWorker(&out, e)
 		assessMemory(&out, e)
 		assessMemorySize(&out, e)
+		assessAwake(&out, e)
 		return finish(out)
 	}
 	if mode != "" && mode != "request" && mode != "service" {
@@ -104,6 +108,7 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 	assessRequests(&out, e)
 	assessMemory(&out, e)
 	assessMemorySize(&out, e)
+	assessAwake(&out, e)
 	return finish(out)
 }
 

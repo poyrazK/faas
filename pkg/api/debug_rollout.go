@@ -124,6 +124,9 @@ type DebugStatusResponse struct {
 	// MemorySize suggests a smaller ram_mb when the app's measured memory
 	// peak leaves most of it unused (ADR-20261107122928 amendment 8).
 	MemorySize *DebugStatusMemorySize `json:"memory_size,omitempty"`
+	// Awake is how much of the last day the app had an instance awake and,
+	// when it rarely slept, why (ADR-20261107122928 amendment 9).
+	Awake *DebugStatusAwake `json:"awake,omitempty"`
 	// TracingEnabled reports whether in-guest tracing (spans and request
 	// logs) is on for the app.
 	TracingEnabled bool   `json:"tracing_enabled"`
@@ -168,6 +171,18 @@ type DebugStatusMemorySize struct {
 	WindowHours   int    `json:"window_hours"`
 	SavingPercent int    `json:"saving_percent"`
 	Advice        string `json:"advice"`
+}
+
+// DebugStatusAwake is the share of the last WindowHours an app had an
+// instance awake. Reasons counts instance-minutes by awake reason
+// (api.AwakeReason*); Reason and Advice name what kept an app awake at least
+// AwakeShareNeverSleepsPercent of the window.
+type DebugStatusAwake struct {
+	Percent     int            `json:"percent"`
+	WindowHours int            `json:"window_hours"`
+	Reasons     map[string]int `json:"reasons,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Advice      string         `json:"advice,omitempty"`
 }
 
 type DebugStatusMemory struct {

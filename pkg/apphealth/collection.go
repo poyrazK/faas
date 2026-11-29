@@ -46,7 +46,7 @@ func CollectScopeWith(ctx context.Context, store EvidenceStore, client *promql.C
 	collectInstances(ctx, store, &e)
 	if e.AssessMemory {
 		collectMemory(ctx, store, &e)
-		e.MemoryPeak = ReadMemoryPeak(ctx, store, app.ID, time.Now().UTC())
+		e.MemoryPeak, e.Awake = ReadResourceEvidence(ctx, store, app.ID, time.Now().UTC())
 	}
 	if e.AssessWorkers && app.Manifest.ExecutionMode == api.ExecutionModeWorker {
 		// A worker serves no requests; its queue is the workload evidence.
