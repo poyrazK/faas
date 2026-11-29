@@ -89,7 +89,7 @@ func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body
 	lifetime := api.SandboxMaxLifetimeSec[idx]
 	if a.Kind == api.SandboxKindPersistent {
 		lifetime = api.SandboxPersistentRunMaxSec[idx]
-	} else if prob := ephemeralForkShape(acct.Plan, src); prob != nil {
+	} else if prob := ephemeralForkShape(acct.Plan, h.ephemeralShape(acct.Plan), src); prob != nil {
 		return a, prob
 	}
 	a.ExpiresAt = h.now().UTC().Add(time.Duration(lifetime) * time.Second)
@@ -97,14 +97,15 @@ func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body
 }
 
 // ephemeralForkShape requires the source's machine to fit an ephemeral
-// session's: a fork restores its source's memory and vCPUs as they are.
-func ephemeralForkShape(plan api.Plan, src agentstore.Sandbox) *api.Problem {
+// session's, under the operator's ephemeral shape (ADR-20261128180407 §3): a
+// fork restores its source's memory and vCPUs as they are.
+func ephemeralForkShape(plan api.Plan, shape api.SandboxEphemeralShape, src agentstore.Sandbox) *api.Problem {
 	idx := plan.PlanIndex()
 	switch {
-	case src.RAMMB > api.AgentRunRAMMBMax[idx]:
-		return api.ErrAgentLimit(plan, "AgentRunRAMMBMax", api.AgentRunRAMMBMax[idx], src.RAMMB)
-	case src.VCPU > api.AgentRunVCPUMax[idx]:
-		return api.ErrAgentLimit(plan, "AgentRunVCPUMax", api.AgentRunVCPUMax[idx], src.VCPU)
+	case src.RAMMB > shape.RAMMBMax:
+		return api.ErrAgentLimit(plan, shape.RAMLimitName(), shape.RAMMBMax, src.RAMMB)
+	case src.VCPU > shape.VCPUMax:
+		return api.ErrAgentLimit(plan, shape.VCPULimitName(), shape.VCPUMax, src.VCPU)
 	case src.VolumeGB > api.SandboxVolumeMaxGB[idx]:
 		return api.ErrValidation(fmt.Sprintf("the session's %d GB volume is above the plan's SandboxVolumeMaxGB", src.VolumeGB))
 	}
