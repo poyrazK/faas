@@ -19,9 +19,12 @@ T = TypeVar("T", bound="ExecutionPathHistoryWindow")
 
 @_attrs_define
 class ExecutionPathHistoryWindow:
+    """Execution path breakdown for one time window."""
+
     from_: datetime.datetime
     until: datetime.datetime
     total: ExecutionPathHistoryStats
+    """Request counts and latency for one execution path over a window."""
     paths: list[ExecutionPathHistoryCohort]
     path_requests: int
     """Requests with execution-path evidence, including explicit unknown classifications."""

@@ -16,6 +16,8 @@ T = TypeVar("T", bound="RegressionImpactResponse")
 
 @_attrs_define
 class RegressionImpactResponse:
+    """Routes affected by a latency regression and how many requests went over budget."""
+
     previous_from: datetime.datetime
     current_from: datetime.datetime
     until: datetime.datetime

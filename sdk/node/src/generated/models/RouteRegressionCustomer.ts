@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteRegressionCustomerSample } from './RouteRegressionCustomerSample.js';
+/**
+ * One customer affected by a route latency regression.
+ */
 export type RouteRegressionCustomer = {
   customer_id: string;
   baseline: RouteRegressionCustomerSample;

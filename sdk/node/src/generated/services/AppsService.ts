@@ -4180,6 +4180,9 @@ export class AppsService {
      * Limit to the project slug or _standalone for apps outside projects.
      */
     project?: string,
+    /**
+     * open lists regressions still open; history lists closed ones.
+     */
     view?: 'open' | 'history',
     /**
      * Case-insensitive app slug substring in history.
@@ -4279,11 +4282,11 @@ export class AppsService {
      */
     budgetMs?: number,
     /**
-     * Workspace slug. X-Active-Org takes precedence when present.
+     * Workspace slug for the slow-route report. X-Active-Org takes precedence when present.
      */
     org?: string,
     /**
-     * Limit to the project slug or _standalone for apps outside projects.
+     * Limit the report to one project slug, or _standalone for apps outside projects.
      */
     project?: string,
   }): CancelablePromise<SlowRoutesResponse> {
@@ -4352,7 +4355,7 @@ export class AppsService {
      */
     until?: string,
     /**
-     * End-to-end latency budget in milliseconds.
+     * Latency budget in milliseconds the execution-path history counts breaches against.
      */
     budgetMs?: number,
   }): CancelablePromise<ExecutionPathHistoryResponse> {
@@ -4436,7 +4439,7 @@ export class AppsService {
      */
     matchedMinute?: Array<string>,
     /**
-     * End-to-end latency budget in milliseconds.
+     * Latency budget in milliseconds the execution paths count breaches against.
      */
     budgetMs?: number,
   }): CancelablePromise<RequestExecutionPathsResponse> {
@@ -10711,6 +10714,9 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Regression incident ID.
+     */
     incident: string,
     /**
      * Include retained customer identities and their samples for this app-scoped request.
@@ -10940,9 +10946,12 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Canary deployment ID.
+     */
     deployment: string,
     /**
-     * End-to-end latency budget in milliseconds.
+     * Latency budget in milliseconds the canary comparison counts breaches against.
      */
     budgetMs?: number,
   }): CancelablePromise<CanaryImpactResponse> {

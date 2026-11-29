@@ -18,12 +18,16 @@ T = TypeVar("T", bound="RegressionImpactRoute")
 
 @_attrs_define
 class RegressionImpactRoute:
+    """Requests over the latency budget on one route during a regression."""
+
     app: str
     route: str
     method: RegressionImpactRouteMethod
     status: RegressionImpactRouteStatus
     previous: ExecutionPathHistoryStats
+    """Request counts and latency for one execution path over a window."""
     current: ExecutionPathHistoryStats
+    """Request counts and latency for one execution path over a window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

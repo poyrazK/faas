@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanaryImpactRange } from './CanaryImpactRange.js';
+/**
+ * Latency budget impact of the active canary on one route.
+ */
 export type RouteHealthCanaryImpactRoute = {
   method: string;
   path: string;

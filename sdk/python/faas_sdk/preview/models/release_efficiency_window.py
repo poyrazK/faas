@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ReleaseEfficiencyWindow")
 
 @_attrs_define
 class ReleaseEfficiencyWindow:
+    """One production window compared around a release."""
+
     from_: datetime.datetime
     until: datetime.datetime
     requests: int
@@ -26,6 +28,7 @@ class ReleaseEfficiencyWindow:
     """Responses with HTTP status 2xx."""
     deployment_id: UUID | Unset = UNSET
     measurements: ReleaseEfficiencyMeasurements | Unset = UNSET
+    """Compute and request measurements for one window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

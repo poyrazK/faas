@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { CanaryImpactRange } from './CanaryImpactRange.js';
 import type { ExecutionPathHistoryStats } from './ExecutionPathHistoryStats.js';
+/**
+ * Estimated latency budget breaches the canary added on one route.
+ */
 export type CanaryImpactRoute = {
   route: string;
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';

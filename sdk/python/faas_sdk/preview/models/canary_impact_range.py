@@ -11,6 +11,8 @@ T = TypeVar("T", bound="CanaryImpactRange")
 
 @_attrs_define
 class CanaryImpactRange:
+    """The settled minutes a canary comparison covers."""
+
     min_: float
     max_: float
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

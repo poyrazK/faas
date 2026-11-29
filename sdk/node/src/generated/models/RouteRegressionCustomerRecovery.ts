@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RouteRegressionIdentityCoverage } from './RouteRegressionIdentityCoverage.js';
+/**
+ * Whether affected customers recovered after the regression ended.
+ */
 export type RouteRegressionCustomerRecovery = {
   recovered: number;
   still_affected: number;

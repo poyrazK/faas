@@ -17,12 +17,14 @@ T = TypeVar("T", bound="ExecutionPathHistoryCohort")
 
 @_attrs_define
 class ExecutionPathHistoryCohort:
+    """Requests that took one execution path in a window."""
+
     path: ExecutionPathHistoryCohortPath
     requests: int
     over_budget_min: int
     over_budget_max: int
     p95_ms: int | Unset = UNSET
-    """Estimated 95th-percentile latency. Omitted when the histogram is empty."""
+    """Estimated 95th-percentile latency of this cohort. Omitted when the histogram is empty."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

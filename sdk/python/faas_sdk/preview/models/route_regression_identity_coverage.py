@@ -11,6 +11,8 @@ T = TypeVar("T", bound="RouteRegressionIdentityCoverage")
 
 @_attrs_define
 class RouteRegressionIdentityCoverage:
+    """How many affected requests could be tied to a customer."""
+
     requests: int
     attributed_requests: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

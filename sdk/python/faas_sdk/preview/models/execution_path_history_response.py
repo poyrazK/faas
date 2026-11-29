@@ -18,12 +18,16 @@ T = TypeVar("T", bound="ExecutionPathHistoryResponse")
 
 @_attrs_define
 class ExecutionPathHistoryResponse:
+    """How an app's requests were served (warm, restored or booted) over two windows."""
+
     from_: datetime.datetime
     until: datetime.datetime
     budget_ms: int
     hours: list[ExecutionPathHistoryWindow]
     previous: ExecutionPathHistoryWindow
+    """Execution path breakdown for one time window."""
     current: ExecutionPathHistoryWindow
+    """Execution path breakdown for one time window."""
     first_observed_hour: datetime.datetime | Unset = UNSET
     """First hour in this response with recorded execution-path data."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseEfficiencyMeasurements } from './ReleaseEfficiencyMeasurements.js';
+/**
+ * One production window compared around a release.
+ */
 export type ReleaseEfficiencyWindow = {
   deployment_id?: string;
   from: string;

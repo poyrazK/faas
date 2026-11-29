@@ -21,10 +21,13 @@ T = TypeVar("T", bound="ScenarioEfficiencyEvidence")
 
 @_attrs_define
 class ScenarioEfficiencyEvidence:
+    """Settled compute and request measurements for one rehearsal window."""
+
     status: ScenarioEfficiencyEvidenceStatus
     requests: int
     successes: int
     metrics: ReleaseEfficiencyMeasurements | Unset = UNSET
+    """Compute and request measurements for one window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

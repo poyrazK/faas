@@ -11,6 +11,8 @@ T = TypeVar("T", bound="RouteRegressionImpact")
 
 @_attrs_define
 class RouteRegressionImpact:
+    """Requests over the latency budget during a regression."""
+
     expected_min: float
     expected_max: float
     excess_min: float

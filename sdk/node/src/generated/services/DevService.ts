@@ -503,8 +503,17 @@ export class DevService {
     from,
     until,
   }: {
+    /**
+     * Rehearsal run ID.
+     */
     runId: string,
+    /**
+     * Workload name in the rehearsal.
+     */
     workload: string,
+    /**
+     * Rehearsal deployment ID.
+     */
     deployment: string,
     /**
      * Inclusive minute-aligned start of the window.

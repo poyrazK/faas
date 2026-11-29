@@ -2543,6 +2543,10 @@ from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
 from .release_diff_side import ReleaseDiffSide
+from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
+from .release_efficiency_response import ReleaseEfficiencyResponse
+from .release_efficiency_response_status import ReleaseEfficiencyResponseStatus
+from .release_efficiency_window import ReleaseEfficiencyWindow
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -5712,6 +5716,10 @@ __all__ = (
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
     "ReleaseDiffSide",
+    "ReleaseEfficiencyMeasurements",
+    "ReleaseEfficiencyResponse",
+    "ReleaseEfficiencyResponseStatus",
+    "ReleaseEfficiencyWindow",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",

@@ -15,6 +15,8 @@ T = TypeVar("T", bound="WorkspaceRouteRegressionsResponse")
 
 @_attrs_define
 class WorkspaceRouteRegressionsResponse:
+    """Route latency regressions across the apps in a workspace."""
+
     findings: list[WorkspaceRouteRegression]
     more: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

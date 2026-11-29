@@ -23,10 +23,15 @@ T = TypeVar("T", bound="RouteRegressionCustomer")
 
 @_attrs_define
 class RouteRegressionCustomer:
+    """One customer affected by a route latency regression."""
+
     customer_id: UUID
     baseline: RouteRegressionCustomerSample
+    """Sample requests from one affected customer."""
     affected: RouteRegressionCustomerSample
+    """Sample requests from one affected customer."""
     rollback: RouteRegressionCustomerSample | Unset = UNSET
+    """Sample requests from one affected customer."""
     rollback_status: RouteRegressionCustomerRollbackStatus | Unset = UNSET
     rollback_until: datetime.datetime | Unset = UNSET
     """End of the settled window used for this customer sample."""

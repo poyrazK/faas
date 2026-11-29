@@ -21,14 +21,18 @@ T = TypeVar("T", bound="RouteRegressionEvidence")
 
 @_attrs_define
 class RouteRegressionEvidence:
+    """Saved record of a route latency regression, kept independently of request retention."""
+
     deployment_id: UUID
     first: RouteRegressionSnapshot
+    """Route latency measured over one window of a regression."""
     updates: list[RouteRegressionSnapshot]
     superseded_at: datetime.datetime | Unset = UNSET
     superseded_by_deployment_id: UUID | Unset = UNSET
     rollback: RouteRegressionRollback | Unset = UNSET
     """Verification across up to four settled production windows after a completed rollback."""
     customer_impact: RouteRegressionCustomerImpact | Unset = UNSET
+    """Which customers a route latency regression affected."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

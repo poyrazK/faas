@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RequestExecutionPathsResponse")
 
 @_attrs_define
 class RequestExecutionPathsResponse:
+    """How an app's requests were served (warm, restored or booted) in a window."""
+
     from_: datetime.datetime
     until: datetime.datetime
     window_clamped: bool

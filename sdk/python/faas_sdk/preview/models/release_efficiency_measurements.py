@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ReleaseEfficiencyMeasurements")
 
 @_attrs_define
 class ReleaseEfficiencyMeasurements:
+    """Compute and request measurements for one window."""
+
     compute_gb_seconds_per_1000_successes: float
     """Metered MB-seconds divided by 1024 and normalized to 1,000 successes."""
     p95_ms: int

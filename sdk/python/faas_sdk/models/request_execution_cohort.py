@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RequestExecutionCohort")
 
 @_attrs_define
 class RequestExecutionCohort:
+    """Requests in a window that took one execution path."""
+
     path: RequestExecutionCohortPath
     requests: int
     over_budget: int

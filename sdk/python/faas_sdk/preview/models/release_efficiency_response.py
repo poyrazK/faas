@@ -22,11 +22,15 @@ T = TypeVar("T", bound="ReleaseEfficiencyResponse")
 
 @_attrs_define
 class ReleaseEfficiencyResponse:
+    """Compute and request efficiency before and after a release."""
+
     status: ReleaseEfficiencyResponseStatus
     deployment_id: UUID
     minimum_successes: int
     baseline: ReleaseEfficiencyWindow | Unset = UNSET
+    """One production window compared around a release."""
     current: ReleaseEfficiencyWindow | Unset = UNSET
+    """One production window compared around a release."""
     compute_change_percent: float | Unset = UNSET
     """Relative change in metered compute per 1,000 successful HTTP origin requests."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

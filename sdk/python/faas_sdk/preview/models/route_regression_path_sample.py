@@ -16,6 +16,8 @@ T = TypeVar("T", bound="RouteRegressionPathSample")
 
 @_attrs_define
 class RouteRegressionPathSample:
+    """Sample requests that took one execution path during a regression."""
+
     path: RouteRegressionPathSamplePath
     requests: int
     over_budget: int

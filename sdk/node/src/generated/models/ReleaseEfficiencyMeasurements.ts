@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Compute and request measurements for one window.
+ */
 export type ReleaseEfficiencyMeasurements = {
   /**
    * Metered MB-seconds divided by 1024 and normalized to 1,000 successes.

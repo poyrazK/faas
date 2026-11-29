@@ -5,6 +5,9 @@
 import type { RouteRegressionCustomerImpact } from './RouteRegressionCustomerImpact.js';
 import type { RouteRegressionRollback } from './RouteRegressionRollback.js';
 import type { RouteRegressionSnapshot } from './RouteRegressionSnapshot.js';
+/**
+ * Saved record of a route latency regression, kept independently of request retention.
+ */
 export type RouteRegressionEvidence = {
   deployment_id: string;
   first: RouteRegressionSnapshot;

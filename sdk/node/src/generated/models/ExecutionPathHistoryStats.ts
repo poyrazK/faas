@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Request counts and latency for one execution path over a window.
+ */
 export type ExecutionPathHistoryStats = {
   requests: number;
   /**

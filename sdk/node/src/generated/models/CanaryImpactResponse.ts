@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanaryImpactRoute } from './CanaryImpactRoute.js';
+/**
+ * Latency budget impact of an active canary compared with the stable deployment.
+ */
 export type CanaryImpactResponse = {
   status: 'available' | 'inactive' | 'production_only' | 'stable_unavailable' | 'settling' | 'incomplete_telemetry' | 'sample_limited';
   canary_deployment_id: string;

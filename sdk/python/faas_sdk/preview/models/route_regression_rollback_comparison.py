@@ -19,9 +19,12 @@ T = TypeVar("T", bound="RouteRegressionRollbackComparison")
 
 @_attrs_define
 class RouteRegressionRollbackComparison:
+    """Route latency after a rollback compared with the healthy reference."""
+
     window: RouteMonitorRegressionWindow
     """A whole settled 15-minute window with conservative bounds for the number of latency budget breaches."""
     impact: RouteRegressionImpact | Unset = UNSET
+    """Requests over the latency budget during a regression."""
     paths: list[RouteRegressionPathSample] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

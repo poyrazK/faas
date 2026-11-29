@@ -19,6 +19,8 @@ T = TypeVar("T", bound="SlowRoutesResponse")
 
 @_attrs_define
 class SlowRoutesResponse:
+    """Routes across a workspace ranked by requests over the latency budget."""
+
     from_: datetime.datetime
     until: datetime.datetime
     window_clamped: bool
@@ -29,6 +31,7 @@ class SlowRoutesResponse:
     represented_requests: int
     routes: list[SlowRoute]
     regression_impact: RegressionImpactResponse | Unset = UNSET
+    """Routes affected by a latency regression and how many requests went over budget."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

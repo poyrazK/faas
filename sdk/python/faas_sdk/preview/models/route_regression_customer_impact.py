@@ -27,14 +27,19 @@ T = TypeVar("T", bound="RouteRegressionCustomerImpact")
 
 @_attrs_define
 class RouteRegressionCustomerImpact:
+    """Which customers a route latency regression affected."""
+
     group_by: RouteRegressionCustomerSummaryGroupBy
     status: RouteRegressionCustomerSummaryStatus
     comparable_customers: int
     affected_customers: int
     baseline: RouteRegressionIdentityCoverage | Unset = UNSET
+    """How many affected requests could be tied to a customer."""
     affected: RouteRegressionIdentityCoverage | Unset = UNSET
+    """How many affected requests could be tied to a customer."""
     details_truncated: bool | Unset = UNSET
     recovery: RouteRegressionCustomerRecovery | Unset = UNSET
+    """Whether affected customers recovered after the regression ended."""
     customers: list[RouteRegressionCustomer] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

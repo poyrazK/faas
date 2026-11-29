@@ -39,6 +39,7 @@ class RouteRegressionRollback:
     reason: RouteRegressionRollbackReason | Unset = UNSET
     checked_at: datetime.datetime | Unset = UNSET
     comparison: RouteRegressionRollbackComparison | Unset = UNSET
+    """Route latency after a rollback compared with the healthy reference."""
     follow_up_pending: bool | Unset = UNSET
     """A route or retained customer verdict still needs further observation."""
     checks: list[RouteRegressionRollbackCheck] | Unset = UNSET

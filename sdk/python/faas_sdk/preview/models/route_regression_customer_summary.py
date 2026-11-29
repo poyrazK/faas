@@ -33,9 +33,12 @@ class RouteRegressionCustomerSummary:
     comparable_customers: int
     affected_customers: int
     baseline: RouteRegressionIdentityCoverage | Unset = UNSET
+    """How many affected requests could be tied to a customer."""
     affected: RouteRegressionIdentityCoverage | Unset = UNSET
+    """How many affected requests could be tied to a customer."""
     details_truncated: bool | Unset = UNSET
     recovery: RouteRegressionCustomerRecovery | Unset = UNSET
+    """Whether affected customers recovered after the regression ended."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

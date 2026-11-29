@@ -5,9 +5,12 @@
 import type { RouteMonitorRegressionIncident } from './RouteMonitorRegressionIncident.js';
 import type { RouteRegressionCustomerSummary } from './RouteRegressionCustomerSummary.js';
 import type { RouteRegressionRollback } from './RouteRegressionRollback.js';
+/**
+ * One route latency regression and the app it was detected on.
+ */
 export type WorkspaceRouteRegression = {
   /**
-   * App slug.
+   * Slug of the app the regression was detected on.
    */
   app: string;
   deployment_id: string;

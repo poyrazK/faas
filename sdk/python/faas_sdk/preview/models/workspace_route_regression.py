@@ -25,8 +25,10 @@ T = TypeVar("T", bound="WorkspaceRouteRegression")
 
 @_attrs_define
 class WorkspaceRouteRegression:
+    """One route latency regression and the app it was detected on."""
+
     app: str
-    """App slug."""
+    """Slug of the app the regression was detected on."""
     deployment_id: UUID
     incident: RouteMonitorRegressionIncident
     """A route's latest regression, ordered by conservative estimated impact among open incidents."""

@@ -21,6 +21,8 @@ T = TypeVar("T", bound="RouteHealthCanaryImpactRoute")
 
 @_attrs_define
 class RouteHealthCanaryImpactRoute:
+    """Latency budget impact of the active canary on one route."""
+
     method: str
     path: str
     budget_ms: int
@@ -30,7 +32,9 @@ class RouteHealthCanaryImpactRoute:
     matched_stable_requests: int
     matched_minute_offsets: list[int]
     expected: CanaryImpactRange | Unset = UNSET
+    """The settled minutes a canary comparison covers."""
     impact: CanaryImpactRange | Unset = UNSET
+    """The settled minutes a canary comparison covers."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

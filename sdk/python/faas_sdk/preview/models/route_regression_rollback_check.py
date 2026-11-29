@@ -34,6 +34,7 @@ class RouteRegressionRollbackCheck:
     reason: RouteRegressionRollbackCheckReason | Unset = UNSET
     requests: int | Unset = UNSET
     customer_recovery: RouteRegressionCustomerRecovery | Unset = UNSET
+    """Whether affected customers recovered after the regression ended."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

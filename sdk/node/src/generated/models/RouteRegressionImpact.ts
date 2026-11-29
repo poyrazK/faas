@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Requests over the latency budget during a regression.
+ */
 export type RouteRegressionImpact = {
   expected_min: number;
   expected_max: number;

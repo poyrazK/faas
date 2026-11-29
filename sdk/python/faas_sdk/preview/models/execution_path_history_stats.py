@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ExecutionPathHistoryStats")
 
 @_attrs_define
 class ExecutionPathHistoryStats:
+    """Request counts and latency for one execution path over a window."""
+
     requests: int
     over_budget_min: int
     over_budget_max: int

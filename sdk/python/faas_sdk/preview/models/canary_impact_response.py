@@ -20,6 +20,8 @@ T = TypeVar("T", bound="CanaryImpactResponse")
 
 @_attrs_define
 class CanaryImpactResponse:
+    """Latency budget impact of an active canary compared with the stable deployment."""
+
     status: CanaryImpactResponseStatus
     canary_deployment_id: UUID
     budget_ms: int

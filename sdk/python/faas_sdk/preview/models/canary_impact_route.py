@@ -21,16 +21,22 @@ T = TypeVar("T", bound="CanaryImpactRoute")
 
 @_attrs_define
 class CanaryImpactRoute:
+    """Estimated latency budget breaches the canary added on one route."""
+
     route: str
     method: CanaryImpactRouteMethod
     status: CanaryImpactRouteStatus
     observed_canary_requests: int
     """Requests before restricting to minutes with traffic on both sides."""
     canary: ExecutionPathHistoryStats
+    """Request counts and latency for one execution path over a window."""
     stable: ExecutionPathHistoryStats
+    """Request counts and latency for one execution path over a window."""
     matched_minutes: list[datetime.datetime]
     expected: CanaryImpactRange | Unset = UNSET
+    """The settled minutes a canary comparison covers."""
     impact: CanaryImpactRange | Unset = UNSET
+    """The settled minutes a canary comparison covers."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

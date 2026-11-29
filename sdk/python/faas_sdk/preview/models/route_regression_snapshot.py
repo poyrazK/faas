@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RouteRegressionSnapshot")
 
 @_attrs_define
 class RouteRegressionSnapshot:
+    """Route latency measured over one window of a regression."""
+
     saved_at: datetime.datetime
     incident: RouteMonitorRegressionIncident
     """A route's latest regression, ordered by conservative estimated impact among open incidents."""

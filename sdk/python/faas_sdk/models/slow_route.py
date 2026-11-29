@@ -13,6 +13,8 @@ T = TypeVar("T", bound="SlowRoute")
 
 @_attrs_define
 class SlowRoute:
+    """One route and its requests over the latency budget."""
+
     app: str
     route: str
     method: SlowRouteMethod

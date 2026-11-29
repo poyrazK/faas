@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { RouteMonitorRegressionIncident } from './RouteMonitorRegressionIncident.js';
 import type { RouteRegressionPathSample } from './RouteRegressionPathSample.js';
+/**
+ * Route latency measured over one window of a regression.
+ */
 export type RouteRegressionSnapshot = {
   saved_at: string;
   incident: RouteMonitorRegressionIncident;
