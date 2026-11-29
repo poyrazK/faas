@@ -1,0 +1,71 @@
+# ADR-20261129140000 · Moving a project and its resources into another organization
+
+- **Status:** proposed
+- **Date:** 2026-11-29
+- **Amends:** ADR-202610171904 (organization resource lifecycle: an app's
+  organization is fixed at creation).
+
+## Context
+
+Teams start on a personal account and later create an organization. Nothing
+moves what they built: apps, their projects, managed Postgres databases,
+caches and domains keep the organization they were created in. The schema
+enforces this on purpose. Several triggers refuse an `org_id` change on apps,
+their core children and projects, and a project may not hold apps of two
+organizations. Billing, quotas, storage namespaces and runtime caches all
+assume it. The owner chose (2026-11-29) to move apps together with their
+resources.
+
+## Decision (proposed)
+
+1. **The unit is a project.** A project moves with every live app in it, its
+   environments, and the resources bound to those apps: managed Postgres
+   databases, managed caches, custom domains, crons, queues, object buckets,
+   alert rules, environment variables and sealed secrets. A standalone app
+   (no project) moves on its own. A resource shared with an app that stays
+   behind (a database bound to an app in another project, a cross-app
+   binding to an app that is not moving) refuses the move and names it.
+2. **Who.** The caller must be an owner or admin of the source and an owner
+   or admin of the target, signed in in a browser with a recent sign-in
+   (step-up), like ownership transfer (ADR-20261128150000). The CLI hands
+   off to a dashboard confirm page that lists everything that moves.
+3. **Fit before move.** The target plan must fit the moved apps and
+   resources (app count, RAM per app, databases, caches, domains, crons,
+   pending usage limits) after the move; otherwise 409 names each limit, as
+   a plan downgrade does (ADR-20261128120000).
+4. **One transaction, one cut-over time.** A stored procedure locks the
+   project, its apps and resources and both organizations, rewrites `org_id`
+   on the project, apps, their core children and bound resources, and
+   records the move (`org_resource_moves`: who, when, from, to, every row
+   moved). The org-immutability triggers accept the change only inside that
+   procedure (a transaction-local setting it alone sets). `account_id`
+   storage namespaces, encrypted bytes, provider resource IDs and runtime
+   identities do not change (ADR-202610171904).
+5. **Billing and usage.** Usage up to the cut-over stays with the source;
+   usage after it belongs to the target's billing subject. Replaying a
+   minute never moves it. The source's open period is settled normally.
+6. **Runtime.** The move notifies the owners' caches (`schedd` owner cache,
+   gateway route policy, quota caches) by `pg_notify`, so admission and
+   routing use the target's plan from the next request. Running instances
+   keep running.
+7. **Audit.** Both organizations' activity feeds record the move; the
+   owners of both are mailed.
+
+## Slices
+
+1. ADR, `org_resource_moves`, the move procedure for a project with apps
+   and core children only (refuses bound managed resources), the fit check,
+   and `POST /v1/orgs/{slug}/moves` behind a flag. Memstore parity, PG
+   contract tests.
+2. Managed Postgres databases and caches move with their apps.
+3. Domains, crons, queues, object buckets, alert rules.
+4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`),
+   docs, journey.
+5. Flag on.
+
+## Open questions
+
+- Should a personal account's apps without a project be movable one by one,
+  or only after putting them in a project?
+- Should the move be undoable for a short window, or is a move back the
+  undo?
