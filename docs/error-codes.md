@@ -3244,6 +3244,10 @@ HTTP 409 Conflict · Variable already set
 
 HTTP 409 Conflict · Cache is still bound
 
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
 ### `redis_change_in_progress`
 
 HTTP 409 Conflict · Redis cache change in progress

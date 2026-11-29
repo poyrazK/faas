@@ -377,19 +377,14 @@ func (s *PgStore) ManagedValkeyCacheAppIDs(ctx context.Context, appIDs []string)
 	if len(appIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `select app_id::text from managed_valkey_caches where app_id = any($1::uuid[])`, appIDs)
+	ids, err := sqlc.New().ListManagedValkeyCacheAppIDs(ctx, s.pool, pgUUIDList(appIDs))
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, mapErr(err)
-		}
+	for _, id := range ids {
 		out[id] = true
 	}
-	return out, mapErr(rows.Err())
+	return out, nil
 }
 
 // ManagedValkeyCacheAppIDs implements ManagedValkeyCacheIDsReader in memory.

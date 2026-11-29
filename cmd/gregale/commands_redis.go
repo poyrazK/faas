@@ -109,6 +109,10 @@ func cmdRedisCreate(args []string) int {
 		if err := waitRedisCacheReady(client, cache.Name, redisCreateWait); err != nil {
 			return printErr("Redis cache was created but is not ready", err)
 		}
+		// The create response shows the cache starting; print it as it is now.
+		if ready, err := client.GetRedisCache(context.Background(), cache.Name); err == nil {
+			cache = ready
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(cache))

@@ -10252,6 +10252,11 @@ WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY a.slug;
 
+-- name: ListManagedValkeyCacheAppIDs :many
+-- The caches among a set of apps, for the idle reaper.
+SELECT app_id::text AS app_id FROM managed_valkey_caches
+WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]);
+
 -- name: ReadServicePolicyProject :one
 SELECT preview_service_policy FROM github_deploy_policies
 WHERE project_id = sqlc.arg(project_id)::uuid AND account_id = sqlc.arg(account_id)::uuid;

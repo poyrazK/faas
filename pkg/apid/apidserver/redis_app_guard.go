@@ -24,7 +24,11 @@ import (
 // managedCacheAppRoutes are the mutating app routes a cache still takes.
 var managedCacheAppRoutes = map[string]bool{
 	// A deleted cache comes back with its marker and data snapshot.
-	"POST /v1/apps/{slug}/restore": true,
+	"POST /v1/apps/{slug}/restore":       true,
+	"POST /v1/deleted-apps/{id}/restore": true,
+	// Purging a deleted cache frees its name; the name-taken refusal of
+	// redis create sends the customer here.
+	"POST /v1/deleted-apps/{id}/purge": true,
 }
 
 // refuseManagedCacheAppChange refuses a mutating /v1 app route that

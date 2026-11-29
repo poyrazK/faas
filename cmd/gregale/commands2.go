@@ -3730,10 +3730,21 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// reference missing only from local files is a warning (CLI audit
 		// 2026-10-31). The plain deploy reads them too: without them it
 		// warned that REDIS_URL was undeclared on an app a cache binding had
-		// set it on (prod hunt 2026-11-28). A first deploy has no app yet;
-		// the read then fails and the warning stays.
-		loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
-		appEnv := &loaded
+		// set it on (prod hunt 2026-11-28). Outside --doctor-strict the read
+		// is best effort with a short timeout: a first deploy has no app
+		// yet, and an unreadable app only keeps the local-files warning, not
+		// a "not checked" note.
+		var appEnv *doctorAppEnv
+		if *doctorStrict {
+			loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
+			appEnv = &loaded
+		} else {
+			quick, cancel := context.WithTimeout(ctx, doctorAppEnvQuickTimeout)
+			if loaded := loadDoctorAppEnv(quick, slug, sourceDir); loaded.Reason == "" {
+				appEnv = &loaded
+			}
+			cancel()
+		}
 		rep := runDoctorChecksForApp(sourceDir, doctorShape, appEnv)
 		if projectRequested {
 			// The project root is not one app: the plan scans each Compose
