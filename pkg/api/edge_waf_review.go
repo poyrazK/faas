@@ -52,26 +52,32 @@ type EdgeWAFReviewResponse struct {
 // traffic this CRS rule flags (docs/security.md), and Excluded reports that
 // the rule excludes it now.
 type EdgeWAFReviewGroup struct {
-	RuleID             string    `json:"rule_id"`
-	RuleName           string    `json:"rule_name,omitempty"`
-	RuleMode           string    `json:"rule_mode,omitempty"`
-	CRSRuleID          int       `json:"crs_rule_id"`
-	Category           string    `json:"category"`
-	Path               string    `json:"path"`
-	Events             int       `json:"events"`
-	Detected           int       `json:"detected"`
-	Warned             int       `json:"warned"`
-	Blocked            int       `json:"blocked"`
-	Clients            int       `json:"clients"`
-	TopClientPercent   int       `json:"top_client_percent"`
-	ScannerPercent     int       `json:"scanner_percent"`
-	FirstSeen          time.Time `json:"first_seen"`
-	LastSeen           time.Time `json:"last_seen"`
-	RequestIDs         []string  `json:"request_ids"`
-	KnownFalsePositive string    `json:"known_false_positive,omitempty"`
-	Excluded           bool      `json:"excluded"`
-	Assessment         string    `json:"assessment"`
-	Reason             string    `json:"reason"`
+	RuleID           string `json:"rule_id"`
+	RuleName         string `json:"rule_name,omitempty"`
+	RuleMode         string `json:"rule_mode,omitempty"`
+	CRSRuleID        int    `json:"crs_rule_id"`
+	Category         string `json:"category"`
+	Path             string `json:"path"`
+	Events           int    `json:"events"`
+	Detected         int    `json:"detected"`
+	Warned           int    `json:"warned"`
+	Blocked          int    `json:"blocked"`
+	Clients          int    `json:"clients"`
+	TopClientPercent int    `json:"top_client_percent"`
+	ScannerPercent   int    `json:"scanner_percent"`
+	// Networks counts the distinct /24 (IPv6 /48) networks of the group's
+	// clients; OtherSignatureClients how many of them also tripped a CRS
+	// rule outside the catalog, or catalog rules of another kind (SQL text,
+	// HTML, GraphQL), in the window (amendment 25).
+	Networks              int       `json:"networks"`
+	OtherSignatureClients int       `json:"other_signature_clients"`
+	FirstSeen             time.Time `json:"first_seen"`
+	LastSeen              time.Time `json:"last_seen"`
+	RequestIDs            []string  `json:"request_ids"`
+	KnownFalsePositive    string    `json:"known_false_positive,omitempty"`
+	Excluded              bool      `json:"excluded"`
+	Assessment            string    `json:"assessment"`
+	Reason                string    `json:"reason"`
 }
 
 // EdgeWAFExclusionsRequest is POST /v1/edge-rules/{id}/waf-exclusions: CRS

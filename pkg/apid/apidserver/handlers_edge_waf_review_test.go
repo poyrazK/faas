@@ -27,14 +27,15 @@ func wafReviewRuleParams(accountID, appID string) state.CreateEdgeRuleParams {
 	}
 }
 
-// graphqlDetections are three clients' detections of a GraphQL query in the
-// URL, the documented false positive CRS 942190.
+// graphqlDetections are GraphQL queries from three clients on three
+// networks over three hours: the evidence a documented false positive needs
+// before the review calls it likely (ADR-831 amendment 25).
 func graphqlDetections(ruleID, appID string) []state.EdgeRuleEvent {
 	var out []state.EdgeRuleEvent
-	for i := range 3 {
-		out = append(out, state.EdgeRuleEvent{RuleID: ruleID, AppID: appID, OccurredAt: time.Now().UTC().Add(-time.Duration(i) * time.Minute),
+	for i, ip := range []string{"198.51.100.1", "203.0.113.2", "192.0.2.3"} {
+		out = append(out, state.EdgeRuleEvent{RuleID: ruleID, AppID: appID, OccurredAt: time.Now().UTC().Add(-time.Duration(i) * 90 * time.Minute),
 			Outcome: state.EdgeRuleEventDetected, Method: "GET", Host: "api.example.com", Path: "/graphql",
-			ClientIP: fmt.Sprintf("198.51.100.%d", i+1), RequestID: fmt.Sprintf("req-%d", i), WAFRuleIDs: []int{942190}, WAFScore: 5})
+			ClientIP: ip, RequestID: fmt.Sprintf("req-%d", i), WAFRuleIDs: []int{942190}, WAFScore: 5})
 	}
 	return out
 }
@@ -135,6 +136,17 @@ func TestDashboardEdgeWAFReview(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+	// ADR-831 amendment 25: one client sending SQL injection to one endpoint
+	// trips a catalog signature (942100) but is no false positive: the group
+	// is shown for review, with no Exclude button.
+	attack := state.EdgeRuleEvent{RuleID: rule.ID, AppID: app.ID, OccurredAt: time.Now().UTC(), Outcome: state.EdgeRuleEventDetected,
+		Method: "GET", Host: "api.example.com", Path: "/search", ClientIP: "203.0.113.77", RequestID: "req-attack", WAFRuleIDs: []int{942100}, WAFScore: 5}
+	if err := store.RecordEdgeRuleEvents(ctx, []state.EdgeRuleEvent{attack}); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); !strings.Contains(body, "942100") || strings.Contains(body, "Exclude 942100") {
+		t.Error("a lone client's catalog signature was offered for exclusion, or not shown")
 	}
 
 	path := "/dashboard/apps/edge-waf/edge-rules/" + rule.ID + "/waf-exclusions"
