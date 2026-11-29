@@ -111,8 +111,8 @@ class AlertRuleResponse:
     job_name: str | Unset = UNSET
     """The job a job_failures rule counts; absent when it counts every job of the account."""
     cron_id: UUID | Unset = UNSET
-    """The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the
-    app."""
+    """The cron a cron_missed_runs rule, or a failed_invocations rule with failure_source cron, watches; absent
+    when it watches every cron of the app."""
     slo_id: UUID | Unset = UNSET
     """The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics."""
     synthetic_check_id: UUID | Unset = UNSET

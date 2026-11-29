@@ -244,6 +244,49 @@ func (q *Queries) ListAppBootFailures(ctx context.Context, db DBTX, arg ListAppB
 	return items, nil
 }
 
+const listAppCronLastSuccesses = `-- name: ListAppCronLastSuccesses :many
+SELECT c.id::text AS cron_id,
+       (SELECT coalesce(i.due_at, i.created_at) FROM invocations i
+         WHERE i.cron_id = c.id AND i.source = 'cron' AND i.state = 'completed'
+         ORDER BY i.created_at DESC LIMIT 1)::timestamptz AS http_success_at,
+       (SELECT coalesce(t.scheduled_for, t.created_at) FROM app_tasks t
+         WHERE t.cron_id = c.id AND t.status = 'succeeded'
+         ORDER BY t.created_at DESC LIMIT 1)::timestamptz AS task_success_at
+  FROM crons c
+ WHERE c.app_id = $1::uuid
+`
+
+type ListAppCronLastSuccessesRow struct {
+	CronID        string
+	HttpSuccessAt pgtype.Timestamptz
+	TaskSuccessAt pgtype.Timestamptz
+}
+
+// The cron_missed_runs alert metric (ADR-045 amendment 2): each cron of the
+// app with the scheduled time of its newest successful run, HTTP
+// (invocations) or command (app_tasks). Each lookup walks the cron's own
+// runs newest first through invocations_cron_idx / app_tasks_cron_runs_idx
+// and stops at the first success.
+func (q *Queries) ListAppCronLastSuccesses(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListAppCronLastSuccessesRow, error) {
+	rows, err := db.Query(ctx, listAppCronLastSuccesses, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppCronLastSuccessesRow{}
+	for rows.Next() {
+		var i ListAppCronLastSuccessesRow
+		if err := rows.Scan(&i.CronID, &i.HttpSuccessAt, &i.TaskSuccessAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFailedInvocations = `-- name: ListFailedInvocations :many
 SELECT id, source, path, cron_id, attempts, coalesce(last_error, '')::text AS last_error,
        coalesce(completed_at, created_at)::timestamptz AS failed_at
