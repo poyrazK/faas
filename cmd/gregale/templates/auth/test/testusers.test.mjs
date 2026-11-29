@@ -171,28 +171,30 @@ test('the test code compares in constant time and needs the whole code', () => {
 test('wrong codes for test addresses spend a per-network budget', async t => {
   const upstream = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end('{"error_code":"otp_expired"}') }) })
   const upstreamPort = await listen(upstream)
-  const failed = []
-  let wait = 0
-  const attempts = { check: async () => wait, fail: async entries => { failed.push(entries.length) } }
+  // Counted before forwarding (so parallel guesses each count) and given
+  // back unless GoTrue refused a wrong code: counted is what stays spent.
+  let counted = 0, wait = 0
+  const attempts = { reserve: async entries => { counted += entries.length; return wait }, release: async entries => { counted -= entries.length } }
   const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, attempts })
   const port = await listen(front)
   t.after(() => { front.close(); upstream.close() })
   const post = body => fetch(`http://127.0.0.1:${port}/auth/v1/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   assert.equal((await post({ type: 'email', email: 'ann@shop.test', token: '111111' })).status, 403)
-  assert.deepEqual(failed, [1])
+  assert.equal(counted, 1)
   // Codes for real addresses are GoTrue's to count.
   await post({ type: 'email', email: 'ann@shop.com', token: '111111' })
-  assert.deepEqual(failed, [1])
+  assert.equal(counted, 1)
   // GoTrue reads field names without regard to case, and so does the budget.
   await post({ type: 'sms', Phone: '15555550100', token: '111111' })
-  assert.deepEqual(failed, [1, 1])
+  assert.equal(counted, 2)
   // The right code is never a guess, even when GoTrue refuses it.
   await post({ type: 'sms', phone: '15555550100', token: '424242' })
-  assert.deepEqual(failed, [1, 1])
+  assert.equal(counted, 2)
   wait = 60
   const held = await post({ type: 'email', email: 'ann@shop.test', token: '424242' })
   assert.equal(held.status, 429)
   assert.equal((await held.json()).code, 'too_many_attempts')
+  assert.equal(counted, 2, 'a held guess is given back')
 })
 
 test('no path mails a test address while test users are on', async () => {
@@ -229,4 +231,40 @@ test('a test number never becomes a phone second step or an existing user\'s num
   assert.equal(abroad.status, 422)
   assert.equal((await abroad.json()).code, 'sms_country_not_allowed')
   assert.equal(forwarded, 1)
+})
+
+test('a test number reaches no real user\'s texts, but its own user may repeat it', async t => {
+  let forwarded = 0
+  const upstream = http.createServer((req, res) => { req.resume(); req.on('end', () => { forwarded++; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}') }) })
+  const upstreamPort = await listen(upstream)
+  const user = '0b8f7c4e-2a1d-4c3b-9e8f-7a6b5c4d3e2f', factor = '1c9e8d5f-3b2e-4d4c-8f9e-8b7c6d5e4f3a', other = '2d0f9e6a-4c3f-4e5d-9a0f-9c8d7e6f5a4b'
+  const sends = { recipients: async () => [], take: async () => ({ taken: [] }), release: async () => {} }
+  const testLookups = { exists: async () => true, phoneOf: async id => id === user ? '15555550100' : null, factorPhone: async (id, f) => id === user && f === factor ? '15555550150' : '12025550142' }
+  const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, sends, testLookups })
+  const port = await listen(front)
+  t.after(() => { front.close(); upstream.close() })
+  const token = 'x.' + Buffer.from(JSON.stringify({ sub: user, session_id: 's' })).toString('base64url') + '.y'
+  const call = (method, path, body) => fetch(`http://127.0.0.1:${port}/auth/v1${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
+  // The caller's own test number may be repeated in a profile update.
+  assert.equal((await call('PUT', '/user', { phone: '+1 555 555 0100', data: { name: 'x' } })).status, 200)
+  assert.equal((await call('PUT', '/user', { phone: '+15555550101' })).status, 422)
+  // A phone factor enrolled on a test number before test users were on is not
+  // challenged: the shared code would answer it.
+  const challenge = await call('POST', `/factors/${factor}/challenge`, {})
+  assert.equal(challenge.status, 422)
+  assert.equal((await challenge.json()).code, 'test_number_refused')
+  assert.equal((await call('POST', `/factors/${other}/challenge`, {})).status, 200)
+  assert.equal(forwarded, 2)
+})
+
+test('a test session started at the same moment for the same address is tried again', async () => {
+  let verifies = 0
+  const { admin } = fakeGoTrue({
+    'POST /admin/users': { status: 422, data: { error_code: 'email_exists' } },
+    'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h' } },
+    // The first link was replaced by another session's.
+    'POST /verify': () => ++verifies === 1 ? { status: 403, data: { error_code: 'otp_expired' } } : { status: 200, data: { access_token: 'a', user: { id: 'u' } } },
+  })
+  assert.equal((await createTestSession({ testUsers: on, admin }, { email: 'ci@shop.test' })).access_token, 'a')
+  assert.equal(verifies, 2)
 })

@@ -183,7 +183,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testUserExists = null } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -257,11 +257,11 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
       const send = sends ? sendRoute(req.method, path) : null
       const sms = smsCountries !== null && smsSendPath(req.method, req.url)
       return readBody(req, res, bodyBytes, body => namesTestPhone(body) ? problem(res, 422, 'test_number_refused')
-        : forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers }))
+        : forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers, testLookups }))
     }
     // A test address's test code is exchanged for a real one (testusers.mjs).
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
-      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testUserExists, signIns, securityLog, attempts }))
+      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testLookups, signIns, securityLog, attempts }))
     }
     // Password sign-ins and second-step codes spend failed-attempt budgets
     // the instances share (attempts.mjs).
@@ -272,7 +272,7 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // forwarded as read.
     const send = sends ? sendRoute(req.method, path) : null
     const sms = smsCountries !== null && smsSendPath(req.method, req.url)
-    if (send || sms) return readBody(req, res, bodyBytes, body => forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers }))
+    if (send || sms) return readBody(req, res, bodyBytes, body => forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers, testLookups }))
     // Other answers that hand out a session are read to record it.
     const issuing = signIns ? tokenRoute(req.method, path) : null
     const observe = issuing === null ? null : async (status, answer) => { if (status === 200) signedIn(req, sessionFromAnswer(answer), { trust: issuing === 'refresh_token' ? 'known' : true }) }
@@ -396,6 +396,33 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(body.length) }, { oauth, observe, signedIn, onError: giveBack }).end(body)
 }
 
+// refusedTestNumber reports a request that would let the shared test code
+// answer a real user's texts: a new number for an existing user that is a
+// test number (the caller's own current number may be repeated), or a
+// challenge to a phone factor enrolled on a test number before test users
+// were turned on.
+async function refusedTestNumber({ req, body, send, bearer, testLookups }) {
+  const user = typeof bearer?.sub === 'string' ? bearer.sub : null
+  if (req.method === 'PUT') {
+    const named = testPhoneIn(body)
+    if (named === null) return false
+    const own = user && testLookups ? await testLookups.phoneOf(user) : null
+    return named !== own
+  }
+  if (send?.kind === 'challenge' && user && testLookups) return testPhone(await testLookups.factorPhone(user, send.factor))
+  return false
+}
+
+// testPhoneIn returns the first test number a field GoTrue may read as the
+// phone holds, as GoTrue stores it (digits only), or null.
+function testPhoneIn(body) {
+  let request
+  try { request = JSON.parse(body.toString('utf8')) } catch { return null }
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return null
+  const field = Object.entries(request).find(([key, value]) => key.toLowerCase() === 'phone' && testPhone(value))
+  return field ? field[1].replace(/[\s()+-]/g, '') : null
+}
+
 // namesTestPhone reports whether any field GoTrue may read as the phone
 // (names match without regard to case) holds a test number; refusals use it,
 // so naming the field twice cannot slip one past.
@@ -416,11 +443,16 @@ function testPhoneBody(body) {
 // forwardSend checks a request that may send a message: a texted number
 // against the country allowlist, then the message budgets. A budget GoTrue's
 // refusal shows was not spent is given back.
-async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog, testUsers = null }) {
+async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog, testUsers = null, testLookups = null }) {
   // GoTrue answers a test number with the test code for any text, so one
   // never becomes an existing user's number (PUT /user), whose account the
   // shared code would then open.
-  if (testUsers && req.method === 'PUT' && namesTestPhone(body)) return problem(res, 422, 'test_number_refused')
+  try {
+    if (testUsers && await refusedTestNumber({ req, body, send, bearer, testLookups })) return problem(res, 422, 'test_number_refused')
+  } catch (err) {
+    logFailure('test_number_check_failed')(err)
+    return problem(res, 503, 'auth_unavailable')
+  }
   if (smsCountries && !bodyAllowed(body, smsCountries) && !(testUsers && testPhoneBody(body))) return problem(res, 422, 'sms_country_not_allowed')
   let taken = [], passes = []
   if (send) {
@@ -474,19 +506,28 @@ function testRecipient(recipient) {
 // session it hands over: a test sign-in is a security event. Every test
 // address shares the one code, so wrong codes for test addresses spend a
 // per-network budget (budgets.secondStep) before the code can be guessed.
-async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testUserExists = null, signIns, securityLog, attempts }) {
+async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, testLookups = null, signIns, securityLog, attempts }) {
   let request = null
   try { request = JSON.parse(body.toString('utf8')) } catch { /* GoTrue answers a body it cannot read */ }
   const guarded = attempts && testAddressRequest(request) ? [{ key: budgetKey('test-code', addressBucket(clientAddress(req))), budget: budgets.secondStep }] : []
-  let exchanged = null
+  let exchanged = null, counted = false
+  // Counted before forwarding, as guardAttempt does, so guesses sent in
+  // parallel cannot all pass a check made before any failed; given back
+  // below unless GoTrue refused a wrong code.
+  const giveBack = () => counted ? attempts.release(guarded).catch(logFailure('attempt_budget_failed')) : undefined
   try {
     if (guarded.length) {
-      const wait = await attempts.check(guarded)
-      if (wait > 0) return limited(res, 'too_many_attempts', budgets.secondStep, budgets.secondStep.limit, wait, { error_code: 'too_many_attempts' })
+      const wait = await attempts.reserve(guarded)
+      counted = true
+      if (wait > 0) {
+        await giveBack()
+        return limited(res, 'too_many_attempts', budgets.secondStep, budgets.secondStep.limit, wait, { error_code: 'too_many_attempts' })
+      }
     }
-    exchanged = await testVerifyBody({ testUsers, admin: goTrue, exists: testUserExists }, body)
+    exchanged = await testVerifyBody({ testUsers, admin: goTrue, exists: testLookups?.exists ?? null }, body)
   } catch (err) {
     logFailure('test_code_exchange_failed')(err)
+    await giveBack()
     return problem(res, 503, 'auth_unavailable')
   }
   const test = exchanged !== null || (bodyField(request, 'type') === 'sms' && testPhone(bodyField(request, 'phone')) && matchesTestCode(testUsers, bodyField(request, 'token')))
@@ -496,19 +537,17 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
   const headers = forwardHeaders(req.headers)
   delete headers['content-length']
   const observe = async (status, answer) => {
-    if (status !== 200) {
-      // Only a wrong code is a guess; a right one GoTrue refused (rate limit,
-      // expired link) spends nothing.
-      if (guarded.length && !test && !rightCode && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
-      return
-    }
+    // Only a wrong code GoTrue refused stays counted; a right one (signed in,
+    // or refused for a rate limit or an expired link) spends nothing.
+    if (status === 200 || test || rightCode || status >= 500) await giveBack()
+    if (status !== 200) return
     const session = sessionFromAnswer(answer)
-    if (test) securityLog?.record('test_user_signed_in', { userId: session?.userId ?? null, address: clientAddress(req), detail: { method: request?.type === 'sms' ? 'phone_code' : 'email_code' } })
+    if (test) securityLog?.record('test_user_signed_in', { userId: session?.userId ?? null, address: clientAddress(req), detail: { method: bodyField(request, 'type') === 'sms' ? 'phone_code' : 'email_code' } })
     // A test sign-in neither trusts its network nor alerts: anyone with the
     // shared code could otherwise earn a network trusted status.
     if (signIns) signedIn(req, session, test ? { alert: false, trust: false } : undefined)
   }
-  upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(sent.length) }, { oauth, observe, signedIn }).end(sent)
+  upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(sent.length) }, { oauth, observe, signedIn, onError: giveBack }).end(sent)
 }
 
 // upstreamRequest opens the request to GoTrue and relays its answer, with
@@ -684,9 +723,14 @@ export function start(env = process.env) {
     signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog,
     // Test addresses' codes and sessions (testusers.mjs), outside production.
     testUsers: config.testUsers, goTrue,
-    // The test code signs in only an existing test user: generate_link would
-    // create one past the app's sign-up policy.
-    testUserExists: async email => (await pool.query('SELECT 1 FROM auth.users WHERE lower(email) = $1 AND is_sso_user = false LIMIT 1', [email])).rowCount > 0 })
+    // The test code signs in only an existing test user (generate_link would
+    // create one past the app's sign-up policy), and test numbers never
+    // reach a real user's texts (refusedTestNumber).
+    testLookups: {
+      exists: async email => (await pool.query('SELECT 1 FROM auth.users WHERE lower(email) = $1 AND is_sso_user = false LIMIT 1', [email])).rowCount > 0,
+      phoneOf: async user => (await pool.query('SELECT phone FROM auth.users WHERE id = $1', [user])).rows[0]?.phone ?? null,
+      factorPhone: async (user, factor) => (await pool.query("SELECT phone FROM auth.mfa_factors WHERE id = $1 AND user_id = $2 AND factor_type = 'phone'", [factor, user])).rows[0]?.phone ?? null,
+    } })
   // Lifecycle events publish after requests that may change users, and
   // once at startup for anything recorded while the app was parked.
   const lifecycle = lifecycleConfig(env)

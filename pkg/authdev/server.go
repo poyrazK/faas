@@ -307,9 +307,14 @@ func (s *Server) send(to, subject, detail string) {
 var testCodePattern = regexp.MustCompile(fmt.Sprintf(`^[0-9]{%d,%d}$`, api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits))
 
 // testEmail reports an address under the reserved .test top-level domain.
-func testEmail(email string) bool {
-	return strings.HasSuffix(strings.ToLower(email), ".test") && strings.Contains(email, "@")
-}
+func testEmail(email string) bool { return TestEmail(email) }
+
+// testEmailPattern is the Auth app's (testusers.mjs): labels of letters,
+// digits and hyphens under .test.
+var testEmailPattern = regexp.MustCompile(`(?i)^[^@\s]+@([a-z0-9-]+\.)*[a-z0-9-]+\.test$`)
+
+// TestEmail reports a test email address as a real Auth app reads it.
+func TestEmail(email string) bool { return testEmailPattern.MatchString(strings.TrimSpace(email)) }
 
 // testPhone reports a number in +1 555 555 0100 to 0199: the 555 area code
 // is unassigned and 555-01xx lines are reserved for fiction.

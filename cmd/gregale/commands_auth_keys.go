@@ -430,8 +430,9 @@ type authPublicSettings struct {
 	Impersonation      bool `json:"impersonation"`
 	// TestUsers is absent from Auth apps that predate test users.
 	TestUsers struct {
-		Enabled bool `json:"enabled"`
-		TestApp bool `json:"test_app"`
+		Enabled        bool     `json:"enabled"`
+		TestApp        bool     `json:"test_app"`
+		IgnoredSecrets []string `json:"ignored_secrets"`
 	} `json:"test_users"`
 	Web3 struct {
 		Ethereum bool `json:"ethereum"`

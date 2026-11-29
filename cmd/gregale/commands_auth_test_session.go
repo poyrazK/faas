@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/authdev"
 	"github.com/onebox-faas/faas/pkg/authsettings"
 )
 
@@ -65,8 +66,8 @@ func btoi(b bool) int {
 // authTestSessionBody names a test address by email or phone number.
 func authTestSessionBody(address string) (map[string]string, error) {
 	if strings.Contains(address, "@") {
-		if !strings.HasSuffix(strings.ToLower(address), ".test") {
-			return nil, fmt.Errorf("%s is not under .test; test email addresses end in .test, such as ci@shop.test", address)
+		if !authdev.TestEmail(address) {
+			return nil, fmt.Errorf("%s is not a test address; test email addresses end in .test with letters, digits and hyphens in each label, such as ci@shop.test", address)
 		}
 		return map[string]string{"email": address}, nil
 	}

@@ -134,14 +134,27 @@ export async function createTestSession({ testUsers, admin, phoneUserId }, body)
   if (phone !== null && !testPhone(phone)) throw new HTTPError(400, 'not_a_test_address')
   const created = await admin('POST', '/admin/users', email !== null ? { email, email_confirm: true } : { phone, phone_confirm: true })
   if (created.status !== 200 && !['email_exists', 'phone_exists'].includes(created.data?.error_code)) throw goTrueFailure(created)
-  if (email !== null) {
-    const link = await admin('POST', '/admin/generate_link', { type: 'magiclink', email })
-    if (link.status !== 200) throw goTrueFailure(link)
-    const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
-    if (typeof tokenHash !== 'string') throw new HTTPError(503, 'auth_unavailable')
-    return verified(await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash }))
+  // A user has one link and one password at a time, so a session started at
+  // the same moment for the same address can replace this one's; it is
+  // tried again (parallel CI jobs should still use different addresses).
+  for (let tries = 1; ; tries++) {
+    try {
+      return email !== null ? await emailTestSession(admin, email) : await phoneTestSession(admin, phone, created.status === 200 ? created.data?.id : await phoneUserId(phone))
+    } catch (err) {
+      if (tries >= 3 || !['otp_expired', 'invalid_credentials'].includes(err?.code)) throw err
+    }
   }
-  const id = created.status === 200 ? created.data?.id : await phoneUserId(phone)
+}
+
+async function emailTestSession(admin, email) {
+  const link = await admin('POST', '/admin/generate_link', { type: 'magiclink', email })
+  if (link.status !== 200) throw goTrueFailure(link)
+  const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
+  if (typeof tokenHash !== 'string') throw new HTTPError(503, 'auth_unavailable')
+  return verified(await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash }))
+}
+
+async function phoneTestSession(admin, phone, id) {
   if (typeof id !== 'string') throw new HTTPError(503, 'auth_unavailable')
   // Random, and meeting any password policy: all four classes, and the
   // longest minimum an owner may set (72, GoTrue's bcrypt maximum). A test
