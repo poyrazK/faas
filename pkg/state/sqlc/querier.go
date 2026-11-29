@@ -922,7 +922,9 @@ type Querier interface {
 	// ADR-20261023215834: the app-wide count (no workflow name) counts runs
 	// parked on an event only beyond the plan's parked allowance. A named count
 	// decides schedule overlap, where a parked run is still in progress, so it
-	// counts every unfinished run of that workflow.
+	// counts every unfinished run of that workflow in one environment: the
+	// lane of lane_deployment_id (none is production), since a stage may reuse a
+	// production workflow name (ADR-20261104120000 amendment 2026-11-29).
 	CountActiveWorkflowRunsForAdmission(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForAdmissionParams) (int64, error)
 	// ADR-20261023215834: runs parked on an event count only beyond the plan's
 	// parked allowance.

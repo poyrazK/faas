@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -14,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // adr: 20261104120000 — while stage_workflow_name_reuse_enabled is on,
@@ -67,21 +69,31 @@ func TestPgCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 	}
 
 	production := pgtype.UUID{}
-	if captured, err := captureCloneStoredWorkflowsDB(ctx, pool, app.ID, production); err != nil || captured != nil {
-		t.Fatalf("capture with name reuse off = %+v, %v; want none", captured, err)
+	if on, err := resolveCloneStoredWorkflowCopyDB(ctx, pool, nil); err != nil || on {
+		t.Fatalf("copy decision with name reuse off = %v, %v; want off", on, err)
+	}
+	if captured, err := captureCloneStoredWorkflowsDB(ctx, pool, app.ID, production, false); err != nil || captured != nil {
+		t.Fatalf("capture without copying = %+v, %v; want none", captured, err)
 	}
 	if _, err := s.UpsertRuntimeConfig(ctx, RuntimeConfigUpdate{Key: StageWorkflowNameReuseRuntimeKey, Scope: RuntimeConfigScopeGlobal,
 		DesiredValue: json.RawMessage("true"), ApplyMode: RuntimeConfigApplyHot, Reason: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	captured, err := captureCloneStoredWorkflowsDB(ctx, pool, app.ID, production)
+	if on, err := resolveCloneStoredWorkflowCopyDB(ctx, pool, nil); err != nil || !on {
+		t.Fatalf("copy decision with name reuse on = %v, %v; want on", on, err)
+	}
+	frozenOff := false
+	if on, err := resolveCloneStoredWorkflowCopyDB(ctx, pool, &frozenOff); err != nil || on {
+		t.Fatalf("a re-capture follows the frozen decision, not the key: %v, %v", on, err)
+	}
+	captured, err := captureCloneStoredWorkflowsDB(ctx, pool, app.ID, production, true)
 	if err != nil || captured == nil || len(captured.Workflows) != 2 {
 		t.Fatalf("capture = %+v, %v; want draft and nightly", captured, err)
 	}
-	if err := requireCloneStoredWorkflowsCapturedDB(ctx, pool, project.ID, production, nil); !errors.Is(err, ErrProjectEnvironmentCloneStoredWorkflowCaptureUnavailable) {
+	if err := requireCloneStoredWorkflowsCapturedDB(ctx, pool, project.ID, production, nil, true); !errors.Is(err, ErrProjectEnvironmentCloneStoredWorkflowCaptureUnavailable) {
 		t.Fatalf("uncaptured app = %v", err)
 	}
-	if err := requireCloneStoredWorkflowsCapturedDB(ctx, pool, project.ID, production, []string{app.ID}); err != nil {
+	if err := requireCloneStoredWorkflowsCapturedDB(ctx, pool, project.ID, production, []string{app.ID}, true); err != nil {
 		t.Fatalf("captured app: %v", err)
 	}
 	record := projectCloneWorkloadRecord{snapshot: projectCloneWorkloadSnapshot{StoredWorkflows: captured}}
@@ -132,6 +144,29 @@ func TestPgCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 	}
 	if err := verifyCloneStoredWorkflowRecordDB(ctx, pool, record, mustPgUUID(stage.ID)); err != nil {
 		t.Fatalf("publication of the copy: %v", err)
+	}
+
+	// Runs are counted per environment: a running stage run of "nightly"
+	// is no overlap for production's schedule, and the reverse.
+	stageDep, err := s.CreateDeployment(ctx, Deployment{AppID: app.ID, Kind: DeploymentKindImage, ImageDigest: "sha256:def", Status: DeployPending, Scope: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDeploymentLive(ctx, stageDep.ID); err != nil {
+		t.Fatal(err)
+	}
+	q := sqlc.New()
+	if _, err := q.InsertScheduledWorkflowRun(ctx, pool, sqlc.InsertScheduledWorkflowRunParams{ID: mustPgUUID(uuid.NewString()), AppID: mustPgUUID(app.ID),
+		DeploymentID: mustPgUUID(stageDep.ID), WorkflowName: "nightly", Input: json.RawMessage(`{}`), DefinitionSnapshot: json.RawMessage(`{}`),
+		ScheduledFor: pgtype.Timestamptz{Time: time.Now(), Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.CountActiveWorkflowRunsForAdmission(ctx, pool, sqlc.CountActiveWorkflowRunsForAdmissionParams{AppID: mustPgUUID(app.ID), WorkflowName: "nightly"}); err != nil || n != 0 {
+		t.Fatalf("production's nightly overlap = %d, %v; want the stage's run ignored", n, err)
+	}
+	if n, err := q.CountActiveWorkflowRunsForAdmission(ctx, pool, sqlc.CountActiveWorkflowRunsForAdmissionParams{AppID: mustPgUUID(app.ID), WorkflowName: "nightly",
+		LaneDeploymentID: mustPgUUID(stageDep.ID)}); err != nil || n != 1 {
+		t.Fatalf("the stage's nightly overlap = %d, %v; want its own run", n, err)
 	}
 
 	// Production's live suites reference production's workflow only: the

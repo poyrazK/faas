@@ -662,6 +662,13 @@ workflows without renaming them.
   `stage_workflow_name_reuse_enabled` (apid, global, default off), turned
   on once every apid and schedd runs this release. A read through the
   wrong environment stays 404; a write is 409 while the key is off.
+- **Runs stay in their environment.** `workflow_runs` has no environment
+  column; a run's environment is its pinned deployment's scope (none,
+  `default` or `production` is production). Schedule overlap,
+  `max_concurrent_runs` at dispatch, queue health and run diagnostics
+  count only runs of the same environment, and a workflow's health reads
+  production's runs, so a stage running a reused name never holds or skips
+  production's runs. Failure policies and their pauses stay production's.
 - **Quota.** `WorkflowMaxPerApp` counts each environment's workflow on its
   own, so a reused name counts once per environment.
 - **Clone copies.** While the key is on, a full clone captures the source
@@ -671,10 +678,14 @@ workflows without renaming them.
   suites, reports, live verification, failure history and publish receipts
   stay with the source; a stage's workflow cannot be tested yet. The
   capture reads the key under a share lock and records the decision in the
-  snapshot, so copy and publication follow the capture. Copies count
-  against `WorkflowMaxPerApp` under each app's workflow admission lock; a
-  copy that would pass it refuses the clone. A source with workflows on a
-  project app outside the captured workloads is refused, and publication
+  snapshot; the source-change and configuration-fence re-captures reuse
+  that decision, so turning the key on or off never fails a clone in
+  flight. Copies count against `WorkflowMaxPerApp` under each app's
+  workflow admission lock, at admission (the plan-limit problem `plan_workflows_quota`
+  with limit and observed values) and again when the clone is built. A
+  source with workflows on a project app outside the captured workloads is
+  refused (`source.stored_workflows`, `workload_not_deployed`), and
+  publication
   proves that the stage holds exactly the captured workflows, each
   disabled.
 

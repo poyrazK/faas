@@ -32,10 +32,18 @@ func cloneStoredWorkflowCopyOnDB(ctx context.Context, db sqlc.DBTX) (bool, error
 	return false, nil
 }
 
-func captureCloneStoredWorkflowsDB(ctx context.Context, db sqlc.DBTX, appID string, environment pgtype.UUID) (*projectCloneStoredWorkflows, error) {
-	on, err := cloneStoredWorkflowCopyOnDB(ctx, db)
-	if err != nil || !on {
-		return nil, err
+// resolveCloneStoredWorkflowCopyDB is a capture's stored-workflow decision:
+// the frozen capture's on a re-capture, else the runtime key now.
+func resolveCloneStoredWorkflowCopyDB(ctx context.Context, db sqlc.DBTX, frozen *bool) (bool, error) {
+	if frozen != nil {
+		return *frozen, nil
+	}
+	return cloneStoredWorkflowCopyOnDB(ctx, db)
+}
+
+func captureCloneStoredWorkflowsDB(ctx context.Context, db sqlc.DBTX, appID string, environment pgtype.UUID, copyWorkflows bool) (*projectCloneStoredWorkflows, error) {
+	if !copyWorkflows {
+		return nil, nil
 	}
 	records, err := readCloneStoredWorkflowsDB(ctx, db, appID, environment)
 	if err != nil {
@@ -64,10 +72,9 @@ func readCloneStoredWorkflowsDB(ctx context.Context, db sqlc.DBTX, appID string,
 // requireCloneStoredWorkflowsCapturedDB refuses a source whose environment
 // holds stored workflows on project apps outside the captured workloads,
 // while the clone copies workflows.
-func requireCloneStoredWorkflowsCapturedDB(ctx context.Context, db sqlc.DBTX, projectID string, environment pgtype.UUID, appIDs []string) error {
-	on, err := cloneStoredWorkflowCopyOnDB(ctx, db)
-	if err != nil || !on {
-		return err
+func requireCloneStoredWorkflowsCapturedDB(ctx context.Context, db sqlc.DBTX, projectID string, environment pgtype.UUID, appIDs []string, copyWorkflows bool) error {
+	if !copyWorkflows {
+		return nil
 	}
 	ids := make([]pgtype.UUID, 0, len(appIDs))
 	for _, id := range appIDs {

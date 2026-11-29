@@ -146,3 +146,23 @@ func TestNormalizeCloneStoredWorkflowsCanonicalizesDefinitions(t *testing.T) {
 		t.Fatalf("duplicate names: %v, want ErrConflict", err)
 	}
 }
+
+func TestFrozenCloneStoredWorkflowCopy(t *testing.T) {
+	off := projectCloneWorkloadRecord{}
+	on := projectCloneWorkloadRecord{snapshot: projectCloneWorkloadSnapshot{StoredWorkflows: &projectCloneStoredWorkflows{AppID: "app"}}}
+	for _, tc := range []struct {
+		name    string
+		records []projectCloneWorkloadRecord
+		want    bool
+	}{
+		{"no workloads", nil, false},
+		{"captured with the key off", []projectCloneWorkloadRecord{off}, false},
+		// A capture with the key on records workflows for every workload,
+		// even one with none.
+		{"captured with the key on", []projectCloneWorkloadRecord{on, on}, true},
+	} {
+		if got := frozenCloneStoredWorkflowCopy(tc.records); *got != tc.want {
+			t.Errorf("%s: frozenCloneStoredWorkflowCopy = %v, want %v", tc.name, *got, tc.want)
+		}
+	}
+}

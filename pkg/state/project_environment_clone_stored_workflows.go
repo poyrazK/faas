@@ -88,6 +88,19 @@ func cloneStoredWorkflowsFrom(appID string, records []StoredWorkflow) (projectCl
 	return normalizeCloneStoredWorkflows(captured)
 }
 
+// frozenCloneStoredWorkflowCopy is whether a frozen capture copies stored
+// workflows: a capture taken with the runtime key on records them for every
+// workload, even none.
+func frozenCloneStoredWorkflowCopy(records []projectCloneWorkloadRecord) *bool {
+	copyWorkflows := false
+	for _, record := range records {
+		if record.snapshot.StoredWorkflows != nil {
+			copyWorkflows = true
+		}
+	}
+	return &copyWorkflows
+}
+
 // capturedCloneStoredWorkflows returns each captured workload's workflows by
 // app.
 func capturedCloneStoredWorkflows(records []projectCloneWorkloadRecord) map[string]projectCloneStoredWorkflows {
