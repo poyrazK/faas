@@ -2,14 +2,17 @@ package managedpg
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -28,6 +31,18 @@ func (f rehearsalAppFixture) GetGithubInstallBindingForApp(context.Context, stri
 	return f.binding, nil
 }
 
+type quotaRehearsalDatabases struct {
+	testMigrationDatabases
+	quotaFull bool
+}
+
+func (d *quotaRehearsalDatabases) CreateMigrationRehearsalDatabase(ctx context.Context, account, source, id string, storage int64) (managedpostgres.Database, error) {
+	if d.quotaFull {
+		return managedpostgres.Database{}, managedpostgres.ErrQuotaExceeded
+	}
+	return d.testMigrationDatabases.CreateMigrationRehearsalDatabase(ctx, account, source, id, storage)
+}
+
 func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	catalog, backend := openMigrationRehearsalTest(t)
 	ctx := t.Context()
@@ -35,6 +50,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyRehearsalTestMigration(t, catalog, "20261129125255200_managed_postgres_rehearsal_pull_requests.sql")
+	applyRehearsalTestMigration(t, catalog, "20261129140057427_postgres_rehearsal_retry_generation.sql")
 	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders", RootDir: "apps/orders"}
 	binding := state.GitHubBinding{AppID: app.ID, AccountID: app.AccountID, BindingID: uuid.NewString(), InstallID: 17,
 		RepoID: 39, RepoFullName: "acme/orders", ProductionBranch: "main"}
@@ -53,6 +69,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	baseSQL := "CREATE TABLE orders(id int primary key, fulfillment_note text);"
 	started := 0
 	migrationBindingReady := true
+	var publishErr error
 	apps := &rehearsalAppFixture{app, binding}
 	var published []api.PostgresMigrationPullRequest
 	p := MigrationPullRequests{
@@ -87,10 +104,11 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		},
 		Publish: func(_ context.Context, _ state.GitHubBinding, _ state.App, _ ci.PullRequestState, view api.PostgresMigrationPullRequest) error {
 			published = append(published, view)
-			return nil
+			return publishErr
 		},
 	}
-	worker := MigrationRehearsalWorker{Store: store, Databases: backend, Logger: slog.Default(),
+	databases := &quotaRehearsalDatabases{testMigrationDatabases: backend}
+	worker := MigrationRehearsalWorker{Store: store, Databases: databases, Logger: slog.Default(),
 		Ownership: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }}
 	poll := func() {
 		t.Helper()
@@ -100,7 +118,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if worked, err := p.next(ctx); err != nil || !worked {
+		if worked, err := p.next(ctx); !worked || !errors.Is(err, publishErr) {
 			t.Fatalf("PR reconciliation: worked=%t err=%v", worked, err)
 		}
 	}
@@ -120,6 +138,19 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		if err := worker.cleanup(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	live.Draft = true
+	if _, err := p.Get(ctx, apps.app, binding, live.Number); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("untracked draft got a verdict: %v", err)
+	}
+	live.Draft = false
+	untracked := read()
+	if untracked.Status != "checking" || untracked.Code != "rehearsal_tracking_pending" ||
+		untracked.BaseSHA != firstBase || untracked.HeadSHA != head || untracked.Run != nil {
+		t.Fatalf("verified PR should be pending until its first webhook: %+v", untracked)
+	}
+	if verdict := postgresrehearsal.AssessPullRequest(untracked, firstBase, head).Readiness; verdict.Status != "pending" {
+		t.Fatalf("the gate did not wait for PR tracking: %+v", verdict)
 	}
 	poll()
 	poll()
@@ -151,11 +182,16 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		verdict.Status != "stale" || verdict.Code != "commit_pair_changed" {
 		t.Fatalf("gate accepted old evidence after a base-only advance: %+v", verdict)
 	}
+	publishErr = errors.New("GitHub Checks unavailable")
 	poll()
 	if last := published[len(published)-1]; last.Status != "checking" || last.BaseSHA != secondBase || last.HeadSHA != head || last.Run != nil || started != 1 {
 		t.Fatalf("previous green check was not invalidated first: %+v, starts=%d", last, started)
 	}
 	poll()
+	if current := read(); current.Run == nil || current.Status != "queued" || started != 2 {
+		t.Fatalf("advisory write failure blocked the new rehearsal: %+v", current)
+	}
+	publishErr = nil
 	execute()
 	poll()
 	second := read()
@@ -222,6 +258,38 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	if verdict := postgresrehearsal.AssessPullRequest(read(), firstBase, head).Readiness; verdict.Passed ||
 		verdict.Status != "expired" || verdict.Code != "rehearsal_evidence_expired" {
 		t.Fatalf("gate accepted pruned evidence: %+v", verdict)
+	}
+
+	live.HeadSHA = strings.Repeat("d", 40)
+	databases.quotaFull = true
+	poll()
+	poll()
+	execute()
+	poll()
+	blocked := read()
+	if blocked.Status != "waiting" || blocked.Code != "database_quota_exceeded" ||
+		blocked.Run == nil || blocked.Run.Status != "failed" || blocked.Run.CleanedAt == nil {
+		t.Fatalf("temporary quota failure should wait for a retry: %+v", blocked)
+	}
+	poll()
+	if current := read(); current.Run == nil || current.Run.RunID != blocked.Run.RunID {
+		t.Fatalf("retry ignored its backoff: %+v", current)
+	}
+	if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_migration_rehearsals SET cleaned_at=now()-interval '2 minutes' WHERE run_id=$1", blocked.Run.RunID); err != nil {
+		t.Fatal(err)
+	}
+	databases.quotaFull = false
+	poll()
+	poll()
+	execute()
+	poll()
+	retried := read()
+	if retried.Status != "passed" || retried.BaseSHA != firstBase || retried.HeadSHA != live.HeadSHA ||
+		retried.Run == nil || retried.Run.RunID == blocked.Run.RunID || retried.Run.DatabaseID == blocked.Run.DatabaseID {
+		t.Fatalf("recovered quota did not produce fresh evidence on the same commits: %+v", retried)
+	}
+	if original, err := store.Get(ctx, app.AccountID, app.ID, blocked.Run.RunID); err != nil || original.Status != "failed" {
+		t.Fatalf("the retry lost the previous run: %+v, %v", original, err)
 	}
 }
 

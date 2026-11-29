@@ -20,7 +20,7 @@ RETURNING *;
 
 -- name: SavePostgresRehearsalPullRequest :execrows
 UPDATE managed_postgres_rehearsal_pull_requests
-SET base_sha=sqlc.arg(base_sha), head_sha=sqlc.arg(head_sha), attempt_id=sqlc.narg(attempt_id), opted_in=sqlc.arg(opted_in), status=sqlc.arg(status), code=sqlc.arg(code),
+SET base_sha=sqlc.arg(base_sha), head_sha=sqlc.arg(head_sha), attempt_id=sqlc.narg(attempt_id), attempt_generation=sqlc.arg(attempt_generation), opted_in=sqlc.arg(opted_in), status=sqlc.arg(status), code=sqlc.arg(code),
     published=sqlc.arg(published), next_poll_at=CASE WHEN wake_version=sqlc.arg(observed_wake_version) THEN sqlc.narg(next_poll_at) ELSE now() END,
     lease_id=NULL, lease_until=NULL
 WHERE app_id=sqlc.arg(app_id) AND binding_id=sqlc.arg(binding_id) AND pr_number=sqlc.arg(pr_number) AND lease_id=sqlc.arg(lease_id) AND lease_until > now();

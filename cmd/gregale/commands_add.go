@@ -430,8 +430,8 @@ func cmdAddPostgres(args []string) int {
 		if strings.TrimSpace(*databaseRef) != "" {
 			return printErr("Could not find managed PostgreSQL database", fmt.Errorf("no managed database named or identified %q", reference))
 		}
-		*region = defaultPostgresRegion(ctx, client, *region)
-		if err := addPostgresUnsupported(ctx, client, *region, *access, *availability, *serviceClass, true); err != nil {
+		create.Region = defaultPostgresRegion(ctx, client, create.Region)
+		if err := addPostgresUnsupported(ctx, client, create.Region, *access, *availability, *serviceClass, true); err != nil {
 			return printErr("Cannot create managed PostgreSQL database", err)
 		}
 		database, err = createAddPostgresDatabase(ctx, client, appName, *scope, *environmentKey, create)

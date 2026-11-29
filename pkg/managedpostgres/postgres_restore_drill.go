@@ -2,9 +2,11 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -35,15 +37,52 @@ func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) restoreDrillRun {
 	return out
 }
 
-func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRun) (bool, error) {
-	count, err := sqlc.New().InsertManagedPostgresRestoreDrill(ctx, s.catalog, sqlc.InsertManagedPostgresRestoreDrillParams{
+func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRun, limit int) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultStoreTimeout)
+	defer cancel()
+	tx, err := s.catalog.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, mapPostgresError(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Use the branch reservation owner lock so concurrent starts across
+	// different sources share one allowance.
+	if err := s.lockReservationOwner(ctx, tx, Database{AccountID: r.account, OrgID: r.org}); err != nil {
+		return false, mapPostgresError(err)
+	}
+	q := sqlc.New()
+	used, err := q.CountOutstandingManagedPostgresRestoreDrills(ctx, tx, databaseNullableUUID(r.policySubject))
+	if err != nil {
+		return false, mapPostgresError(err)
+	}
+	if used >= int64(limit) {
+		// A retry may have raced the original insert and must still replay
+		// even when that insert took the last place in the queue.
+		_, err := q.ReadManagedPostgresRestoreDrill(ctx, tx, sqlc.ReadManagedPostgresRestoreDrillParams{
+			SourceDatabaseID: databaseNullableUUID(r.SourceDatabaseID), RunID: databaseNullableUUID(r.RunID),
+			AccountID: databaseNullableUUID(r.account), OrgID: databaseNullableUUID(r.org),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, ErrRestoreDrillQueueFull
+		}
+		return false, mapPostgresError(err)
+	}
+	count, err := q.InsertManagedPostgresRestoreDrill(ctx, tx, sqlc.InsertManagedPostgresRestoreDrillParams{
 		SourceDatabaseID: databaseNullableUUID(r.SourceDatabaseID), RunID: databaseNullableUUID(r.RunID),
 		AccountID: databaseNullableUUID(r.account), OrgID: databaseNullableUUID(r.org),
 		PolicySubjectID: databaseNullableUUID(r.policySubject), TargetDatabaseID: databaseNullableUUID(r.targetID),
 		SourceBackendID: r.backend, SourceBackendFingerprint: r.fingerprint, SourceResourceID: r.sourceResource,
 		PointInTime: databaseNullableTime(r.PointInTime), ExpectTable: r.ExpectTable,
 	})
-	return count == 1, mapPostgresError(err)
+	if err != nil {
+		return false, mapPostgresError(err)
+	}
+	return count == 1, mapPostgresError(tx.Commit(ctx))
+}
+
+func (s *PostgresStore) readRestoreDrillQueueUsed(ctx context.Context, subject string) (int64, error) {
+	count, err := sqlc.New().CountOutstandingManagedPostgresRestoreDrills(ctx, s.catalog, databaseNullableUUID(subject))
+	return count, mapPostgresError(err)
 }
 
 func (s *PostgresStore) getRestoreDrill(ctx context.Context, source Database, runID string) (restoreDrillRun, error) {

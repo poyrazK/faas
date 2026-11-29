@@ -10017,21 +10017,22 @@ type ManagedPostgresPlanExcessNotice struct {
 }
 
 type ManagedPostgresRehearsalPullRequest struct {
-	AppID            pgtype.UUID
-	BindingID        pgtype.UUID
-	PrNumber         int64
-	BaseSha          string
-	HeadSha          string
-	AttemptID        pgtype.UUID
-	OptedIn          bool
-	Status           string
-	Code             string
-	Published        string
-	NextPollAt       pgtype.Timestamptz
-	LeaseID          pgtype.UUID
-	LeaseUntil       pgtype.Timestamptz
-	AttemptNamespace pgtype.UUID
-	WakeVersion      int64
+	AppID             pgtype.UUID
+	BindingID         pgtype.UUID
+	PrNumber          int64
+	BaseSha           string
+	HeadSha           string
+	AttemptID         pgtype.UUID
+	OptedIn           bool
+	Status            string
+	Code              string
+	Published         string
+	NextPollAt        pgtype.Timestamptz
+	LeaseID           pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+	AttemptNamespace  pgtype.UUID
+	WakeVersion       int64
+	AttemptGeneration int64
 }
 
 type ManagedPostgresResize struct {

@@ -50,12 +50,20 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 			}
 			_ = response.Encode(app)
 		case "/v1/orgs/acme/postgres/capabilities":
-			if req.URL.Query().Get("region") != database.Region {
-				t.Errorf("capabilities path %s", req.URL)
+			wantRegion := ""
+			if provisioned {
+				wantRegion = database.Region
+			}
+			if req.URL.Query().Get("region") != wantRegion {
+				t.Errorf("capabilities path %s, want region %q", req.URL, wantRegion)
 			}
 			_ = response.Encode(capabilities)
 		case catalogPath:
 			if req.Method == http.MethodPost {
+				var create api.CreateManagedPostgresDatabaseRequest
+				if err := json.NewDecoder(req.Body).Decode(&create); err != nil || create.Region != database.Region {
+					t.Errorf("create request region = %q, want %q (%v)", create.Region, database.Region, err)
+				}
 				databaseCreates++
 				provisioned = true
 				_ = response.Encode(database)
@@ -128,7 +136,7 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	previousOut := osStdout
 	osStdout = &output
 	t.Cleanup(func() { osStdout = previousOut })
-	args := []string{"--org", "acme", "add", "postgres", "--app", "checkout", "--scope", scope, "--region", database.Region,
+	args := []string{"--org", "acme", "add", "postgres", "--app", "checkout", "--scope", scope,
 		"--environment-key", runtimeKey, "--with-migrations", "--wait-timeout", "0s", "--json"}
 	runSetup := func(wantExit int, extra ...string) addPostgresSetupReport {
 		t.Helper()
@@ -147,7 +155,7 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	}
 
 	plan := runSetup(0, "--dry-run")
-	if plan.Status != "planned" || plan.DatabaseAction != "create" || plan.Bindings[1].Key != addPostgresMigrationKey {
+	if plan.Status != "planned" || plan.DatabaseAction != "create" || plan.Database.Region != database.Region || plan.Bindings[1].Key != addPostgresMigrationKey {
 		t.Fatalf("unexpected dry run: %+v", plan)
 	}
 	mu.Lock()

@@ -23369,6 +23369,10 @@ WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AN
   AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=sqlc.arg(source_resource_id)
 ON CONFLICT (source_database_id,run_id) DO NOTHING;
 
+-- name: CountOutstandingManagedPostgresRestoreDrills :one
+SELECT count(*) FROM managed_postgres_restore_drills
+WHERE policy_subject_id=$1 AND step<>'complete';
+
 -- name: ReadManagedPostgresRestoreDrill :one
 SELECT * FROM managed_postgres_restore_drills
 WHERE source_database_id=$1 AND run_id=$2 AND account_id=$3 AND org_id=$4;

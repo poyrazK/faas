@@ -50443,6 +50443,8 @@ CREATE TABLE public.managed_postgres_rehearsal_pull_requests (
     lease_until timestamp with time zone,
     attempt_namespace uuid DEFAULT gen_random_uuid() NOT NULL,
     wake_version bigint DEFAULT 0 NOT NULL,
+    attempt_generation bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_rehearsal_pull_reques_attempt_generation_check CHECK ((attempt_generation >= 0)),
     CONSTRAINT managed_postgres_rehearsal_pull_requests_pr_number_check CHECK ((pr_number > 0)),
     CONSTRAINT managed_postgres_rehearsal_pull_requests_status_check CHECK ((status = ANY (ARRAY['checking'::text, 'stale'::text, 'waiting'::text, 'queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'blocked'::text, 'skipped'::text, 'expired'::text])))
 );
@@ -89779,6 +89781,13 @@ CREATE INDEX managed_postgres_restore_drills_due ON public.managed_postgres_rest
 --
 
 CREATE INDEX managed_postgres_restore_drills_latest ON public.managed_postgres_restore_drills USING btree (source_database_id, checked_at DESC, run_id DESC) WHERE (status = 'passed'::text);
+
+
+--
+-- Name: managed_postgres_restore_drills_outstanding; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drills_outstanding ON public.managed_postgres_restore_drills USING btree (policy_subject_id) WHERE (step <> 'complete'::text);
 
 
 --

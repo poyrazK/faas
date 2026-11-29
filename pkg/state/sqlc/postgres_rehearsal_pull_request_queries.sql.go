@@ -18,7 +18,7 @@ WHERE (app_id,binding_id,pr_number) = (
     WHERE next_poll_at <= now() AND (lease_until IS NULL OR lease_until < now())
     ORDER BY next_poll_at LIMIT 1 FOR UPDATE SKIP LOCKED
 )
-RETURNING app_id, binding_id, pr_number, base_sha, head_sha, attempt_id, opted_in, status, code, published, next_poll_at, lease_id, lease_until, attempt_namespace, wake_version
+RETURNING app_id, binding_id, pr_number, base_sha, head_sha, attempt_id, opted_in, status, code, published, next_poll_at, lease_id, lease_until, attempt_namespace, wake_version, attempt_generation
 `
 
 func (q *Queries) ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX, leaseID pgtype.UUID) (ManagedPostgresRehearsalPullRequest, error) {
@@ -40,12 +40,13 @@ func (q *Queries) ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX
 		&i.LeaseUntil,
 		&i.AttemptNamespace,
 		&i.WakeVersion,
+		&i.AttemptGeneration,
 	)
 	return i, err
 }
 
 const getPostgresRehearsalPullRequest = `-- name: GetPostgresRehearsalPullRequest :one
-SELECT app_id, binding_id, pr_number, base_sha, head_sha, attempt_id, opted_in, status, code, published, next_poll_at, lease_id, lease_until, attempt_namespace, wake_version FROM managed_postgres_rehearsal_pull_requests
+SELECT app_id, binding_id, pr_number, base_sha, head_sha, attempt_id, opted_in, status, code, published, next_poll_at, lease_id, lease_until, attempt_namespace, wake_version, attempt_generation FROM managed_postgres_rehearsal_pull_requests
 WHERE app_id=$1 AND binding_id=$2 AND pr_number=$3
 `
 
@@ -74,22 +75,24 @@ func (q *Queries) GetPostgresRehearsalPullRequest(ctx context.Context, db DBTX, 
 		&i.LeaseUntil,
 		&i.AttemptNamespace,
 		&i.WakeVersion,
+		&i.AttemptGeneration,
 	)
 	return i, err
 }
 
 const savePostgresRehearsalPullRequest = `-- name: SavePostgresRehearsalPullRequest :execrows
 UPDATE managed_postgres_rehearsal_pull_requests
-SET base_sha=$1, head_sha=$2, attempt_id=$3, opted_in=$4, status=$5, code=$6,
-    published=$7, next_poll_at=CASE WHEN wake_version=$8 THEN $9 ELSE now() END,
+SET base_sha=$1, head_sha=$2, attempt_id=$3, attempt_generation=$4, opted_in=$5, status=$6, code=$7,
+    published=$8, next_poll_at=CASE WHEN wake_version=$9 THEN $10 ELSE now() END,
     lease_id=NULL, lease_until=NULL
-WHERE app_id=$10 AND binding_id=$11 AND pr_number=$12 AND lease_id=$13 AND lease_until > now()
+WHERE app_id=$11 AND binding_id=$12 AND pr_number=$13 AND lease_id=$14 AND lease_until > now()
 `
 
 type SavePostgresRehearsalPullRequestParams struct {
 	BaseSha             string
 	HeadSha             string
 	AttemptID           pgtype.UUID
+	AttemptGeneration   int64
 	OptedIn             bool
 	Status              string
 	Code                string
@@ -107,6 +110,7 @@ func (q *Queries) SavePostgresRehearsalPullRequest(ctx context.Context, db DBTX,
 		arg.BaseSha,
 		arg.HeadSha,
 		arg.AttemptID,
+		arg.AttemptGeneration,
 		arg.OptedIn,
 		arg.Status,
 		arg.Code,

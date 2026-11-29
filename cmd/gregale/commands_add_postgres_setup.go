@@ -88,6 +88,7 @@ func runAddPostgresSetup(ctx context.Context, client *Client, app api.AppRespons
 	database := api.ManagedPostgresDatabase{ID: report.Database.ID, Name: report.Database.Name, Region: report.Database.Region, State: report.Database.State}
 	if report.DatabaseAction == "create" {
 		var err error
+		options.create.Region = report.Database.Region
 		database, err = createAddPostgresDatabase(ctx, postgres, app.Slug, report.Scope, options.runtimeKey, options.create)
 		if err != nil {
 			return report.stop("incomplete", "database_create_failed", "Could not create the database. Rerun setup to check for existing resources.", err)
@@ -153,14 +154,13 @@ func (r *addPostgresSetupReport) plan(ctx context.Context, client addPostgresSet
 			r.issue("database_not_found", "The database selected with --database could not be found.")
 			return nil
 		}
-		if options.create.Region == "" {
-			r.issue("region_required", "Pass --region to create a database, or --database to reuse one.")
-			return nil
-		}
 	}
 	capabilities, err := client.GetManagedPostgresCapabilities(ctx, r.Database.Region)
 	if err != nil {
 		return err
+	}
+	if r.DatabaseAction == "create" && r.Database.Region == "" {
+		r.Database.Region = capabilities.Region
 	}
 	r.checkCapabilities(capabilities, options.create)
 	return r.planBindings(ctx, client, 0)

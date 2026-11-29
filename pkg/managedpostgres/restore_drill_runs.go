@@ -22,7 +22,8 @@ type restoreDrillRun struct {
 }
 
 type restoreDrillStore interface {
-	insertRestoreDrill(context.Context, restoreDrillRun) (bool, error)
+	insertRestoreDrill(context.Context, restoreDrillRun, int) (bool, error)
+	readRestoreDrillQueueUsed(context.Context, string) (int64, error)
 	getRestoreDrill(context.Context, Database, string) (restoreDrillRun, error)
 	claimRestoreDrill(context.Context) (restoreDrillRun, error)
 	saveRestoreDrill(context.Context, restoreDrillRun, bool) error
@@ -86,7 +87,8 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 	if !inWindow || point.Before(earliest) || !point.Before(latest) {
 		return zero, false, fmt.Errorf("%w: choose a point inside the source database's restore window", ErrInvalid)
 	}
-	if _, err := s.restoreDrillAdmission(ctx, source); err != nil {
+	limit, err := s.restoreDrillAdmission(ctx, source)
+	if err != nil {
 		return zero, false, err
 	}
 	if admit != nil {
@@ -100,7 +102,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
 		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
 	}
-	created, err := store.insertRestoreDrill(ctx, run)
+	created, err := store.insertRestoreDrill(ctx, run, limit)
 	if err != nil {
 		return zero, false, err
 	}
@@ -343,6 +345,10 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_sql_check_passed", &now
 	return false, nil
 }
+
+// ErrRestoreDrillQueueFull means the owner already has as many
+// outstanding runs as short-lived branch slots.
+var ErrRestoreDrillQueueFull = errors.New("wait for an outstanding restore drill to finish before starting another")
 
 var (
 	errRestoreDrillSourceChanged = errors.New("restore drill source identity changed")

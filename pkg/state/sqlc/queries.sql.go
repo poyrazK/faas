@@ -12064,6 +12064,18 @@ func (q *Queries) CountOpenUploadSessionsByAccountApp(ctx context.Context, db DB
 	return count, err
 }
 
+const countOutstandingManagedPostgresRestoreDrills = `-- name: CountOutstandingManagedPostgresRestoreDrills :one
+SELECT count(*) FROM managed_postgres_restore_drills
+WHERE policy_subject_id=$1 AND step<>'complete'
+`
+
+func (q *Queries) CountOutstandingManagedPostgresRestoreDrills(ctx context.Context, db DBTX, policySubjectID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countOutstandingManagedPostgresRestoreDrills, policySubjectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwnedActiveOperationJobTasksForPurge = `-- name: CountOwnedActiveOperationJobTasksForPurge :one
 SELECT count(*)::bigint FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
 WHERE t.task_index=0 AND t.status IN ('queued','claimed')

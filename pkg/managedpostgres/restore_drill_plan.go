@@ -86,5 +86,12 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 	if plan.BranchCapacity.Available == 0 {
 		return result("blocked", "restore_drill_branch_limit", "Every short-lived branch slot is in use. Free a slot or wait for a branch to expire.", "free_branch_slot")
 	}
+	queued, err := store.readRestoreDrillQueueUsed(readCtx, PolicySubject(ctx, source.AccountID))
+	if err != nil {
+		return result("unknown", "restore_drill_queue_unknown", "Gregale could not read the outstanding restore drills.", "retry_plan")
+	}
+	if queued >= int64(limit) {
+		return result("blocked", "restore_drill_queue_full", ErrRestoreDrillQueueFull.Error(), "wait_for_restore_drills")
+	}
 	return result("ready", "restore_drill_ready", "The reported restore bounds and current branch capacity support the proposed drill.", "start_restore_drill")
 }

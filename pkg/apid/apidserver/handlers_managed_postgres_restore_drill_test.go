@@ -147,6 +147,15 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 			t.Fatalf("start = %d %s, want %d and status location %s", rec.Code, rec.Body, expected, path)
 		}
 	}
+	planDrill("", "blocked", "restore_drill_queue_full")
+	additional := request
+	additional.RunID = uuid.NewString()
+	queueFull := e.Do(t, http.MethodPost, collection, additional, nil)
+	var problem api.Problem
+	if err := json.Unmarshal(queueFull.Body.Bytes(), &problem); err != nil ||
+		queueFull.Code != http.StatusConflict || problem.Code != "restore_drill_queue_full" {
+		t.Fatalf("full restore-drill queue = %d %s (%v)", queueFull.Code, queueFull.Body, err)
+	}
 	pending := check("pending")
 	if pending.LatestAttempt == nil || pending.LatestAttempt.RunID != request.RunID {
 		t.Fatalf("pending check omitted the latest attempt: %+v", pending)

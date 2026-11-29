@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,11 +43,20 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 	row, err := p.Runs.q.GetPostgresRehearsalPullRequest(ctx, p.Runs.pool, sqlc.GetPostgresRehearsalPullRequestParams{
 		AppID: rehearsalUUID(app.ID), BindingID: rehearsalUUID(binding.BindingID), PrNumber: number,
 	})
-	if err != nil {
+	untracked := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !untracked {
 		return api.PostgresMigrationPullRequest{}, err
 	}
 	out := api.PostgresMigrationPullRequest{PR: number, App: app.Slug}
 	pr, err := p.Resolve(ctx, binding, number)
+	if untracked {
+		if err != nil || ineligibleMigrationPR(binding, pr) != "" {
+			return api.PostgresMigrationPullRequest{}, pgx.ErrNoRows
+		}
+		out.BaseSHA, out.HeadSHA = pr.BaseSHA, pr.HeadSHA
+		out.Status, out.Code = "checking", "rehearsal_tracking_pending"
+		return out, nil
+	}
 	if err != nil {
 		out.Status, out.Code = "unverified", "github_unavailable"
 		return out, nil
@@ -62,6 +72,9 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 		} else {
 			out.Run = &run
 			out.Status, out.Code = managedRunConclusion(run)
+			if retryableMigrationExecution(run) {
+				out.Status = "waiting"
+			}
 		}
 	}
 	return out, nil
@@ -71,7 +84,11 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 // directory. Include a delimiter before the root even for root-level apps so
 // uncoupled receipts from older workers are refreshed once.
 func migrationPRAttempt(row sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string) pgtype.UUID {
-	attempt := uuid.NewSHA1(uuid.UUID(row.AttemptNamespace.Bytes), []byte(pr.BaseSHA+":"+pr.HeadSHA+":"+root))
+	namespace := uuid.UUID(row.AttemptNamespace.Bytes)
+	if row.AttemptGeneration > 0 {
+		namespace = uuid.NewSHA1(namespace, []byte(strconv.FormatInt(row.AttemptGeneration, 10)))
+	}
+	attempt := uuid.NewSHA1(namespace, []byte(pr.BaseSHA+":"+pr.HeadSHA+":"+root))
 	return pgtype.UUID{Bytes: attempt, Valid: true}
 }
 
@@ -148,7 +165,7 @@ func (p *MigrationPullRequests) next(ctx context.Context) (bool, error) {
 	}
 	wake := pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: delay >= 0}
 	n, err := p.Runs.q.SavePostgresRehearsalPullRequest(ctx, p.Runs.pool, sqlc.SavePostgresRehearsalPullRequestParams{
-		BaseSha: row.BaseSha, HeadSha: row.HeadSha, AttemptID: row.AttemptID, OptedIn: row.OptedIn,
+		BaseSha: row.BaseSha, HeadSha: row.HeadSha, AttemptID: row.AttemptID, AttemptGeneration: row.AttemptGeneration, OptedIn: row.OptedIn,
 		Status: row.Status, Code: row.Code, Published: row.Published, NextPollAt: wake,
 		AppID: row.AppID, BindingID: row.BindingID, PrNumber: row.PrNumber, LeaseID: row.LeaseID, ObservedWakeVersion: row.WakeVersion,
 	})
@@ -203,7 +220,7 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 
 	attempt := migrationPRAttempt(*row, pr, app.RootDir)
 	if row.AttemptID != attempt || row.BaseSha != pr.BaseSHA || row.HeadSha != pr.HeadSHA {
-		resetMigrationPR(row, pr, attempt)
+		resetMigrationPR(row, pr, app.RootDir)
 		if row.OptedIn {
 			// GitHub keys a Check Run to the head SHA. Update the previous
 			// result before preparing a rehearsal for the new inputs.
@@ -213,12 +230,6 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 		}
 		return 0, nil
 	}
-	if row.OptedIn && row.Published == "" && row.Status == "checking" {
-		if err := p.publish(ctx, row, binding, app, pr); err != nil {
-			return 0, err
-		}
-	}
-
 	switch row.Status {
 	case "checking", "waiting":
 		p.prepare(ctx, row, binding, app, pr)
@@ -233,7 +244,7 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 			case err != nil:
 				return 0, err
 			default:
-				row.Status, row.Code = managedRunConclusion(run)
+				refreshMigrationAttempt(row, pr, app.RootDir, run)
 			}
 		}
 	}
@@ -244,6 +255,8 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 		}
 	}
 	switch row.Status {
+	case "checking":
+		return 0, nil
 	case "queued", "running":
 		return 8 * time.Second, nil
 	case "waiting":
@@ -256,7 +269,7 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 	return time.Minute, nil
 }
 
-func resetMigrationPR(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, attempt pgtype.UUID) {
+func resetMigrationPR(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string) {
 	code := ""
 	if row.HeadSha != "" {
 		code = "commit_pair_changed"
@@ -267,7 +280,8 @@ func resetMigrationPR(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullR
 	// Previous opt-in authorizes updating the check on the same head while
 	// the new source inputs are being read.
 	row.OptedIn = row.OptedIn && row.HeadSha == pr.HeadSHA
-	row.BaseSha, row.HeadSha, row.AttemptID = pr.BaseSHA, pr.HeadSHA, attempt
+	row.AttemptGeneration = 0
+	row.BaseSha, row.HeadSha, row.AttemptID = pr.BaseSHA, pr.HeadSHA, migrationPRAttempt(*row, pr, root)
 	row.Status, row.Code, row.Published = "checking", code, ""
 }
 
@@ -278,7 +292,7 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 	run, err := p.Runs.Get(ctx, app.AccountID, app.ID, attemptID)
 	if err == nil {
 		row.OptedIn = true
-		row.Status, row.Code = managedRunConclusion(run)
+		refreshMigrationAttempt(row, pr, app.RootDir, run)
 		return
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -339,7 +353,7 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 	case errors.Is(err, ErrMigrationRehearsalConflict):
 		row.Status, row.Code = "waiting", "active_rehearsal_exists"
 	case err == nil:
-		row.Status, row.Code = managedRunConclusion(run)
+		refreshMigrationAttempt(row, pr, app.RootDir, run)
 	default:
 		row.Status, row.Code = "waiting", "rehearsal_unavailable"
 		if problem := api.AsProblem(err); problem != nil {
@@ -361,6 +375,33 @@ func migrationSourceFailure(err error) (string, string) {
 		return "blocked", "invalid_rehearsal_source"
 	}
 	return "waiting", "github_source_unavailable"
+}
+
+func refreshMigrationAttempt(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string, run api.PostgresMigrationRehearsal) {
+	row.Status, row.Code = managedRunConclusion(run)
+	if !retryableMigrationExecution(run) || run.CleanedAt == nil {
+		return
+	}
+	delay := time.Duration(min(row.AttemptGeneration, 4)+1) * time.Minute
+	if time.Since(*run.CleanedAt) < delay {
+		return
+	}
+	row.AttemptGeneration++
+	row.AttemptID = migrationPRAttempt(*row, pr, root)
+	row.Status, row.Code = "checking", "rehearsal_retrying"
+}
+
+func retryableMigrationExecution(run api.PostgresMigrationRehearsal) bool {
+	if run.Status == "expired" {
+		return run.Code == "rehearsal_expired"
+	}
+	if run.Status == "failed" {
+		switch run.Code {
+		case "database_quota_exceeded", "database_not_ready", "provisioning_closed", "rehearsal_unavailable":
+			return true
+		}
+	}
+	return false
 }
 
 func managedRunConclusion(run api.PostgresMigrationRehearsal) (string, string) {
@@ -387,13 +428,14 @@ func exposesMigrationRun(status, code string) bool {
 }
 
 func (p *MigrationPullRequests) publish(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, binding state.GitHubBinding, app state.App, pr ci.PullRequestState) error {
-	key := pr.BaseSHA + "/" + pr.HeadSHA + "/" + row.Status + "/" + row.Code
-	if key == row.Published {
-		return nil
-	}
 	view := api.PostgresMigrationPullRequest{PR: pr.Number, App: app.Slug, BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA, Status: row.Status, Code: row.Code}
+	key := pr.BaseSHA + "/" + pr.HeadSHA + "/" + row.Status + "/" + row.Code
 	if row.AttemptID.Valid && exposesMigrationRun(row.Status, row.Code) {
 		view.Run = &api.PostgresMigrationRehearsal{RunID: uuid.UUID(row.AttemptID.Bytes).String()}
+		key += "/" + view.Run.RunID
+	}
+	if key == row.Published {
+		return nil
 	}
 	if err := p.Publish(ctx, binding, app, pr, view); err != nil {
 		return err

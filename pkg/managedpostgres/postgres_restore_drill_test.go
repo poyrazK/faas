@@ -216,3 +216,75 @@ func TestPostgresRestoreDrillIsResumableAndCleansUp(t *testing.T) {
 		t.Fatalf("previous identity history: %+v %v", history, err)
 	}
 }
+
+func TestPostgresRestoreDrillQueueLimit(t *testing.T) {
+	store, _, ctx, account := postgresStoreFixture(t)
+	provider := &restoreDrillTestProvider{fakeProvider: fakeProvider{
+		capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true,
+	}}
+	clock := time.Now().UTC().Add(-time.Minute)
+	service, err := NewService(testRegistry(t, provider, nil), store, ServiceOptions{
+		Now: func() time.Time { return clock }, ProvisioningEnabled: func() bool { return true },
+		MaxDatabasesPerAccount: func(context.Context, string) (int, error) { return 2, nil },
+		MaxBranchesPerAccount:  func(context.Context, string) (int, error) { return 1, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := make([]Database, 2)
+	for i, name := range []string{"orders", "payments"} {
+		source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: name, Spec: testSpec()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources[i] = source
+	}
+	clock = clock.Add(time.Minute)
+	type attempt struct {
+		source  string
+		req     api.StartManagedPostgresRestoreDrillRequest
+		created bool
+		err     error
+	}
+	const contenders = 6
+	results := make(chan attempt, contenders)
+	for i := range contenders {
+		go func() {
+			id := sources[i%len(sources)].ID
+			req := api.StartManagedPostgresRestoreDrillRequest{RunID: uuid.NewString(), PointInTime: clock.Add(-time.Second)}
+			_, created, err := service.StartRestoreDrill(ctx, account, id, req, nil)
+			results <- attempt{id, req, created, err}
+		}()
+	}
+	var accepted attempt
+	var admitted int
+	for range contenders {
+		result := <-results
+		switch {
+		case result.created && result.err == nil:
+			admitted++
+			accepted = result
+		case !result.created && errors.Is(result.err, ErrRestoreDrillQueueFull):
+		default:
+			t.Errorf("unexpected admission result: %+v", result)
+		}
+	}
+	if admitted != 1 {
+		t.Fatalf("accepted %d concurrent runs, want 1", admitted)
+	}
+	if _, created, err := service.StartRestoreDrill(ctx, account, accepted.source, accepted.req, nil); err != nil || created {
+		t.Fatalf("the full queue blocked an idempotent replay: created=%v err=%v", created, err)
+	}
+	plan, err := service.PlanRestoreDrill(ctx, account, sources[1].ID, api.ManagedPostgresRestoreDrillPlanRequest{}, nil)
+	if err != nil || plan.Status != "blocked" || plan.Code != "restore_drill_queue_full" {
+		t.Fatalf("plan ignored the full queue: %+v %v", plan, err)
+	}
+	if err := service.sweepRestoreDrills(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	next := accepted.req
+	next.RunID = uuid.NewString()
+	if _, created, err := service.StartRestoreDrill(ctx, account, sources[1].ID, next, nil); err != nil || !created {
+		t.Fatalf("drill cleanup did not free the queue slot: created=%v err=%v", created, err)
+	}
+}

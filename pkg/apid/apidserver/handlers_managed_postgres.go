@@ -41,6 +41,8 @@ func managedPostgresProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusServiceUnavailable, "managed_postgres_unavailable", "Managed PostgreSQL unavailable", managedpostgres.UnavailableDetail
 	case errors.Is(err, managedpostgres.ErrNotFound):
 		status, code, title = http.StatusNotFound, "managed_postgres_not_found", "Managed PostgreSQL resource not found"
+	case errors.Is(err, managedpostgres.ErrRestoreDrillQueueFull):
+		status, code, title = http.StatusConflict, "restore_drill_queue_full", "Restore drill queue is full"
 	case errors.Is(err, managedpostgres.ErrConflict):
 		status, code, title = http.StatusConflict, "managed_postgres_conflict", "Managed PostgreSQL resource conflict"
 	case errors.Is(err, managedpostgres.ErrInvalid):
