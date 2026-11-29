@@ -90,10 +90,10 @@ production; both fixed codes and a session API.
    platform-provided scope would close this (not available today). Every test
    address shares one code, so wrong codes for test addresses spend a
    per-network attempt budget, and the code is compared in constant time. Fixed SMS codes
-   (`GOTRUE_SMS_TEST_OTP`) are no longer an owner's passthrough setting; only
-   this setting sets them, for the test numbers alone, and a value an owner
-   set before is ignored with a `managed_secret_ignored` warning rather than
-   refused, so those apps keep starting. Each test sign-in and
+   an owner set by hand (`GOTRUE_SMS_TEST_OTP`, often an app-store
+   reviewer's number in production) keep passing through; test users append
+   the test numbers to them, dropping any owner entry for a test number.
+   Each test sign-in and
    test session is a security event (`test_user_signed_in`).
 10. How a real Auth app honours the test code: GoTrue itself answers the test
    numbers with it (`GOTRUE_SMS_TEST_OTP`), so it never texts them; for a test

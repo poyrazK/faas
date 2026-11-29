@@ -425,3 +425,18 @@ func TestPasswordsAreNotTrimmedAndInvitationLifetimesAreBounded(t *testing.T) {
 		e.must(400, "POST", path, token, map[string]any{"email": "b@example.com", "role": "member", "expires_in": ttl})
 	}
 }
+
+func TestTheOwnerRoleIsFixed(t *testing.T) {
+	newEmu(t, func(o *authdev.Options) { o.Roles = map[string][]string{"member": {"org:read", "projects:write"}} })
+	if _, err := authdev.New(authdev.Options{TestCode: "424242", Roles: map[string][]string{"owner": {"org:read"}}}); err == nil {
+		t.Fatal("an owner role in the authz file was accepted")
+	}
+}
+
+func TestLogoutRefusesAnUnknownScope(t *testing.T) {
+	e := newEmu(t)
+	token := e.signUp("ann@example.com")["access_token"].(string)
+	e.must(400, "POST", "/auth/v1/logout?scope=all", token, nil)
+	e.must(200, "GET", "/auth/v1/user", token, nil)
+	e.must(204, "POST", "/auth/v1/logout?scope=local", token, nil)
+}

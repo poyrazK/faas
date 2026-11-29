@@ -82,10 +82,11 @@ export function bodyField(request, name) {
 }
 
 // testOTPEnv makes GoTrue answer the test phone numbers with the test code
-// instead of texting them.
-export function testOTPEnv(testUsers) {
+// instead of texting them, after any fixed codes the owner set (owned).
+export function testOTPEnv(testUsers, owned = '') {
   if (!testUsers) return {}
-  return { GOTRUE_SMS_TEST_OTP: testPhoneNumbers.map(number => `${number}:${testUsers.code}`).join(',') }
+  const kept = (owned ?? '').split(',').map(entry => entry.trim()).filter(entry => entry && !testPhones.has(entry.split(':')[0].replace(/[\s()+-]/g, '')))
+  return { GOTRUE_SMS_TEST_OTP: [...kept, ...testPhoneNumbers.map(number => `${number}:${testUsers.code}`)].join(',') }
 }
 
 // emailVerifyTypes are the /verify types a test code may stand in for, with
@@ -101,9 +102,11 @@ export async function testVerifyBody({ testUsers, admin, exists = null }, body) 
   if (!testUsers) return null
   let request
   try { request = JSON.parse(body.toString('utf8')) } catch { return null }
-  const linkType = emailVerifyTypes[request?.type]
-  if (!linkType || !testEmail(request.email) || !matchesTestCode(testUsers, request.token)) return null
-  const email = request.email.trim().toLowerCase()
+  // Field names match without regard to case, as GoTrue reads them.
+  const linkType = emailVerifyTypes[bodyField(request, 'type')]
+  const given = bodyField(request, 'email')
+  if (!linkType || !testEmail(given) || !matchesTestCode(testUsers, bodyField(request, 'token'))) return null
+  const email = given.trim().toLowerCase()
   // GoTrue's admin API would make a missing user, past disable_signup and
   // the sign-up restrictions; the test code signs in existing users only
   // (a sign-up page's /otp or /signup makes them, under the app's policy).
@@ -132,6 +135,7 @@ export async function createTestSession({ testUsers, admin, phoneUserId }, body)
   if ((email === null) === (phone === null)) throw new HTTPError(400, 'email_or_phone_required')
   if (email !== null && !testEmail(email)) throw new HTTPError(400, 'not_a_test_address')
   if (phone !== null && !testPhone(phone)) throw new HTTPError(400, 'not_a_test_address')
+  if (phone !== null && testUsers.phoneSignIn === false) throw new HTTPError(409, 'phone_sign_in_off')
   const created = await admin('POST', '/admin/users', email !== null ? { email, email_confirm: true } : { phone, phone_confirm: true })
   if (created.status !== 200 && !['email_exists', 'phone_exists'].includes(created.data?.error_code)) throw goTrueFailure(created)
   // A user has one link and one password at a time, so a session started at

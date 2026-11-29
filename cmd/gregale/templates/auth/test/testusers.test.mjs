@@ -67,6 +67,10 @@ test('a test email address exchanges the test code for a generated link', async 
   }
   assert.equal(await testVerifyBody({ testUsers: on, admin }, Buffer.from('not json')), null)
   assert.equal(await testVerifyBody({ testUsers: null, admin }, body), null)
+  // Field names match without regard to case, as GoTrue reads them.
+  const shouted = Buffer.from(JSON.stringify({ Type: 'email', Email: 'ann@shop.test', Token: '424242' }))
+  assert.notEqual(await testVerifyBody({ testUsers: on, admin }, shouted), null)
+  calls.pop()
   assert.equal(calls.length, 2)
   // Only an existing user: the admin API would make one past the sign-up policy.
   assert.equal(await testVerifyBody({ testUsers: on, admin, exists: async email => email !== 'ann@shop.test' }, body), null)
@@ -267,4 +271,10 @@ test('a test session started at the same moment for the same address is tried ag
   })
   assert.equal((await createTestSession({ testUsers: on, admin }, { email: 'ci@shop.test' })).access_token, 'a')
   assert.equal(verifies, 2)
+})
+
+test('a phone test session on an app without phone sign-in makes no user', async () => {
+  const { admin, calls } = fakeGoTrue({})
+  await assert.rejects(createTestSession({ testUsers: { ...on, phoneSignIn: false }, admin }, { phone: '+15555550100' }), { status: 409, code: 'phone_sign_in_off' })
+  assert.deepEqual(calls, [])
 })

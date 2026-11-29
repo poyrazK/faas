@@ -41,10 +41,9 @@ const passthroughPrefixes = ['GOTRUE_EXTERNAL_', 'GOTRUE_MFA_', 'GOTRUE_PASSWORD
 // Fixed SMS codes come only from the test-user setting, for test numbers
 // outside production (testusers.mjs), never by hand for any number.
 const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT'])
-// Test OTPs are managed by test users (ADR-20261129091127). They used to pass
-// through, so an owner-set value is dropped with a warning rather than
-// refused: an app that set one keeps starting (expand before contract).
-const replacedTestOTPKeys = new Set(['GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL'])
+// Fixed SMS codes an owner set by hand (say for an app-store reviewer's
+// number) keep passing through; test users add the test numbers to them
+// (ADR-20261129091127).
 const rateLimitValue = /^([0-9]{1,9}(\.[0-9]{1,6})?|[0-9]{1,9}\/[0-9]{1,6}(ms|s|m|h))$/
 
 // SMS services GoTrue v2.197.0 sends phone sign-in codes through, with the
@@ -264,14 +263,9 @@ export function runtimeConfig(env, { log = console.error } = {}) {
   for (const flag of ['AUTH_AUTOCONFIRM', 'AUTH_DISABLE_SIGNUP', 'AUTH_LIFECYCLE_EVENTS', 'AUTH_SSO', 'AUTH_ORG_SSO', 'AUTH_OAUTH_SERVER', 'AUTH_OAUTH_REGISTRATION', 'AUTH_IDENTITY_LINKING', 'AUTH_SELF_DELETION', 'AUTH_ORG_CLAIMS', 'AUTH_IMPERSONATION', 'AUTH_ORG_DOMAINS', 'AUTH_SERVICE_ACCOUNTS']) {
     if (env[flag] !== undefined && env[flag] !== '1' && env[flag] !== '0') throw new Error(`Invalid ${flag}`)
   }
-  const passthrough = {}, ignoredSecrets = []
+  const passthrough = {}
   for (const [key, value] of Object.entries(env)) {
     if (!key.startsWith('GOTRUE_')) continue
-    if (replacedTestOTPKeys.has(key)) {
-      ignoredSecrets.push(key)
-      log(JSON.stringify({ level: 'warning', event: 'managed_secret_ignored', key, hint: 'test OTPs come from gregale auth config --test-users; remove the app secret' }))
-      continue
-    }
     if (!passthroughPrefixes.some(prefix => key.startsWith(prefix)) || managedRateLimitKeys.has(key)) throw new Error(`${key} is managed by Gregale; remove the app secret`)
     if (key.startsWith('GOTRUE_RATE_LIMIT_') && !rateLimitValue.test(value)) throw new Error(`${key} must be events per hour such as 30, or events over a duration such as 10/5m`)
     passthrough[key] = value
@@ -338,13 +332,16 @@ export function runtimeConfig(env, { log = console.error } = {}) {
   const branding = brandingConfig(env, site)
   const sessions = sessionPolicy(env)
   const testUsers = testUsersConfig(env, log)
-  Object.assign(gotrueEnv, smsEnv(passthrough, branding.name), samlEnv(env), phoneMFAEnv(passthrough, branding.name), oauthEnv(env), sessions.gotrueEnv, testOTPEnv(testUsers))
+  Object.assign(gotrueEnv, smsEnv(passthrough, branding.name), samlEnv(env), phoneMFAEnv(passthrough, branding.name), oauthEnv(env), sessions.gotrueEnv, testOTPEnv(testUsers, passthrough.GOTRUE_SMS_TEST_OTP))
+  // A phone test session needs phone sign-in; known here, before any user
+  // is made for it (createTestSession).
+  if (testUsers) testUsers.phoneSignIn = gotrueEnv.GOTRUE_EXTERNAL_PHONE_ENABLED === 'true'
   const captcha = captchaConfig(env)
   const retention = env.AUTH_AUDIT_RETENTION_DAYS ?? ''
   if (retention !== '' && (!/^[1-9][0-9]{0,3}$/.test(retention) || Number(retention) > limits.auditRetentionMaxDays)) throw new Error(`AUTH_AUDIT_RETENTION_DAYS must be 1 to ${limits.auditRetentionMaxDays}`)
   const anonymousRetention = env.AUTH_ANONYMOUS_RETENTION_DAYS ?? ''
   if (anonymousRetention !== '' && (!/^[1-9][0-9]{0,3}$/.test(anonymousRetention) || Number(anonymousRetention) > limits.anonymousRetentionMaxDays)) throw new Error(`AUTH_ANONYMOUS_RETENTION_DAYS must be 1 to ${limits.anonymousRetentionMaxDays}`)
-  const config = { ignoredSecrets, external, api, gotrueEnv, redirects, keys: { signing: keys.signing, verifying: keys.verifying }, authz: authzConfig(env.AUTH_AUTHZ), origins: browserOrigins(site, redirects), email, app: branding.name, branding, captcha, lifecycleEvents: env.AUTH_LIFECYCLE_EVENTS === '1', auditRetentionDays: retention === '' ? null : Number(retention), smsCountries: smsCountries(env),
+  const config = { external, api, gotrueEnv, redirects, keys: { signing: keys.signing, verifying: keys.verifying }, authz: authzConfig(env.AUTH_AUTHZ), origins: browserOrigins(site, redirects), email, app: branding.name, branding, captcha, lifecycleEvents: env.AUTH_LIFECYCLE_EVENTS === '1', auditRetentionDays: retention === '' ? null : Number(retention), smsCountries: smsCountries(env),
     // Self-service organization SSO needs SSO itself.
     orgSSO: env.AUTH_ORG_SSO === '1' && gotrueEnv.GOTRUE_SAML_ENABLED === 'true',
     // Organizations may verify email domains and let people at them join
@@ -370,7 +367,7 @@ export function runtimeConfig(env, { log = console.error } = {}) {
 // anyway (published key IDs, enabled providers, rules a sign-up form shows)
 // or harmless. The CLI and dashboard read settings here because app secrets
 // are write-only.
-export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, branding, captcha, lifecycleEvents, auditRetentionDays, smsCountries: countries, orgSSO, anonymousRetentionDays, selfDeletion, orgClaims, signups, impersonation, web3, sessions, orgDomains, domainJoin, serviceAccounts, security, testUsers, testApp, ignoredSecrets = [] }) {
+export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, branding, captcha, lifecycleEvents, auditRetentionDays, smsCountries: countries, orgSSO, anonymousRetentionDays, selfDeletion, orgClaims, signups, impersonation, web3, sessions, orgDomains, domainJoin, serviceAccounts, security, testUsers, testApp }) {
   const passkeys = g.GOTRUE_PASSKEY_ENABLED === 'true'
   const flag = (value, fallback) => value === undefined ? fallback : value === 'true'
   const required = (g.GOTRUE_PASSWORD_REQUIRED_CHARACTERS ?? '').split(':').filter(Boolean)
@@ -406,9 +403,7 @@ export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, bran
     impersonation: impersonation === true,
     // Test addresses sign in with the app's test code (never shown here),
     // and test_app says the owner marked this app as not production.
-    // ignored_secrets names app secrets the app no longer reads (a
-    // hand-set GOTRUE_SMS_TEST_OTP), so gregale auth config can say so.
-    test_users: { enabled: Boolean(testUsers), test_app: testApp === true, ignored_secrets: ignoredSecrets },
+    test_users: { enabled: Boolean(testUsers), test_app: testApp === true },
     // Organizations' service accounts and where they get tokens.
     service_accounts: serviceAccounts === true
       ? { enabled: true, token_endpoint: `${g.API_EXTERNAL_URL}/oauth/token` }

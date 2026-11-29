@@ -2,6 +2,7 @@ package authdev
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -107,11 +108,16 @@ func New(opts Options) (*Server, error) {
 	if !testCodePattern.MatchString(opts.TestCode) {
 		return nil, fmt.Errorf("test code must be %d to %d digits", api.AuthTestCodeMinDigits, api.AuthTestCodeMaxDigits)
 	}
+	// As a real Auth app applies AUTH_AUTHZ: owner is fixed, and an owner's
+	// own admin or member role replaces the built-in one.
+	if _, ok := opts.Roles["owner"]; ok {
+		return nil, errors.New("the owner role is fixed; define other roles in the authz file (owner_role_fixed)")
+	}
 	roles := map[string][]string{}
-	for name, perms := range opts.Roles {
+	for name, perms := range builtinRoles {
 		roles[name] = perms
 	}
-	for name, perms := range builtinRoles {
+	for name, perms := range opts.Roles {
 		roles[name] = perms
 	}
 	opts.Roles = roles

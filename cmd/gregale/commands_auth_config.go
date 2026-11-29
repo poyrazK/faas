@@ -389,10 +389,6 @@ func authTestUsersSummary(settings authPublicSettings) string {
 	if settings.TestUsers.TestApp {
 		state += " (test app)"
 	}
-	if len(settings.TestUsers.IgnoredSecrets) > 0 {
-		// A hand-set fixed SMS code no longer works; say so where owners look.
-		state += "; ignored secrets: " + strings.Join(settings.TestUsers.IgnoredSecrets, ", ") + " (remove them; fixed codes come from --test-users)"
-	}
 	return state
 }
 

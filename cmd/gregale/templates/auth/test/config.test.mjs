@@ -144,7 +144,7 @@ test('enabled providers get this app\'s callback, and settings report only publi
     password: { min_length: 12, required: ['lower', 'digit', 'custom'], leaked_password_check: true },
     mfa: { totp: false, phone: false, recovery_codes: false }, email: { configured: false, provider: null, from: null }, events: { lifecycle: false },
     passkeys: { enabled: false, rp_id: 'shop-auth.gregale.app', origins: ['https://shop-auth.gregale.app'] },
-    branding: { name: 'shop.example.com', color: null, logo_url: null }, captcha: null, security: { new_device_alerts: true, messages_per_recipient: 5, messages_per_network: null, log_days: 30, trusted_network_days: 30 }, activity: { retention_days: null }, anonymous: { enabled: false, retention_days: null }, identity_linking: false, self_deletion: false, organization_claims: false, impersonation: false, test_users: { enabled: false, test_app: false, ignored_secrets: [] }, service_accounts: { enabled: false, token_endpoint: null }, web3: { ethereum: false, solana: false }, sessions: { max_age_minutes: null, idle_minutes: null, single_per_user: false }, organization_domains: { enabled: false, joining: false }, phone: { enabled: false, provider: null, countries: null }, sso: { enabled: false, entity_id: null, acs_url: null, self_service: false }, oauth: { enabled: false, dynamic_registration: false, issuer: null, metadata_url: null, default_audience: null }, keys: { signing: '0A1B2C3D', verifying: ['FFFF0001'] },
+    branding: { name: 'shop.example.com', color: null, logo_url: null }, captcha: null, security: { new_device_alerts: true, messages_per_recipient: 5, messages_per_network: null, log_days: 30, trusted_network_days: 30 }, activity: { retention_days: null }, anonymous: { enabled: false, retention_days: null }, identity_linking: false, self_deletion: false, organization_claims: false, impersonation: false, test_users: { enabled: false, test_app: false }, service_accounts: { enabled: false, token_endpoint: null }, web3: { ethereum: false, solana: false }, sessions: { max_age_minutes: null, idle_minutes: null, single_per_user: false }, organization_domains: { enabled: false, joining: false }, phone: { enabled: false, provider: null, countries: null }, sso: { enabled: false, entity_id: null, acs_url: null, self_service: false }, oauth: { enabled: false, dynamic_registration: false, issuer: null, metadata_url: null, default_audience: null }, keys: { signing: '0A1B2C3D', verifying: ['FFFF0001'] },
   })
   assert.ok(!JSON.stringify(config.settings).includes('provider-secret'))
   assert.deepEqual(runtimeConfig(env()).settings.password, { min_length: 8, required: [], leaked_password_check: true })
@@ -297,24 +297,21 @@ test('owners may tune GoTrue rate limits but not the client address header or te
 })
 
 test('test users set GoTrue test codes only through the setting, outside production', () => {
-  // An owner-set test OTP from before test users is dropped, with a
-  // warning, so the app keeps starting.
-  for (const managed of ['GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL']) {
-    const logged = []
-    const config = runtimeConfig(env({ [managed]: '12025550142:123456' }), { log: line => logged.push(JSON.parse(line)) })
-    assert.equal(config.gotrueEnv[managed], undefined, managed)
-    assert.deepEqual(logged.map(l => [l.event, l.key]), [['managed_secret_ignored', managed]])
-    assert.deepEqual(config.settings.test_users.ignored_secrets, [managed], 'auth config can say the secret is ignored')
-  }
+  // Fixed codes an owner set by hand keep working, and test users add the
+  // test numbers after them.
+  assert.equal(runtimeConfig(env({ GOTRUE_SMS_TEST_OTP: '12025550142:123456' })).gotrueEnv.GOTRUE_SMS_TEST_OTP, '12025550142:123456')
+  const merged = runtimeConfig(env({ GOTRUE_SMS_TEST_OTP: '12025550142:123456,15555550100:999999', AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'staging' })).gotrueEnv.GOTRUE_SMS_TEST_OTP
+  assert.match(merged, /^12025550142:123456,15555550100:424242,/)
+  assert.equal(merged.includes('999999'), false, 'a test number answers with the test code only')
   const off = runtimeConfig(env())
   assert.equal(off.testUsers, null)
   assert.equal(off.gotrueEnv.GOTRUE_SMS_TEST_OTP, undefined)
   const staging = runtimeConfig(env({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'staging' }))
-  assert.deepEqual(staging.settings.test_users, { enabled: true, test_app: false, ignored_secrets: [] })
+  assert.deepEqual(staging.settings.test_users, { enabled: true, test_app: false })
   assert.match(staging.gotrueEnv.GOTRUE_SMS_TEST_OTP, /^15555550100:424242,/)
   assert.equal(JSON.stringify(staging.settings).includes('424242'), false, 'the test code is never public')
   const production = runtimeConfig(env({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'default' }))
-  assert.deepEqual(production.settings.test_users, { enabled: false, test_app: false, ignored_secrets: [] })
+  assert.deepEqual(production.settings.test_users, { enabled: false, test_app: false })
   assert.equal(production.gotrueEnv.GOTRUE_SMS_TEST_OTP, undefined)
-  assert.deepEqual(runtimeConfig(env({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'default', AUTH_TEST_APP: '1' })).settings.test_users, { enabled: true, test_app: true, ignored_secrets: [] })
+  assert.deepEqual(runtimeConfig(env({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'default', AUTH_TEST_APP: '1' })).settings.test_users, { enabled: true, test_app: true })
 })

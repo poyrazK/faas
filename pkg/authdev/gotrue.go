@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -474,6 +475,9 @@ func (s *Server) setPassword(req *request, password string) (int, any) {
 
 func (s *Server) logout(req *request) (int, any) {
 	scope := req.r.URL.Query().Get("scope")
+	if scope != "" && scope != "global" && scope != "local" && scope != "others" {
+		return 400, gotrueError(400, "validation_failed", "Unsupported logout scope "+strconv.Quote(scope))
+	}
 	for id, sess := range s.st.Sessions {
 		if sess.UserID != req.user.ID {
 			continue
