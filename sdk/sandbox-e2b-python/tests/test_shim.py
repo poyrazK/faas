@@ -383,6 +383,44 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
 
+    # adr: 20261122132055 §1 — an answer whose call resumed the session
+    # carries a fresh token, which the next calls use without reading the
+    # session; an upload refused with a fresh token is sent again with it.
+    def test_a_fresh_token_from_the_data_plane_is_used_for_the_next_calls(self) -> None:
+        seen: List[str] = []
+        reads = [0]
+        refuse_upload = [True]
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
+        fresh = {"x-gregale-sandbox-token": "sbx-2", "x-gregale-sandbox-token-expires-at": expires}
+
+        def transport(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> FakeResponse:
+            auth = headers.get("Authorization", "")
+            path = urlsplit(url).path
+            if auth == "Bearer key-1" and method == "GET" and path == f"/v1/sandboxes/{ID}":
+                reads[0] += 1
+            if not auth.startswith("Bearer sbx-"):
+                return self.fake(method, url, headers, body, timeout)
+            seen.append(auth[7:])
+            if method == "PUT" and path.endswith("/files") and refuse_upload[0]:
+                refuse_upload[0] = False
+                res = js(503, {"status": 503, "code": "sandbox_not_ready"})
+                res.headers.update({"Retry-After": "0", **fresh})
+                return res
+            res = self.fake(method, url, {**headers, "Authorization": "Bearer sbx-1"}, body, timeout)
+            if auth == "Bearer sbx-1":
+                res.headers.update(fresh)  # this call resumed the session onto a new VM
+            return res
+
+        sbx = Sandbox.create(**{**self.opts, "transport": transport})
+        seen.clear()
+        sbx.commands.run("echo one")
+        sbx.commands.run("echo two")
+        self.assertEqual(seen, ["sbx-1", "sbx-2"])
+        before = reads[0]
+        sbx.files.write("notes/b.txt", "hi")
+        self.assertEqual(seen[2:], ["sbx-2", "sbx-2"])
+        self.assertEqual(reads[0], before, "the retry read the session")
+
     def test_a_terminal_is_driven_through_its_input(self) -> None:
         sbx = Sandbox.create(**self.opts)
         term = sbx.pty.create(PtySize(rows=24, cols=80))

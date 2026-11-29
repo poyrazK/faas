@@ -434,3 +434,43 @@ test('a persistent session pauses, resumes on connect and forks', async () => {
   assert.deepEqual(fake.forkReq, { count: 1, labels: { run: 'a' } });
   assert.deepEqual(forks.map((f) => f.sandboxId), [FORK]);
 });
+
+// adr: 20261122132055 §1 — an answer whose call resumed the session carries
+// a fresh token, which the next calls use without reading the session; an
+// upload refused with a fresh token is sent again with it at once.
+test('a fresh token from the data plane is used for the next calls', async () => {
+  const fake = new FakeGregale();
+  const seen: string[] = [];
+  let reads = 0;
+  let refuseUpload = true;
+  const fresh = { 'X-Gregale-Sandbox-Token': 'sbx-2', 'X-Gregale-Sandbox-Token-Expires-At': new Date(Date.now() + 900_000).toISOString() };
+  const inner = fake.fetch;
+  const wrapped = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    const auth = headers.get('Authorization') ?? '';
+    const path = new URL(String(input)).pathname;
+    if (auth === 'Bearer key-1' && (init.method ?? 'GET') === 'GET' && path === `/v1/sandboxes/${ID}`) reads++;
+    if (!auth.startsWith('Bearer sbx-')) return await inner(input, init);
+    seen.push(auth.slice(7));
+    if (path.endsWith('/files') && init.method === 'PUT' && refuseUpload) {
+      refuseUpload = false;
+      return new Response(JSON.stringify({ status: 503, code: 'sandbox_not_ready' }), { status: 503, headers: { 'Retry-After': '0', ...fresh } });
+    }
+    headers.set('Authorization', 'Bearer sbx-1');
+    const res = await inner(input, { ...init, headers });
+    if (auth !== 'Bearer sbx-1') return res;
+    // The first call resumed the session onto a new VM.
+    const out = new Headers(res.headers);
+    for (const [k, v] of Object.entries(fresh)) out.set(k, v);
+    return new Response(res.body, { status: res.status, headers: out });
+  };
+  const sbx = await Sandbox.create('base', { apiKey: 'key-1', apiBase: API, fetch: wrapped as typeof fetch });
+  seen.length = 0;
+  await sbx.commands.run('echo one');
+  await sbx.commands.run('echo two');
+  assert.deepEqual(seen, ['sbx-1', 'sbx-2']);
+  const before = reads;
+  await sbx.files.write('notes/b.txt', 'hi');
+  assert.deepEqual(seen.slice(2), ['sbx-2', 'sbx-2']);
+  assert.equal(reads, before, 'the retry read the session');
+});

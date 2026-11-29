@@ -304,10 +304,11 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 
 - **Trigger.** A call whose token names no VM (read while paused or starting), or whose VM is gone: the node is unreachable, or vmmd answers NotFound before the first frame.
 - **RPC.** gatewayd-internal calls apid's `Auth.ResumeSandboxForCall(token)` over the existing apid client. apid verifies the token and refuses a suspended or deleted account. A paused or pausing session gets a resume request, written as `POST /resume` writes it and audited once as `sandbox.resume_requested` with `implicit: true`. A ready or frozen session with a placement gets a fresh token naming its node and instance. An ended or closing session is NotFound. With persistent sessions off the answer is FailedPrecondition.
-- **Waiting.** The gateway asks every 500 ms for up to `SandboxResumeWaitSec` (30 s). It then runs the call on the new VM and returns the fresh token in the `X-Gregale-Sandbox-Token` response header for the caller's next calls. A session still resuming at the deadline answers 503 `sandbox_not_ready` with `Retry-After: 2`.
+- **Waiting.** The gateway asks every 500 ms for up to `SandboxResumeWaitSec` (30 s). It then runs the call on the new VM and returns the fresh token in the `X-Gregale-Sandbox-Token` response header, with its expiry in `X-Gregale-Sandbox-Token-Expires-At` (RFC 3339), for the caller's next calls. A session still resuming at the deadline answers 503 `sandbox_not_ready` with `Retry-After: 2`.
 - **Uploads are not replayed.** An upload that met the old VM has spent its body. It answers 503 with `Retry-After: 0` and the fresh token in the header.
 - **Unchanged answers.** apid answers FailedPrecondition, or Unimplemented (an apid from before this amendment, release N-1). Or the fresh token names the same VM. The call then keeps its original 404, 409 or 503. A gateway without the apid client behaves as before.
-- **Not yet:** preview hosts of a paused session (they still need an explicit resume); the clients reading `X-Gregale-Sandbox-Token` (they re-read the session with `GET` today).
+- **Clients.** The E2B shims (TypeScript and Python) and the Agents SDK keep a fresh token from any data-plane answer, a refusal included. A refusal that carries one (the upload case) is retried with it at once; otherwise they re-read the session with `GET` as before.
+- **Not yet:** preview hosts of a paused session (they still need an explicit resume).
 
 ## Open questions
 

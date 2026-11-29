@@ -109,6 +109,7 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 			}
 			st.token, st.claims = res.Token, &c
 			st.w.Header().Set(api.SandboxTokenHeader, res.Token)
+			st.w.Header().Set(api.SandboxTokenExpiresHeader, c.ExpiresAt.UTC().Format(time.RFC3339))
 			return c, nil
 		}
 		if !h.now().Before(deadline) {

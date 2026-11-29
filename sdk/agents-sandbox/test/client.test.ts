@@ -274,6 +274,47 @@ test('a stale token is re-minted once', async () => {
   assert.equal(fake.reads, reads + 1);
 });
 
+// adr: 20261122132055 §1 — an answer whose call resumed the session carries
+// a fresh token, which the next calls use without reading the session; a
+// refusal that carries one is retried with it at once.
+test('a fresh token from the data plane is used for the next calls', async () => {
+  const fake = new FakeGregale();
+  const seen: string[] = [];
+  let answer: 'fresh' | 'refuse' | 'plain' = 'plain';
+  const expires = new Date(Date.now() + 900_000).toISOString();
+  const wrapped = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    const auth = headers.get('Authorization') ?? '';
+    if (!auth.startsWith('Bearer sbx-')) return await fake.fetch(input, init);
+    seen.push(auth.slice(7));
+    const mode = answer;
+    answer = 'plain';
+    if (mode === 'refuse') {
+      return new Response(JSON.stringify({ status: 503, code: 'sandbox_not_ready' }), { status: 503,
+        headers: { 'Retry-After': '0', 'X-Gregale-Sandbox-Token': 'sbx-fresh-2', 'X-Gregale-Sandbox-Token-Expires-At': expires } });
+    }
+    if (auth.startsWith('Bearer sbx-fresh')) headers.set('Authorization', `Bearer sbx-${fake.tokens}`);
+    const res = await fake.fetch(input, { ...init, headers });
+    if (mode !== 'fresh') return res;
+    const out = new Headers(res.headers);
+    out.set('X-Gregale-Sandbox-Token', 'sbx-fresh-1');
+    out.set('X-Gregale-Sandbox-Token-Expires-At', expires);
+    return new Response(res.body, { status: res.status, headers: out });
+  };
+  const client = new GregaleSandboxClient({ apiKey: 'key-1', apiBase: API, fetch: wrapped as typeof fetch, readyTimeoutMs: 10_000 });
+  const session = await client.create();
+  const reads = fake.reads;
+  seen.length = 0;
+  answer = 'fresh';
+  await session.exec({ cmd: 'true' });
+  await session.exec({ cmd: 'true' });
+  assert.equal(seen[1], 'sbx-fresh-1');
+  answer = 'refuse';
+  await session.exec({ cmd: 'true' });
+  assert.deepEqual(seen.slice(2), ['sbx-fresh-1', 'sbx-fresh-2']);
+  assert.equal(fake.reads, reads, 'a call read the session');
+});
+
 test('ports carry their token outside the session state', async () => {
   const { fake, client } = setup();
   const session = await client.create();

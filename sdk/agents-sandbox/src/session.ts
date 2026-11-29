@@ -321,19 +321,38 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
-   * A data-plane call. A token the data plane no longer takes (expired, or
-   * minted before the session was placed) is re-minted once.
+   * A data-plane call. A fresh token an answer carries (the call resumed the
+   * session, or found it moved; ADR-20261122132055 §1) is kept for the next
+   * calls. A token the data plane no longer takes (expired, or minted before
+   * the session was placed) is re-minted once, unless the refusal itself
+   * carried a fresh one (an upload that met the old VM), which the retry uses.
    */
   async #call(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<Response> {
     const url = `/v1/sandboxes/${this.sandboxId}${path}`;
     try {
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     } catch (err) {
-      const stale = err instanceof GregaleApiError && ((err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready');
+      if (!(err instanceof GregaleApiError)) throw err;
+      const fresh = this.#adoptHeaders(err.headers);
+      const stale = (err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready';
       if (!stale) throw err;
-      this.#token = undefined;
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      if (!fresh) this.#token = undefined;
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     }
+  }
+
+  #adopt(res: Response): Response {
+    this.#adoptHeaders(res.headers);
+    return res;
+  }
+
+  /** Keeps a fresh token from an answer's headers; reports whether there was one. */
+  #adoptHeaders(headers?: Headers): boolean {
+    const value = headers?.get('X-Gregale-Sandbox-Token');
+    const expires = Date.parse(headers?.get('X-Gregale-Sandbox-Token-Expires-At') ?? '');
+    if (!value || Number.isNaN(expires)) return false;
+    this.#token = { value, expires };
+    return true;
   }
 
   async #json<T>(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<T> {

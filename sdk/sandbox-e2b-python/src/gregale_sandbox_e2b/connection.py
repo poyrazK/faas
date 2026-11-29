@@ -7,7 +7,7 @@ import json
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .api import Api, ApiError, Response, to_sandbox_error
 from .errors import SandboxNotFoundException, TimeoutException
@@ -18,6 +18,24 @@ PAUSED = {"pausing", "paused", "resuming"}
 LIVE = {"queued", "starting", "ready", "frozen"} | PAUSED
 PLACED = {"ready", "frozen"}
 MARGIN_S = 60.0
+#: A data-plane answer whose call resumed the session, or found it moved,
+#: carries a fresh token and its expiry (ADR-20261122132055 §1).
+TOKEN_HEADER = "X-Gregale-Sandbox-Token"
+TOKEN_EXPIRES_HEADER = "X-Gregale-Sandbox-Token-Expires-At"
+
+
+def _header(headers: Optional[Mapping[str, str]], name: str) -> Optional[str]:
+    """A header by name, whatever case the transport keeps it in."""
+    if not headers:
+        return None
+    value = headers.get(name)
+    if value is not None:
+        return value
+    lower = name.lower()
+    for key, value in headers.items():
+        if key.lower() == lower:
+            return value
+    return None
 
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
@@ -74,19 +92,39 @@ class Connection:
         return self._token[0]
 
     def call(self, method: str, sub: str, **args: Any) -> Response:
-        """A data-plane call; a token the data plane no longer takes is re-minted once."""
+        """A data-plane call. A fresh token an answer carries is kept for the
+        next calls; a token the data plane no longer takes is re-minted once,
+        unless the refusal itself carried a fresh one (an upload that met the
+        session's old VM), which the retry uses."""
         path = self.path + sub
         try:
             try:
-                return self.api.data(method, path, self.token(), **args)
+                return self._adopt(self.api.data(method, path, self.token(), **args))
             except ApiError as err:
+                fresh = self._adopt_headers(err.headers)
                 stale = (err.status == 404 and err.code == "") or err.code == "sandbox_not_ready"
                 if not stale:
                     raise
-                self._token = None
-                return self.api.data(method, path, self.token(), **args)
+                if not fresh:
+                    self._token = None
+                return self._adopt(self.api.data(method, path, self.token(), **args))
         except ApiError as err:
             raise to_sandbox_error(err, f"{method} {sub}") from err
+
+    def _adopt(self, res: Response) -> Response:
+        self._adopt_headers(res.headers)
+        return res
+
+    def _adopt_headers(self, headers: Optional[Mapping[str, str]]) -> bool:
+        """Keeps a fresh token from an answer's headers; reports whether there was one."""
+        token, expires = _header(headers, TOKEN_HEADER), _header(headers, TOKEN_EXPIRES_HEADER)
+        if not token or not expires:
+            return False
+        try:
+            self._token = (token, parse_time(expires).timestamp())
+        except ValueError:
+            return False
+        return True
 
     def json(self, method: str, sub: str, **args: Any) -> Any:
         res = self.call(method, sub, **args)

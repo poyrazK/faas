@@ -38,6 +38,12 @@ const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'pause
 export const PAUSED = new Set(['pausing', 'paused', 'resuming']);
 const PLACED = new Set(['ready', 'frozen']);
 const MARGIN_MS = 60_000;
+/**
+ * A data-plane answer whose call resumed the session, or found it moved,
+ * carries a fresh token and its expiry (ADR-20261122132055 §1).
+ */
+export const TOKEN_HEADER = 'X-Gregale-Sandbox-Token';
+export const TOKEN_EXPIRES_HEADER = 'X-Gregale-Sandbox-Token-Expires-At';
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -95,21 +101,42 @@ export class Connection {
     return this.#token!.value;
   }
 
-  /** A data-plane call; a token the data plane no longer takes is re-minted once. */
+  /**
+   * A data-plane call. A fresh token an answer carries is kept for the next
+   * calls; a token the data plane no longer takes is re-minted once, unless
+   * the refusal itself carried a fresh one (an upload that met the session's
+   * old VM), which the retry uses.
+   */
   async call(method: string, sub: string, args: RequestArgs = {}): Promise<Response> {
     const path = this.path + sub;
     try {
       try {
-        return await this.api.data(method, path, await this.#token_(), args);
+        return this.#adopt(await this.api.data(method, path, await this.#token_(), args));
       } catch (err) {
-        const stale = err instanceof ApiError && ((err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready');
+        if (!(err instanceof ApiError)) throw err;
+        const fresh = this.#adoptHeaders(err.headers);
+        const stale = (err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready';
         if (!stale) throw err;
-        this.#token = undefined;
-        return await this.api.data(method, path, await this.#token_(), args);
+        if (!fresh) this.#token = undefined;
+        return this.#adopt(await this.api.data(method, path, await this.#token_(), args));
       }
     } catch (err) {
       throw toSandboxError(err, `${method} ${sub}`);
     }
+  }
+
+  #adopt(res: Response): Response {
+    this.#adoptHeaders(res.headers);
+    return res;
+  }
+
+  /** Keeps a fresh token from an answer's headers; reports whether there was one. */
+  #adoptHeaders(headers?: Headers): boolean {
+    const value = headers?.get(TOKEN_HEADER);
+    const expires = Date.parse(headers?.get(TOKEN_EXPIRES_HEADER) ?? '');
+    if (!value || Number.isNaN(expires)) return false;
+    this.#token = { value, expires };
+    return true;
   }
 
   async json<T>(method: string, sub: string, args: RequestArgs = {}): Promise<T> {

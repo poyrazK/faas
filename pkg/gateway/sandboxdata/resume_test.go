@@ -68,6 +68,9 @@ func TestCallToAMovedSessionResumesIt(t *testing.T) {
 	if got := rec.Header().Get(api.SandboxTokenHeader); got != res.fresh {
 		t.Fatalf("%s = %q, want the fresh token", api.SandboxTokenHeader, got)
 	}
+	if got := rec.Header().Get(api.SandboxTokenExpiresHeader); got != placed().ExpiresAt.UTC().Format(time.RFC3339) {
+		t.Fatalf("%s = %q, want the fresh token's expiry", api.SandboxTokenExpiresHeader, got)
+	}
 	if asked := res.asked(); len(asked) != 2 || asked[0] != old {
 		t.Fatalf("apid asked with %d tokens, first %q", len(asked), asked[0])
 	}

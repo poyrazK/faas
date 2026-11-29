@@ -178,6 +178,8 @@ const (
 	// answer whose call resumed the session or found it moved
 	// (ADR-20261122132055 §1): use it for the session's next calls.
 	SandboxTokenHeader = "X-Gregale-Sandbox-Token"
+	// SandboxTokenExpiresHeader is that token's expiry, RFC 3339.
+	SandboxTokenExpiresHeader = "X-Gregale-Sandbox-Token-Expires-At"
 
 	// Templates (ADR-20261027090013 step 10, part three).
 	// CodeSandboxTemplateNotFound: the account has no template of that name.
