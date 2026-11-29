@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -109,7 +110,44 @@ func (s *server) evaluateRollbackOn5xx(ctx context.Context, telemetry rollbackOn
 			return err
 		}
 	}
+	if owned, err := s.configGuardOwnsFailure(ctx, c); err != nil || owned {
+		return err
+	}
 	return s.autoRollbackOn5xx(ctx, c, requests, serverErrors)
+}
+
+// configGuardOwnsFailure reports whether the release's configuration changed
+// after it was created and that change's guard is still judging it, or
+// blamed and restored the config (ADR-1451). Prod hunt r85: a crashing
+// variable set after a deploy rolled back the innocent code while the guard
+// closed clean. The release is judged again on the next sweep; once the
+// guard closes clean, the failure is the code's.
+func (s *server) configGuardOwnsFailure(ctx context.Context, c state.RollbackOn5xxCandidate) (bool, error) {
+	guards, ok := s.store.(state.ConfigRevisionStore)
+	if !ok {
+		return false, nil
+	}
+	scopes := []string{"default"}
+	if scope := strings.TrimSpace(c.Scope); scope != "" && scope != "default" {
+		scopes = append(scopes, scope)
+	}
+	for _, scope := range scopes {
+		guard, err := guards.LatestConfigGuard(ctx, c.AppID, scope)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("read config guard: %w", err)
+		}
+		if !guard.LastChangeAt.After(c.CreatedAt) {
+			continue
+		}
+		switch guard.Status {
+		case state.ConfigGuardWatching, state.ConfigGuardRestored, state.ConfigGuardRegressed:
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // rollbackOn5xxCounts reads the release's requests and the 5xx its

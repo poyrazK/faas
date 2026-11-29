@@ -149,9 +149,12 @@ SELECT * FROM app_config_guard_secrets WHERE guard_id = sqlc.arg(guard_id)::uuid
 -- (those carry no deployment; see the WHERE clause).
 -- Old config: requests in the baseline window before the guard opened.
 -- Telemetry is minute-bucketed, so instance start time attributes the change
--- minute. Only deployments that existed when the guard opened count: a
--- release deployed during the guard is judged by its own rollout, not
--- blamed on the config. Uses request_telemetry_app_dep_received_idx.
+-- minute. Only deployments that existed at the latest change count: a
+-- release deployed after it is judged by its own rollout, not blamed on the
+-- config. One deployed between an earlier write and a later one that joined
+-- the guard serves the new config, so it counts (prod hunt r85: the guard
+-- skipped it, closed clean, and the first-wake rollback reverted the code
+-- instead). Uses request_telemetry_app_dep_received_idx.
 -- A default-scope value overlays every environment, so its guard also judges
 -- the project production lane (ADR-1451 amendment 1).
 WITH scoped AS (
@@ -159,7 +162,7 @@ WITH scoped AS (
     WHERE d.app_id = sqlc.arg(app_id)::uuid
       AND (COALESCE(NULLIF(d.scope, ''), 'default') = sqlc.arg(scope)::text
            OR (sqlc.arg(scope)::text = 'default' AND d.scope = 'production'))
-      AND d.created_at <= sqlc.arg(opened_at)::timestamptz
+      AND d.created_at <= sqlc.arg(changed_at)::timestamptz
 ), rows AS (
     SELECT t.count::bigint AS weight, t.status,
         (t.received_at >= date_trunc('minute', sqlc.arg(changed_at)::timestamptz) AND (

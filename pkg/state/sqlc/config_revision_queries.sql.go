@@ -20,11 +20,11 @@ WITH scoped AS (
       AND d.created_at <= $3::timestamptz
 ), rows AS (
     SELECT t.count::bigint AS weight, t.status,
-        (t.received_at >= date_trunc('minute', $4::timestamptz) AND (
+        (t.received_at >= date_trunc('minute', $3::timestamptz) AND (
             NULLIF(t.instance_id, '') IS NULL
-            OR (i.id IS NOT NULL AND (i.started_at IS NULL OR i.started_at >= $4::timestamptz)))) AS fresh,
-        (t.received_at >= $5::timestamptz
-            AND t.received_at < date_trunc('minute', $3::timestamptz)) AS old
+            OR (i.id IS NOT NULL AND (i.started_at IS NULL OR i.started_at >= $3::timestamptz)))) AS fresh,
+        (t.received_at >= $4::timestamptz
+            AND t.received_at < date_trunc('minute', $5::timestamptz)) AS old
     FROM request_telemetry t
     LEFT JOIN instances i ON i.id = CASE WHEN t.instance_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         THEN t.instance_id::uuid END
@@ -37,7 +37,7 @@ WITH scoped AS (
            -- only the default scope's guard counts it.
            OR (t.deployment_id = '00000000-0000-0000-0000-000000000000'::uuid
                AND NOT t.platform_refusal AND $2::text = 'default'))
-      AND t.received_at >= $5::timestamptz AND t.received_at < $6::timestamptz
+      AND t.received_at >= $4::timestamptz AND t.received_at < $6::timestamptz
 )
 SELECT
     COALESCE(SUM(weight) FILTER (WHERE fresh), 0)::bigint AS new_requests,
@@ -50,9 +50,9 @@ FROM rows
 type AppConfigGuardTelemetryParams struct {
 	AppID        pgtype.UUID
 	Scope        string
-	OpenedAt     pgtype.Timestamptz
 	ChangedAt    pgtype.Timestamptz
 	BaselineFrom pgtype.Timestamptz
+	OpenedAt     pgtype.Timestamptz
 	Until        pgtype.Timestamptz
 }
 
@@ -68,18 +68,21 @@ type AppConfigGuardTelemetryRow struct {
 // (those carry no deployment; see the WHERE clause).
 // Old config: requests in the baseline window before the guard opened.
 // Telemetry is minute-bucketed, so instance start time attributes the change
-// minute. Only deployments that existed when the guard opened count: a
-// release deployed during the guard is judged by its own rollout, not
-// blamed on the config. Uses request_telemetry_app_dep_received_idx.
+// minute. Only deployments that existed at the latest change count: a
+// release deployed after it is judged by its own rollout, not blamed on the
+// config. One deployed between an earlier write and a later one that joined
+// the guard serves the new config, so it counts (prod hunt r85: the guard
+// skipped it, closed clean, and the first-wake rollback reverted the code
+// instead). Uses request_telemetry_app_dep_received_idx.
 // A default-scope value overlays every environment, so its guard also judges
 // the project production lane (ADR-1451 amendment 1).
 func (q *Queries) AppConfigGuardTelemetry(ctx context.Context, db DBTX, arg AppConfigGuardTelemetryParams) (AppConfigGuardTelemetryRow, error) {
 	row := db.QueryRow(ctx, appConfigGuardTelemetry,
 		arg.AppID,
 		arg.Scope,
-		arg.OpenedAt,
 		arg.ChangedAt,
 		arg.BaselineFrom,
+		arg.OpenedAt,
 		arg.Until,
 	)
 	var i AppConfigGuardTelemetryRow
