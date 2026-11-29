@@ -196,6 +196,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
+	{"env exec", "env exec"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},

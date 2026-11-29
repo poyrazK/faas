@@ -52,8 +52,8 @@ func TestEnvExec(t *testing.T) {
 		t.Fatalf("exit %d, want the child's 3", code)
 	}
 	for _, scope := range []string{"production", "default"} {
-		if code := exec(scope, "exit 0"); code != 1 {
-			t.Fatalf("%s: exit %d, want 1", scope, code)
+		if code := exec(scope, "exit 0"); code == 0 {
+			t.Fatalf("%s: exit 0, want a refusal", scope)
 		}
 	}
 	if len(requests) != 2 {

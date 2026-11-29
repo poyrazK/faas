@@ -3860,7 +3860,33 @@ gregale env rollback 12 --app my-api
 gregale env rollback 12 --app my-api --yes
 ```
 
-Applied as one guarded change; differing secrets are listed, not restored.
+Applied as one guarded change. Secrets come back from sealed history (kept 30 days, 10 values per key); one no longer kept is listed, not restored.
+
+### env exec
+
+Run a local command with a non-production environment
+
+`gregale env exec [--app <slug>] [--env <NAME>] [--scope <NAME>] [--mfa-code <CODE>] <command> [arg...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <NAME>` | environment (defaults to linked project environment) |  |
+| `--scope <NAME>` | alias for --env |  |
+| `--mfa-code <CODE>` | current authenticator code (asked for in a terminal) |  |
+
+Examples:
+
+```sh
+gregale env exec --env development -- npm run dev
+gregale env exec --app api --env staging -- python manage.py shell
+```
+
+Sealed values are opened and merged over your shell&#39;s environment for the command only; nothing is written to disk.
+
+Production and protected environments are refused. Needs an owner or admin and a current authenticator code, asked for in a terminal.
+
+Each open is recorded in the account&#39;s security log; 30 opens per person per hour.
 
 
 ## domain
