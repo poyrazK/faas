@@ -5925,7 +5925,7 @@ var cliCommands = []cliCommand{
 	{
 		Name: "auth", DocSlug: "application-auth", Short: "Add sign-up, sessions and users to your app (not your Gregale login)", Unreleased: true,
 		Subcommands: []cliSub{
-			{Name: "init", Short: "Set up Auth for the project in this directory: database, Auth app, SDK and sign-in pages", Positionals: []string{"[<name>]"}, Flags: []cliFlag{
+			{Name: "init", Short: "Set up Auth for the project in this directory", Positionals: []string{"[<name>]"}, Flags: []cliFlag{
 				{Name: "database", Value: "DATABASE", Short: "existing managed database name or ID (default: reuse or create NAME-db)"},
 				{Name: "framework", Value: "FRAMEWORK", Short: "project framework (default: detected)", ClosedSet: []string{"next", "react", "html", "node", "python"}},
 				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
@@ -5942,7 +5942,7 @@ var cliCommands = []cliCommand{
 				{Name: "local", Short: "wire the project to gregale auth dev on localhost instead of creating anything"},
 			}, Notes: []string{"NAME defaults to the directory's name with -auth. An existing Auth app of that name is reused; otherwise the database (NAME-db, or --database) and the app are created after you confirm, showing what the plan includes.", "Files are added, never overwritten: Next.js gets a sign-in page on the hosted pages, a session cookie for server components and middleware protecting /dashboard; React (Vite) a client and a RequireAuth component; plain HTML a script; Node and Python a token verifier."},
 				Examples: []string{"gregale auth init", "gregale auth init shop-auth --database shop-db --yes", "gregale auth init --dry-run --json", "gregale auth init --local"}},
-			{Name: "dev", Short: "Run a local Auth app on localhost: hosted sign-in pages, tokens, two-step and organizations, no account needed", Flags: []cliFlag{
+			{Name: "dev", Short: "Run a local Auth app on localhost, with no account needed", Flags: []cliFlag{
 				{Name: "port", Value: "N", Short: "port on localhost (default 9999)"},
 				{Name: "dir", Value: "DIR", Short: "project directory (default .)"},
 				{Name: "site-url", Value: "URL", Short: "application URL sign-ins return to (default: the framework's local dev URL)"},
@@ -5952,16 +5952,16 @@ var cliCommands = []cliCommand{
 				{Name: "test-code", Value: "CODE", Short: "code test addresses receive (default 424242)"},
 				{Name: "org-claims", Value: "MODE", Short: "put the active organization in tokens (default on)", ClosedSet: []string{"on", "off"}},
 				{Name: "authz", Value: "FILE", Short: "roles and policies file, as for auth create --authz"},
-				{Name: "app", Value: "NAME", Short: "application name on the sign-in pages (default: the directory name)"},
-			}, Notes: []string{"Emails and texts are printed in the terminal, never sent. Addresses ending in .test and +1 555 555 0100-0199 numbers are test users: their code is the test code, and gregale auth test-session --local ADDRESS signs one in without a code.", "Providers, passkeys, SSO, the OAuth server, CAPTCHA and hooks are not emulated; their endpoints answer 501 not_in_emulator."},
+				{Name: "app-name", Value: "NAME", Short: "application name on the sign-in pages (default: the directory name)"},
+			}, Notes: []string{"Serves the hosted sign-in pages, tokens, the two-step (authenticator) sign-in and organizations offline.", "Emails and texts are printed in the terminal, never sent. Addresses ending in .test and +1 555 555 0100-0199 numbers are test users: their code is the test code, and gregale auth test-session --local ADDRESS signs one in without a code.", "Providers, passkeys, SSO, the OAuth server, CAPTCHA and hooks are not emulated; their endpoints answer 501 not_in_emulator."},
 				Examples: []string{"gregale auth dev", "gregale auth dev --port 9998 --reset", "gregale auth init --local && gregale auth dev"}},
-			{Name: "test-session", Short: "Sign a test address in without any message and print the session, for API tests", Positionals: []string{"[name]", "<address>"}, Flags: []cliFlag{
+			{Name: "test-session", Short: "Sign a test address in and print the session, for API tests", Positionals: []string{"[name]", "<address>"}, Flags: []cliFlag{
 				{Name: "url", Value: "URL", Short: "the Auth app's URL, for a staging or preview scope"},
 				{Name: "local", Short: "the local Auth app from gregale auth dev"},
 				{Name: "port", Value: "N", Short: "with --local, its port (default 9999)"},
 				{Name: "access-token", Short: "print only the access token"},
 				{Name: "admin-key-stdin", Short: "read the admin key (users:write) from stdin (prompted on a terminal)"},
-			}, Notes: []string{"Test addresses are .test email addresses and +1 555 555 0100-0199. A real Auth app needs test users on (auth config --test-users on --test-code CODE, outside production) and an admin key with users:write; the user is created if new. Each test session is a security event (test_user_signed_in)."},
+			}, Notes: []string{"No message is sent. Test addresses are .test email addresses and +1 555 555 0100-0199. A real Auth app needs test users on (auth config --test-users on --test-code CODE, outside production) and an admin key with users:write; the user is created if new. Each test session is a security event (test_user_signed_in)."},
 				Examples: []string{"gregale auth test-session --local ci@shop.test --access-token", "gregale auth test-session shop-auth ci@shop.test --admin-key-stdin < key.txt", "gregale auth test-session --url https://shop-auth-staging.gregale.app ci@shop.test --admin-key-stdin"}},
 			{Name: "create", Short: "Deploy a managed GoTrue Auth server bound to your database", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "database", Value: "DATABASE", Req: true, Short: "ready managed database name or ID"},
@@ -6076,7 +6076,7 @@ var cliCommands = []cliCommand{
 					{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 				}},
 				{Name: "sign-out", Short: "End every session of a user", Positionals: []string{"<name>", "<user>"}, Flags: []cliFlag{{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"}}},
-				{Name: "release", Short: "Release every sign-in hold on a user (wrong passwords, codes and messages)", Notes: []string{"Recorded as a security event with the admin key."}, Positionals: []string{"<name>", "<user>"}, Flags: []cliFlag{{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"}}},
+				{Name: "release", Short: "Release every sign-in hold on a user", Notes: []string{"Clears holds from wrong passwords, wrong codes and spent message budgets.", "Recorded as a security event with the admin key."}, Positionals: []string{"<name>", "<user>"}, Flags: []cliFlag{{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"}}},
 				{Name: "ban", Short: "Ban a user for a time and end their sessions", Positionals: []string{"<name>", "<user>"}, Flags: []cliFlag{
 					{Name: "for", Value: "DURATION", Req: true, Short: "hours (24h), days (7d) or forever"},
 					{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},

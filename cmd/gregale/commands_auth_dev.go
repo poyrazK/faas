@@ -51,7 +51,7 @@ func parseAuthDevFlags(args []string) (authDevOptions, bool) {
 	fs.StringVar(&opts.testCode, "test-code", authDevTestCode, "code test addresses (*.test, +1 555 555 0100-0199) receive")
 	fs.StringVar(&opts.orgClaims, "org-claims", "on", "put the active organization in tokens: on or off")
 	fs.StringVar(&opts.authz, "authz", "", "roles and policies file, as for gregale auth create --authz")
-	fs.StringVar(&opts.app, "app", "", "application name on the sign-in pages (default: the directory name)")
+	fs.StringVar(&opts.app, "app-name", "", "application name on the sign-in pages (default: the directory name)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 0 || opts.port < 1 || opts.port > 65535 || (opts.orgClaims != "on" && opts.orgClaims != "off") {
 		if err == nil {
 			PrintUsage(os.Stderr, authDevUsage, "auth")
