@@ -1376,7 +1376,7 @@ var cliCommands = []cliCommand{
 				{Name: "mcp-readiness-scope", Short: "readiness environment; omitted means all environments (immutable)", Value: "SCOPE"},
 				{Name: "failure-source", Short: "any|cron|queue|delayed_task|async_invoke|inbound_webhook", Value: "SOURCE"},
 				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
-				{Name: "cron", Short: "with --failure-source cron: count only this cron's invocations (see gregale cron list)", Value: "CRON_ID"},
+				{Name: "cron", Short: "with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list)", Value: "CRON_ID"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
@@ -1416,7 +1416,7 @@ var cliCommands = []cliCommand{
 				{Name: "webhook-secret-stdin", Short: "read the replacement webhook secret from stdin"},
 				{Name: "notify-resolved", Short: "send the webhook alert.resolved events (=false turns them off)", Bool: true},
 				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
-				{Name: "cron", Short: "cron failure rule: count only this cron's invocations (--cron= clears)", Value: "CRON_ID"},
+				{Name: "cron", Short: "cron_missed_runs or cron failure rule: watch only this cron (--cron= clears)", Value: "CRON_ID"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{

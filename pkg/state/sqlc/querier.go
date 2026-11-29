@@ -4143,6 +4143,12 @@ type Querier interface {
 	ListAppBootFailures(ctx context.Context, db DBTX, arg ListAppBootFailuresParams) ([]ListAppBootFailuresRow, error)
 	ListAppConfigGuardSecrets(ctx context.Context, db DBTX, guardID pgtype.UUID) ([]AppConfigGuardSecret, error)
 	ListAppConfigRevisions(ctx context.Context, db DBTX, arg ListAppConfigRevisionsParams) ([]ListAppConfigRevisionsRow, error)
+	// The cron_missed_runs alert metric (ADR-045 amendment 2): each cron of the
+	// app with the scheduled time of its newest successful run, HTTP
+	// (invocations) or command (app_tasks). Each lookup walks the cron's own
+	// runs newest first through invocations_cron_idx / app_tasks_cron_runs_idx
+	// and stops at the first success.
+	ListAppCronLastSuccesses(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListAppCronLastSuccessesRow, error)
 	// ADR-751 change timeline: one app's deployment_audit rows in [since, until).
 	ListAppDeploymentAuditBetween(ctx context.Context, db DBTX, arg ListAppDeploymentAuditBetweenParams) ([]ListAppDeploymentAuditBetweenRow, error)
 	// ADR-751 change timeline: one app's edge-rule mutations in [since, until).

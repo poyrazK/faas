@@ -112,7 +112,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricRouteMonitorIncidents, AlertMetricRouteHealthHolds,
 	AlertMetricAIBudgetAlerts,
 	AlertMetricOOMKills,
-	AlertMetricBootFailures, AlertMetricJobFailures,
+	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
 	"event_recovery_notification_admission_unknown_jobs",
@@ -370,7 +370,7 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns {
 		return action == "" || action == "webhook"
 	}
 	if metric == AlertMetricBootFailures {
@@ -881,8 +881,37 @@ func AlertMetricActionRestriction(metric string) string {
 		return "boot failure alerts support webhook and rollback actions; rollback needs post_deploy_rollback_window_seconds"
 	case AlertMetricJobFailures:
 		return "job failure alerts support webhook action only"
+	case AlertMetricCronMissedRuns:
+		return "missed cron run alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"
+}
+
+// AlertMetricCronMissedRuns counts a production cron's scheduled times since
+// its last successful run (ADR-045 amendment 2). App-scoped; cron_id narrows
+// it to one cron, otherwise it reports the app's latest enabled cron.
+// Webhook action only, gt or gte, production only
+// (alert_rules_cron_missed_runs_chk).
+const AlertMetricCronMissedRuns = "cron_missed_runs"
+
+// ValidateCronMissedRunsAlert checks a cron_missed_runs rule as it will be
+// stored: on an app, in production, gt or gte, and a whole-number threshold
+// below api.CronMissedRunsMax.
+func ValidateCronMissedRunsAlert(metric, comparison string, threshold float64, appID, environmentID string) *Problem {
+	if metric != AlertMetricCronMissedRuns {
+		return nil
+	}
+	switch {
+	case appID == "":
+		return ErrAlertRuleInvalid("cron_missed_runs alerts require an app")
+	case environmentID != "":
+		return ErrAlertRuleInvalid("cron_missed_runs alerts watch production crons; create the rule without --env")
+	case comparison != "gt" && comparison != "gte":
+		return ErrAlertRuleInvalid("cron_missed_runs alerts use comparison gt or gte")
+	case threshold < 0 || threshold >= CronMissedRunsMax || threshold != float64(int(threshold)):
+		return ErrAlertRuleInvalid(fmt.Sprintf("cron_missed_runs threshold is a whole number of scheduled times from 0 to %d", CronMissedRunsMax-1))
+	}
+	return nil
 }
 
 // AlertJobNameMaxBytes bounds a job_failures rule's job filter, like
@@ -890,5 +919,6 @@ func AlertMetricActionRestriction(metric string) string {
 const AlertJobNameMaxBytes = 128
 
 // AlertFailureNotes caps how many failures one boot_failures, job_failures
-// or failed_invocations notification lists (ADR-045 amendment 1).
+// or failed_invocations notification lists (ADR-045 amendment 1), and how
+// many late crons a cron_missed_runs notification names (amendment 2).
 const AlertFailureNotes = 5
