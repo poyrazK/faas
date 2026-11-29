@@ -64491,6 +64491,7 @@ paths:
         last 24 hours and 200 rows.
       parameters:
         - { name: remote, in: query, required: false, schema: { type: string }, description: "Remote IP address or CIDR." }
+        - { name: source, in: query, required: false, schema: { type: string, format: ipv4 }, description: "Only flows that left from this static egress address." }
         - { name: account_id, in: query, required: false, schema: { type: string }, description: "Only flows from this account's instances." }
         - { name: verdict, in: query, required: false, schema: { type: string, enum: [allowed, blocked] }, description: "Only allowed flows or only blocked attempts; both when omitted." }
         - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: "Window start (inclusive); defaults to 24 hours before to." }
@@ -104100,6 +104101,7 @@ components:
         remote_port: { type: integer, minimum: 0, maximum: 65535 }
         protocol: { type: string, enum: [tcp, udp] }
         blocked: { type: boolean, description: "The egress policy dropped this attempt." }
+        source_ip: { type: string, format: ipv4, description: "The static egress address the flow left from; absent for the node's shared egress address." }
 
     EgressFlowLogResponse:
       description: "Egress flow log rows, newest first. truncated means the page limit was reached."

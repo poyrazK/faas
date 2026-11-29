@@ -25,7 +25,7 @@ const staticEgressAdminPath = "/v1/admin/ops/static-egress-ips"
 
 func cmdStaticEgressIPs(args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(osStderr, "gregalectl static-egress-ips: missing subcommand; want list|set|remove")
+		_, _ = fmt.Fprintln(osStderr, "gregalectl static-egress-ips: missing subcommand; want list|set|move|remove")
 		return 2
 	}
 	switch args[0] {
@@ -33,6 +33,8 @@ func cmdStaticEgressIPs(args []string) int {
 		return cmdStaticEgressIPsList(args[1:])
 	case "set":
 		return cmdStaticEgressIPsSet(args[1:])
+	case "move":
+		return cmdStaticEgressIPsMove(args[1:])
 	case "remove":
 		return cmdStaticEgressIPsRemove(args[1:])
 	default:
@@ -118,6 +120,68 @@ func cmdStaticEgressIPsSet(args []string) int {
 	}
 	printStaticEgressAddress(response)
 	_, _ = fmt.Fprintf(osStdout, "trace_id=%s\n", traceID)
+	return 0
+}
+
+// cmdStaticEgressIPsMove points an address at another node after the provider
+// routes it there, keeping its account and note. apid restarts the pinning app
+// when it still runs on another node, so it comes back on the new one.
+func cmdStaticEgressIPsMove(args []string) int {
+	fs := flag.NewFlagSet("move", flag.ContinueOnError)
+	fs.SetOutput(osStderr)
+	ip := fs.String("ip", "", "the public IPv4 address")
+	node := fs.String("node", "", "compute node name the provider now routes the address to")
+	traceIDFlag := fs.String("trace-id", "", "OTel 32-char-hex trace id (auto-generated when empty)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	addr, ok := staticEgressIPArg(fs, "move", *ip)
+	if !ok {
+		return 2
+	}
+	target := strings.TrimSpace(*node)
+	if target == "" {
+		_, _ = fmt.Fprintln(osStderr, "gregalectl static-egress-ips move: --node is required")
+		return 2
+	}
+	traceID, ok := staticEgressTraceID("move", *traceIDFlag)
+	if !ok {
+		return 2
+	}
+	sess, err := loadOperatorSession()
+	if err != nil {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips move: %v\n", err)
+		return 1
+	}
+	var inventory api.ObsStaticEgressAddressList
+	if err := newOperatorHTTPClient(&sess).doJSON(context.Background(), http.MethodGet, staticEgressAdminPath, nil, &inventory, false, nil); err != nil {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips move: %v\n", err)
+		return 1
+	}
+	var current *api.ObsStaticEgressAddress
+	for i := range inventory.Addresses {
+		if inventory.Addresses[i].IP == addr.String() {
+			current = &inventory.Addresses[i]
+		}
+	}
+	if current == nil {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips move: %s is not in the inventory; add it with set\n", addr)
+		return 1
+	}
+	if current.Node == target {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips move: %s is already on %s\n", addr, target)
+		return 2
+	}
+	req := api.ObsPutStaticEgressAddressRequest{Node: target, AccountID: current.AccountID, Note: current.Note}
+	var response api.ObsStaticEgressAddress
+	if code := staticEgressMutate("move", http.MethodPut, staticEgressAdminPath+"/"+url.PathEscape(addr.String()), req, &response, traceID); code != 0 {
+		return code
+	}
+	if jsonEnabled() {
+		return emitOperatorJSON(response)
+	}
+	printStaticEgressAddress(response)
+	_, _ = fmt.Fprintf(osStdout, "moved_from=%s restart_requested=%t trace_id=%s\n", current.Node, response.RestartRequested, traceID)
 	return 0
 }
 
