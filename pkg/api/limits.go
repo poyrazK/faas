@@ -10566,6 +10566,14 @@ const (
 	// stays `review`: a few addresses probing one endpoint look the same
 	// (ADR-831 amendment 21).
 	EdgeWAFReviewMinClients = 3
+	// EdgeWAFReviewMinNetworks and EdgeWAFReviewMinSpan are the rest of the
+	// evidence a documented false positive needs before the review calls it
+	// likely and offers to exclude it (ADR-831 amendment 25): its clients on
+	// at least this many /24 (IPv6 /48) networks, its detections spread over
+	// at least this long. One attacker rotating addresses in one network, or
+	// one burst, stays `review`.
+	EdgeWAFReviewMinNetworks = 3
+	EdgeWAFReviewMinSpan     = 2 * time.Hour
 	// EdgeWAFReviewScannerPaths is how many distinct paths a client must be
 	// flagged on in the window before the review treats it as a scanner.
 	EdgeWAFReviewScannerPaths = 5

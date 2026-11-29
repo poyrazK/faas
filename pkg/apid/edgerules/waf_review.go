@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -120,9 +121,11 @@ type wafReviewKey struct {
 }
 
 type wafReviewAcc struct {
-	group   api.EdgeWAFReviewGroup
-	clients map[string]int
-	scanner int
+	group    api.EdgeWAFReviewGroup
+	clients  map[string]int
+	networks map[string]bool
+	outside  map[string]bool
+	scanner  int
 }
 
 // WAFReview groups detections by edge rule, CRS rule and review path and
@@ -136,6 +139,7 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 		byID[rule.ID] = rule
 	}
 	breadth := clientPathBreadth(events)
+	outside := clientsOutsideCatalog(events)
 	groups := map[wafReviewKey]*wafReviewAcc{}
 	for _, e := range events {
 		path := reviewPath(e.Path)
@@ -147,7 +151,7 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 				acc = newWAFReviewAcc(k, byID[e.RuleID])
 				groups[k] = acc
 			}
-			acc.add(e, scanner)
+			acc.add(e, scanner, outside[e.ClientIP])
 		}
 	}
 	out := api.EdgeWAFReviewResponse{Since: since, Scanned: len(events), Truncated: truncated, Groups: make([]api.EdgeWAFReviewGroup, 0, len(groups))}
@@ -186,6 +190,43 @@ func clientPathBreadth(events []state.EdgeRuleEvent) map[string]int {
 	return out
 }
 
+// clientsOutsideCatalog marks the clients a CRS rule outside the
+// false-positive catalog flagged in the window (ADR-831 amendment 25). Real
+// users sending GraphQL or SQL snippets trip only catalog rules; an attacker
+// probing an endpoint with a catalog rule usually trips others too.
+func clientsOutsideCatalog(events []state.EdgeRuleEvent) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range events {
+		if e.ClientIP == "" || out[e.ClientIP] {
+			continue
+		}
+		for _, crs := range e.WAFRuleIDs {
+			if api.EdgeWAFKnownFalsePositive(crs) == "" {
+				out[e.ClientIP] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
+// reviewNetwork is the /24 (IPv6 /48) a client address belongs to, or the
+// address itself when it does not parse.
+func reviewNetwork(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	bits := 48
+	if addr.Unmap().Is4() {
+		addr, bits = addr.Unmap(), 24
+	}
+	if p, err := addr.Prefix(bits); err == nil {
+		return p.String()
+	}
+	return ip
+}
+
 func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 	g := api.EdgeWAFReviewGroup{
 		RuleID: k.rule, RuleName: rule.Name, CRSRuleID: k.crs, Path: k.path,
@@ -196,11 +237,11 @@ func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 		g.RuleMode = waf.Mode
 		g.Excluded = slices.Contains(waf.ExcludeRuleIDs, k.crs)
 	}
-	return &wafReviewAcc{group: g, clients: map[string]int{}}
+	return &wafReviewAcc{group: g, clients: map[string]int{}, networks: map[string]bool{}, outside: map[string]bool{}}
 }
 
 // add counts one detection; events arrive newest first.
-func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
+func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner, outsideCatalog bool) {
 	g := &a.group
 	g.Events++
 	switch e.Outcome {
@@ -220,6 +261,10 @@ func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
 	}
 	if e.ClientIP != "" {
 		a.clients[e.ClientIP]++
+		a.networks[reviewNetwork(e.ClientIP)] = true
+		if outsideCatalog {
+			a.outside[e.ClientIP] = true
+		}
 	}
 	if scanner {
 		a.scanner++
@@ -229,6 +274,8 @@ func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
 func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 	g := a.group
 	g.Clients = len(a.clients)
+	g.Networks = len(a.networks)
+	g.OtherSignatureClients = len(a.outside)
 	top := 0
 	for _, n := range a.clients {
 		top = max(top, n)
@@ -254,13 +301,41 @@ func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
 		return api.EdgeWAFReviewLikelyAttack, fmt.Sprintf("%d%% of these detections came from clients flagged on %d or more paths, as scanners are",
 			g.ScannerPercent, api.EdgeWAFReviewScannerPaths)
 	case g.KnownFalsePositive != "":
-		return api.EdgeWAFReviewLikelyFalsePositive, "a documented false positive: " + g.KnownFalsePositive
+		if missing := falsePositiveEvidenceMissing(g); missing != "" {
+			return api.EdgeWAFReviewUndecided, fmt.Sprintf("CRS %d is a documented false positive (%s), but %s; "+
+				"an attacker probing one endpoint looks the same, so open the example requests before excluding it",
+				g.CRSRuleID, g.KnownFalsePositive, missing)
+		}
+		return api.EdgeWAFReviewLikelyFalsePositive, fmt.Sprintf("a documented false positive (%s), from %d clients on %d networks over %s",
+			g.KnownFalsePositive, g.Clients, g.Networks, g.LastSeen.Sub(g.FirstSeen).Round(time.Minute))
 	case g.Clients >= api.EdgeWAFReviewMinClients && g.TopClientPercent <= 50:
 		return api.EdgeWAFReviewUndecided, fmt.Sprintf("%d clients were flagged on this path and none sent most of the detections, "+
 			"as with a false positive, but a few addresses probing one endpoint look the same; "+
 			"open the example requests before excluding it", g.Clients)
 	}
 	return api.EdgeWAFReviewUndecided, "too few clients to tell; open the example requests"
+}
+
+// falsePositiveEvidenceMissing says what a documented false positive lacks
+// before the review calls it likely and offers to exclude it, or "" (ADR-831
+// amendment 25). The catalog says which signatures real traffic trips; it
+// cannot say that this traffic is real. That takes clients spread over
+// networks and time, none of them dominant, most of them tripping nothing
+// outside the catalog.
+func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup) string {
+	switch {
+	case g.Clients < api.EdgeWAFReviewMinClients:
+		return fmt.Sprintf("only %d client(s) sent it", g.Clients)
+	case g.Networks < api.EdgeWAFReviewMinNetworks:
+		return fmt.Sprintf("its %d clients are on only %d network(s)", g.Clients, g.Networks)
+	case g.TopClientPercent > 50:
+		return fmt.Sprintf("one client sent %d%% of it", g.TopClientPercent)
+	case g.LastSeen.Sub(g.FirstSeen) < api.EdgeWAFReviewMinSpan:
+		return fmt.Sprintf("it all arrived within %s", g.LastSeen.Sub(g.FirstSeen).Round(time.Minute))
+	case g.OtherSignatureClients*2 >= g.Clients:
+		return fmt.Sprintf("%d of its %d clients also tripped signatures outside the catalog", g.OtherSignatureClients, g.Clients)
+	}
+	return ""
 }
 
 // reviewPath reads id-like path segments as {id} so one endpoint's
