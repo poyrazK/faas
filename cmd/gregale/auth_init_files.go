@@ -185,11 +185,12 @@ export default function SignInPage() {
     const next = new URLSearchParams(location.search).get('next')
     if (next && /^\/(?![\/\\])/.test(next)) sessionStorage.setItem(nextKey, next)
     void (async () => {
-      await auth.sessionFromUrl().catch(() => null)
+      const fresh = await auth.sessionFromUrl().catch(() => null)
       if (await syncSession()) {
-        // A session the server refused moments ago is not sent back again,
-        // so the two pages cannot redirect each other in a loop.
-        if (Date.now() - Number(sessionStorage.getItem(bounceKey)) < 10_000) {
+        // A stored session the server refused moments ago is not sent back
+        // again, so the two pages cannot redirect each other in a loop. One
+        // just returned by the hosted pages is new and always goes through.
+        if (!fresh && Date.now() - Number(sessionStorage.getItem(bounceKey)) < 10_000) {
           sessionStorage.removeItem(bounceKey)
         } else {
           const target = sessionStorage.getItem(nextKey) ?? '/dashboard'
@@ -321,7 +322,10 @@ const nodeVerifier = `// Verifies Gregale Auth access tokens (written by gregale
 // Clients send them as "Authorization: Bearer <token>"; claims.sub is the user ID.
 import { AuthError, bearerToken, createVerifier«, type VerifiedClaims» } from '@gregale/auth/server'
 
-export const verifier = createVerifier({ url: process.env.GREGALE_AUTH_URL«!» })
+const authURL = process.env.GREGALE_AUTH_URL
+if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: run with node --env-file=.env, or set it in the environment')
+
+export const verifier = createVerifier({ url: authURL })
 
 /**
  * The verified claims of a fetch-style Request. Throws AuthError: status 401
@@ -345,7 +349,7 @@ export async function requireUser(req«: any», res«: any», next«: (err?: unk
 
 const pythonVerifier = `"""Verifies Gregale Auth access tokens (written by gregale auth init).
 
-Clients send them as "Authorization: Bearer <token>"; claims.sub is the user ID.
+Clients send them as "Authorization: Bearer <token>"; claims.subject is the user ID.
 """
 from __future__ import annotations
 
@@ -353,6 +357,8 @@ import os
 
 from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
 
+if not os.environ.get("GREGALE_AUTH_URL"):
+    raise RuntimeError("GREGALE_AUTH_URL is not set: load .env (uvicorn --env-file .env, with python-dotenv) or set it in the environment")
 auth = AuthClient(os.environ["GREGALE_AUTH_URL"])
 
 

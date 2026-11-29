@@ -1004,7 +1004,10 @@ memberships; the application's own tables decide through their foreign keys.
 
 The gateway, Data API and realtime service verify tokens against cached JWKS,
 and so do the Go, Python and Node backend SDKs, with the same five-minute cache and
-at most one refetch every 30 seconds for an unknown key ID. A parked auth app
+at most one refetch every 30 seconds for an unknown key ID. Until a key set
+has been fetched, a failed fetch is retried after five seconds instead, since
+every token fails without keys (found by the 2026-11-29 local trial of
+`auth init`). A parked auth app
 therefore wakes only for sign-in, refresh, administration,
 organization changes and the front's storage, realtime and workflow checks.
 

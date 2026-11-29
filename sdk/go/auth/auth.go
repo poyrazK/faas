@@ -58,9 +58,12 @@ const (
 	// key is learnt at once and a revoked key is dropped within five minutes.
 	jwksTTL        = 5 * time.Minute
 	jwksMinRefetch = 30 * time.Second
-	fetchTimeout   = 10 * time.Second
-	maxTokenBytes  = 16 << 10
-	maxBodyBytes   = 64 << 10
+	// Without any keys every token fails, so a failed first fetch (the Auth
+	// app waking or restarting) is retried sooner.
+	jwksColdRefetch = 5 * time.Second
+	fetchTimeout    = 10 * time.Second
+	maxTokenBytes   = 16 << 10
+	maxBodyBytes    = 64 << 10
 )
 
 var (
@@ -373,7 +376,11 @@ func (c *Client) refresh(ctx context.Context) error {
 	c.fetch.Lock()
 	defer c.fetch.Unlock()
 	c.mu.Lock()
-	recent, lastErr := !c.attemptAt.IsZero() && c.now().Sub(c.attemptAt) < jwksMinRefetch, c.fetchErr
+	wait := jwksMinRefetch
+	if c.keys == nil {
+		wait = jwksColdRefetch
+	}
+	recent, lastErr := !c.attemptAt.IsZero() && c.now().Sub(c.attemptAt) < wait, c.fetchErr
 	c.mu.Unlock()
 	if recent {
 		return lastErr

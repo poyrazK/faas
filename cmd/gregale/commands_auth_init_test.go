@@ -111,6 +111,18 @@ func TestAuthProjectFilesRenderForTheLanguage(t *testing.T) {
 	if strings.Contains(python[0].Content, "fastapi") {
 		t.Error("FastAPI code in a project without FastAPI")
 	}
+	// Found by the 2026-11-29 local trial: the Python SDK's claim is
+	// subject, a backend run without .env needs a clear error, and a session
+	// just returned by the hosted pages skips /sign-in's loop guard.
+	if !strings.Contains(python[0].Content, "claims.subject is the user ID") || !strings.Contains(python[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Python helper names claims.subject and explains a missing GREGALE_AUTH_URL")
+	}
+	if node := main.AuthProjectFiles(main.AuthProject{Framework: "node"}, url); !strings.Contains(node[0].Content, "GREGALE_AUTH_URL is not set") {
+		t.Error("the Node helper explains a missing GREGALE_AUTH_URL")
+	}
+	if !strings.Contains(next15[4].Content, "const fresh = await auth.sessionFromUrl()") || !strings.Contains(next15[4].Content, "if (!fresh && Date.now()") {
+		t.Errorf("%s: a fresh hosted sign-in must skip the bounce guard", next15[4].Path)
+	}
 }
 
 func TestAddPackageDependency(t *testing.T) {

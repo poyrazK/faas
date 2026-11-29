@@ -250,6 +250,23 @@ def test_verify_keeps_cached_keys_while_the_auth_app_is_down():
     auth.verify(key.sign(user_claims(clock)))
 
 
+def test_verify_retries_a_failed_first_key_fetch_after_five_seconds():
+    key, clock = Key("0A1B2C3D"), Clock()
+    app = AuthApp(key)
+    auth = app.client(clock)
+    app.jwks_status = 502
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(key.sign(user_claims(clock)))
+    app.jwks_status = 200
+    clock.now += 4
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(key.sign(user_claims(clock)))
+    assert app.jwks_hits == 1
+    clock.now += 1
+    auth.verify(key.sign(user_claims(clock)))
+    assert app.jwks_hits == 2
+
+
 def test_unusable_keys_are_skipped():
     good, clock = Key("0A1B2C3D"), Clock()
     off_curve = {**good.jwk(), "kid": "BAD00001", "y": b64(bytes(32))}

@@ -771,9 +771,9 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	case "html":
 		steps = append(steps, `Add <script type="module" src="/gregale-auth.js"></script> to your pages and a <button data-gregale-sign-in>Sign in</button>`)
 	case "node":
-		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes")
+		steps = append(steps, "Use requireUser (Express) or verifyRequest (fetch handlers) from the gregale-auth module on your API routes", "Run it with the Auth URL from .env: node --env-file=.env <your entry file>")
 	case "python":
-		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes")
+		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes", "Load the Auth URL from .env when you run it locally (uvicorn --env-file .env, which needs python-dotenv), or export GREGALE_AUTH_URL")
 	}
 	if key := authEnvKeys[project.Framework]; key != "" {
 		steps = append(steps, fmt.Sprintf("When you deploy the app to Gregale: gregale env set --app APP --plain %s=%s", key, result.URL))

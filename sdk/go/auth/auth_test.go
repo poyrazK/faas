@@ -246,6 +246,29 @@ func TestVerifyKeepsCachedKeysWhileTheAuthAppIsDown(t *testing.T) {
 	}
 }
 
+func TestVerifyRetriesAFailedFirstKeyFetchAfterFiveSeconds(t *testing.T) {
+	key := newKey(t, "0A1B2C3D")
+	app := newAuthApp(t, key)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	app.jwksFails.Store(true)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no keys: %v, want ErrUnavailable", err)
+	}
+	app.jwksFails.Store(false)
+	clk.advance(jwksColdRefetch - time.Second)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("retried too soon: %v", err)
+	}
+	clk.advance(time.Second)
+	if _, err := c.Verify(ctx, key.sign(t, header(key.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	if hits := app.jwksHits.Load(); hits != 2 {
+		t.Fatalf("JWKS fetched %d times, want 2", hits)
+	}
+}
+
 func TestFetchKeysSkipsKeysItCannotUse(t *testing.T) {
 	good := newKey(t, "0A1B2C3D")
 	app := newAuthApp(t)

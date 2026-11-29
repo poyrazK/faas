@@ -25,6 +25,9 @@ export const DEFAULT_LEEWAY_SECONDS = 60
 // an unknown key ID at most once every 30 seconds.
 const jwksTTLMs = 300_000
 const jwksMinRefetchMs = 30_000
+// Without any keys every token fails, so a failed first fetch (the Auth app
+// waking or restarting) is retried sooner.
+const jwksColdRefetchMs = 5_000
 const maxTokenLength = 16 << 10
 const maxBodyBytes = 64 << 10
 
@@ -152,10 +155,11 @@ export function createVerifier(options: VerifierOptions) {
     return keys
   }
 
-  // refresh fetches the key set at most once every 30 seconds; concurrent
-  // callers share one fetch. A failed refresh keeps cached keys working.
+  // refresh fetches the key set at most once every 30 seconds, or every 5
+  // while no key set has been fetched; concurrent callers share one fetch. A
+  // failed refresh keeps cached keys working.
   function refresh(): Promise<void> {
-    if (now() - attemptAt < jwksMinRefetchMs) return fetching ?? Promise.resolve()
+    if (now() - attemptAt < (cached ? jwksMinRefetchMs : jwksColdRefetchMs)) return fetching ?? Promise.resolve()
     attemptAt = now()
     fetching = fetchKeys().then(keys => { cached = { keys, fetchedAt: now() }; lastError = null }, err => { lastError = err })
       .finally(() => { fetching = null })

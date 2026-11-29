@@ -110,7 +110,8 @@ published keys, its issuer (`https://<auth-host>/auth/v1`), its audience
 (`authenticated`) and its expiry, allowing 60 seconds of clock skew. They cache
 the keys for five minutes and refetch at most every 30 seconds when a token
 names an unknown key, so key rotation needs no restart and a parked Auth app is
-not woken by verification. Like edge rules, a verified token stays valid until
+not woken by verification. Until the first fetch succeeds (the Auth app is
+waking or restarting) they answer 503 and retry after five seconds. Like edge rules, a verified token stays valid until
 it expires; `Authorize` asks the Auth app, which also checks that the session
 is still active.
 

@@ -132,6 +132,21 @@ test('keeps cached keys while the Auth app is down', async () => {
   await auth.verify(signToken(key, claimsAt(clock.now)))
 })
 
+test('retries a failed first key fetch after five seconds', async () => {
+  const key = newKey('gregale-0a1b2c3d')
+  const app = authApp(key)
+  const { auth, clock } = verifier(app)
+  app.jwksStatus = 502
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  app.jwksStatus = 200
+  clock.now += 4_000
+  await assert.rejects(auth.verify(signToken(key, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+  assert.equal(app.jwksHits, 1)
+  clock.now += 1_000
+  await auth.verify(signToken(key, claimsAt(clock.now)))
+  assert.equal(app.jwksHits, 2)
+})
+
 test('skips keys it cannot use', async () => {
   const good = newKey('gregale-0a1b2c3d')
   const app = authApp()

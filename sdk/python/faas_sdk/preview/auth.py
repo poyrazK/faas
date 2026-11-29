@@ -57,6 +57,9 @@ DEFAULT_LEEWAY = 60.0
 # learnt at once and a revoked key is dropped within five minutes.
 _JWKS_TTL = 300.0
 _JWKS_MIN_REFETCH = 30.0
+# Without any keys every token fails, so a failed first fetch (the Auth app
+# waking or restarting) is retried sooner.
+_JWKS_COLD_REFETCH = 5.0
 _MAX_TOKEN_BYTES = 16 << 10
 _MAX_BODY_BYTES = 64 << 10
 
@@ -432,7 +435,8 @@ class AuthClient:
 
     def _due(self) -> bool:
         with self._state:
-            return self._clock() - self._attempt_at >= _JWKS_MIN_REFETCH
+            wait = _JWKS_MIN_REFETCH if self._keys else _JWKS_COLD_REFETCH
+            return self._clock() - self._attempt_at >= wait
 
     def _record(self, keys: dict[str, Any] | None, error: AuthError | None) -> None:
         # A failed refresh keeps the cached keys working.
