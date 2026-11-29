@@ -22,7 +22,7 @@ func TestDeploymentWaitNamesPartialTraffic(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{name: "canary at 1%", dep: api.DeploymentResponse{ID: id, Status: "live", TrafficPercent: 1, RolloutState: "rolling_out", CanaryStep: 1, CanaryTotalSteps: 4},
+		{name: "canary at 1%", dep: api.DeploymentResponse{ID: id, Status: "live", TrafficPercent: 1, RolloutState: "rolling_out", CanaryStep: 0, CanaryTotalSteps: 4},
 			wantStdout: "serves 1% of traffic (canary step 1 of 4)", wantStderr: "--rollout"},
 		{name: "manual split", dep: api.DeploymentResponse{ID: id, Status: "live", TrafficPercent: 30},
 			wantStdout: "serves 30% of traffic", wantStderr: "release traffic status"},

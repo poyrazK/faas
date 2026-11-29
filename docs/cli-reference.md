@@ -1633,7 +1633,7 @@ Advance one observed stage with an optional audited profiling override
 
 | Flag | Meaning | |
 |---|---|---|
-| `--expected-step <N>` | observed current canary step |  |
+| `--expected-step <N>` | current canary_step, counted from 0 (timeline step 3 of 4 is 2) |  |
 | `--profile-policy-revision <REV>` | current policy revision for an explicit override |  |
 | `--profile-override-reason <TEXT>` | audited reason for overriding only the profiling gate |  |
 

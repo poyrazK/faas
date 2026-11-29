@@ -165,11 +165,13 @@
   const securityKinds = {
     password_failed: 'Wrong password', code_failed: 'Wrong second-step code', held: 'Held', captcha_pass: 'Passed a hold with a CAPTCHA',
     trusted_pass: 'Passed a hold from a trusted network', message_limited: 'Message limit reached', new_device_alert: 'New device', released: 'Holds released',
+    test_user_signed_in: 'Test user signed in',
   }
   const budgetLabels = { password_address: 'wrong passwords from one address', password_account: 'wrong passwords for the account', second_step: 'wrong second-step codes', message_recipient: 'messages to one recipient', message_network: 'messages from one network' }
+  const testMethods = { email_code: 'email test code', phone_code: 'phone test code', test_session: 'test session' }
   const securityDetail = detail => [typeof detail?.budget === 'string' && (budgetLabels[detail.budget] || detail.budget), detail?.scope && ('per ' + detail.scope), detail?.limit && ('limit ' + detail.limit),
     detail?.until && ('until ' + when(detail.until)), detail?.device, detail?.emailed === true && 'emailed', detail?.emailed === false && 'not emailed',
-    typeof detail?.budgets === 'number' && (detail.budgets + ' budget(s) cleared'), detail?.admin_key && ('by key ' + detail.admin_key)].filter(Boolean).join(' · ') || '—'
+    typeof detail?.budgets === 'number' && (detail.budgets + ' budget(s) cleared'), detail?.admin_key && ('by key ' + detail.admin_key), detail?.method && ('by ' + (testMethods[detail.method] || detail.method))].filter(Boolean).join(' · ') || '—'
   const say = text => { $('status').textContent = text }
 
   function lock(message) {
