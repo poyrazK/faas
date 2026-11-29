@@ -382,7 +382,7 @@ RULES = [
     (r"deploy-token", "Per-app deploy tokens"),
     (r"source-ref", "Source-ref deploys"),
     (r"manifest|gregalemanifest|config$|deploy-override", "`gregale.yaml` deploy overrides"),
-    (r"framework|profile-catalog", "Framework profiles"),
+    (r"framework|profile-catalog|^stacks$", "Framework profiles"),
     (r"template", "Starter templates"),
     (r"decompos|^kubernetes$", "Repo decomposition"),
     (r"migration-(verif|cutover)|project-migration|service-migration|preflight|migrate-from", "Service migration"),
