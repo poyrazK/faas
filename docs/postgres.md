@@ -193,6 +193,14 @@ databases:
 
 ## Connect from your laptop
 
+> `postgres connect` and `postgres query` run through an interactive session
+> in a task VM of the bound app. Where the installation has interactive
+> sessions off, they answer "Interactive sessions unavailable". Two paths
+> always work there: put schema changes in `release.command` with a
+> `--access migration` binding (`MIGRATION_DATABASE_URL`), and run one-off
+> SQL with `gregale app exec <app> -- psql "$DATABASE_URL" -c '<sql>'` when
+> the app's image has `psql`.
+
 `gregale postgres connect` opens `psql` on your machine against a managed
 database, through an app that is bound to it:
 

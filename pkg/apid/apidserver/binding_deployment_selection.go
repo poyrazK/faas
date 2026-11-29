@@ -4,6 +4,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -52,6 +53,18 @@ func (s *server) selectAppTaskDeployment(ctx context.Context, app state.App, res
 	}
 	if resolved.VerificationDeploymentID != "" {
 		return s.selectBindingVerificationDeployment(ctx, app, resolved.VerificationDeploymentID)
+	}
+	if env := resolved.Environment; env != "" && env != "production" && env != state.DefaultEnvScope {
+		// Prod hunt r89: `app exec --env staging` runs where that
+		// environment serves.
+		deployment, err := state.ResolveEnvironmentDeployment(ctx, s.store, app.ID, env)
+		if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+			return state.Deployment{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "App task deployment unavailable", fmt.Sprintf("app %s has no live deployment in environment %q", app.Slug, env))
+		}
+		if err != nil {
+			return state.Deployment{}, api.ErrInternal("could not select the app task deployment")
+		}
+		return deployment, nil
 	}
 	// Prod hunt r89: the newest live deployment of a project app could be
 	// its staging stage, so `app exec` ran there instead of in production.

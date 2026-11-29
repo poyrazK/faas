@@ -43,4 +43,12 @@ func TestAppTaskRunsInTheProductionDeployment(t *testing.T) {
 	if got.ID != production.ID {
 		t.Fatalf("task deployment = %s (scope %q); want production %s", got.ID, got.Scope, production.ID)
 	}
+	// `app exec --environment staging` runs where staging serves.
+	got, problem = e.s.selectAppTaskDeployment(ctx, app, api.ResolvedCreateAppTaskRequest{Environment: "staging"})
+	if problem != nil || got.ID != staging.ID {
+		t.Fatalf("staging task deployment = %s, %v; want %s", got.ID, problem, staging.ID)
+	}
+	if _, problem = e.s.selectAppTaskDeployment(ctx, app, api.ResolvedCreateAppTaskRequest{Environment: "preview"}); problem == nil || problem.Status != 409 {
+		t.Fatalf("environment with no deployment = %v; want 409", problem)
+	}
 }

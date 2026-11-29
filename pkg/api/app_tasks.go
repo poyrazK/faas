@@ -102,6 +102,9 @@ type CreateAppTaskRequest struct {
 	// process's stdin and output. TTY allocates a pseudo-terminal.
 	Interactive bool `json:"interactive,omitempty"`
 	TTY         bool `json:"tty,omitempty"`
+	// Environment runs the task on the deployment serving that project
+	// environment ("staging"); empty means production (prod hunt r89).
+	Environment string `json:"environment,omitempty"`
 }
 
 // ResolvedCreateAppTaskRequest contains validated limits and defensive copies
@@ -115,6 +118,7 @@ type ResolvedCreateAppTaskRequest struct {
 	MaxOutputBytes           int
 	Interactive              bool
 	TTY                      bool
+	Environment              string
 }
 
 // Resolve validates all caller-controlled fields and fills bounded defaults.
@@ -214,6 +218,15 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("command_shell requires exactly one command string")
 	}
 
+	environment := strings.TrimSpace(r.Environment)
+	if environment != "" {
+		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment cannot be combined with a verification or smoke deployment")
+		}
+		if problem := ValidateScope(environment); problem != nil {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment: " + problem.Detail)
+		}
+	}
 	timeoutSeconds := r.TimeoutSeconds
 	if timeoutSeconds == 0 {
 		timeoutSeconds = AppTaskDefaultTimeoutSeconds
@@ -238,6 +251,7 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		MaxOutputBytes:           maxOutputBytes,
 		Interactive:              r.Interactive,
 		TTY:                      r.TTY,
+		Environment:              environment,
 	}, nil
 }
 
