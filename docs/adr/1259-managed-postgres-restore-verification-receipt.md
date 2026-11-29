@@ -146,3 +146,10 @@ The proof is unchanged: an independent historical mapping of T equals the
 target's parent LSN. Only its timing moves, so qualification version 7 stays
 valid. If a pass ends before the target is ready, a later pass without the
 record maps afresh, under decision 4, as before.
+
+The mapping before the fork runs under the same 20 s deadline as the later
+mappings. If it fails, nothing is forked and the pass is retried: a target
+forked without it could never be proven, because Neon's timestamp never equals
+T. Persisting the fork's LSN with the creation receipt would carry the proof to
+later passes; that is left until production shows passes ending before the
+target is ready.

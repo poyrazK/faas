@@ -312,8 +312,15 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	// the proof then never matches.
 	resolvedLSN := ""
 	if p.historicalPoints != nil && source.branchID != "" {
-		mapped, err := p.historicalPointLSN(ctx, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		// The same deadline as every mapping after a fork: a historical host
+		// that is slow to wake fails this pass as unavailable, to be retried.
+		mapContext, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
+		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		cancel()
 		if err != nil {
+			if mapContext.Err() != nil && ctx.Err() == nil {
+				err = managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: mapping before the fork timed out")
+			}
 			return managedpostgres.ObservedDatabase{}, err
 		}
 		lsn, err := parseLSN(mapped)
