@@ -16,7 +16,7 @@ func ValidManagedPostgresConnectionBudget(b ManagedPostgresConnectionBudget, now
 	checked, first := time.Parse(time.RFC3339Nano, b.CheckedAt)
 	expires, second := time.Parse(time.RFC3339Nano, b.ExpiresAt)
 	bounded := b.Model == "qualified_shared_connection_limits" && b.Enforced
-	if b.Version != 1 || !ValidAppSlug(b.DatabaseName) || (!bounded && (b.Model != "canonical_runtime_pools" || b.Enforced)) || first != nil || second != nil ||
+	if b.Version != 1 || !ValidManagedPostgresDatabaseName(b.DatabaseName) || (!bounded && (b.Model != "canonical_runtime_pools" || b.Enforced)) || first != nil || second != nil ||
 		now.Before(checked) || !now.Before(expires) || expires.Sub(checked) > DataAPIConnectionBudgetMaxAge {
 		return false
 	}
