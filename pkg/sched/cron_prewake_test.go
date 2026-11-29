@@ -194,6 +194,40 @@ func TestCronPrewakeLeavesApps(t *testing.T) {
 	}
 }
 
+// adr: 20261107122928 — amendment 6: cron pre-wake follows its hot switch
+// (runtime config cron_prewake_enabled) without a restart.
+func TestCronPrewakeFollowsHotSwitch(t *testing.T) {
+	ctx := context.Background()
+	store, eng, app, now, _ := prewakeFixture(t)
+	on := false
+	reg := prometheus.NewRegistry()
+	loop := sched.NewLoop(nil, eng, slog.Default()).WithClock(func() time.Time { return now }).
+		WithCronPrewake(func(platformflags.Subject) bool { return true }, reg).
+		WithCronPrewakeSwitch(func() bool { return on })
+
+	loop.RunCronTick(ctx)
+	intents, err := store.ListPrewarmIntentsForApp(ctx, app.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 0 {
+		t.Fatalf("switch off: intents = %+v, want none", intents)
+	}
+	if n := prewakeOutcome(t, reg, "filed"); n != 0 {
+		t.Fatalf("switch off: filed = %v, want 0", n)
+	}
+
+	on = true
+	loop.RunCronTick(ctx)
+	intents, err = store.ListPrewarmIntentsForApp(ctx, app.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 {
+		t.Fatalf("switch on: intents = %d, want 1", len(intents))
+	}
+}
+
 // prewakeOutcome reads schedd_cron_prewake_total{outcome} from reg.
 func prewakeOutcome(t *testing.T, reg *prometheus.Registry, outcome string) float64 {
 	t.Helper()

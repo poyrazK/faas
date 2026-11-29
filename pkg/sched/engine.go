@@ -466,6 +466,10 @@ type Engine struct {
 	// idleLadderRelease decides quiet_pause_unbilled for an app's account
 	// when idle_ladder_idle_out is on (ADR-20261107122928); nil holds none.
 	idleLadderRelease func(platformflags.Subject) bool
+	// quietPauseAfterMS overrides api.QuietPauseAfterMillis for the quiet
+	// pause delay schedd asks vmmd for (runtime config quiet_pause_after_ms,
+	// ADR-20261107122928 amendment 6); 0 keeps the default.
+	quietPauseAfterMS atomic.Int64
 	// profileCaptureMetrics records on-demand captures (ADR-1155); nil records nothing.
 	profileCaptureMetrics *wire.ProfileCaptureMetrics
 	capabilitySubjects    capabilitySubjects
@@ -4265,7 +4269,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		ImageHealthcheckRequired: imageHealthcheckRequiredFromDep(dep),
 		ReadinessProbeJSON:       string(dep.OverrideReadinessProbe),
 		LivenessProbeJSON:        string(dep.OverrideLivenessProbe),
-		QuietPauseAfterMS:        quietPauseAfterMS(app, mode, privateNetwork.NetworkID),
+		QuietPauseAfterMS:        e.quietPauseAfterMSFor(app, mode, privateNetwork.NetworkID),
 		IdleLadderEligible:       pauseTierWorkload(app, mode, privateNetwork.NetworkID),
 		IdleLadderGuardedPause:   idleLadderGuardedPause(app, mode, privateNetwork.NetworkID),
 		// Issue #470 / PR #470-FU-B: per-deployment runner id
@@ -6448,7 +6452,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 		ImageHealthcheckRequired: imageHealthcheckRequiredFromDep(dep),
 		ReadinessProbeJSON:       string(dep.OverrideReadinessProbe),
 		LivenessProbeJSON:        string(dep.OverrideLivenessProbe),
-		QuietPauseAfterMS:        quietPauseAfterMS(app, ins.Mode, privateNetwork.NetworkID),
+		QuietPauseAfterMS:        e.quietPauseAfterMSFor(app, ins.Mode, privateNetwork.NetworkID),
 		IdleLadderEligible:       pauseTierWorkload(app, ins.Mode, privateNetwork.NetworkID),
 		IdleLadderGuardedPause:   idleLadderGuardedPause(app, ins.Mode, privateNetwork.NetworkID),
 		// Issue #470 / PR #470-FU-B: per-deployment runner id
