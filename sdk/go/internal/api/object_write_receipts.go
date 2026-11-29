@@ -9,17 +9,18 @@ import (
 )
 
 type ObjectWriteReceipt struct {
-	ID          string            `json:"id"`
-	BucketID    string            `json:"bucket_id"`
-	Key         string            `json:"key"`
-	Operation   string            `json:"operation"`
-	Bytes       int64             `json:"bytes"`
-	ContentType string            `json:"content_type"`
-	ETag        string            `json:"etag"`
-	Status      string            `json:"status"`
-	ErrorCode   string            `json:"error_code,omitempty"`
-	Encryption  *ObjectEncryption `json:"encryption,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
+	ID             string            `json:"id"`
+	BucketID       string            `json:"bucket_id"`
+	Key            string            `json:"key"`
+	Operation      string            `json:"operation"`
+	Bytes          int64             `json:"bytes"`
+	ContentType    string            `json:"content_type"`
+	ETag           string            `json:"etag"`
+	ChecksumSHA256 string            `json:"checksum_sha256,omitempty"`
+	Status         string            `json:"status"`
+	ErrorCode      string            `json:"error_code,omitempty"`
+	Encryption     *ObjectEncryption `json:"encryption,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
 }
 
 type ObjectWriteReceiptList struct {

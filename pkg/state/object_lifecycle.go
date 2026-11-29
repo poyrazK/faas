@@ -24,6 +24,10 @@ type ObjectLifecycleStore interface {
 	CheckpointObjectLifecycleMultipartUpload(context.Context, string, string, ObjectMultipartUpload) (ObjectLifecycleScan, error)
 }
 
+type ObjectLifecycleHistoryStore interface {
+	ListObjectLifecycleScans(context.Context, ObjectBucket, int, string) (api.ObjectLifecycleScanList, error)
+}
+
 type ObjectLifecyclePolicy struct {
 	api.ObjectBucketLifecycle
 	AccountID, AppID string    `json:"-"`

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -61,6 +63,10 @@ func (h *Handler) resolveReadVersion(w http.ResponseWriter, r *http.Request, req
 
 func (h *Handler) presignGatewayRead(r *http.Request, req requestContext, key, native string) (objectstorage.SignedRequest, error) {
 	mode := checksumMode(r)
+	if req.credential.URL != nil && req.credential.URL.Request.ResumeRange != nil {
+		// The client verifies ranged bytes against the previously checked part manifest.
+		mode = ""
+	}
 	if native != "" {
 		presigner := req.provider.(objectstorage.VersionReadPresigner)
 		signed, err := presigner.PresignVersionRead(r.Context(), req.bucket.PhysicalName, r.Method, key, native, mode == "ENABLED", 60)
@@ -88,12 +94,50 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 	for name, value := range signed.Headers {
 		upstream.Header.Set(name, value)
 	}
+	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
+		// Preserve the provider's wire bytes and disable automatic transport decoding.
+		upstream.Header.Set("Accept-Encoding", "identity")
+	}
 	for _, name := range []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
 		if value := r.Header.Get(name); value != "" {
 			upstream.Header.Set(name, value)
 		}
 	}
 	return upstream, nil
+}
+
+func (h *Handler) verifySignedReadResponse(w http.ResponseWriter, r *http.Request, req requestContext, response *http.Response) bool {
+	if req.credential.URL == nil || req.credential.URL.Request.ChecksumMode == "" {
+		return true
+	}
+	if etag := req.credential.URL.Request.IfMatch; etag != "" && (len(response.Header.Values("ETag")) != 1 || response.Header.Get("ETag") != etag) {
+		writeS3Error(w, http.StatusPreconditionFailed, "PreconditionFailed", "The selected object changed before download.", r.URL.Path, req.requestID)
+		return false
+	}
+	encoding := response.Header.Get("Content-Encoding")
+	identity := !response.Uncompressed && len(response.Header.Values("Content-Encoding")) <= 1 &&
+		(encoding == "" || strings.EqualFold(encoding, "identity"))
+	if resume := req.credential.URL.Request.ResumeRange; resume != nil {
+		if identity && response.StatusCode == http.StatusPartialContent &&
+			len(response.Header.Values("Content-Range")) == 1 && response.Header.Get("Content-Range") == resume.ContentRangeHeader() &&
+			response.ContentLength == resume.SizeBytes-resume.Offset {
+			return true
+		}
+		writeS3Error(w, http.StatusBadGateway, "InvalidRangeResponse", "Storage did not return the signed download range.", r.URL.Path, req.requestID)
+		return false
+	}
+	checksum := response.Header.Get("X-Amz-Checksum-Sha256")
+	kind := response.Header.Get("X-Amz-Checksum-Type")
+	validChecksum := objectchecksum.ValidPart("SHA256", checksum) && (kind == "" || kind == objectchecksum.FullObject)
+	if req.credential.URL.Request.VerifyMultipart {
+		// Checksum syntax and uniqueness have already been checked by validReadChecksumHeaders.
+		validChecksum = kind == objectchecksum.Composite && checksum != ""
+	}
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Range") != "" || !identity || !validChecksum {
+		writeS3Error(w, http.StatusNotImplemented, "NotImplemented", "A complete SHA-256 download is unavailable for this object.", r.URL.Path, req.requestID)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) downloadVersionHeaders(w http.ResponseWriter, r *http.Request, req requestContext, key, expected string, response *http.Response) bool {
