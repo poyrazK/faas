@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 type fakeGeneration struct {
@@ -125,5 +128,43 @@ func TestServeGenerationAfterHandoffEndsAICallsWhenStopped(t *testing.T) {
 	}
 	if gen.snapshots != 0 {
 		t.Fatalf("snapshots = %d; a handed-off generation's caches went with the hand-off", gen.snapshots)
+	}
+}
+
+func TestHandoffEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"0", false},
+		{"true", false},
+		{"1", true},
+	} {
+		getenv := func(key string) string {
+			if key == "FAAS_OUTBOUNDD_HANDOFF_ENABLED" {
+				return tc.value
+			}
+			return ""
+		}
+		if got := handoffEnabled(getenv); got != tc.want {
+			t.Errorf("FAAS_OUTBOUNDD_HANDOFF_ENABLED=%q: handoffEnabled = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
+// A reload while the hand-off is off reads as a failed hand-off to deployctl
+// and faas-reload-or-restart, so they restart the unit at once.
+func TestHandoffOffStatusReadsAsFailedHandoff(t *testing.T) {
+	status := handoffOffStatus(time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC))
+	text, ok := strings.CutPrefix(status, "STATUS=")
+	if !ok || !strings.HasPrefix(text, wire.HandoffStatusFailed+" ") {
+		t.Fatalf("status %q does not start with STATUS=%s", status, wire.HandoffStatusFailed)
+	}
+	if wire.HandoffRejected(text) {
+		t.Fatalf("status %q reads as a rejected pre-traffic check; deployctl would fail the deploy", status)
+	}
+	if later := handoffOffStatus(time.Date(2026, 11, 29, 12, 0, 1, 0, time.UTC)); later == status {
+		t.Fatal("two reloads report the same status; a waiter would miss the second")
 	}
 }
