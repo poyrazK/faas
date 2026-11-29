@@ -156,6 +156,28 @@ func TestOperatorEgressFlowsBlocked(t *testing.T) {
 	}
 }
 
+func TestOperatorEgressFlowsBySource(t *testing.T) {
+	at := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	seen := operatorAPIServer(t, api.EgressFlowLogResponse{Flows: []api.EgressFlowLogEntry{
+		{ObservedAt: at, Node: "bhs-2", AccountID: testAccountID, AppID: "app-1", InstanceID: "i-1",
+			RemoteIP: "198.51.100.10", RemotePort: 443, Protocol: "tcp", SourceIP: "192.0.2.42"},
+	}})
+	out, stderr, restore := captureOperatorIO()
+	defer restore()
+	if code := run([]string{"accounts", "egress-flows", "--source", "192.0.2.42"}); code != 0 {
+		t.Fatalf("run = %d, stderr=%s", code, stderr.String())
+	}
+	if got := (*seen)[0]; got.query != "source=192.0.2.42" {
+		t.Fatalf("request = %+v", got)
+	}
+	if !strings.HasSuffix(out.String(), "remote=198.51.100.10:443 source=192.0.2.42\n") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+	if code := run([]string{"accounts", "egress-flows", "--source", "2001:db8::1"}); code != 2 {
+		t.Fatalf("IPv6 source run = %d, want 2", code)
+	}
+}
+
 func TestOperatorPostgresUsageImportPreviewThenApply(t *testing.T) {
 	seen := operatorAPIServer(t, api.ManagedPostgresUsageImportResult{Revision: "rev-1"})
 	_, stderr, restore := captureOperatorIO()
