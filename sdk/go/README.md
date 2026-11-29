@@ -26,11 +26,13 @@ The package exposes:
 ## Install
 
 ```sh
-go get github.com/gregale-dev/gregale-go@<commit>
+go get github.com/gregale-dev/gregale-go@v0.1.0
 ```
 
-Replace `<commit>` with a full commit SHA from the public SDK repository.
-Commit `go.mod` and `go.sum` so subsequent builds resolve the same revision.
+Versions are tags on the public SDK repository, listed on
+[pkg.go.dev](https://pkg.go.dev/github.com/gregale-dev/gregale-go?tab=versions);
+`@latest` resolves the newest. Commit `go.mod` and `go.sum` so subsequent
+builds resolve the same version.
 
 The SDK targets `go 1.23` (the floor of the daemon's own toolchain
 at the moment of extraction). The daemon's `go.mod` is `go 1.26.11`,
