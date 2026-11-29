@@ -133,7 +133,7 @@ func cmdAlertAdd(args []string) int {
 	failureSource := fs.String("failure-source", "", "failure source (any|cron|queue|delayed_task|async_invoke|inbound_webhook) — required iff --metric=failed_invocations")
 	customMetric := fs.String("custom-metric", "", "pushed custom metric name — required iff --metric=custom_metric")
 	jobName := fs.String("job", "", "with --metric job_failures: count only this job's failed runs")
-	cronID := fs.String("cron", "", "with --metric failed_invocations --failure-source cron: count only this cron's failures (cron id)")
+	cronID := fs.String("cron", "", "with --metric cron_missed_runs, or failed_invocations --failure-source cron: watch only this cron (cron id)")
 	var metricLabels multiFlag
 	fs.Var(&metricLabels, "metric-label", "with --custom-metric: watch the series with this label, key=value (repeatable)")
 	sloID := fs.String("slo", "", "SLO id — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
@@ -529,7 +529,7 @@ func cmdAlertUpdate(args []string) int {
 	cooldown := fs.Int(flagNameCooldownMinutes, api.AlertRuleDefaultCooldownMinutes, fmt.Sprintf("cooldown (%d..%d)", api.AlertRuleCooldownMinMinutes, api.AlertRuleCooldownMaxMinutes))
 	notifyResolved := fs.Bool(flagNameNotifyResolved, false, "send the webhook alert.resolved events (--notify-resolved=false turns them off)")
 	jobName := fs.String("job", "", "job_failures: count only this job's failed runs (--job= clears)")
-	cronID := fs.String("cron", "", "failed_invocations with failure source cron: count only this cron (--cron= clears)")
+	cronID := fs.String("cron", "", "cron_missed_runs, or failed_invocations with failure source cron: watch only this cron (--cron= clears)")
 	// `alerts info|deliveries|rm <id> --app X` take the id first; update
 	// stopped parsing at it and never saw --app (production-us hunt #4).
 	if err := parseInterspersed(fs, args); err != nil {
