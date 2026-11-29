@@ -148,9 +148,16 @@ build`).
 - The stamp also applies when one script the build script runs by name
   contains `next build`. It reads `npm run`/`npm run-script`, `pnpm [run]`,
   `yarn [run]`, `bun run`, `run-s`, `run-p` and `npm-run-all`, in every
-  command of a `&&`, `||` or `;` chain. Options are skipped.
+  command of a `&&`, `||` or `;` chain. Options before the name are
+  skipped (`npm run -s build:app`), quotes don't matter, and runners match
+  by base name (`npx run-s`, `cross-env … npm run`). The names come from
+  the same parser (`scriptsNamedIn`) that the Bun start walker uses.
 - Only one hop. Globs (`run-s build:*`) don't count, since a glob may match
   scripts the build doesn't run. Other tools (`turbo`, `nx`) don't count either.
+- A child script that runs `next build` in another directory (`cd web &&
+  next build`) is stamped but changes nothing. The post-build step acts only
+  on `.next/standalone/server.js` at the app root, so the app ships whole,
+  as it did before this amendment.
 - The build command is unchanged (`env NEXT_ADAPTER_PATH=… npm run build`).
   Every child process inherits the variable, so the `next build` that a
   child script runs reads the adapter. The other conditions still hold:

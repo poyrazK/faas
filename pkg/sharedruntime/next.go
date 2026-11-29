@@ -167,7 +167,9 @@ func (p nextPackage) nextStartScript() ([]string, bool) {
 
 // buildRunsNextBuild reports whether the build script runs `next build`,
 // itself or through one script it runs by name: `run-s db:migrate
-// build:next`, `npm run build:next && …` (ADR-20261124160000 amendment 5).
+// build:next`, `npm run -s build:next && …` (ADR-20261124160000 amendment
+// 5). One hop only: the script that runs `next build` must be named in the
+// build script.
 // NEXT_ADAPTER_PATH is set on the whole build command, so a `next build`
 // any child process runs reads the adapter.
 func (p nextPackage) buildRunsNextBuild() bool {
@@ -175,53 +177,12 @@ func (p nextPackage) buildRunsNextBuild() bool {
 	if strings.Contains(build, "next build") {
 		return true
 	}
-	for _, name := range scriptsRunBy(build) {
+	for _, name := range scriptsNamedIn(build, p.Scripts) {
 		if name != "build" && strings.Contains(p.Scripts[name], "next build") {
 			return true
 		}
 	}
 	return false
-}
-
-// scriptByNameRunners are the commands that run package.json scripts named after
-// them: the package managers' run (npm, pnpm, yarn, bun) and npm-run-all's.
-var scriptByNameRunners = map[string]bool{
-	"npm": true, "pnpm": true, "yarn": true, "bun": true,
-	"run-s": true, "run-p": true, "npm-run-all": true, "npm-run-all2": true,
-}
-
-// scriptsRunBy returns the script names a script runs by name, in every
-// command of a `&&`, `||` or `;` chain. Options and globs (`build:*`) are
-// skipped: a glob could pick up scripts the build does not run.
-func scriptsRunBy(script string) []string {
-	var names []string
-	for _, command := range strings.FieldsFunc(script, func(r rune) bool { return r == '&' || r == '|' || r == ';' }) {
-		words := strings.Fields(command)
-		if len(words) < 2 || !scriptByNameRunners[words[0]] {
-			continue
-		}
-		args := words[1:]
-		switch words[0] {
-		case "npm", "bun":
-			if args[0] != "run" && args[0] != "run-script" {
-				continue
-			}
-			args = args[1:min(2, len(args))]
-		case "pnpm", "yarn":
-			if args[0] == "run" {
-				args = args[1:]
-			}
-			if len(args) > 1 {
-				args = args[:1]
-			}
-		}
-		for _, arg := range args {
-			if !strings.HasPrefix(arg, "-") && !strings.ContainsAny(arg, "*{}") {
-				names = append(names, arg)
-			}
-		}
-	}
-	return names
 }
 
 // nextStartFlags are the `next start` options the standalone server takes
