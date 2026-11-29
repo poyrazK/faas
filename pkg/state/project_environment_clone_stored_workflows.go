@@ -249,7 +249,7 @@ func (m *MemStore) copyCapturedStoredWorkflowsLocked(clone ProjectEnvironmentClo
 }
 
 func (m *MemStore) verifyCloneStoredWorkflowPublicationLocked(op ProjectEnvironmentCloneOperation, records []projectCloneWorkloadRecord) error {
-	environmentID, err := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	environmentID, err := m.cloneTargetEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
 	if err != nil {
 		return err
 	}
