@@ -5162,14 +5162,14 @@ func ValidObjectInventoryQuiet(v string) bool {
 	return v == ObjectInventoryQuietOff || v == ObjectInventoryQuietShadow || v == ObjectInventoryQuietOn
 }
 
-// ValidSnapshotRefreshWindowHours reports whether v is a valid
-// `snapshot_refresh_window_hours`.
 // ValidQuietPauseAfterMillis reports whether v is a valid quiet_pause_after_ms
 // setting (ADR-20261107122928 amendment 6).
 func ValidQuietPauseAfterMillis(v int) bool {
 	return v >= QuietPauseAfterMillisMin && v <= QuietPauseAfterMillis
 }
 
+// ValidSnapshotRefreshWindowHours reports whether v is a valid
+// `snapshot_refresh_window_hours`.
 func ValidSnapshotRefreshWindowHours(v int) bool {
 	return v >= SnapshotRefreshWindowHoursMin && v <= SnapshotRefreshWindowHoursMax
 }

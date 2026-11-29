@@ -30,10 +30,17 @@ type idleLadderSwitches struct {
 	idleOut    *runtimeconfig.BoolFlag
 	cronWake   *runtimeconfig.BoolFlag
 	quietPause quietPauseSetter
+	// idleOutWired and cronWakeWired report whether this schedd has the
+	// switch's restart-bound prerequisite: the quiet pause ledger for
+	// idle-out, the prewarm drain for cron pre-wake. Without it the switch
+	// is not wired and turning it on would do nothing.
+	idleOutWired  bool
+	cronWakeWired bool
 }
 
 // applyIdleLadderConfig applies one idle ladder key; handled is false for
-// any other key.
+// any other key. Turning a switch on where its prerequisite is missing is
+// an error, so the apply receipt shows it failed rather than applied.
 func applyIdleLadderConfig(s idleLadderSwitches, key string, value json.RawMessage) (handled bool, err error) {
 	switch key {
 	case runtimeconfig.KeyIdleLadderIdleOut, runtimeconfig.KeyCronPrewake:
@@ -43,8 +50,14 @@ func applyIdleLadderConfig(s idleLadderSwitches, key string, value json.RawMessa
 		}
 		if key == runtimeconfig.KeyIdleLadderIdleOut {
 			s.idleOut.Store(enabled)
+			if enabled && !s.idleOutWired {
+				return true, fmt.Errorf("%s has no effect on this schedd: it needs quiet_pause_ledger (FAAS_QUIET_PAUSE_LEDGER)", key)
+			}
 		} else {
 			s.cronWake.Store(enabled)
+			if enabled && !s.cronWakeWired {
+				return true, fmt.Errorf("%s has no effect on this schedd: it needs the prewarm drain (FAAS_PREWARM_ENABLED=1)", key)
+			}
 		}
 		return true, nil
 	case runtimeconfig.KeyQuietPauseAfterMillis:

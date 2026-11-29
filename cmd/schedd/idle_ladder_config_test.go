@@ -26,9 +26,11 @@ func (f *fakeQuietPause) SetQuietPauseAfterMillis(ms int) error {
 func TestApplyIdleLadderConfig(t *testing.T) {
 	pause := &fakeQuietPause{}
 	s := idleLadderSwitches{
-		idleOut:    runtimeconfig.NewBoolFlag(false),
-		cronWake:   runtimeconfig.NewBoolFlag(true),
-		quietPause: pause,
+		idleOut:       runtimeconfig.NewBoolFlag(false),
+		cronWake:      runtimeconfig.NewBoolFlag(true),
+		quietPause:    pause,
+		idleOutWired:  true,
+		cronWakeWired: true,
 	}
 	for _, tc := range []struct {
 		key, value string
@@ -62,5 +64,22 @@ func TestApplyIdleLadderConfig(t *testing.T) {
 	}
 	if handled, _ := applyIdleLadderConfig(s, runtimeconfig.KeyDevPrimeServes, json.RawMessage("true")); handled {
 		t.Fatal("unrelated key handled")
+	}
+}
+
+// A switch turned on where its prerequisite is missing fails, so its apply
+// receipt does not claim it took effect; turning it off still succeeds.
+func TestApplyIdleLadderConfigNeedsPrerequisite(t *testing.T) {
+	s := idleLadderSwitches{
+		idleOut:  runtimeconfig.NewBoolFlag(false),
+		cronWake: runtimeconfig.NewBoolFlag(false),
+	}
+	for _, key := range []string{runtimeconfig.KeyIdleLadderIdleOut, runtimeconfig.KeyCronPrewake} {
+		if _, err := applyIdleLadderConfig(s, key, json.RawMessage("true")); err == nil {
+			t.Fatalf("%s=true without its prerequisite: want an error", key)
+		}
+		if _, err := applyIdleLadderConfig(s, key, json.RawMessage("false")); err != nil {
+			t.Fatalf("%s=false without its prerequisite: %v", key, err)
+		}
 	}
 }

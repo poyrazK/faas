@@ -866,9 +866,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261107122928 amendment 6: the idle ladder's schedd switches start
 	// from the unit's env and follow runtime config from then on.
 	ladderSwitches := idleLadderSwitches{
-		idleOut:    runtimeconfig.NewBoolFlag(cfg.IdleLadderIdleOut),
-		cronWake:   runtimeconfig.NewBoolFlag(cfg.CronPrewake),
-		quietPause: engine,
+		idleOut:       runtimeconfig.NewBoolFlag(cfg.IdleLadderIdleOut),
+		cronWake:      runtimeconfig.NewBoolFlag(cfg.CronPrewake),
+		quietPause:    engine,
+		idleOutWired:  cfg.QuietPauseLedger,
+		cronWakeWired: prewarmEnabled(os.Getenv("FAAS_PREWARM_ENABLED")),
 	}
 	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags(append(append(append([]string{runtimeconfig.KeyDataPlacement, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyDevPrimeServes}, runtimeconfig.RequestConcurrencyKeys...), snapshotRefreshKeys...), idleLadderConfigKeys...),
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
@@ -2004,7 +2006,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("quiet pause ledger enabled (ADR-20261023171905)",
 			"flush_seconds", api.QuietPauseLedgerFlushSeconds)
 	}
-	if !cfg.QuietPauseLedger {
+	if !ladderSwitches.idleOutWired {
 		if ladderSwitches.idleOut.Load() {
 			log.Warn("idle_ladder_idle_out ignored: it needs quiet_pause_ledger (ADR-20261107122928)")
 		}
@@ -2549,7 +2551,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		log.Info("scheduled prewarm reconciler disabled — set FAAS_PREWARM_ENABLED=1 to enable")
 	}
-	if !prewarmEnabled(os.Getenv("FAAS_PREWARM_ENABLED")) {
+	if !ladderSwitches.cronWakeWired {
 		if ladderSwitches.cronWake.Load() {
 			log.Warn("cron_prewake ignored: it needs the prewarm drain (FAAS_PREWARM_ENABLED=1) (ADR-20261107122928)")
 		}
