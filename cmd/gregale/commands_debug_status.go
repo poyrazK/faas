@@ -109,6 +109,10 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 	if m := resp.MemoryPressure; m != nil {
 		_, _ = fmt.Fprintf(tw, "Memory pressure\t%s\n", debugMemoryPressure(*m))
 	}
+	if m := resp.MemorySize; m != nil {
+		_, _ = fmt.Fprintf(tw, "Memory size\tpeak %d MB of %d MB over %dh; %d MB would bill %d%% less\n",
+			m.PeakMB, m.CurrentMB, m.WindowHours, m.SuggestedMB, m.SavingPercent)
+	}
 	label = "Recent failures"
 	for _, req := range resp.RecentFailures {
 		_, _ = fmt.Fprintf(tw, "%s\t%s  %s  %d  %s\n", label, debugClock(req.ReceivedAt), requestLine(req.Method, req.Route), req.Status, debugRequestRef(req))
@@ -128,6 +132,9 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 		memory = strings.Split(resp.OOMFix, "\n")
 	}
 	if m := resp.MemoryPressure; m != nil && m.Advice != "" {
+		memory = append(memory, m.Advice)
+	}
+	if m := resp.MemorySize; m != nil && m.Advice != "" {
 		memory = append(memory, m.Advice)
 	}
 	if len(memory) > 0 {

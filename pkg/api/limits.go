@@ -17993,6 +17993,21 @@ const (
 	// MemoryRightSizeStepMB rounds app health's suggested ram_mb for an app
 	// under memory pressure (ADR-20261102124306 step 3).
 	MemoryRightSizeStepMB = 64
+	// Down-sizing advice (ADR-20261107122928 amendment 8). An app whose
+	// guests' memory peak over the last MemoryDownsizeWindowHours, measured
+	// for at least MemoryDownsizeMinCoverageHours, fits in a smaller ram_mb
+	// with MemoryDownsizeHeadroomPercent of that peak gets a suggestion:
+	// the guest kernel's share plus the headroom, rounded up to
+	// MemoryRightSizeStepMB, never below MemoryDownsizeFloorMB (small guests
+	// have OOM-killed on cold boot) and only when it saves at least
+	// MemoryDownsizeMinSavingMB. MemoryDownsizeMaxRows bounds the minutes
+	// read per app; newest first, so a busier app is judged on fewer days.
+	MemoryDownsizeWindowHours      = 7 * 24
+	MemoryDownsizeMinCoverageHours = 24
+	MemoryDownsizeHeadroomPercent  = 200
+	MemoryDownsizeFloorMB          = 128
+	MemoryDownsizeMinSavingMB      = 64
+	MemoryDownsizeMaxRows          = 20000
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost

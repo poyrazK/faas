@@ -57,6 +57,9 @@ type Evidence struct {
 	// flag); Memory is the app's memory-pressure rollup (ADR-20261102124306).
 	AssessMemory bool
 	Memory       MemoryEvidence
+	// MemoryPeak is the app's measured memory peak, for the down-sizing
+	// suggestion (ADR-20261107122928 amendment 8).
+	MemoryPeak MemoryPeakEvidence
 	// Plan is the account's plan; with it the memory check says how much RAM
 	// the app needs (ADR-20261102124306 step 3).
 	Plan api.Plan
@@ -74,6 +77,7 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 	if mode == api.ExecutionModeWorker && e.AssessWorkers {
 		evaluateWorker(&out, e)
 		assessMemory(&out, e)
+		assessMemorySize(&out, e)
 		return finish(out)
 	}
 	if mode != "" && mode != "request" && mode != "service" {
@@ -99,6 +103,7 @@ func Evaluate(e Evidence) api.AppHealthResponse {
 	}
 	assessRequests(&out, e)
 	assessMemory(&out, e)
+	assessMemorySize(&out, e)
 	return finish(out)
 }
 

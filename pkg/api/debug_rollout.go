@@ -121,6 +121,9 @@ type DebugStatusResponse struct {
 	// the last day, with the RAM that would have kept 30% free
 	// (ADR-20261102124306 step 3). Behind the app_health_memory flag.
 	MemoryPressure *DebugStatusMemory `json:"memory_pressure,omitempty"`
+	// MemorySize suggests a smaller ram_mb when the app's measured memory
+	// peak leaves most of it unused (ADR-20261107122928 amendment 8).
+	MemorySize *DebugStatusMemorySize `json:"memory_size,omitempty"`
 	// TracingEnabled reports whether in-guest tracing (spans and request
 	// logs) is on for the app.
 	TracingEnabled bool   `json:"tracing_enabled"`
@@ -156,6 +159,17 @@ type DebugStatusDeployment struct {
 
 // DebugStatusMemory summarizes an app's memory-pressure rollup and the RAM it
 // needs (ADR-20261102124306 step 3).
+// DebugStatusMemorySize is a smaller ram_mb for an app whose guests' memory
+// peak over WindowHours fits in it with room for twice that peak.
+type DebugStatusMemorySize struct {
+	CurrentMB     int    `json:"current_mb"`
+	SuggestedMB   int    `json:"suggested_mb"`
+	PeakMB        int    `json:"peak_mb"`
+	WindowHours   int    `json:"window_hours"`
+	SavingPercent int    `json:"saving_percent"`
+	Advice        string `json:"advice"`
+}
+
 type DebugStatusMemory struct {
 	// Episodes counted in the rollup window; the low point and the guest's
 	// memory in MB; the anonymous memory peak.
