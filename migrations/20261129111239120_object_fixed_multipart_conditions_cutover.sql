@@ -3,7 +3,7 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE object_storage_multipart_uploads
-    DROP CONSTRAINT object_multipart_completion_conditions;
+    DROP CONSTRAINT IF EXISTS object_multipart_completion_conditions;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

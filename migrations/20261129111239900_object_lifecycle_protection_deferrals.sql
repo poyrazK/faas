@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE object_lifecycle_protection_deferrals (
+CREATE TABLE IF NOT EXISTS object_lifecycle_protection_deferrals (
     deletion_id uuid PRIMARY KEY REFERENCES object_deletions(id) ON DELETE CASCADE,
     reason text NOT NULL,
     observed_at timestamptz NOT NULL,

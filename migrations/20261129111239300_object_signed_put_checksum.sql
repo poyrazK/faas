@@ -5,11 +5,22 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE object_upload_completions
  ADD COLUMN IF NOT EXISTS checksum_sha256 text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS checksum_verified boolean NOT NULL DEFAULT false;
-ALTER TABLE object_upload_completions ADD CONSTRAINT object_signed_put_checksum_phase CHECK (
+
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_constraint
+  WHERE conrelid = 'object_upload_completions'::regclass
+   AND conname = 'object_signed_put_checksum_phase'
+ ) THEN
+  ALTER TABLE object_upload_completions ADD CONSTRAINT object_signed_put_checksum_phase CHECK (
    (checksum_sha256='' AND NOT checksum_verified) OR
    (origin='gateway' AND checksum_sha256 ~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' AND
     ((status='completed')=checksum_verified) AND (NOT checksum_verified OR write_phase='settled'))
- ) NOT VALID;
+  ) NOT VALID;
+ END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION valid_object_conditional_url_request(r jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT AS $$

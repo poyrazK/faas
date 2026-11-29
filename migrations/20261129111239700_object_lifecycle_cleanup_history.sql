@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE object_lifecycle_multipart_releases (
+CREATE TABLE IF NOT EXISTS object_lifecycle_multipart_releases (
     upload_id uuid PRIMARY KEY REFERENCES object_storage_multipart_uploads(id) ON DELETE CASCADE,
     released_part_bytes bigint NOT NULL CHECK (released_part_bytes >= 0)
 );
