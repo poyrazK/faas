@@ -619,7 +619,7 @@ type authSecurityEvent struct {
 }
 
 // authSecurityKinds are the security event kinds the Auth app records.
-var authSecurityKinds = []string{"password_failed", "code_failed", "held", "captcha_pass", "trusted_pass", "message_limited", "new_device_alert", "released"}
+var authSecurityKinds = []string{"password_failed", "code_failed", "held", "captcha_pass", "trusted_pass", "message_limited", "new_device_alert", "released", "test_user_signed_in"}
 
 // cmdAuthActivity lists GoTrue's audit log through the owner's admin key:
 // sign-ins, sign-ups, password and account changes, newest first. With
