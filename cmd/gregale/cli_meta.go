@@ -6297,6 +6297,10 @@ var cliCommands = []cliCommand{
 				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector.", "With --embed-with the Data API embeds --source columns through the app's AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text."}, Flags: []cliFlag{
 					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000 (known for text-embedding-3-small)"},
 					{Name: "embed-with", Value: "MODEL", Short: "embedding model the Data API calls through the AI gateway"},
+					{Name: "text", Value: "COLUMNS", Short: "full-text search over these columns, most important first (search_<table>)"},
+					{Name: "language", Value: "CONFIG", Short: "text search configuration for --text (default english; simple, german, ...)"},
+					{Name: "text-column", Value: "NAME", Short: "generated tsvector column for --text (default search_text)"},
+					{Name: "hybrid", Bool: true, Short: "with --text and --embed-with, also write hybrid_search_<table> merging keyword and vector rankings"},
 					{Name: "drain-every", Value: "DURATION", Short: "also wake the parked Data API (--app) this often to embed queued rows"},
 					{Name: "app", Value: "NAME", Short: "the Data API app, for --drain-every"},
 					{Name: "source", Value: "COLUMNS", Short: "comma-separated text columns to embed (with --embed-with)"},
@@ -6305,7 +6309,7 @@ var cliCommands = []cliCommand{
 					{Name: "function", Value: "NAME", Short: "RPC name (default match_<table>)"},
 					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
 					{Name: "print", Short: "print the migration instead of writing it"},
-				}, Examples: []string{"gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body", "gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
+				}, Examples: []string{"gregale data-api search add api.docs --text title,body", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body --text title,body --hybrid", "gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body","gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
 				{Name: "drain", Short: "Wake a parked Data API on a schedule to embed queued rows", Positionals: []string{"<name>"}, Notes: []string{"Shares the change hooks drain cron: one platform cron per app. Each wake is billed run time and counts against the plan's cron limit (none on Free)."}, Flags: []cliFlag{
 					{Name: "every", Value: "DURATION", Short: "1m-30m dividing an hour, 1h-12h dividing a day, 24h, or off"},
 				}, Examples: []string{"gregale data-api search drain shop-data --every 10m", "gregale data-api search drain shop-data --every off"}},

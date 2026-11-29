@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS {{schema}}.gregale_embed_targets (
   dimensions integer NOT NULL CHECK (dimensions BETWEEN 1 AND 2000),
   match_function text NOT NULL CHECK (match_function ~ '^[a-z][a-z0-9_]{0,62}$')
 );
+-- hybrid_search_<table> (ADR-20261129190000) also takes query text the Data API embeds.
+ALTER TABLE {{schema}}.gregale_embed_targets ADD COLUMN IF NOT EXISTS hybrid_function text CHECK (hybrid_function ~ '^[a-z][a-z0-9_]{0,62}$');
 ALTER TABLE {{schema}}.gregale_embed_targets ENABLE ROW LEVEL SECURITY;
 
 -- One queued row per source row: a later change of a queued row bumps its
@@ -275,7 +277,7 @@ BEGIN
     RAISE EXCEPTION 'pass query or query_embedding' USING ERRCODE = '22023';
   END IF;
   IF header IS NULL OR split_part(header, ':', 1) <> encode(sha256(convert_to(model || E'\n' || query, 'UTF8')), 'hex') THEN
-    RAISE EXCEPTION 'query text is embedded by the Data API; call this function through the Data API or pass query_embedding' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'query text is embedded by the Data API; call this function through the Data API (match functions also take query_embedding)' USING ERRCODE = '22023';
   END IF;
   RETURN string_to_array(split_part(header, ':', 2), ',')::double precision[];
 END

@@ -184,12 +184,15 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   // loadTargets reads what each table embeds, at most once a refresh interval.
   async function loadTargets(force = false) {
     if (!force && monotonic() - targetsAt < limits.embedTargetsRefreshMs) return targets
-    const answer = await loopback('GET', `/${embedTargetsTable}?select=relation_name,model,dimensions,match_function`)
+    const answer = await loopback('GET', `/${embedTargetsTable}?select=relation_name,model,dimensions,match_function,hybrid_function`)
     if (answer.status !== 200 || !Array.isArray(answer.json)) return targets
     const next = new Map()
     for (const row of answer.json) {
       if (!identifier.test(row?.relation_name ?? '') || !model.test(row?.model ?? '') || !Number.isInteger(row?.dimensions) || !identifier.test(row?.match_function ?? '')) continue
-      next.set(row.match_function, Object.freeze({ table: row.relation_name, model: row.model, dimensions: row.dimensions }))
+      const target = Object.freeze({ table: row.relation_name, model: row.model, dimensions: row.dimensions })
+      next.set(row.match_function, target)
+      // hybrid_search_<table> (ADR-20261129190000) embeds its query the same way.
+      if (identifier.test(row.hybrid_function ?? '')) next.set(row.hybrid_function, target)
     }
     targets = next
     targetsAt = monotonic()

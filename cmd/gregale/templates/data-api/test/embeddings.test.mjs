@@ -68,7 +68,7 @@ async function harness(t, { sources, ai, storeStatus = 200, env = {}, status = n
     const call = { path: req.url, claims: claimsOf(req.headers.authorization), body, profile: req.headers['content-profile'] ?? req.headers['accept-profile'] }
     rpc.push(call)
     res.setHeader('content-type', 'application/json')
-    if (req.url.startsWith('/gregale_embed_targets')) return res.end(JSON.stringify([{ relation_name: 'docs', model: 'text-embedding-3-small', dimensions: 2, match_function: 'match_docs' }]))
+    if (req.url.startsWith('/gregale_embed_targets')) return res.end(JSON.stringify([{ relation_name: 'docs', model: 'text-embedding-3-small', dimensions: 2, match_function: 'match_docs', hybrid_function: 'hybrid_search_docs' }]))
     if (req.url === '/rpc/gregale_embed_claim') return res.end(JSON.stringify(sources.map(row => ({ id: row.id, version: row.version }))))
     if (req.url === '/rpc/gregale_embed_source') return res.end(JSON.stringify(sources))
     if (req.url === '/rpc/gregale_embed_store') { res.statusCode = storeStatus; return res.end('1') }
@@ -110,7 +110,7 @@ test('the embedder claims rows, embeds their text and stores the vectors', async
   const next = await step()
   assert.equal(next.delay, 0, 'a full cycle may have more behind it')
   const paths = rpc.map(call => call.path)
-  assert.deepEqual(paths, ['/gregale_embed_targets?select=relation_name,model,dimensions,match_function', '/rpc/gregale_embed_claim', '/rpc/gregale_embed_source', '/rpc/gregale_embed_store', '/rpc/gregale_embed_settle'])
+  assert.deepEqual(paths, ['/gregale_embed_targets?select=relation_name,model,dimensions,match_function,hybrid_function', '/rpc/gregale_embed_claim', '/rpc/gregale_embed_source', '/rpc/gregale_embed_store', '/rpc/gregale_embed_settle'])
   for (const call of rpc) assert.deepEqual([call.claims.gregale_access, call.claims.role, call.profile], ['embed', 'restricted', 'api'])
   const [, claim, source, store, settle] = rpc
   assert.match(claim.body.relay, /^embed\.[0-9a-f-]{36}$/)
@@ -124,6 +124,8 @@ test('the embedder claims rows, embeds their text and stores the vectors', async
   assert.deepEqual(embedder.searchTarget({ schema: 'api', name: 'match_docs' }), { table: 'docs', model: 'text-embedding-3-small', dimensions: 2 })
   assert.equal(embedder.searchTarget({ schema: 'other', name: 'match_docs' }), null)
   assert.equal(embedder.searchTarget({ schema: 'api', name: 'save_note' }), null)
+  // ADR-20261129190000: hybrid search embeds its query text for the same table.
+  assert.deepEqual(embedder.searchTarget({ schema: 'api', name: 'hybrid_search_docs' }), { table: 'docs', model: 'text-embedding-3-small', dimensions: 2 })
 })
 
 test('a refused model fails its rows; an unreachable gateway retries them later', async t => {

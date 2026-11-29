@@ -30,7 +30,7 @@ const (
 	dataAPISearchMaxDimensions = 2000 // pgvector's HNSW limit for vector
 	dataAPISearchMaxMatches    = 100
 	dataAPISearchMaxSources    = 16
-	dataAPISearchUsage         = "usage: gregale data-api search add SCHEMA.TABLE (--dimensions N | --embed-with MODEL --source COLUMNS [--dimensions N]) [--embedding COLUMN] [--distance cosine|l2|inner] [--function NAME] [--migrations DIR] [--print]"
+	dataAPISearchUsage         = "usage: gregale data-api search add SCHEMA.TABLE (--dimensions N | --embed-with MODEL --source COLUMNS [--dimensions N] | --text COLUMNS) [--text COLUMNS [--language CONFIG] [--hybrid]] [--embedding COLUMN] [--distance cosine|l2|inner] [--function NAME] [--migrations DIR] [--print]"
 )
 
 // dataAPISearchModel is what --embed-with accepts: a provider's model name,
@@ -62,6 +62,12 @@ type dataAPISearchSpec struct {
 	// model and sources are set with --embed-with: Gregale embeds sources.
 	model   string
 	sources []string
+	// text, language and textColumn are set with --text (ADR-20261129190000):
+	// full-text search; hybrid adds the fused keyword and vector function.
+	text       []string
+	language   string
+	textColumn string
+	hybrid     bool
 }
 
 func cmdDataAPISearch(args []string) int {
@@ -86,12 +92,19 @@ func cmdDataAPISearch(args []string) int {
 	sources := fs.String("source", "", "comma-separated text columns to embed (with --embed-with)")
 	drainEvery := fs.String("drain-every", "", "also wake the parked Data API --app this often to embed queued rows (e.g. 10m)")
 	appSlug := fs.String("app", "", "the Data API app, for --drain-every")
+	text := fs.String("text", "", "comma-separated columns for full-text search, most important first, such as title,body")
+	language := fs.String("language", "english", "text search configuration for --text, such as english, simple or german")
+	textColumn := fs.String("text-column", "search_text", "generated tsvector column for --text")
+	hybrid := fs.Bool("hybrid", false, "with --text and --embed-with, also write hybrid_search_<table> merging both rankings")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
 	spec, err := parseDataAPISearchSpec(fs.Args(), *column, *dimensions, *distance, *function)
 	if err == nil {
-		err = spec.withEmbedder(*model, *sources, *dimensions)
+		err = spec.withEmbedder(*model, *sources, *dimensions, *text != "")
+	}
+	if err == nil {
+		err = spec.withText(*text, *language, *textColumn, *hybrid)
 	}
 	schedule := ""
 	if err == nil && (*drainEvery != "" || *appSlug != "") {
@@ -124,6 +137,15 @@ func cmdDataAPISearch(args []string) int {
 			return printErr("The migration is written but the drain schedule is not set", err)
 		}
 		_, _ = fmt.Fprint(osStdout, dataAPISearchDrainText(receipt))
+	}
+	if spec.hybrid {
+		_, _ = fmt.Fprintf(osStdout, "Search by keywords with %s.%s(query => 'text') and by keywords and meaning with %s.%s(query => 'text').\n", spec.schema, spec.textFunction(), spec.schema, spec.hybridFunction())
+	} else if len(spec.text) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Search by keywords with %s.%s(query => 'text'): quoted phrases, or, and -word work as in a web search.\n", spec.schema, spec.textFunction())
+	}
+	if spec.dimensions == 0 {
+		_, _ = fmt.Fprintf(osStdout, "Ship the migration with `gregale data-api deploy NAME`. Adding the column rewrites the table once.\n")
+		return 0
 	}
 	if spec.model != "" {
 		_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector` and bind an AI integration to the Data API app (`gregale add ai --app NAME`), then ship the migration with `gregale data-api deploy NAME`. Existing rows are embedded in the background; call %s.%s(query => 'text') to search.\n", spec.schema, spec.function)
@@ -182,10 +204,13 @@ func parseDataAPISearchSpec(args []string, column string, dimensions int, distan
 
 // withEmbedder applies --embed-with and --source. Without them the
 // embeddings are the application's and --dimensions is required.
-func (s *dataAPISearchSpec) withEmbedder(model, sources string, dimensions int) error {
+func (s *dataAPISearchSpec) withEmbedder(model, sources string, dimensions int, text bool) error {
 	if model == "" {
 		if sources != "" {
 			return errors.New("--source needs --embed-with MODEL")
+		}
+		if dimensions == 0 && text {
+			return nil
 		}
 		if dimensions == 0 {
 			return fmt.Errorf("--dimensions must be from 1 to %d, the embedding length of your model", dataAPISearchMaxDimensions)
@@ -221,9 +246,30 @@ func (s *dataAPISearchSpec) withEmbedder(model, sources string, dimensions int) 
 // name the extension's type and operator explicitly; the function's
 // pg_catalog search path never resolves an operator someone else defined.
 func renderDataAPISearch(s dataAPISearchSpec) (string, error) {
-	if s.model != "" {
-		return renderDataAPIEmbeddedSearch(s)
+	var out string
+	switch {
+	case s.model != "":
+		sql, err := renderDataAPIEmbeddedSearch(s)
+		if err != nil {
+			return "", err
+		}
+		out = sql
+	case s.dimensions > 0:
+		out = renderDataAPIVectorSearch(s)
+	default:
+		out = fmt.Sprintf("-- Generated by gregale data-api search add %s.%s --text %s --language %s.\nSET LOCAL lock_timeout = '5s';\n", s.schema, s.table, strings.Join(s.text, ","), s.language)
 	}
+	if len(s.text) > 0 {
+		out += renderDataAPITextSearch(s)
+	}
+	if s.hybrid {
+		out += renderDataAPIHybridSearch(s)
+	}
+	return out, nil
+}
+
+// renderDataAPIVectorSearch writes bring-your-own vector search.
+func renderDataAPIVectorSearch(s dataAPISearchSpec) string {
 	ops := dataAPISearchDistances[s.distance]
 	rel := quoteDataAPIIdent(s.schema) + "." + quoteDataAPIIdent(s.table)
 	fn := quoteDataAPIIdent(s.schema) + "." + quoteDataAPIIdent(s.function)
@@ -255,7 +301,7 @@ func renderDataAPISearch(s dataAPISearchSpec) (string, error) {
 	// The release grants EXECUTE to the Data API's login for annotated RPCs.
 	fmt.Fprintf(&b, "REVOKE ALL ON FUNCTION %s FROM PUBLIC;\n", signature)
 	fmt.Fprintf(&b, "COMMENT ON FUNCTION %s IS '@gregale:rpc';\n", signature)
-	return b.String(), nil
+	return b.String()
 }
 
 // renderDataAPIEmbeddedSearch writes the embedding queue (embeddings.sql)
@@ -300,11 +346,16 @@ func renderDataAPIEmbeddedSearch(s dataAPISearchSpec) (string, error) {
 	b.WriteString("  END IF;\n")
 	fmt.Fprintf(&b, "  EXECUTE format('ALTER TABLE %%s ADD COLUMN IF NOT EXISTS %%I %%I.vector(%d)', rel, %s, ext);\n", s.dimensions, quoteDataAPILiteral(s.column))
 	fmt.Fprintf(&b, "  EXECUTE format('CREATE INDEX IF NOT EXISTS %%I ON %%s USING hnsw (%%I %%I.%s)', %s, rel, %s, ext);\n", ops[0], quoteDataAPILiteral(s.table+"_"+s.column+"_hnsw"), quoteDataAPILiteral(s.column))
-	fmt.Fprintf(&b, "  INSERT INTO %s.gregale_embed_targets (relation_name, embedding_column, source_columns, model, dimensions, match_function)\n", schema)
-	fmt.Fprintf(&b, "  VALUES (%s, %s, %s, %s, %d, %s)\n", quoteDataAPILiteral(s.table), quoteDataAPILiteral(s.column),
-		quoteDataAPILiteral("{"+strings.Join(s.sources, ",")+"}"), quoteDataAPILiteral(s.model), s.dimensions, quoteDataAPILiteral(s.function))
+	hybrid := "NULL"
+	if s.hybrid {
+		hybrid = quoteDataAPILiteral(s.hybridFunction())
+	}
+	fmt.Fprintf(&b, "  INSERT INTO %s.gregale_embed_targets (relation_name, embedding_column, source_columns, model, dimensions, match_function, hybrid_function)\n", schema)
+	fmt.Fprintf(&b, "  VALUES (%s, %s, %s, %s, %d, %s, %s)\n", quoteDataAPILiteral(s.table), quoteDataAPILiteral(s.column),
+		quoteDataAPILiteral("{"+strings.Join(s.sources, ",")+"}"), quoteDataAPILiteral(s.model), s.dimensions, quoteDataAPILiteral(s.function), hybrid)
 	b.WriteString("  ON CONFLICT (relation_name) DO UPDATE SET embedding_column = EXCLUDED.embedding_column, source_columns = EXCLUDED.source_columns,\n")
-	b.WriteString("    model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, match_function = EXCLUDED.match_function;\n")
+	// A later search add without --hybrid keeps an existing hybrid function's query embedding.
+	fmt.Fprintf(&b, "    model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, match_function = EXCLUDED.match_function,\n    hybrid_function = coalesce(EXCLUDED.hybrid_function, %s.gregale_embed_targets.hybrid_function);\n", schema)
 	// A row inserted with its own vector is not embedded again.
 	b.WriteString("  EXECUTE format('DROP TRIGGER IF EXISTS gregale_embed_insert ON %s', rel);\n")
 	fmt.Fprintf(&b, "  EXECUTE format('CREATE TRIGGER gregale_embed_insert AFTER INSERT ON %%s FOR EACH ROW WHEN (NEW.%s IS NULL) EXECUTE FUNCTION gregale_embed.enqueue()', rel);\n", col)

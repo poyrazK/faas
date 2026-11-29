@@ -1874,6 +1874,80 @@ SELECT relation_name, count(*) FILTER (WHERE failed_at IS NULL) AS waiting,
 FROM api.gregale_embed_jobs GROUP BY relation_name;
 ```
 
+### Full-text search
+
+Keyword search needs no pgvector. Name the columns, most important first:
+
+```sh
+gregale data-api search add api.docs --text title,body
+```
+
+The migration adds a generated `search_text` column (`--text-column NAME`)
+that PostgreSQL keeps up to date on every write, a GIN index, and
+`api.search_docs(query, match_count)`. Matches in the first column rank above
+the second, and so on (weights A, B, C, then D). The function runs as the
+caller, so RLS decides which rows match, and returns at most 100 rows:
+
+```ts
+const { data } = await db.rpc('search_docs', { query: '"refund policy" -draft', match_count: 10 })
+```
+
+Queries use web-search syntax: words match in any order, `"quoted phrases"`
+match in order, `or` matches either side and `-word` excludes rows with that
+word. Words are stemmed in English, so `refund` finds `refunds`; pass
+`--language simple` for no stemming or another PostgreSQL configuration such
+as `german`. Adding the column rewrites the table once, so apply the migration
+to a large table in a quiet window. Running `search add --text` again with
+other columns replaces the generated column.
+
+### Hybrid search
+
+Keywords find exact names and codes; embeddings find the same meaning in other
+words. Hybrid search ranks by both. On a table the Data API embeds, add
+`--text` and `--hybrid`:
+
+```sh
+gregale data-api search add api.docs --embed-with text-embedding-3-small \
+  --source title,body --text title,body --hybrid
+```
+
+Besides `match_docs` and `search_docs`, the migration writes
+`api.hybrid_search_docs(query, match_count)`. The Data API embeds the query
+as it does for `match_docs`; each ranking offers its best candidates through
+its index, and rows that rank well in either, and best in both, come first
+(reciprocal rank fusion). Rerunning the command on a table that already has
+embeddings is safe.
+
+```ts
+const { data } = await db.rpc('hybrid_search_docs', { query: 'how long do refunds take', match_count: 5 })
+```
+
+Hybrid search answers only through the Data API, because the query vector
+comes from it.
+
+## Counting rows
+
+Ask for the total with a read and the response's `Content-Range` carries it,
+for example `0-19/342` for the first 20 of 342 rows the caller can see:
+
+```ts
+const { data, count } = await db.from('orders').select('*', { count: 'exact' }).range(0, 19)
+```
+
+Over HTTP, send `Prefer: count=exact` (with `Range: 0-19` or `limit`).
+Browsers on allowed origins can read `Content-Range`.
+
+- `exact` counts every matching row under RLS. On large tables this scans
+  them all, and the [SQL deadline](#sql-deadlines-across-transaction-retries)
+  stops a count that runs too long.
+- `planned` uses PostgreSQL's estimate: instant, but approximate.
+- `estimated` counts exactly up to the server row cap (1,000) and estimates
+  beyond it. Use it for "page 3 of about 40".
+
+Counts and pages are separate reads, so concurrent writes can change the total
+between pages; use cursor pages (see the starter's `cursorPage`) for changing
+data.
+
 ## Aggregates
 
 Aggregate queries are off by default. Turn them on with:
