@@ -6304,6 +6304,7 @@ var cliCommands = []cliCommand{
 					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
 					{Name: "print", Short: "print the migration instead of writing it"},
 				}, Examples: []string{"gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body", "gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
+				{Name: "status", Short: "Show embedding progress the Data API last reported, without waking it", Positionals: []string{"<name>"}, Notes: []string{"Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute."}, Examples: []string{"gregale data-api search status shop-data"}},
 			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},

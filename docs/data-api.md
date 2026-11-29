@@ -1800,6 +1800,66 @@ Compute embeddings with your model of choice when you write rows (set the
 number of dimensions is an error. If the database has no pgvector, the
 migration fails and names the command that enables it.
 
+### Let the Data API embed
+
+Name a model and the text columns, and the Data API computes embeddings for
+you through the app's AI integration:
+
+```sh
+gregale add ai --app shop-data
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body
+```
+
+The migration also:
+
+- queues every existing row for embedding, and queues a row again when it is
+  inserted without an embedding or when a source column changes;
+- lets `match_docs` take query text: `match_docs(query, query_embedding,
+  match_count)`.
+
+The table needs a primary key. `--embed-with` has no default. Dimensions come
+from the model for `text-embedding-3-small` and `text-embedding-ada-002`
+(1536) and `text-embedding-004` (768); pass `--dimensions` for other models.
+
+Search with text, and the Data API embeds the query before it runs the
+function:
+
+```ts
+const { data } = await db.rpc('match_docs', { query: 'refund policy', match_count: 5 })
+```
+
+The source columns are joined with blank lines and embedded together. The
+runtime embeds while the API is awake, at most 600 rows a minute, and borrows
+only free database slots, so client requests come first. Embedding calls are
+AI usage on the app's AI integration (tagged `feature=data-api-index` and
+`feature=data-api-search`). Without an AI integration the API still serves,
+rows stay queued, and text queries answer 503.
+
+A row that fails 8 times is marked failed and kept. Fix the cause (usually the
+model name or the AI integration), then queue failed rows again in a
+migration:
+
+```sql
+SELECT gregale_embed.retry_failed();
+```
+
+See progress without waking the API (needs usage reporting,
+`gregale data-api configure shop-data --usage-reporting on`):
+
+```sh
+gregale data-api search status shop-data
+```
+
+It shows per table the rows waiting, the rows failed and the last failure
+code, as the API last reported them (at most once a minute). As the database
+owner you can also read the queue in SQL:
+
+```sql
+SELECT relation_name, count(*) FILTER (WHERE failed_at IS NULL) AS waiting,
+       count(*) FILTER (WHERE failed_at IS NOT NULL) AS failed
+FROM api.gregale_embed_jobs GROUP BY relation_name;
+```
+
 ## Aggregates
 
 Aggregate queries are off by default. Turn them on with:

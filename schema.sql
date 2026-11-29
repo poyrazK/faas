@@ -39830,6 +39830,26 @@ COMMENT ON COLUMN public.data_api_change_hook_reports.last_dropped_at IS 'ADR-20
 
 
 --
+-- Name: data_api_embedding_reports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_embedding_reports (
+    app_id uuid NOT NULL,
+    reported_at timestamp with time zone NOT NULL,
+    report jsonb NOT NULL,
+    CONSTRAINT data_api_embedding_reports_report_check CHECK (((jsonb_typeof(report) = 'object'::text) AND (octet_length((report)::text) <= 16384))),
+    CONSTRAINT data_api_embedding_reports_reported_at_check CHECK (isfinite(reported_at))
+);
+
+
+--
+-- Name: TABLE data_api_embedding_reports; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_embedding_reports IS 'ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).';
+
+
+--
 -- Name: data_api_inspection_admissions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70624,6 +70644,14 @@ ALTER TABLE ONLY public.data_api_access_configs
 
 ALTER TABLE ONLY public.data_api_change_hook_reports
     ADD CONSTRAINT data_api_change_hook_reports_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: data_api_embedding_reports data_api_embedding_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_embedding_reports
+    ADD CONSTRAINT data_api_embedding_reports_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -107801,6 +107829,14 @@ ALTER TABLE ONLY public.data_api_access_configs
 
 ALTER TABLE ONLY public.data_api_change_hook_reports
     ADD CONSTRAINT data_api_change_hook_reports_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_embedding_reports data_api_embedding_reports_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_embedding_reports
+    ADD CONSTRAINT data_api_embedding_reports_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

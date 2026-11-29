@@ -3351,3 +3351,12 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }

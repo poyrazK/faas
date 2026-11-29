@@ -63,8 +63,11 @@ type dataAPISearchSpec struct {
 }
 
 func cmdDataAPISearch(args []string) int {
+	if len(args) > 0 && args[0] == "status" {
+		return cmdDataAPISearchStatus(args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		PrintUsage(os.Stderr, dataAPISearchUsage, "data-api")
+		PrintUsage(os.Stderr, dataAPISearchUsage+"\n       "+dataAPISearchStatusUsage, "data-api")
 		return 1
 	}
 	fs := newFlagSet("data-api search add", flag.ContinueOnError)

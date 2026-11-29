@@ -22497,6 +22497,26 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/runtime/data-api/embedding-status:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIEmbeddingStatus
+      summary: Report Data API embedding progress
+      description: Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIUsageWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIEmbeddingReport' }
+      responses:
+        '204': { description: The report is stored. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/runtime/operations/{id}/control:
     get:
       tags:
@@ -101919,6 +101939,37 @@ components:
         runtime_version: { type: string, pattern: '^[0-9a-f]{16}$', description: The runtime version this control plane serves; running Data APIs report theirs as runtime_version on /healthz. }
         runtime_reports: { type: string, enum: [available, unavailable], description: 'unavailable when this installation accepts no runtime reports: usage reports, monthly caps, keyless live reads and change hooks then do not reach the platform.' }
         change_hooks: { $ref: '#/components/schemas/DataAPIChangeHookStatus' }
+        embeddings: { $ref: '#/components/schemas/DataAPIEmbeddingStatus' }
+    DataAPIEmbeddingStatus:
+      description: The embedding progress the app's runtime last reported.
+      type: object
+      additionalProperties: false
+      required: [reported_at, tables]
+      properties:
+        reported_at: { type: string, format: date-time, description: When the platform received the report. }
+        tables: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/DataAPIEmbeddingTableReport' } }
+        last_embedded_at: { type: string, format: date-time, description: When the runtime last stored an embedding. }
+    DataAPIEmbeddingReport:
+      description: A runtime's embedding progress report, read from its embedding queue.
+      type: object
+      additionalProperties: false
+      required: [version, tables]
+      properties:
+        version: { type: integer, enum: [1] }
+        tables: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/DataAPIEmbeddingTableReport' } }
+        last_embedded_at: { type: string, format: date-time }
+    DataAPIEmbeddingTableReport:
+      description: One embedded table's progress. oldest_pending_at is present exactly when rows are pending.
+      type: object
+      additionalProperties: false
+      required: [table, model, pending, failed]
+      properties:
+        table: { type: string, pattern: '^[a-z_][a-z0-9_]{0,62}$' }
+        model: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$', description: The embedding model the table uses. }
+        pending: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Rows waiting to be embedded. }
+        failed: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Rows that failed every attempt, kept until queued again in SQL.' }
+        oldest_pending_at: { type: string, format: date-time, description: When the oldest waiting row was queued. }
+        last_failure_code: { type: string, pattern: '^[a-z0-9_]{1,64}$', description: The code of the latest failure. }
     DataAPIChangeHookStatus:
       description: The change hook delivery the app's runtime last reported.
       type: object

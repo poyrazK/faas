@@ -117,6 +117,11 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   let tokens = limits.embedRowsPerMinute, refilledAt = monotonic()
   const cache = new Map()
   if (!settings) runtimeFailure('data_api_embeddings_unconfigured')
+  // Progress reports ride on usage reporting's workload identity
+  // (ADR-20261129170000): the last one sent, when, and whether the platform
+  // takes them.
+  const reporting = config.usage ? { endpoint: new URL('/v1/runtime/data-api/embedding-status', config.usage.endpoint).href, identity: config.usage.identity } : null
+  let reported = null, reportedAt = -Infinity, reportsRefused = false, embeddedAt = null
 
   // A restored snapshot copy takes a new identity so copies never share a claim.
   const restored = () => {
@@ -189,6 +194,36 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
     return targets
   }
 
+  // report sends progress when it changed (at most once an interval) or
+  // when the last report is a heartbeat old.
+  async function report(force = false) {
+    if (!reporting || reportsRefused) return
+    const at = monotonic()
+    if (!force && at - reportedAt < limits.embedReportIntervalMs) return
+    const status = await rpc('gregale_embed_status', {})
+    if (status.status !== 200 || status.json?.version !== 1 || !Array.isArray(status.json.tables)) return
+    const body = { version: 1, tables: status.json.tables.slice(0, limits.embedReportTables).map(t => ({ table: t.table, model: t.model, pending: t.pending, failed: t.failed,
+      ...(t.pending && t.oldest_pending_at ? { oldest_pending_at: new Date(t.oldest_pending_at).toISOString() } : {}), ...(t.last_failure_code ? { last_failure_code: t.last_failure_code } : {}) })),
+      ...(embeddedAt ? { last_embedded_at: embeddedAt } : {}) }
+    const signature = JSON.stringify(body)
+    if (Buffer.byteLength(signature) > limits.embedReportBytes) return
+    if (signature === reported && at - reportedAt < limits.embedReportHeartbeatMs) return
+    reportedAt = at
+    try {
+      const signal = AbortSignal.timeout(limits.changeEventsPublishMs)
+      const identity = await fetchImpl(reporting.identity, { signal, redirect: 'error' })
+      if (!identity.ok) { await identity.body?.cancel(); return }
+      const token = await identity.json()
+      if (token?.token_type !== 'Bearer' || typeof token.access_token !== 'string' || !token.access_token) return
+      const response = await fetchImpl(reporting.endpoint, { method: 'POST', redirect: 'error', signal,
+        headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' }, body: signature })
+      await response.body?.cancel()
+      // An older platform without the route is not asked again until restart.
+      if (response.status === 404 || response.status === 403) reportsRefused = true
+      else if (response.ok) reported = signature
+    } catch { /* Never log tokens or platform errors; the next interval retries. */ }
+  }
+
   function takeTokens(wanted) {
     const at = monotonic()
     tokens = Math.min(limits.embedRowsPerMinute, tokens + (at - refilledAt) * limits.embedRowsPerMinute / 60000)
@@ -221,7 +256,7 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
       if (claim.busy) { tokens += allowed; next = limits.embedIdleMinMs; return }
       if (claim.status !== 200 || !Array.isArray(claim.json)) { tokens += allowed; next = retry; retry = Math.min(retry * 2, limits.embedIdleMaxMs); return }
       tokens += allowed - claim.json.length
-      if (!claim.json.length) { next = idle; idle = Math.min(idle * 2, limits.embedIdleMaxMs); return }
+      if (!claim.json.length) { next = idle; idle = Math.min(idle * 2, limits.embedIdleMaxMs); await report(); return }
       idle = limits.embedIdleMinMs
       const ids = claim.json.map(row => row?.id).filter(Number.isSafeInteger)
       const sources = await rpc('gregale_embed_source', { relay, job_ids: ids })
@@ -254,9 +289,10 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
       }
       if (results.length) {
         const stored = await rpc('gregale_embed_store', { relay, results })
-        if (stored.status !== 200) { runtimeFailure('data_api_embeddings_unstored'); transient = true }
+        if (stored.status !== 200) { runtimeFailure('data_api_embeddings_unstored'); transient = true } else embeddedAt = new Date(now()).toISOString()
       }
       await rpc('gregale_embed_settle', { relay, done, failed, retry_after_ms: transient ? retry : 0 })
+      await report(failed.length > 0)
       if (transient) { next = retry; retry = Math.min(retry * 2, limits.embedIdleMaxMs) } else { retry = limits.embedIdleMinMs; next = 0 }
     } catch { next = retry } finally {
       if (again) { again = false; next = 0 }

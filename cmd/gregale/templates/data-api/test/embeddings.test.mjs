@@ -61,7 +61,7 @@ test('embed asks text-embedding-3 models for the column length and checks every 
   await assert.rejects(embed(settings, { model: 'm', dimensions: 2 }, ['a'], { fetchImpl: async () => { throw new Error('down') } }), e => e.retryable && e.code === 'data_api_embeddings_unreachable')
 })
 
-async function harness(t, { sources, ai, storeStatus = 200 }) {
+async function harness(t, { sources, ai, storeStatus = 200, env = {}, status = null, platform = () => new Response(null, { status: 204 }) }) {
   const rpc = []
   const upstream = await listen(t, async (req, res) => {
     const body = await readJSON(req)
@@ -72,13 +72,19 @@ async function harness(t, { sources, ai, storeStatus = 200 }) {
     if (req.url === '/rpc/gregale_embed_claim') return res.end(JSON.stringify(sources.map(row => ({ id: row.id, version: row.version }))))
     if (req.url === '/rpc/gregale_embed_source') return res.end(JSON.stringify(sources))
     if (req.url === '/rpc/gregale_embed_store') { res.statusCode = storeStatus; return res.end('1') }
+    if (req.url === '/rpc/gregale_embed_status') return res.end(JSON.stringify(status))
     res.statusCode = 204
     res.end()
   })
-  const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://ai.test/i/abc' })
+  const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://ai.test/i/abc', ...env })
   config.embeddingsInstalled = true
-  const fetches = []
-  const fetchImpl = async (url, options) => { fetches.push({ url, body: JSON.parse(options.body) }); return ai(JSON.parse(options.body)) }
+  const fetches = [], reports = []
+  const fetchImpl = async (url, options = {}) => {
+    if (String(url).startsWith('http://127.0.0.1:9/oidc/token')) return new Response(JSON.stringify({ token_type: 'Bearer', access_token: 'workload.token.sig' }))
+    if (String(url).includes('/v1/runtime/data-api/embedding-status')) { reports.push({ url: String(url), headers: options.headers, body: JSON.parse(options.body) }); return platform() }
+    fetches.push({ url, body: JSON.parse(options.body) })
+    return ai(JSON.parse(options.body))
+  }
   let mono = 1000
   const timers = []
   let waiter = null
@@ -90,7 +96,7 @@ async function harness(t, { sources, ai, storeStatus = 200 }) {
     timers.at(-1).work()
     return next
   }
-  return { embedder, rpc, fetches, timers, step, advance: ms => { mono += ms } }
+  return { embedder, rpc, fetches, reports, timers, step, advance: ms => { mono += ms } }
 }
 
 const okAI = body => new Response(JSON.stringify({ data: body.input.map((_, index) => ({ index, embedding: [index, 1] })) }))
@@ -207,4 +213,31 @@ test('a search function\'s query text is embedded once and sent to SQL in a gate
   assert.equal((await long.json()).code, 'data_api_query_too_long')
   assert.equal((await fetch(`${base}/rpc/match_docs?query=x`, { headers: { Authorization: 'Bearer valid' } })).status, 405, 'user tokens still call functions by POST')
   for (const table of ['gregale_embed_jobs', 'gregale_embed_targets']) assert.equal((await fetch(`${base}/${table}`, { headers: { Authorization: `Bearer ${key}` } })).status, 404, table)
+})
+
+test('the embedder reports progress through usage reporting, at most once an interval', async t => {
+  const status = { version: 1, tables: [{ table: 'docs', model: 'text-embedding-3-small', pending: 3, failed: 1, oldest_pending_at: '2026-11-29T10:00:00+00:00', last_failure_code: 'embedding_refused_401' }] }
+  const usageEnv = { DATA_API_USAGE_URL: 'https://api.gregale.test/', FAAS_WORKLOAD_IDENTITY_ENDPOINT: 'http://127.0.0.1:9/oidc/token' }
+  const { embedder, reports, advance } = await harness(t, { ai: okAI, sources: [], env: usageEnv, status })
+  await embedder.cycle()
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].url, 'https://api.gregale.test/v1/runtime/data-api/embedding-status')
+  assert.equal(reports[0].headers.Authorization, 'Bearer workload.token.sig')
+  assert.deepEqual(reports[0].body, { version: 1, tables: [{ table: 'docs', model: 'text-embedding-3-small', pending: 3, failed: 1, oldest_pending_at: '2026-11-29T10:00:00.000Z', last_failure_code: 'embedding_refused_401' }] })
+  await embedder.cycle()
+  assert.equal(reports.length, 1, 'no second report within the interval')
+  advance(limits.embedReportIntervalMs)
+  await embedder.cycle()
+  assert.equal(reports.length, 1, 'an unchanged report waits for the heartbeat')
+  advance(limits.embedReportHeartbeatMs)
+  await embedder.cycle()
+  assert.equal(reports.length, 2)
+  const refused = await harness(t, { ai: okAI, sources: [], env: usageEnv, status, platform: () => new Response(null, { status: 404 }) })
+  await refused.embedder.cycle()
+  refused.advance(limits.embedReportHeartbeatMs)
+  await refused.embedder.cycle()
+  assert.equal(refused.reports.length, 1, 'a platform without the route is not asked again')
+  const silent = await harness(t, { ai: okAI, sources: [], status })
+  await silent.embedder.cycle()
+  assert.equal(silent.reports.length, 0, 'no usage reporting, no progress reports')
 })
