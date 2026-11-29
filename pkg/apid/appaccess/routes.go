@@ -83,7 +83,6 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/builds/{id}/provenance":                      authz.OrgActionReadApp,
 	"GET /v1/builds/{id}/sbom":                            authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/logs":                            authz.OrgActionReadAppLogs,
-	"GET /v1/apps/{slug}/egress/blocked":                  authz.OrgActionReadAppLogs,
 
 	// Historical receipts require the same app-read permission as deployments.
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}": authz.OrgActionReadApp,
