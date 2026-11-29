@@ -1,4 +1,4 @@
--- filename: 20261129150000100_stored_workflow_environment_key.sql
+-- filename: 20261129184123100_stored_workflow_environment_key.sql
 -- migration-compat: expand
 -- ADR-20261104120000 amendment 2026-11-29: a stored workflow is identified
 -- by (app_id, name, environment), so a stage can reuse a production

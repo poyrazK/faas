@@ -1,14 +1,14 @@
--- filename: 20261129150000400_stored_workflow_identity_contract.sql
+-- filename: 20261129184123400_stored_workflow_identity_contract.sql
 -- migration-compat: contract
 -- ADR-20261104120000 amendment 2026-11-29: the primary keys of
 -- stored_workflows and stored_workflow_revisions become (app_id, name,
 -- environment_key) and (app_id, name, environment_key, version), attaching
--- the indexes 20261129150000200 built. (app_id, name) is no longer unique,
+-- the indexes 20261129184123200 built. (app_id, name) is no longer unique,
 -- so a stage can reuse a production workflow name. Every writer since the
 -- previous release targets the per-environment name index
 -- (stored_workflows_app_environment_name_uniq, kept) and names its
 -- revision's environment; nothing references the old keys any more
--- (20261129150000300). A stage reuses a name only once apid's runtime key
+-- (20261129184123300). A stage reuses a name only once apid's runtime key
 -- stage_workflow_name_reuse_enabled is on, after every apid and schedd
 -- reads workflows per environment.
 -- +goose NO TRANSACTION
@@ -38,7 +38,7 @@ END $$;
 -- +goose Down
 -- A stage that reused a production name blocks this; delete or rename the
 -- stage's workflow first. The identity indexes are rebuilt beside the keys
--- so the side tables' keys (20261129150000300) move onto them and Up can
+-- so the side tables' keys (20261129184123300) move onto them and Up can
 -- attach them again.
 SET lock_timeout = '5s';
 SET statement_timeout = 0;

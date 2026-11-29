@@ -55611,6 +55611,32 @@ func (q *Queries) ListManagedPostgresUsageResources(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const listManagedValkeyCacheAppIDs = `-- name: ListManagedValkeyCacheAppIDs :many
+SELECT app_id::text AS app_id FROM managed_valkey_caches
+WHERE app_id = ANY($1::uuid[])
+`
+
+// The caches among a set of apps, for the idle reaper.
+func (q *Queries) ListManagedValkeyCacheAppIDs(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheAppIDs, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var app_id string
+		if err := rows.Scan(&app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, app_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listManagedValkeyCacheGrantees = `-- name: ListManagedValkeyCacheGrantees :many
 SELECT a.slug FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id

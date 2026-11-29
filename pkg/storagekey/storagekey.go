@@ -38,6 +38,17 @@ const ParentBaseRuntime = "base-debian-parent"
 // arch), with the scan sidecar vmmd's admission gate reads (issue #299).
 const AgentRunBaseRuntime = "agent"
 
+// SandboxUbuntuBaseRuntime is the Ubuntu sandbox computer's name in the
+// runtime base key space: an agent-pool imaged stages
+// images/sandbox-ubuntu at BaseForArch(SandboxUbuntuBaseRuntime, arch), and
+// preset sessions with base "ubuntu" boot it as drive0
+// (ADR-20261128180407 amendment 2).
+const SandboxUbuntuBaseRuntime = "sandbox-ubuntu"
+
+// SandboxBaseRuntimes maps the platform bases a preset session may name to
+// their runtime in the base key space.
+var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime}
+
 // AgentRunLayerForArch is where imaged publishes the platform agent layer,
 // drive1 holding only the agent marker (ADR-20261027090010 §2). The version
 // names the layer's content; a new layout takes a new key.
