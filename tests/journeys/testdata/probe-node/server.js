@@ -28,6 +28,14 @@
 //                     (never a caller-chosen target) and reports the answer
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
+//   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
+//                     gateway journey: a fixed answer and usage (12 prompt, 30
+//                     completion tokens), the output ceiling it was sent and
+//                     the SHA-256 of the Authorization it received
+//   GET  /ai?max_tokens=N  calls the AI gateway the way the OpenAI SDK does,
+//                     at OPENAI_BASE_URL with OPENAI_API_KEY (set by
+//                     gregale add ai), on a fixed request, and reports the
+//                     status, the answer and the gateway's headers
 //   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
 //                     reports it with the VM's memory, so a route split
 //                     journey sees which app, sized how, served it
@@ -212,8 +220,83 @@ async function callOutbound(integration, route) {
   }
 }
 
+// The AI gateway journey's provider stand-in: an OpenAI chat completion that
+// reports the output ceiling it was sent.
+function fakeChatCompletion(req, res) {
+  let raw = "";
+  let truncated = false;
+  req.setEncoding("utf8");
+  req.on("data", (chunk) => {
+    if (raw.length + chunk.length > 65536) truncated = true;
+    else raw += chunk;
+  });
+  req.on("end", () => {
+    // A body the stand-in cannot read is reported, never read as one that
+    // named no output ceiling.
+    if (truncated) {
+      return json(res, 413, { error: { message: "the provider stand-in reads at most 64 KiB" } });
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
+    }
+    const ceiling = body.max_completion_tokens ?? body.max_tokens ?? null;
+    const auth = req.headers.authorization;
+    json(res, 200, {
+      id: "chatcmpl-e2e",
+      object: "chat.completion",
+      model: "gpt-e2e-probe",
+      choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
+      e2e: {
+        output_ceiling: ceiling,
+        authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
+      },
+    });
+  });
+}
+
+// callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
+// (never a caller-chosen target); maxTokens is a number or null.
+async function callAI(maxTokens) {
+  const base = process.env.OPENAI_BASE_URL || "";
+  if (!base) {
+    return { configured: false };
+  }
+  const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
+  if (maxTokens !== null) request.max_tokens = maxTokens;
+  try {
+    const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(30000),
+    });
+    const text = (await r.text()).slice(0, 4096);
+    let body = text;
+    try {
+      body = JSON.parse(text);
+    } catch {}
+    return {
+      configured: true,
+      status: r.status,
+      body,
+      output_capped: r.headers.get("x-gregale-ai-output-capped"),
+      rejection: r.headers.get("x-gregale-outbound-rejection"),
+      retry_after: r.headers.get("retry-after"),
+    };
+  } catch (err) {
+    return { configured: true, error: String(err) };
+  }
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://probe.invalid");
+  if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
+    return fakeChatCompletion(req, res);
+  }
   if (url.pathname.startsWith("/outbound-echo/")) {
     const auth = req.headers.authorization;
     return json(res, 200, {
@@ -342,6 +425,15 @@ const server = http.createServer((req, res) => {
     case "/source-ip":
       sourceIP().then((out) => json(res, out.ip ? 200 : 502, out));
       return;
+    case "/ai": {
+      const raw = url.searchParams.get("max_tokens");
+      const maxTokens = raw === null ? null : Number(raw);
+      if (maxTokens !== null && !(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= 1000000)) {
+        return json(res, 400, { error: "max_tokens must be a positive integer" });
+      }
+      callAI(maxTokens).then((out) => json(res, 200, out));
+      return;
+    }
     case "/entropy":
       return json(res, 200, { random: randomBytes(16).toString("hex"), now_ms: Date.now(), pid: process.pid });
     case "/sse": {

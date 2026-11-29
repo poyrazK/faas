@@ -23,7 +23,7 @@ pr-42
   expires: 2026-11-13T09:00:00Z
   egress: live
   data: ready
-  web: deployment 3f0c… from 9a1d… (starts on first request)
+  web: deployment 3f0c… from 9a1d… (starts once the branch is ready)
     https://…
 ```
 
@@ -31,8 +31,11 @@ pr-42
   a branch is allowed, two levels deep.
 - `--ttl` is how long the branch lives: from 1 hour to 30 days, 7 days by
   default. Gregale deletes it at its expiry.
-- Each workload's line shows the URL it answers on in the branch. Its first
-  request starts it from the parent's build. The URL is derived from the
+- Each workload's line shows the URL it answers on in the branch. Gregale
+  starts one instance of each request or service workload from the parent's
+  build once the branch's data is ready, so the first request finds it
+  running. That instance is billed like any other and stops when it has been
+  idle for the plan's idle timeout. The URL is derived from the
   project and the branch's name, so it stays the same when the branch is
   reset or deleted and made again under the same name.
 
