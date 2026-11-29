@@ -492,6 +492,10 @@ HTTP 503 Service Unavailable · Candidate could not start
 
 HTTP 503 Service Unavailable · Candidate start timed out
 
+### `cache_preparation_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `cache_prepared_promotion_blocked`
 
 HTTP 409 Conflict · Cache preparation paused promotion
@@ -503,6 +507,20 @@ HTTP 409 Conflict · Shrinking needs --evict
 ### `cache_waking`
 
 HTTP 503 Service Unavailable · Redis cache is waking
+
+### `canary_cache_held`
+
+HTTP 409 Conflict · Canary held for cache preparation
+
+Open the rollout to retry cache preparation or choose regular refresh for this release.
+
+### `canary_cache_hold_changed`
+
+HTTP 409 Conflict · The cache hold changed
+
+### `canary_cache_preparing`
+
+HTTP 409 Conflict · Preparing cache for 100% traffic
 
 ### `canary_step_conflict`
 
@@ -1747,6 +1765,10 @@ HTTP 503 Service Unavailable · Long-poll wait budget ran out
 See [Event-driven workloads](event-driven.md).
 
 ## M
+
+### `managed_cache_app`
+
+HTTP 409 Conflict · Managed Redis cache
 
 ### `managed_postgres_ambiguous`
 
@@ -3248,9 +3270,21 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
 
 ### `registry_credential_not_found`
 

@@ -491,8 +491,6 @@ running instances. Keep the idle timeout and response body fixed.
 - Count requests from the route's origin access log, including background
   refreshes. Use the **Wakes** tab or `gregale api route activity <app> --since <window>`
   to record billed GB-hours and app wakes over the same time range.
-- Gateway operators can compare per-app cache outcomes and refresh-triggered
-  wakes with the [response cache runbook](runbooks/FaasResponseCache.md).
 - Change the origin price. Run `gregale edge cache purge <app> --path /api/pricing`
   and wait for the response-cache component to be active in policy status.
   The next request should return the new price. Then check that a repeat

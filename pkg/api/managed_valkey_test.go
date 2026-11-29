@@ -12,7 +12,7 @@ func TestManagedValkeyPlanSizes(t *testing.T) {
 		caches, max int
 	}{
 		{PlanFree, 0, 0},
-		{PlanHobby, 1, 448},
+		{PlanHobby, 1, 384},
 		{PlanPro, 3, 512},
 		{PlanScale, 10, 512},
 	} {

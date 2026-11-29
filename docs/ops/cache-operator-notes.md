@@ -14,6 +14,9 @@ cache and origin.
 Cached records expire at the later configured stale boundary. They are not
 written to Postgres or gateway disks.
 
+Compare per-app cache outcomes and wakes triggered by background refresh
+using the [response cache runbook](../runbooks/FaasResponseCache.md).
+
 ## Final canary cache holds
 
 Track the share of releases that hit an actionable cache hold among releases
