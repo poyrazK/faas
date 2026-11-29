@@ -18,5 +18,9 @@ export type EgressFlowLogEntry = {
    * The egress policy dropped this attempt.
    */
   blocked: boolean;
+  /**
+   * The static egress address the flow left from; absent for the node's shared egress address.
+   */
+  source_ip?: string;
 };
 

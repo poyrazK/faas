@@ -27,8 +27,15 @@ func nextStandaloneEntry(name string) bool {
 // input layers are left where they were read to and the caller rewinds
 // them.
 func selectNextStandalone(layers []io.Reader) ([]io.Reader, func(), error) {
-	keep := nextStandaloneEntry
-	tmpDir, err := os.MkdirTemp("", "faas-next-standalone-")
+	return selectAppTree(layers, nextStandaloneEntry, sharedruntime.NextStandaloneServer)
+}
+
+// selectAppTree re-reads layers that filterAppLayers wrote and keeps only
+// the entries keep accepts, which must include the regular file server. On
+// an error the input layers are left where they were read to and the caller
+// rewinds them.
+func selectAppTree(layers []io.Reader, keep func(string) bool, server string) ([]io.Reader, func(), error) {
+	tmpDir, err := os.MkdirTemp("", "faas-app-tree-")
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("create standalone layer tempdir: %w", err)
 	}
@@ -50,11 +57,11 @@ func selectNextStandalone(layers []io.Reader) ([]io.Reader, func(), error) {
 			return fail(fmt.Errorf("create standalone layer %d: %w", i, err))
 		}
 		files = append(files, out)
-		entries, server, err := copyNextStandaloneLayer(layer, out, keep)
+		entries, sawThis, err := copyNextStandaloneLayer(layer, out, keep, server)
 		if err != nil {
 			return fail(fmt.Errorf("standalone layer %d: %w", i, err))
 		}
-		sawServer = sawServer || server
+		sawServer = sawServer || sawThis
 		if entries == 0 {
 			files = files[:len(files)-1]
 			_ = out.Close()
@@ -66,7 +73,7 @@ func selectNextStandalone(layers []io.Reader) ([]io.Reader, func(), error) {
 		}
 	}
 	if !sawServer {
-		return fail(errors.New("no standalone server in the app layer"))
+		return fail(fmt.Errorf("no %s in the app layer", server))
 	}
 	readers := make([]io.Reader, len(files))
 	for i, file := range files {
@@ -75,8 +82,9 @@ func selectNextStandalone(layers []io.Reader) ([]io.Reader, func(), error) {
 	return readers, cleanup, nil
 }
 
-// copyNextStandaloneLayer copies one layer's entries that keep accepts to out.
-func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) bool) (int, bool, error) {
+// copyNextStandaloneLayer copies one layer's entries that keep accepts to
+// out, and reports whether it copied the regular file server.
+func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) bool, server string) (int, bool, error) {
 	zr, err := rootfs.OpenCompressedLayer(layer)
 	if err != nil {
 		return 0, false, fmt.Errorf("open layer: %w", err)
@@ -88,7 +96,7 @@ func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) b
 	}
 	tw := tar.NewWriter(zw)
 	tr := tar.NewReader(zr)
-	entries, server := 0, false
+	entries, sawServer := 0, false
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -108,7 +116,7 @@ func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) b
 			_ = zw.Close()
 			return 0, false, fmt.Errorf("hardlink %q points at a dropped entry", hdr.Linkname)
 		}
-		server = server || (name == sharedruntime.NextStandaloneServer && hdr.Typeflag == tar.TypeReg)
+		sawServer = sawServer || (name == server && hdr.Typeflag == tar.TypeReg)
 		if err := tw.WriteHeader(hdr); err != nil {
 			_ = tw.Close()
 			_ = zw.Close()
@@ -124,7 +132,7 @@ func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) b
 	if err := errors.Join(tw.Close(), zw.Close()); err != nil {
 		return 0, false, fmt.Errorf("close layer: %w", err)
 	}
-	return entries, server, nil
+	return entries, sawServer, nil
 }
 
 // rewindLayers seeks filtered layer files back to their start.

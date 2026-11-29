@@ -851,11 +851,24 @@ type LiveEgressInstance struct {
 	AppID     string
 	AccountID string
 	Netns     string
+	// StaticEgressIP is the static egress address the instance's flows
+	// leave from (ADR-20261128090000); zero is the node's shared egress
+	// address. It follows the same rule as the host SNAT render.
+	StaticEgressIP netip.Addr
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
+	// Same lock order as the host policy render: the pin map, then m.mu.
+	m.perAppStaticIPMu.RLock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	m.perAppStaticIPMu.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -863,7 +876,12 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		out[instance] = LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+			entry.StaticEgressIP = ip
+		}
+		out[instance] = entry
 	}
 	return out
 }
