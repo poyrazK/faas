@@ -436,6 +436,7 @@ export class AdminService {
    */
   public static listEgressFlows({
     remote,
+    source,
     accountId,
     verdict,
     from,
@@ -446,6 +447,10 @@ export class AdminService {
      * Remote IP address or CIDR.
      */
     remote?: string,
+    /**
+     * Only flows that left from this static egress address.
+     */
+    source?: string,
     /**
      * Only flows from this account's instances.
      */
@@ -472,6 +477,7 @@ export class AdminService {
       url: '/v1/admin/egress-flows',
       query: {
         'remote': remote,
+        'source': source,
         'account_id': accountId,
         'verdict': verdict,
         'from': from,
