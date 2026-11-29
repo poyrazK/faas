@@ -8399,6 +8399,15 @@ ADR-20261118140000.
   `gregale_plan_verification_contract_change` reviews `set` or `delete`, pinned
   to the stored revision. Once set, a new deployment whose required check fails
   is not promoted.
+- Route splits (ADR-20261121170000): `gregale_get_route_resources` (toolset
+  `diagnose`) reads which routes an app's memory and CPU peaks come from and
+  the split the platform suggests when one rarely-called route sizes the whole
+  app. `gregale_list_route_splits` (toolset `operate`) lists the app's splits
+  and their phase. `gregale_plan_route_split` (toolset `operate`) reviews
+  `apply`, which moves the suggested route to a new app sized for it and sizes
+  the app down, or `undo` of a finished split, which gives the app the route
+  and its earlier size back and deletes the route's app. Apply fails with
+  `plan_stale` when the suggestion changed after the review.
 - Previews (toolset `release`): `gregale_list_previews`, `gregale_get_preview`
   and `gregale_plan_preview_change` (`create` for a pull request, or
   `destroy`, which asks a person first). Previews are reached only through
