@@ -7202,6 +7202,11 @@ WITH candidate AS (
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   WHERE p.project_id=app.project_id AND m.task_id IS DISTINCT FROM task.id AND ((p.status='running' OR EXISTS(SELECT 1 FROM project_environment_promotion_migration_recoveries recovery WHERE recovery.promotion_id=p.id AND recovery.status IN ('quiescing','verifying'))) OR EXISTS(SELECT 1 FROM app_tasks previous WHERE previous.id=m.task_id AND previous.started_at IS NOT NULL AND previous.exit_code IS NULL AND NOT EXISTS(SELECT 1 FROM project_promotion_migration_resolved_tasks resolved WHERE resolved.task_id=previous.id)))))
  AND app.managed_postgres_admission_cutover_id IS NULL
+ -- ADR-230: a task queued past its account's concurrency cap waits until
+ -- fewer than run_limit of the account's capped tasks are restoring or running.
+ AND (task.run_limit IS NULL OR (SELECT count(*) FROM app_tasks active
+  WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+  AND active.status IN ('restoring','running'))<task.run_limit)
  -- ADR-1448 amendment 1: one release command per app scope at a time, oldest first.
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM app_tasks other
   WHERE other.account_id=task.account_id AND other.app_id=task.app_id AND other.kind='release' AND other.id<>task.id
@@ -7238,7 +7243,7 @@ WITH candidate AS (
 UPDATE app_tasks task SET status='restoring',lease_token=gen_random_uuid(),lease_owner=$1::text,
 lease_expires_at=$2::timestamptz,retry_at=NULL,stdout_tail='',stderr_tail='',output_truncated=false,
 exit_code=NULL,failure_code=NULL,failure_message=NULL,updated_at=$3
-FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at
+FROM candidate WHERE task.id=candidate.id RETURNING task.id, task.account_id, task.app_id, task.deployment_id, task.kind, task.command, task.command_shell, task.deployment_scope, task.artifact_key, task.image_digest, task.status, task.timeout_seconds, task.max_output_bytes, task.lease_token, task.lease_owner, task.lease_expires_at, task.cancel_requested_at, task.stdout_tail, task.stderr_tail, task.output_truncated, task.exit_code, task.failure_code, task.failure_message, task.started_at, task.finished_at, task.created_at, task.updated_at, task.cron_id, task.scheduled_for, task.retry_max, task.retry_backoff_seconds, task.attempt_count, task.retry_at, task.failure_rules, task.occurrence_id, task.start_deadline_at, task.work_decision, task.outcome_code, task.exclusive_operation_id, task.exclusive_generation, task.binding_verification, task.capacity_wait_started_at, task.run_limit
 `
 
 type ClaimNextUnfencedAppTaskParams struct {
@@ -7299,6 +7304,7 @@ func (q *Queries) ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg Cla
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -12156,6 +12162,28 @@ func (q *Queries) CountProductionQueueDeadLetter(ctx context.Context, db DBTX, a
 	return count, err
 }
 
+const countProjectEnvironmentCloneAppAlertRules = `-- name: CountProjectEnvironmentCloneAppAlertRules :one
+SELECT count(*)::bigint FROM alert_rules WHERE app_id = $1::uuid
+`
+
+func (q *Queries) CountProjectEnvironmentCloneAppAlertRules(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppAlertRules, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneAppConsumerKeys = `-- name: CountProjectEnvironmentCloneAppConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys WHERE app_id = $1::uuid AND revoked_at IS NULL
+`
+
+func (q *Queries) CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppConsumerKeys, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectEnvironmentCloneDatabaseAccount = `-- name: CountProjectEnvironmentCloneDatabaseAccount :one
 SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(d.org_id,d.account_id)=$1::uuid AND d.state<>'deleted')
@@ -12229,6 +12257,86 @@ func (q *Queries) CountProjectEnvironmentClonePostgresVerificationReadBudgets(ct
 	var i CountProjectEnvironmentClonePostgresVerificationReadBudgetsRow
 	err := row.Scan(&i.Count, &i.Bytes)
 	return i, err
+}
+
+const countProjectEnvironmentCloneSubjectAlertRules = `-- name: CountProjectEnvironmentCloneSubjectAlertRules :one
+SELECT count(*)::bigint FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = $1::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = $1::uuid)
+`
+
+// Alert rules of a billing subject: account-wide rules and rules of its
+// live apps (quotaSubjectSQL).
+func (q *Queries) CountProjectEnvironmentCloneSubjectAlertRules(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneSubjectAlertRules, subject)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneSubjectConsumerKeys = `-- name: CountProjectEnvironmentCloneSubjectConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys k
+JOIN apps a ON a.id = k.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE k.revoked_at IS NULL AND (a.account_id = $1::uuid OR a.org_id = $1::uuid)
+  AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = $1::uuid
+  AND a.status <> 'deleted'
+`
+
+// Unrevoked consumer keys of a billing subject's live apps (quotaSubjectSQL).
+func (q *Queries) CountProjectEnvironmentCloneSubjectConsumerKeys(ctx context.Context, db DBTX, subject pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneSubjectConsumerKeys, subject)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneUncapturedAlertRules = `-- name: CountProjectEnvironmentCloneUncapturedAlertRules :one
+SELECT count(*)::bigint FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE a.project_id = $1::uuid AND a.status <> 'deleted'
+  AND r.environment_id IS NOT DISTINCT FROM $2::uuid
+  AND NOT (r.app_id = ANY($3::uuid[]))
+`
+
+type CountProjectEnvironmentCloneUncapturedAlertRulesParams struct {
+	ProjectID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AppIds        []pgtype.UUID
+}
+
+// Alert rules of the source environment on project apps the clone does not
+// copy.
+func (q *Queries) CountProjectEnvironmentCloneUncapturedAlertRules(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedAlertRulesParams) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedAlertRules, arg.ProjectID, arg.EnvironmentID, arg.AppIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneUncapturedConsumers = `-- name: CountProjectEnvironmentCloneUncapturedConsumers :one
+SELECT count(*)::bigint FROM api_consumers c JOIN apps a ON a.id = c.app_id
+WHERE a.project_id = $1::uuid AND a.status <> 'deleted'
+  AND c.environment_id IS NOT DISTINCT FROM $2::uuid
+  AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL
+  AND NOT (c.app_id = ANY($3::uuid[]))
+`
+
+type CountProjectEnvironmentCloneUncapturedConsumersParams struct {
+	ProjectID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AppIds        []pgtype.UUID
+}
+
+// Active consumers of the source environment on project apps the clone does
+// not copy.
+func (q *Queries) CountProjectEnvironmentCloneUncapturedConsumers(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedConsumersParams) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedConsumers, arg.ProjectID, arg.EnvironmentID, arg.AppIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countProjectEnvironmentCloneUncapturedCrons = `-- name: CountProjectEnvironmentCloneUncapturedCrons :one
@@ -13621,7 +13729,7 @@ const createMigrationContractTask = `-- name: CreateMigrationContractTask :one
 INSERT INTO app_tasks(id,account_id,app_id,deployment_id,kind,command,command_shell,deployment_scope,artifact_key,image_digest,status,timeout_seconds,max_output_bytes,retry_max,retry_backoff_seconds,start_deadline_at)
 SELECT $1::text::uuid,a.account_id,a.id,d.id,'manual',$2::text[],true,'production',d.rootfs_key,d.image_digest,'queued',$3::integer,$4::integer,0,$5::integer,$6::timestamptz
 FROM deployments d JOIN apps a ON a.id=d.app_id WHERE d.id=$7::text::uuid AND d.app_id=$8::text::uuid
-AND a.account_id=$9::text::uuid AND a.status='active' AND d.status='live' AND d.scope='production' AND d.rootfs_key<>'' AND d.image_digest<>'' RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at
+AND a.account_id=$9::text::uuid AND a.status='active' AND d.status='live' AND d.scope='production' AND d.rootfs_key<>'' AND d.image_digest<>'' RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit
 `
 
 type CreateMigrationContractTaskParams struct {
@@ -13692,6 +13800,7 @@ func (q *Queries) CreateMigrationContractTask(ctx context.Context, db DBTX, arg 
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -13853,7 +13962,7 @@ WHERE a.id = $5 AND a.account_id = $6
  AND a.status <> 'deleted' AND d.id = $7
  AND d.status = 'live' AND d.rootfs_key IS NOT NULL AND d.rootfs_key <> '' AND d.image_digest <> ''
 FOR SHARE OF a, d
-RETURNING app_tasks.id, app_tasks.account_id, app_tasks.app_id, app_tasks.deployment_id, app_tasks.kind, app_tasks.command, app_tasks.command_shell, app_tasks.deployment_scope, app_tasks.artifact_key, app_tasks.image_digest, app_tasks.status, app_tasks.timeout_seconds, app_tasks.max_output_bytes, app_tasks.lease_token, app_tasks.lease_owner, app_tasks.lease_expires_at, app_tasks.cancel_requested_at, app_tasks.stdout_tail, app_tasks.stderr_tail, app_tasks.output_truncated, app_tasks.exit_code, app_tasks.failure_code, app_tasks.failure_message, app_tasks.started_at, app_tasks.finished_at, app_tasks.created_at, app_tasks.updated_at, app_tasks.cron_id, app_tasks.scheduled_for, app_tasks.retry_max, app_tasks.retry_backoff_seconds, app_tasks.attempt_count, app_tasks.retry_at, app_tasks.failure_rules, app_tasks.occurrence_id, app_tasks.start_deadline_at, app_tasks.work_decision, app_tasks.outcome_code, app_tasks.exclusive_operation_id, app_tasks.exclusive_generation, app_tasks.binding_verification, app_tasks.capacity_wait_started_at
+RETURNING app_tasks.id, app_tasks.account_id, app_tasks.app_id, app_tasks.deployment_id, app_tasks.kind, app_tasks.command, app_tasks.command_shell, app_tasks.deployment_scope, app_tasks.artifact_key, app_tasks.image_digest, app_tasks.status, app_tasks.timeout_seconds, app_tasks.max_output_bytes, app_tasks.lease_token, app_tasks.lease_owner, app_tasks.lease_expires_at, app_tasks.cancel_requested_at, app_tasks.stdout_tail, app_tasks.stderr_tail, app_tasks.output_truncated, app_tasks.exit_code, app_tasks.failure_code, app_tasks.failure_message, app_tasks.started_at, app_tasks.finished_at, app_tasks.created_at, app_tasks.updated_at, app_tasks.cron_id, app_tasks.scheduled_for, app_tasks.retry_max, app_tasks.retry_backoff_seconds, app_tasks.attempt_count, app_tasks.retry_at, app_tasks.failure_rules, app_tasks.occurrence_id, app_tasks.start_deadline_at, app_tasks.work_decision, app_tasks.outcome_code, app_tasks.exclusive_operation_id, app_tasks.exclusive_generation, app_tasks.binding_verification, app_tasks.capacity_wait_started_at, app_tasks.run_limit
 `
 
 type CreateServiceBindingSmokeTaskParams struct {
@@ -13920,6 +14029,7 @@ func (q *Queries) CreateServiceBindingSmokeTask(ctx context.Context, db DBTX, ar
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -16636,15 +16746,17 @@ func (q *Queries) DeleteStaticEgressProvisioningSource(ctx context.Context, db D
 
 const deleteStoredWorkflow = `-- name: DeleteStoredWorkflow :exec
 DELETE FROM stored_workflows WHERE app_id=$1 AND name=$2
+  AND environment_id IS NOT DISTINCT FROM $3::uuid
 `
 
 type DeleteStoredWorkflowParams struct {
-	AppID pgtype.UUID
-	Name  string
+	AppID         pgtype.UUID
+	Name          string
+	EnvironmentID pgtype.UUID
 }
 
 func (q *Queries) DeleteStoredWorkflow(ctx context.Context, db DBTX, arg DeleteStoredWorkflowParams) error {
-	_, err := db.Exec(ctx, deleteStoredWorkflow, arg.AppID, arg.Name)
+	_, err := db.Exec(ctx, deleteStoredWorkflow, arg.AppID, arg.Name, arg.EnvironmentID)
 	return err
 }
 
@@ -37897,6 +38009,95 @@ func (q *Queries) InsertProjectEnvironmentCloneConfigurationCapture(ctx context.
 	return err
 }
 
+const insertProjectEnvironmentCloneConsumer = `-- name: InsertProjectEnvironmentCloneConsumer :one
+INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id, source_consumer_id)
+SELECT s.account_id, s.app_id, $1::text, $2::text, $3::uuid, s.id
+FROM api_consumers s
+WHERE s.id = $4::uuid AND s.app_id = $5::uuid
+  AND s.status = 'active' AND s.revoked_at IS NULL AND s.platform_tenant_id IS NULL
+FOR SHARE OF s
+RETURNING id
+`
+
+type InsertProjectEnvironmentCloneConsumerParams struct {
+	ExternalRef      string
+	Name             string
+	EnvironmentID    pgtype.UUID
+	SourceConsumerID pgtype.UUID
+	AppID            pgtype.UUID
+}
+
+// A copy is written only while its source is still active, and records its
+// source so the revocation cascade reaches it. FOR SHARE holds off a
+// concurrent revoke until the copy commits; that revoke's cascade then sees
+// the copy. No row: the source was revoked since capture and is not copied.
+func (q *Queries) InsertProjectEnvironmentCloneConsumer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, insertProjectEnvironmentCloneConsumer,
+		arg.ExternalRef,
+		arg.Name,
+		arg.EnvironmentID,
+		arg.SourceConsumerID,
+		arg.AppID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertProjectEnvironmentCloneConsumerKey = `-- name: InsertProjectEnvironmentCloneConsumerKey :execrows
+INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at, source_key_id)
+SELECT c.id, k.account_id, k.app_id, $1::text, $2::text, k.hashed_secret,
+    $3::text[], $4::timestamptz, k.id
+FROM consumer_keys k JOIN api_consumers c ON c.id = $5::uuid AND c.source_consumer_id = k.consumer_id
+WHERE k.id = $6::uuid AND k.revoked_at IS NULL
+FOR SHARE OF k
+`
+
+type InsertProjectEnvironmentCloneConsumerKeyParams struct {
+	Name        string
+	Prefix      string
+	Scopes      []string
+	ExpiresAt   pgtype.Timestamptz
+	ConsumerID  pgtype.UUID
+	SourceKeyID pgtype.UUID
+}
+
+// A copied key keeps its source's secret, records its source, and is
+// written only while the source key, still the copied consumer's source's
+// key, is active (FOR SHARE as above); the trigger gives it the consumer's
+// environment.
+func (q *Queries) InsertProjectEnvironmentCloneConsumerKey(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneConsumerKey,
+		arg.Name,
+		arg.Prefix,
+		arg.Scopes,
+		arg.ExpiresAt,
+		arg.ConsumerID,
+		arg.SourceKeyID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertProjectEnvironmentCloneConsumerPlan = `-- name: InsertProjectEnvironmentCloneConsumerPlan :exec
+INSERT INTO api_consumer_plan_assignments(account_id, app_id, consumer_id, plan_id, effective_from)
+SELECT c.account_id, c.app_id, c.id, $1::uuid, $2::timestamptz
+FROM api_consumers c WHERE c.id = $3::uuid
+`
+
+type InsertProjectEnvironmentCloneConsumerPlanParams struct {
+	PlanID        pgtype.UUID
+	EffectiveFrom pgtype.Timestamptz
+	ConsumerID    pgtype.UUID
+}
+
+func (q *Queries) InsertProjectEnvironmentCloneConsumerPlan(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerPlanParams) error {
+	_, err := db.Exec(ctx, insertProjectEnvironmentCloneConsumerPlan, arg.PlanID, arg.EffectiveFrom, arg.ConsumerID)
+	return err
+}
+
 const insertProjectEnvironmentCloneCron = `-- name: InsertProjectEnvironmentCloneCron :exec
 INSERT INTO crons(app_id, schedule, path, command, command_shell, command_timeout_seconds, command_max_output_bytes,
     retry_max, retry_backoff_seconds, enabled, clone_paused, timezone, skip_if_running, schedule_policy, failure_rules,
@@ -40533,8 +40734,9 @@ func (q *Queries) InsertStaticEgressProvisioningGrant(ctx context.Context, db DB
 
 const insertStoredWorkflowRevision = `-- name: InsertStoredWorkflowRevision :exec
 INSERT INTO stored_workflow_revisions(
- app_id,name,version,definition,recorded_at,legacy_snapshot,published_by_account_id,published_by_api_key_id,check_evidence
-) VALUES($1,$2,$3,$4,$5,false,$6,$7,$8)
+ app_id,name,version,definition,recorded_at,legacy_snapshot,published_by_account_id,published_by_api_key_id,check_evidence,environment_id
+) VALUES($1,$2,$3,$4,$5,false,
+ $6,$7,$8,$9::uuid)
 `
 
 type InsertStoredWorkflowRevisionParams struct {
@@ -40546,8 +40748,11 @@ type InsertStoredWorkflowRevisionParams struct {
 	PublishedByAccountID pgtype.UUID
 	PublishedByApiKeyID  pgtype.UUID
 	CheckEvidence        []byte
+	EnvironmentID        pgtype.UUID
 }
 
+// The revision names its workflow's environment; the trigger fills it for a
+// release that does not (ADR-20261104120000 amendment 2026-11-28).
 func (q *Queries) InsertStoredWorkflowRevision(ctx context.Context, db DBTX, arg InsertStoredWorkflowRevisionParams) error {
 	_, err := db.Exec(ctx, insertStoredWorkflowRevision,
 		arg.AppID,
@@ -40558,6 +40763,7 @@ func (q *Queries) InsertStoredWorkflowRevision(ctx context.Context, db DBTX, arg
 		arg.PublishedByAccountID,
 		arg.PublishedByApiKeyID,
 		arg.CheckEvidence,
+		arg.EnvironmentID,
 	)
 	return err
 }
@@ -68691,7 +68897,7 @@ AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admiss
 AND NOT financial_app_command_held(app_id,deployment_id,$1::timestamptz)
 AND (start_deadline_at IS NULL OR start_deadline_at>=$1 OR EXISTS (
  SELECT 1 FROM schedule_occurrences occurrence WHERE occurrence.id=app_tasks.occurrence_id AND occurrence.started_at IS NOT NULL))
-RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at
+RETURNING id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit
 `
 
 type MarkUnfencedAppTaskRunningParams struct {
@@ -68746,6 +68952,7 @@ func (q *Queries) MarkUnfencedAppTaskRunning(ctx context.Context, db DBTX, arg M
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -91221,7 +91428,7 @@ func (q *Queries) ReadMigrationContract(ctx context.Context, db DBTX, arg ReadMi
 }
 
 const readMigrationContractTask = `-- name: ReadMigrationContractTask :one
-SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at FROM app_tasks WHERE id=$1::text::uuid
+SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit FROM app_tasks WHERE id=$1::text::uuid
 `
 
 func (q *Queries) ReadMigrationContractTask(ctx context.Context, db DBTX, id string) (AppTask, error) {
@@ -91270,6 +91477,7 @@ func (q *Queries) ReadMigrationContractTask(ctx context.Context, db DBTX, id str
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -91356,7 +91564,7 @@ func (q *Queries) ReadMigrationRecoveryForTask(ctx context.Context, db DBTX, tas
 }
 
 const readMigrationTaskForUpdate = `-- name: ReadMigrationTaskForUpdate :one
-SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at FROM app_tasks WHERE id=$1::text::uuid FOR UPDATE
+SELECT id, account_id, app_id, deployment_id, kind, command, command_shell, deployment_scope, artifact_key, image_digest, status, timeout_seconds, max_output_bytes, lease_token, lease_owner, lease_expires_at, cancel_requested_at, stdout_tail, stderr_tail, output_truncated, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, cron_id, scheduled_for, retry_max, retry_backoff_seconds, attempt_count, retry_at, failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, capacity_wait_started_at, run_limit FROM app_tasks WHERE id=$1::text::uuid FOR UPDATE
 `
 
 func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id string) (AppTask, error) {
@@ -91405,6 +91613,7 @@ func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id st
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
@@ -91882,6 +92091,107 @@ func (q *Queries) ReadProjectCanaryRouting(ctx context.Context, db DBTX, appID p
 	return i, err
 }
 
+const readProjectEnvironmentCloneAlertRuleChannels = `-- name: ReadProjectEnvironmentCloneAlertRuleChannels :many
+SELECT rule_id, channel_id FROM alert_rule_channels
+WHERE rule_id = ANY($1::uuid[])
+ORDER BY rule_id, channel_id
+`
+
+func (q *Queries) ReadProjectEnvironmentCloneAlertRuleChannels(ctx context.Context, db DBTX, ruleIds []pgtype.UUID) ([]AlertRuleChannel, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneAlertRuleChannels, ruleIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertRuleChannel{}
+	for rows.Next() {
+		var i AlertRuleChannel
+		if err := rows.Scan(&i.RuleID, &i.ChannelID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneAlertRules = `-- name: ReadProjectEnvironmentCloneAlertRules :many
+SELECT id, account_id, app_id, name, enabled, metric, comparison, threshold, window_spec, failure_source, webhook_url, webhook_secret_sealed, cooldown_minutes, state, last_fired_at, last_evaluated_at, created_at, updated_at, org_id, action, post_deploy_rollback_window_seconds, event_subscription_id, edge_rule_id, custom_metric_name, slo_id, synthetic_check_id, mcp_min_calls, mcp_for_minutes, mcp_readiness_scope, log_query, created_by_account_id, notify_resolved, custom_metric_labels, latest_anomaly_evaluation, observe_only, observation_enabled, observed_incidents, environment_scope, recovery_confirmation_checks, environment_id, job_name, cron_id FROM alert_rules
+WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
+ORDER BY name
+`
+
+type ReadProjectEnvironmentCloneAlertRulesParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+// An app's alert rules in one environment (NULL is production).
+func (q *Queries) ReadProjectEnvironmentCloneAlertRules(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneAlertRulesParams) ([]AlertRule, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneAlertRules, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AlertRule{}
+	for rows.Next() {
+		var i AlertRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AppID,
+			&i.Name,
+			&i.Enabled,
+			&i.Metric,
+			&i.Comparison,
+			&i.Threshold,
+			&i.WindowSpec,
+			&i.FailureSource,
+			&i.WebhookUrl,
+			&i.WebhookSecretSealed,
+			&i.CooldownMinutes,
+			&i.State,
+			&i.LastFiredAt,
+			&i.LastEvaluatedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.OrgID,
+			&i.Action,
+			&i.PostDeployRollbackWindowSeconds,
+			&i.EventSubscriptionID,
+			&i.EdgeRuleID,
+			&i.CustomMetricName,
+			&i.SloID,
+			&i.SyntheticCheckID,
+			&i.McpMinCalls,
+			&i.McpForMinutes,
+			&i.McpReadinessScope,
+			&i.LogQuery,
+			&i.CreatedByAccountID,
+			&i.NotifyResolved,
+			&i.CustomMetricLabels,
+			&i.LatestAnomalyEvaluation,
+			&i.ObserveOnly,
+			&i.ObservationEnabled,
+			&i.ObservedIncidents,
+			&i.EnvironmentScope,
+			&i.RecoveryConfirmationChecks,
+			&i.EnvironmentID,
+			&i.JobName,
+			&i.CronID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readProjectEnvironmentCloneClock = `-- name: ReadProjectEnvironmentCloneClock :one
 SELECT clock_timestamp()::timestamptz AS now
 `
@@ -91951,6 +92261,143 @@ func (q *Queries) ReadProjectEnvironmentCloneConfigurationGuard(ctx context.Cont
 		&i.HeldAt,
 	)
 	return i, err
+}
+
+const readProjectEnvironmentCloneConsumerKeys = `-- name: ReadProjectEnvironmentCloneConsumerKeys :many
+SELECT id, consumer_id, name, prefix, scopes, expires_at FROM consumer_keys
+WHERE consumer_id = ANY($1::uuid[]) AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+ORDER BY prefix
+`
+
+type ReadProjectEnvironmentCloneConsumerKeysRow struct {
+	ID         pgtype.UUID
+	ConsumerID pgtype.UUID
+	Name       string
+	Prefix     string
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+}
+
+// The active keys of captured consumers, without their secrets.
+func (q *Queries) ReadProjectEnvironmentCloneConsumerKeys(ctx context.Context, db DBTX, consumerIds []pgtype.UUID) ([]ReadProjectEnvironmentCloneConsumerKeysRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneConsumerKeys, consumerIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneConsumerKeysRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneConsumerKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConsumerID,
+			&i.Name,
+			&i.Prefix,
+			&i.Scopes,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneConsumerPlans = `-- name: ReadProjectEnvironmentCloneConsumerPlans :many
+SELECT consumer_id, plan_id, effective_from FROM api_consumer_plan_assignments
+WHERE consumer_id = ANY($1::uuid[])
+ORDER BY effective_from, plan_id
+`
+
+type ReadProjectEnvironmentCloneConsumerPlansRow struct {
+	ConsumerID    pgtype.UUID
+	PlanID        pgtype.UUID
+	EffectiveFrom pgtype.Timestamptz
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneConsumerPlans(ctx context.Context, db DBTX, consumerIds []pgtype.UUID) ([]ReadProjectEnvironmentCloneConsumerPlansRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneConsumerPlans, consumerIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneConsumerPlansRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneConsumerPlansRow
+		if err := rows.Scan(&i.ConsumerID, &i.PlanID, &i.EffectiveFrom); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneConsumerSourceActive = `-- name: ReadProjectEnvironmentCloneConsumerSourceActive :one
+SELECT coalesce(bool_and(c.status = 'active' AND c.revoked_at IS NULL
+    AND ($1::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM consumer_keys k WHERE k.id = $1::uuid AND k.consumer_id = c.id AND k.revoked_at IS NULL))), false)::boolean AS active
+FROM api_consumers c WHERE c.id = $2::uuid
+`
+
+type ReadProjectEnvironmentCloneConsumerSourceActiveParams struct {
+	KeyID      pgtype.UUID
+	ConsumerID pgtype.UUID
+}
+
+// Whether a captured consumer, and the key if one is named, are still
+// active.
+func (q *Queries) ReadProjectEnvironmentCloneConsumerSourceActive(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneConsumerSourceActiveParams) (bool, error) {
+	row := db.QueryRow(ctx, readProjectEnvironmentCloneConsumerSourceActive, arg.KeyID, arg.ConsumerID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
+const readProjectEnvironmentCloneConsumers = `-- name: ReadProjectEnvironmentCloneConsumers :many
+SELECT id, external_ref, name FROM api_consumers
+WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
+  AND status = 'active' AND revoked_at IS NULL AND platform_tenant_id IS NULL
+ORDER BY external_ref
+`
+
+type ReadProjectEnvironmentCloneConsumersParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+type ReadProjectEnvironmentCloneConsumersRow struct {
+	ID          pgtype.UUID
+	ExternalRef string
+	Name        string
+}
+
+// An app's active API consumers in one environment (NULL is production),
+// without a platform tenant's (ADR-20261104120000 amendment 2026-11-28).
+func (q *Queries) ReadProjectEnvironmentCloneConsumers(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneConsumersParams) ([]ReadProjectEnvironmentCloneConsumersRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneConsumers, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneConsumersRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneConsumersRow
+		if err := rows.Scan(&i.ID, &i.ExternalRef, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readProjectEnvironmentCloneCoverageSchema = `-- name: ReadProjectEnvironmentCloneCoverageSchema :many
@@ -94138,6 +94585,92 @@ func (q *Queries) ReadProjectEnvironmentCloneTargetBucketNotifications(ctx conte
 			&i.Rules,
 			&i.ManagedRules,
 			&i.ClonePaused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneTargetConsumerKeys = `-- name: ReadProjectEnvironmentCloneTargetConsumerKeys :many
+SELECT consumer_id, name, prefix, scopes, expires_at, (revoked_at IS NOT NULL)::boolean AS revoked FROM consumer_keys
+WHERE consumer_id = ANY($1::uuid[])
+ORDER BY prefix
+`
+
+type ReadProjectEnvironmentCloneTargetConsumerKeysRow struct {
+	ConsumerID pgtype.UUID
+	Name       string
+	Prefix     string
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+	Revoked    bool
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneTargetConsumerKeys(ctx context.Context, db DBTX, consumerIds []pgtype.UUID) ([]ReadProjectEnvironmentCloneTargetConsumerKeysRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneTargetConsumerKeys, consumerIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneTargetConsumerKeysRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneTargetConsumerKeysRow
+		if err := rows.Scan(
+			&i.ConsumerID,
+			&i.Name,
+			&i.Prefix,
+			&i.Scopes,
+			&i.ExpiresAt,
+			&i.Revoked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneTargetConsumers = `-- name: ReadProjectEnvironmentCloneTargetConsumers :many
+SELECT id, external_ref, name, (status = 'active' AND revoked_at IS NULL)::boolean AS active FROM api_consumers
+WHERE app_id = $1::uuid AND environment_id = $2::uuid
+ORDER BY external_ref
+`
+
+type ReadProjectEnvironmentCloneTargetConsumersParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+type ReadProjectEnvironmentCloneTargetConsumersRow struct {
+	ID          pgtype.UUID
+	ExternalRef string
+	Name        string
+	Active      bool
+}
+
+// Every consumer of an app in one stage, revoked or not.
+func (q *Queries) ReadProjectEnvironmentCloneTargetConsumers(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneTargetConsumersParams) ([]ReadProjectEnvironmentCloneTargetConsumersRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneTargetConsumers, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneTargetConsumersRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneTargetConsumersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExternalRef,
+			&i.Name,
+			&i.Active,
 		); err != nil {
 			return nil, err
 		}
@@ -111174,7 +111707,7 @@ func (q *Queries) SaveSnapshotPrimeHandoff(ctx context.Context, db DBTX, arg Sav
 const saveStoredWorkflow = `-- name: SaveStoredWorkflow :exec
 INSERT INTO stored_workflows(app_id,name,version,draft,published,published_version,enabled,updated_at,test_suite,test_report,environment_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid)
-ON CONFLICT(app_id,name) DO UPDATE SET version=excluded.version,draft=excluded.draft,
+ON CONFLICT(app_id,name,(COALESCE(environment_id,'00000000-0000-0000-0000-000000000000'::uuid))) DO UPDATE SET version=excluded.version,draft=excluded.draft,
  published=excluded.published,published_version=excluded.published_version,enabled=excluded.enabled,updated_at=excluded.updated_at,
  test_suite=excluded.test_suite,test_report=excluded.test_report
 `
@@ -111194,6 +111727,9 @@ type SaveStoredWorkflowParams struct {
 }
 
 // environment_id is set on insert only; a workflow keeps its environment.
+// The conflict target is the per-environment name index, which outlives the
+// (app_id, name) key the next release drops (ADR-20261104120000 amendment
+// 2026-11-28).
 func (q *Queries) SaveStoredWorkflow(ctx context.Context, db DBTX, arg SaveStoredWorkflowParams) error {
 	_, err := db.Exec(ctx, saveStoredWorkflow,
 		arg.AppID,
@@ -113912,6 +114448,7 @@ SELECT count(*) FILTER(WHERE status IN ('failed','dead') AND cancelled_at IS NUL
  count(*) FILTER(WHERE status='running')::bigint AS running_runs,
  count(*) FILTER(WHERE status='awaiting_event')::bigint AS waiting_runs
 FROM workflow_runs WHERE app_id=$3::uuid AND workflow_name=$4::text
+AND NOT EXISTS(SELECT 1 FROM deployments d WHERE d.id=workflow_runs.deployment_id AND d.scope NOT IN ('','default','production'))
 `
 
 type StoredWorkflowFailureSignalsParams struct {
@@ -113929,6 +114466,7 @@ type StoredWorkflowFailureSignalsRow struct {
 	WaitingRuns   int64
 }
 
+// A stage's runs never count against production's failure policy.
 func (q *Queries) StoredWorkflowFailureSignals(ctx context.Context, db DBTX, arg StoredWorkflowFailureSignalsParams) (StoredWorkflowFailureSignalsRow, error) {
 	row := db.QueryRow(ctx, storedWorkflowFailureSignals,
 		arg.SinceAt,
@@ -116214,7 +116752,7 @@ func (q *Queries) UDPListenerByPublicPort(ctx context.Context, db DBTX, publicPo
 }
 
 const uncertainReleaseTask = `-- name: UncertainReleaseTask :one
-SELECT prior.id, prior.account_id, prior.app_id, prior.deployment_id, prior.kind, prior.command, prior.command_shell, prior.deployment_scope, prior.artifact_key, prior.image_digest, prior.status, prior.timeout_seconds, prior.max_output_bytes, prior.lease_token, prior.lease_owner, prior.lease_expires_at, prior.cancel_requested_at, prior.stdout_tail, prior.stderr_tail, prior.output_truncated, prior.exit_code, prior.failure_code, prior.failure_message, prior.started_at, prior.finished_at, prior.created_at, prior.updated_at, prior.cron_id, prior.scheduled_for, prior.retry_max, prior.retry_backoff_seconds, prior.attempt_count, prior.retry_at, prior.failure_rules, prior.occurrence_id, prior.start_deadline_at, prior.work_decision, prior.outcome_code, prior.exclusive_operation_id, prior.exclusive_generation, prior.binding_verification, prior.capacity_wait_started_at FROM app_tasks prior
+SELECT prior.id, prior.account_id, prior.app_id, prior.deployment_id, prior.kind, prior.command, prior.command_shell, prior.deployment_scope, prior.artifact_key, prior.image_digest, prior.status, prior.timeout_seconds, prior.max_output_bytes, prior.lease_token, prior.lease_owner, prior.lease_expires_at, prior.cancel_requested_at, prior.stdout_tail, prior.stderr_tail, prior.output_truncated, prior.exit_code, prior.failure_code, prior.failure_message, prior.started_at, prior.finished_at, prior.created_at, prior.updated_at, prior.cron_id, prior.scheduled_for, prior.retry_max, prior.retry_backoff_seconds, prior.attempt_count, prior.retry_at, prior.failure_rules, prior.occurrence_id, prior.start_deadline_at, prior.work_decision, prior.outcome_code, prior.exclusive_operation_id, prior.exclusive_generation, prior.binding_verification, prior.capacity_wait_started_at, prior.run_limit FROM app_tasks prior
 WHERE prior.account_id=$1::text::uuid AND prior.app_id=$2::text::uuid
  AND prior.kind='release' AND prior.deployment_id<>$3::text::uuid
  AND coalesce(nullif(prior.deployment_scope,''),'default')=$4::text
@@ -116290,6 +116828,7 @@ func (q *Queries) UncertainReleaseTask(ctx context.Context, db DBTX, arg Uncerta
 		&i.ExclusiveGeneration,
 		&i.BindingVerification,
 		&i.CapacityWaitStartedAt,
+		&i.RunLimit,
 	)
 	return i, err
 }
