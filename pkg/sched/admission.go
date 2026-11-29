@@ -442,6 +442,10 @@ type Request struct {
 	// agentPool restricts a KindAgentRun placement to these node IDs or names
 	// (AgentRunner's configured pool).
 	agentPool map[string]bool
+	// basePool further restricts it to the nodes that stage a sandbox
+	// session's platform base (ADR-20261128180407 amendment 2); nil: no
+	// further restriction.
+	basePool map[string]bool
 }
 
 func (r Request) admissionMB() int {
