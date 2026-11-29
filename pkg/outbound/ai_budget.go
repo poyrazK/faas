@@ -58,6 +58,8 @@ type aiBudgetState struct {
 	// userUntracked marks a new end user the day's tracking cap leaves no
 	// row for; with per-user limits set it is refused (ADR-996).
 	userUntracked bool
+	// tags are the call's limited tags, cost budgets checked with the rest.
+	tags []aiTagState
 }
 
 // aiBudgetLimits are the effective AI limits; nil means unlimited. The
@@ -104,19 +106,31 @@ func aiReservationFromSpec(spec AdmissionSpec) aiReservation {
 // reservation would pass it (ADR-991), so a limit is a hard cap for the
 // gateway's estimate.
 func aiBudgetExhausted(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, reserve aiReservation) (string, time.Duration, bool) {
+	reason, retry, _, limited := aiBudgetFit(utcNow, state, limits, reserve)
+	return reason, retry, limited
+}
+
+// aiBudgetFit is aiBudgetExhausted that also reports, for a refusal caused
+// by the call's own reservation, the room every AI budget leaves.
+//
+// A spent budget is reported first, whichever check finds it: a call whose
+// reservation does not fit one budget while another is spent waits for the
+// spent one's reset (review of #8235). The call's tags are cost budgets too.
+func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, reserve aiReservation) (string, time.Duration, *AIBudgetLeft, bool) {
 	nextDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day()+1, 0, 0, 0, 0, time.UTC)
 	nextMonth := time.Date(utcNow.Year(), utcNow.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	if state.userUntracked && (limits.userTokens != nil || limits.userCost != nil) {
 		// ADR-996: an end user the cap cannot track cannot be limited, so
 		// with per-user limits set it is refused rather than let through.
-		return ReasonUserTrackingFull, retryUntil(utcNow, nextDay), true
+		return ReasonUserTrackingFull, retryUntil(utcNow, nextDay), nil, true
 	}
-	checks := []struct {
+	type budgetCheck struct {
 		limit            *int64
 		used, held, call int64
 		reason           string
 		resets           time.Time
-	}{
+	}
+	checks := []budgetCheck{
 		{limits.dailyTokens, state.dailyTokens, state.inflightTokens, reserve.tokens, ReasonDailyTokenLimit, nextDay},
 		{limits.bindingTokens, state.bindingTokens, state.inflightBindingTokens, reserve.tokens, ReasonDailyTokenLimit, nextDay},
 		{limits.dailyCost, state.dailyCost, state.inflightCost, reserve.cost, ReasonDailyCostLimit, nextDay},
@@ -124,25 +138,61 @@ func aiBudgetExhausted(utcNow time.Time, state aiBudgetState, limits aiBudgetLim
 		{limits.userTokens, state.userTokens, state.inflightUserTokens, reserve.tokens, ReasonUserDailyTokenLimit, nextDay},
 		{limits.userCost, state.userCost, state.inflightUserCost, reserve.cost, ReasonUserDailyCostLimit, nextDay},
 	}
+	for _, tag := range state.tags {
+		checks = append(checks, budgetCheck{&tag.limit, tag.used, tag.held, reserve.cost, ReasonTagDailyCostLimit, nextDay})
+	}
+	for _, check := range checks {
+		if check.limit != nil && check.used >= *check.limit {
+			return check.reason, retryUntil(utcNow, check.resets), nil, true
+		}
+	}
 	for _, check := range checks {
 		if check.limit == nil {
 			continue
 		}
 		switch {
-		case check.used >= *check.limit:
-			return check.reason, retryUntil(utcNow, check.resets), true
 		case check.used+check.call > *check.limit:
 			// The budget is not spent, but this call's own reservation does
 			// not fit what is left: a smaller output ceiling would (prod
 			// hunt 2026-11-28: a call naming no max_tokens was told the
 			// budget was exhausted, retry in 15 h, at 9% used).
-			return check.reason + ReasonReservationSuffix, retryUntil(utcNow, check.resets), true
+			left := aiBudgetRoom(state, limits)
+			return check.reason + ReasonReservationSuffix, retryUntil(utcNow, check.resets), &left, true
 		case check.used+check.held+check.call > *check.limit:
 			// Calls in flight hold the rest; it frees as they settle.
-			return check.reason, aiBudgetHeldRetry, true
+			return check.reason, aiBudgetHeldRetry, nil, true
 		}
 	}
-	return "", 0, false
+	return "", 0, nil, false
+}
+
+// aiBudgetRoom is what every AI budget, tags included, leaves after settled
+// usage, the smallest of each kind; -1 when none of a kind applies. Calls in
+// flight are not subtracted: a call sized to the room they leave would take
+// it all, and every concurrent call would then be refused as if it could
+// never fit, though it fits once they settle (review of #8235). A capped
+// call sized to the settled room waits for them like any held call.
+func aiBudgetRoom(state aiBudgetState, limits aiBudgetLimits) AIBudgetLeft {
+	left := AIBudgetLeft{Tokens: -1, CostMillicents: -1}
+	room := func(current *int64, limit *int64, used int64) {
+		if limit == nil {
+			return
+		}
+		r := max(*limit-used, 0)
+		if *current < 0 || r < *current {
+			*current = r
+		}
+	}
+	room(&left.Tokens, limits.dailyTokens, state.dailyTokens)
+	room(&left.Tokens, limits.bindingTokens, state.bindingTokens)
+	room(&left.Tokens, limits.userTokens, state.userTokens)
+	room(&left.CostMillicents, limits.dailyCost, state.dailyCost)
+	room(&left.CostMillicents, limits.monthlyCost, state.monthlyCost)
+	room(&left.CostMillicents, limits.userCost, state.userCost)
+	for _, tag := range state.tags {
+		room(&left.CostMillicents, &tag.limit, tag.used)
+	}
+	return left
 }
 
 // ReasonReservationSuffix marks a budget refusal caused by the call's own
