@@ -49,10 +49,7 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 		if ok && !point.IsZero() && (point.Before(earliest) || !point.Before(latest)) {
 			return result("blocked", "restore_drill_point_outside_window", "Choose a point within the provider's retention policy.", "choose_restore_point")
 		}
-	} else {
-		if readiness.Range == nil {
-			return result("unknown", readiness.Code, readiness.Detail, "retry_plan")
-		}
+	} else if readiness.Range != nil {
 		earliest, latest, ok := restoreReadinessBounds(readiness)
 		if !ok {
 			return result("unknown", "restore_window_unknown", "Gregale could not confirm usable restore bounds.", "retry_plan")
@@ -102,6 +99,9 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 	}
 	if policyOnly {
 		return result("unknown", readiness.Code, readiness.Detail, "verify_restore_point")
+	}
+	if readiness.Range == nil {
+		return result("unknown", readiness.Code, readiness.Detail, "retry_plan")
 	}
 	return result("ready", "restore_drill_ready", "The reported restore bounds and current branch capacity support the proposed drill.", "start_restore_drill")
 }

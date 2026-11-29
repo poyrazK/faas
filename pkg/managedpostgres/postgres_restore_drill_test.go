@@ -29,6 +29,34 @@ func (*restoreDrillTestProvider) SetHistoryRetention(context.Context, string, in
 	panic("restore drill planning must only observe retention")
 }
 
+func TestPostgresRestoreDrillPlanRejectsBackendWithoutSQL(t *testing.T) {
+	store, _, ctx, account := postgresStoreFixture(t)
+	provider := &fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady}
+	now := time.Now().UTC()
+	clock := now.Add(-time.Minute)
+	service, err := NewService(testRegistry(t, provider, nil), store, ServiceOptions{
+		Now: func() time.Time { return clock }, ProvisioningEnabled: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: "pitr-only", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = now
+	point := now.Add(-30 * time.Second)
+	plan, err := service.PlanRestoreDrill(ctx, account, source.ID, api.ManagedPostgresRestoreDrillPlanRequest{PointInTime: point}, nil)
+	if err != nil || plan.Status != "blocked" || plan.Code != "restore_drill_backend_unsupported" || plan.NextAction != "review_restore_readiness" ||
+		plan.RestoreReadiness == nil || plan.RestoreReadiness.Code != "restore_window_unknown" || plan.PointInTime != nil {
+		t.Fatalf("unsupported drill plan: %+v, %v", plan, err)
+	}
+	req := api.StartManagedPostgresRestoreDrillRequest{RunID: uuid.NewString(), PointInTime: point}
+	if _, created, err := service.StartRestoreDrill(ctx, account, source.ID, req, nil); created || !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("unsupported drill start: created=%t, err=%v", created, err)
+	}
+}
+
 func TestPostgresRestoreDrillIsResumableAndCleansUp(t *testing.T) {
 	store, pool, ctx, account := postgresStoreFixture(t)
 	provider := &restoreDrillTestProvider{fakeProvider: fakeProvider{

@@ -66,17 +66,24 @@ func (s *server) reservePostgresMigrationRehearsal(ctx context.Context, app stat
 		return api.PostgresMigrationRehearsal{}, api.NewProblem(http.StatusNotFound, "rehearsal_app_unavailable", "App unavailable", "Choose an app in your personal workspace.")
 	}
 	return s.postgresRehearsals.Start(ctx, app.AccountID, app.ID, req, func() error {
-		bindings, err := s.managedPostgresBindings.List(ctx, app.AccountID, req.SourceDatabaseID)
-		if err != nil {
-			return api.NewProblem(http.StatusConflict, "rehearsal_database_unavailable", "Migration database unavailable", "Choose a managed database owned by this app's account.")
-		}
-		if !slices.ContainsFunc(bindings, func(b managedpostgres.Binding) bool {
-			return b.AppID == app.ID && b.Scope == api.DefaultEnvScope && b.Access == managedpostgres.CredentialMigration && b.State == managedpostgres.BindingStateReady
-		}) {
-			return api.NewProblem(http.StatusConflict, "rehearsal_migration_binding_required", "Migration binding required", "Choose a database with a ready migration binding for this app in its default environment.")
-		}
-		return nil
+		return s.requirePostgresMigrationBinding(ctx, app.AccountID, app.ID, req.SourceDatabaseID)
 	})
+}
+
+func (s *server) requirePostgresMigrationBinding(ctx context.Context, accountID, appID, databaseID string) error {
+	if s.managedPostgresBindings == nil {
+		return managedpostgres.ErrUnavailable
+	}
+	bindings, err := s.managedPostgresBindings.List(ctx, accountID, databaseID)
+	if err != nil {
+		return api.NewProblem(http.StatusConflict, "rehearsal_database_unavailable", "Migration database unavailable", "Choose a managed database owned by this app's account.")
+	}
+	if !slices.ContainsFunc(bindings, func(b managedpostgres.Binding) bool {
+		return b.AppID == appID && b.Scope == api.DefaultEnvScope && b.Access == managedpostgres.CredentialMigration && b.State == managedpostgres.BindingStateReady
+	}) {
+		return api.NewProblem(http.StatusConflict, "rehearsal_migration_binding_required", "Migration binding required", "Choose a database with a ready migration binding for this app in its default environment.")
+	}
+	return nil
 }
 
 func (s *server) getPostgresMigrationRehearsal(w http.ResponseWriter, r *http.Request, acct state.Account) {

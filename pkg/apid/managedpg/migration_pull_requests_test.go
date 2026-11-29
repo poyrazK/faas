@@ -97,9 +97,12 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			}
 			return source, nil
 		},
-		SourceMajor: func(_ context.Context, account, database string) (int, error) {
-			if account != app.AccountID || database != sourceDB {
-				t.Fatalf("source version checked on the wrong database: %s %s", account, database)
+		SourceMajor: func(_ context.Context, account, appID, database string) (int, error) {
+			if account != app.AccountID || appID != app.ID || database != sourceDB {
+				t.Fatalf("source checked for the wrong account, app, or database: %s %s %s", account, appID, database)
+			}
+			if !migrationBindingReady {
+				return 0, api.NewProblem(409, "rehearsal_migration_binding_required", "Migration binding required", "")
 			}
 			return databases.major, nil
 		},
@@ -177,6 +180,21 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	if verdict := postgresrehearsal.AssessPullRequest(read(), firstBase, head).Readiness; !verdict.Passed {
 		t.Fatalf("the database lifetime invalidated retained evidence: %+v", verdict)
+	}
+
+	migrationBindingReady = false
+	if verdict := postgresrehearsal.AssessPullRequest(read(), firstBase, head).Readiness; verdict.Passed ||
+		verdict.Status != "pending" || verdict.Code != "rehearsal_migration_binding_required" {
+		t.Fatalf("removed binding left the gate green: %+v", verdict)
+	}
+	poll()
+	if last := published[len(published)-1]; last.Status != "waiting" || last.Code != "rehearsal_migration_binding_required" || last.HeadSHA != head {
+		t.Fatalf("removed binding left the GitHub check green: %+v", last)
+	}
+	migrationBindingReady = true
+	poll()
+	if restored := read(); restored.Status != "passed" || restored.Run == nil || restored.Run.RunID != first.Run.RunID || started != 1 {
+		t.Fatalf("restored binding did not reuse evidence for the same source: %+v, starts=%d", restored, started)
 	}
 
 	live.BaseSHA = secondBase

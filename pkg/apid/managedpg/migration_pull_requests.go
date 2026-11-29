@@ -25,10 +25,11 @@ type MigrationPullRequests struct {
 		AccountByID(context.Context, string) (state.Account, error)
 		GetGithubInstallBindingForApp(context.Context, string, string) (state.GitHubBinding, error)
 	}
-	Rollout     Rollout
-	Resolve     func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error)
-	Source      func(context.Context, state.GitHubBinding, string, string, bool) (postgresrehearsal.PRSource, error)
-	SourceMajor func(context.Context, string, string) (int, error)
+	Rollout Rollout
+	Resolve func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error)
+	Source  func(context.Context, state.GitHubBinding, string, string, bool) (postgresrehearsal.PRSource, error)
+	// SourceMajor verifies the app's live migration binding before returning the source version.
+	SourceMajor func(ctx context.Context, accountID, appID, databaseID string) (int, error)
 	Start       func(context.Context, state.App, api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error)
 	Publish     func(context.Context, state.GitHubBinding, state.App, ci.PullRequestState, api.PostgresMigrationPullRequest) error
 	Logger      *slog.Logger
@@ -73,7 +74,7 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 		} else {
 			out.Run = &run.PostgresMigrationRehearsal
 			out.Status, out.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
-			if code := p.rehearsalSourceVersionCode(ctx, run); code != "" {
+			if code := p.rehearsalSourceCode(ctx, app.ID, run); code != "" {
 				out.Status, out.Code = "waiting", code
 			} else if retryableMigrationExecution(run.PostgresMigrationRehearsal) {
 				out.Status = "waiting"
@@ -247,7 +248,7 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 			case err != nil:
 				return 0, err
 			default:
-				p.refreshMigrationAttempt(ctx, row, pr, app.RootDir, run)
+				p.refreshMigrationAttempt(ctx, row, pr, app, run)
 			}
 		}
 	}
@@ -295,7 +296,7 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 	run, err := p.Runs.get(ctx, app.AccountID, app.ID, attemptID)
 	if err == nil {
 		row.OptedIn = true
-		p.refreshMigrationAttempt(ctx, row, pr, app.RootDir, run)
+		p.refreshMigrationAttempt(ctx, row, pr, app, run)
 		return
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -383,11 +384,14 @@ func migrationSourceFailure(err error) (string, string) {
 
 const rehearsalPostgresVersionChanged = "rehearsal_postgres_version_changed"
 
-func (p *MigrationPullRequests) rehearsalSourceVersionCode(ctx context.Context, run rehearsalRun) string {
+func (p *MigrationPullRequests) rehearsalSourceCode(ctx context.Context, appID string, run rehearsalRun) string {
 	if run.Status != "passed" && (run.Status != "failed" || run.testedMajor == 0) {
 		return ""
 	}
-	major, err := p.SourceMajor(ctx, run.account, run.SourceDatabaseID)
+	major, err := p.SourceMajor(ctx, run.account, appID, run.SourceDatabaseID)
+	if problem := api.AsProblem(err); problem != nil && problem.Code == "rehearsal_migration_binding_required" {
+		return problem.Code
+	}
 	if err != nil || major <= 0 {
 		if run.Status == "passed" {
 			return "rehearsal_database_unavailable"
@@ -400,9 +404,9 @@ func (p *MigrationPullRequests) rehearsalSourceVersionCode(ctx context.Context, 
 	return ""
 }
 
-func (p *MigrationPullRequests) refreshMigrationAttempt(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string, run rehearsalRun) {
+func (p *MigrationPullRequests) refreshMigrationAttempt(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, app state.App, run rehearsalRun) {
 	row.Status, row.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
-	code := p.rehearsalSourceVersionCode(ctx, run)
+	code := p.rehearsalSourceCode(ctx, app.ID, run)
 	if code != "" {
 		row.Status, row.Code = "waiting", code
 		if code != rehearsalPostgresVersionChanged || run.CleanedAt == nil {
@@ -419,7 +423,7 @@ func (p *MigrationPullRequests) refreshMigrationAttempt(ctx context.Context, row
 		code = "rehearsal_retrying"
 	}
 	row.AttemptGeneration++
-	row.AttemptID = migrationPRAttempt(*row, pr, root)
+	row.AttemptID = migrationPRAttempt(*row, pr, app.RootDir)
 	row.Status, row.Code = "checking", code
 }
 

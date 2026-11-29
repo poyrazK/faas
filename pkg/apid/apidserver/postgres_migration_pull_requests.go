@@ -29,12 +29,15 @@ func (s *server) postgresMigrationPullRequests() *managedpg.MigrationPullRequest
 	}
 }
 
-func (s *server) postgresMigrationSourceMajor(ctx context.Context, accountID, databaseID string) (int, error) {
+func (s *server) postgresMigrationSourceMajor(ctx context.Context, accountID, appID, databaseID string) (int, error) {
 	if s.managedPostgres == nil {
 		return 0, managedpostgres.ErrUnavailable
 	}
 	ctx, err := s.rehearsalOwnership(ctx, accountID)
 	if err != nil {
+		return 0, err
+	}
+	if err := s.requirePostgresMigrationBinding(ctx, accountID, appID, databaseID); err != nil {
 		return 0, err
 	}
 	database, err := s.managedPostgres.Get(ctx, accountID, databaseID)

@@ -1,9 +1,17 @@
 package api
 
 import (
+	"regexp"
 	"slices"
 	"time"
 )
+
+var managedPostgresDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+// ValidManagedPostgresDatabaseName reports whether name can identify a managed PostgreSQL database.
+func ValidManagedPostgresDatabaseName(name string) bool {
+	return managedPostgresDatabaseName.MatchString(name)
+}
 
 // ManagedPostgresPlanLimits is the customer-facing allowance for managed
 // PostgreSQL. Provider adapters may impose a lower ceiling, but never raise

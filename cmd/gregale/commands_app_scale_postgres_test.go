@@ -40,7 +40,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 			response = api.AccountResponse{Plan: string(plan)}
 		case "/v1/orgs/acme/postgres/databases/" + databaseID:
 			organizationReads.Add(1)
-			response = api.ManagedPostgresDatabase{ID: databaseID, Name: "orders"}
+			response = api.ManagedPostgresDatabase{ID: databaseID, Name: "db"}
 		case "/v1/apps/checkout":
 			w.Header().Set(api.AppResourcePlanHeader, string(api.PlanScale))
 			w.Header().Set("X-Gregale-Workload-Revision", "7")
@@ -59,7 +59,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 			}
 			response = api.AppResourceInventoryResponse{SchemaVersion: 1, AppID: appID, ProjectID: projectID, EnvironmentID: env, Scope: "staging",
 				Kind: "databases", Limit: api.AppResourceInventoryMaxPage, Total: 1, GeneratedAt: time.Now(),
-				Items: []api.AppResourceInventoryItem{{ID: databaseID, AppID: appID, Scope: "staging", Name: "orders", Region: "test", State: "ready", PostgresMajor: 17,
+				Items: []api.AppResourceInventoryItem{{ID: databaseID, AppID: appID, Scope: "staging", Name: "db", Region: "test", State: "ready", PostgresMajor: 17,
 					Binding: &api.AppResourceInventoryBinding{ID: "binding-1", DatabaseID: databaseID, AppID: appID, Scope: "staging", Access: access, State: "ready", EnvironmentKey: "DATABASE_URL"}}}}
 		case "/v1/apps/checkout/data-api/pool-evidence/binding-1":
 			poolReads.Add(1)
@@ -78,7 +78,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 				now = now.Add(-time.Minute)
 			}
 			usable := int64(42)
-			response = api.ManagedPostgresConnectionBudget{Version: 1, DatabaseID: databaseID, DatabaseName: "orders", State: "within_budget",
+			response = api.ManagedPostgresConnectionBudget{Version: 1, DatabaseID: databaseID, DatabaseName: "db", State: "within_budget",
 				Model: "canonical_runtime_pools", CheckedAt: now.Format(time.RFC3339Nano), ExpiresAt: now.Add(25 * time.Second).Format(time.RFC3339Nano),
 				Demand:   api.ConnectionBudgetDemand{DataAPIWakeEstimate: 29, ControlHeadroom: 1, ModeledPeakConnections: 30},
 				Capacity: api.ConnectionBudgetCapacity{State: "verified", UsableConnections: &usable}, Reasons: []string{}}
@@ -114,7 +114,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 		t.Fatalf("unexpected capacity preview: %s", &out)
 	}
 	db := view.PostgresCapacity.Databases[0]
-	if db.Database != "orders" || db.AdditionalConnections != 20 || db.ShortfallConnections == nil || *db.ShortfallConnections != 8 || db.ConnectionBudget.ExpiresAt == nil || budgetReads.Load() != 1 ||
+	if db.Database != "db" || db.AdditionalConnections != 20 || db.ShortfallConnections == nil || *db.ShortfallConnections != 8 || db.ConnectionBudget.ExpiresAt == nil || budgetReads.Load() != 1 ||
 		db.PoolSource != api.DataAPIPoolEvidenceSource || db.PoolEvidence == nil || db.PoolEvidence.DeploymentID != deploymentID || db.PoolEvidence.ExpiresAt == nil {
 		t.Fatalf("unexpected projection: %s", &out)
 	}

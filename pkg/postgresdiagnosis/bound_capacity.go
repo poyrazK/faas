@@ -40,7 +40,7 @@ func readBoundCapacityDatabases(ctx context.Context, client *api.Client, target 
 	positions := map[string]int{}
 	for _, item := range page.Items {
 		binding := item.Binding
-		if uuid.Validate(item.ID) != nil || !api.ValidAppSlug(item.Name) || item.AppID != target.AppID || item.Scope != target.Scope ||
+		if uuid.Validate(item.ID) != nil || !api.ValidManagedPostgresDatabaseName(item.Name) || item.AppID != target.AppID || item.Scope != target.Scope ||
 			binding == nil || binding.ID == "" || binding.DatabaseID != item.ID || binding.AppID != target.AppID || binding.Scope != target.Scope || binding.State == "" || binding.Access == "" {
 			return nil, CapacityFindings{Status: "unknown", Code: "postgres_bindings_unverified",
 				Detail: "PostgreSQL bindings could not be verified for this app and environment.", NextAction: "review_postgres_bindings"}
