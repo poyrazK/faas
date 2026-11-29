@@ -1313,17 +1313,21 @@ func TestGetApp_SurfacesEffectiveLimits(t *testing.T) {
 func TestGetApp_ReportsEffectiveResourcePlanForSharedApp(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		orgPlan api.Plan
 		adopted bool
-		plan    api.Plan
+		want    api.Plan
 	}{
-		{"legacy", false, api.PlanPro},
-		{"adopted", true, api.PlanHobby},
+		{"legacy", api.PlanHobby, false, api.PlanPro},
+		{"adopted", api.PlanFree, true, api.PlanFree},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setup(t, api.PlanPro)
-			org, err := e.store.CreateOrg(t.Context(), state.Org{Slug: "test-org", Name: "Test Org", Plan: api.PlanHobby, ResourceOwnershipEnabled: tc.adopted})
+			org, err := e.store.CreateOrg(t.Context(), state.Org{Slug: "test-org", Name: "Test Org", Plan: tc.orgPlan})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if org.ResourceOwnershipEnabled != tc.adopted {
+				t.Fatalf("organization resource ownership = %t, want %t", org.ResourceOwnershipEnabled, tc.adopted)
 			}
 			if err := e.store.AddOrgMember(t.Context(), org.ID, e.acct.ID, state.OrgRoleOwner, nil); err != nil {
 				t.Fatal(err)
@@ -1333,8 +1337,8 @@ func TestGetApp_ReportsEffectiveResourcePlanForSharedApp(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := e.do(t, http.MethodGet, "/v1/apps/"+app.Slug, nil, nil)
-			if got := rec.Header().Get(api.AppResourcePlanHeader); rec.Code != http.StatusOK || got != string(tc.plan) {
-				t.Fatalf("status=%d resource plan=%q, want %q: %s", rec.Code, got, tc.plan, rec.Body)
+			if got := rec.Header().Get(api.AppResourcePlanHeader); rec.Code != http.StatusOK || got != string(tc.want) {
+				t.Fatalf("status=%d resource plan=%q, want %q: %s", rec.Code, got, tc.want, rec.Body)
 			}
 		})
 	}

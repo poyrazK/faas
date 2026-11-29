@@ -292,7 +292,7 @@ func (s *Service) advanceRestoreDrill(ctx context.Context, run *restoreDrillRun)
 			}
 			deleted, err := s.delete(ctx, copy)
 			if err != nil || deleted.State != StateDeleted {
-				return true, nil
+				return true, nil //nolint:nilerr // Keep cleanup scheduled with the lifecycle backoff.
 			}
 		}
 		now := s.now().UTC()
@@ -322,7 +322,7 @@ func (s *Service) restoreDrillCopy(ctx context.Context, run *restoreDrillRun, co
 			run.Status, run.Code, run.Step = "failed", "restore_drill_restore_failed", "cleanup"
 			return false, nil
 		case err != nil:
-			return true, nil
+			return true, nil //nolint:nilerr // Retry transient provisioning failures under this run.
 		}
 		copy = restored
 	}
@@ -370,7 +370,7 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	run.Step = "cleanup"
 	if err != nil {
 		run.Status, run.Code = "failed", "restore_drill_sql_check_failed"
-		return false, nil
+		return false, nil //nolint:nilerr // Record a safe failure code and continue to cleanup.
 	}
 	now := s.now().UTC()
 	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_sql_check_passed", &now

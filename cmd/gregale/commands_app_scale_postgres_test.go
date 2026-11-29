@@ -20,7 +20,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 	const deploymentID = "3f1c2a9e-8b7d-4c6e-9a1b-0d2e4f6a8c11"
 	const appID, projectID, environmentID = "app-1", "project-1", "environment-1"
 	var wrongEnvironment, expired, expiredPool, customPool, personalFree atomic.Bool
-	var inventoryReads, budgetReads, poolReads atomic.Int32
+	var inventoryReads, budgetReads, poolReads, organizationReads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("unexpected mutation %s %s", r.Method, r.URL)
@@ -39,6 +39,7 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 			}
 			response = api.AccountResponse{Plan: string(plan)}
 		case "/v1/orgs/acme/postgres/databases/" + databaseID:
+			organizationReads.Add(1)
 			response = api.ManagedPostgresDatabase{ID: databaseID, Name: "orders"}
 		case "/v1/apps/checkout":
 			w.Header().Set(api.AppResourcePlanHeader, string(api.PlanScale))
@@ -154,8 +155,9 @@ func TestAppScalePlanPostgresCapacity(t *testing.T) {
 
 	personalFree.Store(true)
 	expired.Store(false)
-	preview("--org", "acme", "--postgres-pool-max", "5")
-	if got := view.PostgresCapacity; view.AccountPlan != string(api.PlanScale) || got == nil || got.Status != "over_budget" ||
+	args = append([]string{"--org", "acme"}, args...)
+	preview("--postgres-pool-max", "5")
+	if got := view.PostgresCapacity; organizationReads.Load() != 1 || view.AccountPlan != string(api.PlanScale) || got == nil || got.Status != "over_budget" ||
 		len(got.Databases) != 1 || got.Databases[0].AdditionalConnections != 20 {
 		t.Fatalf("the personal plan suppressed the organization forecast: %s", &out)
 	}

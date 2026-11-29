@@ -105,7 +105,7 @@ func printPostgresMigrationInit(report postgresMigrationInitReport) {
 		}
 		fmt.Fprintf(osStdout, ": %s\n", finding.NextAction)
 	}
-	fmt.Fprintln(osStdout, report.NextAction)
+	_, _ = fmt.Fprintln(osStdout, report.NextAction)
 }
 
 func (r *postgresMigrationInitReport) addIssue(status, code, file, action string) {
@@ -128,7 +128,7 @@ func initPostgresMigration(ctx context.Context, client postgresMigrationInitClie
 		report.addIssue("blocked", "invalid_app_root", "", "Run from a Git checkout and choose an existing repository-relative app directory with --root.")
 		return report
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	configPath := postgresrehearsal.PRConfigPath
 	existingConfig, err := readPostgresMigrationInitFile(root, configPath)

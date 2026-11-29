@@ -93,17 +93,17 @@ func cmdPostgresMigrationStatus(args []string) int {
 		if err != nil {
 			return printErr("Could not create an artifact directory", err)
 		}
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }()
 		if err := downloadPostgresRehearsal(run, artifact, *repo, dir); err != nil {
 			return printErr("Could not download the rehearsal report", err)
 		}
 		path = filepath.Join(dir, "report.json")
 	}
-	file, err := os.Open(path)
+	file, err := openCustomerFile(path)
 	if err != nil {
 		return printErr("Could not open the rehearsal report", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	report, err := postgresrehearsal.Read(file, runID, *baseSHA, *headSHA)
 	if err != nil {
 		return printErr("Could not read the rehearsal result", err)
@@ -111,21 +111,21 @@ func cmdPostgresMigrationStatus(args []string) int {
 	if jsonOutput {
 		return jsonOut(json.NewEncoder(osStdout).Encode(report))
 	}
-	fmt.Fprintf(osStdout, "PostgreSQL rehearsal %s: %s\nBase: %s\nCandidate: %s\n", report.RunID, report.Status, report.BaseSHA, report.HeadSHA)
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL rehearsal %s: %s\nBase: %s\nCandidate: %s\n", report.RunID, report.Status, report.BaseSHA, report.HeadSHA)
 	if check := report.RuntimeChecks.Base; check != nil {
-		fmt.Fprintf(osStdout, "Previous release on upgraded schema: %s\n", check.Status)
+		_, _ = fmt.Fprintf(osStdout, "Previous release on upgraded schema: %s\n", check.Status)
 	}
 	if check := report.RuntimeChecks.Candidate; check != nil {
-		fmt.Fprintf(osStdout, "Candidate release on upgraded schema: %s\n", check.Status)
+		_, _ = fmt.Fprintf(osStdout, "Candidate release on upgraded schema: %s\n", check.Status)
 	}
 	if report.FailedStep != "" {
-		fmt.Fprintf(osStdout, "Failed step: %s\n", report.FailedStep)
+		_, _ = fmt.Fprintf(osStdout, "Failed step: %s\n", report.FailedStep)
 		if report.FailedLog != "" {
-			fmt.Fprintf(osStdout, "Artifact log: %s\n", report.FailedLog)
+			_, _ = fmt.Fprintf(osStdout, "Artifact log: %s\n", report.FailedLog)
 		}
 	}
 	if report.SchemaDiff != nil {
-		fmt.Fprintf(osStdout, "Schema changes: %d\n", len(report.SchemaDiff))
+		_, _ = fmt.Fprintf(osStdout, "Schema changes: %d\n", len(report.SchemaDiff))
 	}
 	return 0
 }
@@ -144,11 +144,11 @@ func cmdPostgresMigrationRun(args []string) int {
 		PrintUsage(osStderr, "usage: gregale postgres migration run --app SLUG --plan FILE [--wait] [--wait-timeout DURATION]", "postgres")
 		return 1
 	}
-	file, err := os.Open(*plan)
+	file, err := openCustomerFile(*plan)
 	if err != nil {
 		return printErr("Could not open migration rehearsal plan", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	const planLimit = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(file, planLimit+1))
 	var request api.PostgresMigrationRehearsalRequest
@@ -228,9 +228,9 @@ func renderManagedMigrationRehearsal(run api.PostgresMigrationRehearsal) int {
 	if jsonOutput {
 		return jsonOut(json.NewEncoder(osStdout).Encode(run))
 	}
-	fmt.Fprintf(osStdout, "Managed PostgreSQL rehearsal %s: %s\nStep: %s\nBase: %s\nCandidate: %s\n", run.RunID, run.Status, run.Step, run.BaseSHA, run.HeadSHA)
+	_, _ = fmt.Fprintf(osStdout, "Managed PostgreSQL rehearsal %s: %s\nStep: %s\nBase: %s\nCandidate: %s\n", run.RunID, run.Status, run.Step, run.BaseSHA, run.HeadSHA)
 	if run.Code != "" {
-		fmt.Fprintf(osStdout, "Reason: %s\n", run.Code)
+		_, _ = fmt.Fprintf(osStdout, "Reason: %s\n", run.Code)
 	}
 	printManagedMigrationRunChecks(run)
 	return 0
@@ -238,15 +238,15 @@ func renderManagedMigrationRehearsal(run api.PostgresMigrationRehearsal) int {
 
 func printManagedMigrationRunChecks(run api.PostgresMigrationRehearsal) {
 	if run.BaseSmoke != nil {
-		fmt.Fprintf(osStdout, "Previous release smoke query: %s\n", run.BaseSmoke.Status)
+		_, _ = fmt.Fprintf(osStdout, "Previous release smoke query: %s\n", run.BaseSmoke.Status)
 	}
 	if run.HeadSmoke != nil {
-		fmt.Fprintf(osStdout, "Candidate release smoke query: %s\n", run.HeadSmoke.Status)
+		_, _ = fmt.Fprintf(osStdout, "Candidate release smoke query: %s\n", run.HeadSmoke.Status)
 	}
 	if run.CleanedAt != nil {
-		fmt.Fprintf(osStdout, "Database removed: %s\n", run.CleanedAt.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "Database removed: %s\n", run.CleanedAt.Format(time.RFC3339))
 	} else {
-		fmt.Fprintf(osStdout, "Run expires: %s\n", run.ExpiresAt.Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "Run expires: %s\n", run.ExpiresAt.Format(time.RFC3339))
 	}
 }
 

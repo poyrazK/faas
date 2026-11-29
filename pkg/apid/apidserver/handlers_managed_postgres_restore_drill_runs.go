@@ -111,7 +111,7 @@ func (s *server) checkManagedPostgresRestoreDrill(w http.ResponseWriter, r *http
 	}
 	maxAge, err := api.ParseManagedPostgresRestoreDrillMaxAge(r.URL.Query().Get("max_age"))
 	if err != nil {
-		managedPostgresProblem(w, fmt.Errorf("%w: %v", managedpostgres.ErrInvalid, err))
+		managedPostgresProblem(w, fmt.Errorf("%w: %w", managedpostgres.ErrInvalid, err))
 		return
 	}
 	check, err := s.managedPostgres.CheckRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), maxAge)
@@ -131,7 +131,7 @@ func (s *server) planManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.
 	params := r.URL.Query()
 	req, err := api.ParseManagedPostgresRestoreDrillPlanRequest(params.Get("point_in_time"), params.Get("expect_table"))
 	if err != nil {
-		managedPostgresProblem(w, fmt.Errorf("%w: %v", managedpostgres.ErrInvalid, err))
+		managedPostgresProblem(w, fmt.Errorf("%w: %w", managedpostgres.ErrInvalid, err))
 		return
 	}
 	plan, err := s.managedPostgres.PlanRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), req, func(source managedpostgres.Database) bool {

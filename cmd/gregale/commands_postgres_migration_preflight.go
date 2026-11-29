@@ -63,7 +63,7 @@ func cmdPostgresMigrationPreflight(args []string) int {
 			fmt.Fprintf(osStdout, "Migrations: %d base, %d new\n", report.BaseMigrations, report.NewMigrations)
 		}
 		for _, finding := range report.Findings {
-			fmt.Fprintln(osStdout, finding.Code)
+			_, _ = fmt.Fprintln(osStdout, finding.Code)
 			if finding.Path != "" {
 				fmt.Fprintf(osStdout, "  File: %q\n", finding.Path)
 			}
@@ -164,7 +164,7 @@ func readLocalPostgresRehearsalSource(ctx context.Context, repo, sha, root, revi
 	if err != nil {
 		return source, unavailable
 	}
-	defer pipe.Close()
+	defer func() { _ = pipe.Close() }()
 	if err := cmd.Start(); err != nil {
 		return source, unavailable
 	}

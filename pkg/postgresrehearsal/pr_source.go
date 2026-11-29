@@ -93,7 +93,7 @@ func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, er
 	if err != nil {
 		return PRSource{}, ErrPRSourceInvalid
 	}
-	defer compressed.Close()
+	defer func() { _ = compressed.Close() }()
 	expanded := &io.LimitedReader{R: compressed, N: prMaxExpandedBytes + 1}
 	archive := tar.NewReader(expanded)
 	source := PRSource{Migrations: make(map[string]string), AppDirectoryFound: appDirectory == ""}
@@ -137,10 +137,11 @@ func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, er
 		}
 		migration, inMigrations := strings.CutPrefix(name, "migrations/")
 		isMigration := inMigrations && !strings.Contains(migration, "/") && strings.HasSuffix(migration, ".sql")
-		if !isMigration && name != PRSmokePath && !(base && (name == PRConfigPath || name == PRFixturePath)) {
+		isBaseInput := base && (name == PRConfigPath || name == PRFixturePath)
+		if !isMigration && name != PRSmokePath && !isBaseInput {
 			continue
 		}
-		if seen[name] || (entry.Typeflag != tar.TypeReg && entry.Typeflag != tar.TypeRegA) || entry.Size < 1 {
+		if seen[name] || entry.Typeflag != tar.TypeReg || entry.Size < 1 {
 			return PRSource{}, prInputError(ErrPRSourceInvalid, "invalid_rehearsal_file", revision, name,
 				"Commit one nonempty regular file at this path.")
 		}

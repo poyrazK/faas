@@ -2548,7 +2548,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		*postgresCapacity = true
 	}
-	if *postgresCapacity && (*explainFiles || *simplePlan || *githubSnippet || *repo != "" || !(*dryRun || *diff || *serverDiff)) {
+	if *postgresCapacity && (*explainFiles || *simplePlan || *githubSnippet || *repo != "" || (!*dryRun && !*diff && !*serverDiff)) {
 		return printErr("Invalid PostgreSQL capacity flags", errors.New("--postgres-capacity and --postgres-pool-max require an authenticated single-app deploy preview"))
 	}
 	if *explainFiles {

@@ -58,7 +58,7 @@ func readPostgresMigrationInitInput(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return readPostgresMigrationInitFile(root, filepath.Base(absolute))
 }
 
@@ -174,13 +174,13 @@ func publishPostgresMigrationInitFile(ctx context.Context, root *os.Root, input 
 	if err != nil {
 		return "", err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	temporary := ".postgres-rehearsal-" + uuid.NewString() + ".tmp"
 	f, err := dir.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
 		return "", err
 	}
-	defer dir.Remove(temporary)
+	defer func() { _ = dir.Remove(temporary) }()
 	_, writeErr := f.Write(input.contents)
 	syncErr := f.Sync()
 	if err := errors.Join(writeErr, syncErr, f.Close()); err != nil {

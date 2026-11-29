@@ -153,7 +153,10 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		t.Fatalf("point outside confirmed history = %d %s", rec.Code, rec.Body)
 	}
 	provider.oldestRecoverable = time.Time{}
-	planDrill("?point_in_time="+explicitPoint, "unknown", "restore_history_bounds_unverified")
+	policyOnly := planDrill("?point_in_time="+explicitPoint, "unknown", "restore_history_bounds_unverified")
+	if policyOnly.BranchCapacity == nil || policyOnly.BranchCapacity.Available != 1 || policyOnly.PointInTime != nil {
+		t.Fatalf("policy-only plan must show known capacity without claiming restore evidence: %+v", policyOnly)
+	}
 	provider.retentionSeconds = 10
 	planDrill("?point_in_time="+explicitPoint, "blocked", "restore_drill_point_outside_window")
 	if rec := e.Do(t, http.MethodPost, collection, outsideHistory, nil); rec.Code != http.StatusBadRequest {
@@ -170,7 +173,6 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		}
 	}
 	provider.retentionErr = nil
-	provider.oldestRecoverable = now.Add(-time.Minute)
 	planDrill("", "blocked", "restore_drill_queue_full")
 	additional := request
 	additional.RunID = uuid.NewString()

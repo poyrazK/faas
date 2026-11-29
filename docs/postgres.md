@@ -471,16 +471,17 @@ To check application data in the copy, run a separate SQL check.
 gregale postgres restore-drill-plan orders --expect-table public.orders --json
 ```
 
-The plan reports restore bounds derived from provider retention metadata
-and current short-lived branch capacity. Omit `--point-in-time` for a
-suggested point, or supply an RFC3339 timestamp to check against those
-bounds. `--expect-table` selects the table the drill will try to read.
+The plan reports current short-lived branch capacity and any restore
+bounds the provider can confirm. When those bounds are available, omit
+`--point-in-time` for a suggested point or supply an RFC3339 timestamp
+to check. `--expect-table` selects the table the drill will try to read.
 
 A `ready` plan includes `command_args` with the database ID, restore
 point and a run ID to reuse if the start request needs a retry. A
 `blocked` or `unknown` plan includes a stable `code` and `next_action`.
 When the provider reports a policy without the actual history bounds, an
-explicit drill within that policy can verify the chosen point.
+explicit drill within that policy can verify the chosen point. The plan
+still reports known branch capacity and blocks a full queue.
 In scripts, read `status` to decide whether to proceed. The command exits
 0 when it retrieves a plan.
 

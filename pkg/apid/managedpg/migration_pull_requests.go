@@ -60,7 +60,7 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 	}
 	if err != nil {
 		out.Status, out.Code = "unverified", "github_unavailable"
-		return out, nil
+		return out, nil //nolint:nilerr // An unavailable GitHub lookup is part of the verdict.
 	}
 	out.BaseSHA, out.HeadSHA = pr.BaseSHA, pr.HeadSHA
 	out.Status, out.Code = migrationPullRequestStatus(row, binding, pr, app.RootDir)
