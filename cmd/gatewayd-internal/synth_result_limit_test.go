@@ -41,7 +41,7 @@ func TestSynthAdapterCapsInvocationResult(t *testing.T) {
 			body: `"` + strings.Repeat("a", api.MaxExclusiveResultBytes-2) + `"`, wantState: state.InvocationDispatching, wantRawBody: true},
 		{name: "workflow step over limit", inv: state.Invocation{Source: state.InvocationSource("workflow")},
 			body: strings.Repeat("a", api.MaxExclusiveResultBytes+1), wantErr: true},
-		{name: "operation over limit", inv: state.Invocation{Source: state.InvocationAsyncInvoke, OperationID: "op-1"},
+		{name: "operation over limit", inv: state.Invocation{Source: state.InvocationAsyncInvoke, OperationID: "op-1", Headers: json.RawMessage(`{}`)},
 			body: strings.Repeat("a", api.MaxExclusiveResultBytes+1), wantErr: true},
 		{name: "managed operation over limit", inv: state.Invocation{Source: state.InvocationExclusiveOperation, ManagedOperationID: "mo-1"},
 			body: strings.Repeat("a", api.MaxExclusiveResultBytes+1), wantErr: true},
