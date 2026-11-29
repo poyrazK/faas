@@ -15,7 +15,13 @@ django
 gunicorn
 dj-database-url
 psycopg[binary]
+tzdata
 ```
+
+Gregale's Python runtime has no system time zone database. Django needs one
+to show dates with `USE_TZ = True`, the default, so include `tzdata`;
+without it, a page that renders a date fails with
+`ZoneInfoNotFoundError: 'No time zone found with key UTC'`.
 
 Gregale finds the project's `wsgi.py` and infers:
 
@@ -190,3 +196,19 @@ A `DisallowedHost` error naming `<app>.gregale.app` or your domain means
 that host is missing from `DJANGO_ALLOWED_HOSTS`. One naming an IP address
 comes from the health check: put the health middleware first in
 `MIDDLEWARE`, as in [Health check](#health-check).
+
+## Example repository
+
+[gregale-dev/django-postgres](https://github.com/gregale-dev/django-postgres)
+is a Django 6.1 notes app on this page's setup: the health middleware,
+WhiteNoise, `collectstatic` into `/tmp` at start, and migrations as the
+release command with their own credential. Its `gregale.yaml` creates the
+database, so after the two settings, one command deploys both:
+
+```bash
+git clone https://github.com/gregale-dev/django-postgres
+cd django-postgres
+gregale deploy --create-only --name my-site
+gregale env set --app my-site DJANGO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(50))')" DJANGO_ALLOWED_HOSTS=my-site.gregale.app
+gregale deploy --name my-site
+```
