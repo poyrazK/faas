@@ -39,6 +39,11 @@ class EdgeWAFReviewGroup:
     """Share of the group's detections from its busiest client."""
     scanner_percent: int
     """Share of the group's detections from clients flagged on 5 or more paths in the window."""
+    networks: int
+    """Distinct /24 (IPv6 /48) networks of the group's clients."""
+    other_signature_clients: int
+    """Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of
+    another kind (SQL text, HTML, GraphQL)."""
     first_seen: datetime.datetime
     last_seen: datetime.datetime
     request_ids: list[str]
@@ -77,6 +82,10 @@ class EdgeWAFReviewGroup:
 
         scanner_percent = self.scanner_percent
 
+        networks = self.networks
+
+        other_signature_clients = self.other_signature_clients
+
         first_seen = self.first_seen.isoformat()
 
         last_seen = self.last_seen.isoformat()
@@ -112,6 +121,8 @@ class EdgeWAFReviewGroup:
                 "clients": clients,
                 "top_client_percent": top_client_percent,
                 "scanner_percent": scanner_percent,
+                "networks": networks,
+                "other_signature_clients": other_signature_clients,
                 "first_seen": first_seen,
                 "last_seen": last_seen,
                 "request_ids": request_ids,
@@ -154,6 +165,10 @@ class EdgeWAFReviewGroup:
 
         scanner_percent = d.pop("scanner_percent")
 
+        networks = d.pop("networks")
+
+        other_signature_clients = d.pop("other_signature_clients")
+
         first_seen = datetime.datetime.fromisoformat(d.pop("first_seen"))
 
         last_seen = datetime.datetime.fromisoformat(d.pop("last_seen"))
@@ -189,6 +204,8 @@ class EdgeWAFReviewGroup:
             clients=clients,
             top_client_percent=top_client_percent,
             scanner_percent=scanner_percent,
+            networks=networks,
+            other_signature_clients=other_signature_clients,
             first_seen=first_seen,
             last_seen=last_seen,
             request_ids=request_ids,
