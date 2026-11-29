@@ -132,3 +132,17 @@ release:
 The release command runs before the new version takes traffic; if it
 fails, the previous version keeps serving. See
 [Managed PostgreSQL](postgres.md#connect-an-app).
+
+## Example repository
+
+[gregale-dev/rust-axum-postgres](https://github.com/gregale-dev/rust-axum-postgres)
+is an Axum and sqlx JSON API built from the `Dockerfile` on this page. The
+same binary serves requests and, started as `notes-api migrate`, runs the
+migrations as the release command. Its `gregale.yaml` creates the database,
+so one command deploys both:
+
+```bash
+git clone https://github.com/gregale-dev/rust-axum-postgres
+cd rust-axum-postgres
+gregale deploy --name my-rust-api
+```
