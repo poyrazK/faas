@@ -127,3 +127,25 @@ func TestServeGenerationAfterHandoffEndsAICallsWhenStopped(t *testing.T) {
 		t.Fatalf("snapshots = %d; a handed-off generation's caches went with the hand-off", gen.snapshots)
 	}
 }
+
+func TestHandoffEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"0", false},
+		{"true", false},
+		{"1", true},
+	} {
+		getenv := func(key string) string {
+			if key == "FAAS_OUTBOUNDD_HANDOFF_ENABLED" {
+				return tc.value
+			}
+			return ""
+		}
+		if got := handoffEnabled(getenv); got != tc.want {
+			t.Errorf("FAAS_OUTBOUNDD_HANDOFF_ENABLED=%q: handoffEnabled = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}

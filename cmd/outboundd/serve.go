@@ -33,6 +33,29 @@ type cacheSnapshotter interface {
 	DropCaches()
 }
 
+// handoffEnabled reports whether outboundd hands off on reload and keeps its
+// caches across restarts (ADR-20261128150000). It is off unless
+// FAAS_OUTBOUNDD_HANDOFF_ENABLED is 1: neither has run on a systemd host yet.
+func handoffEnabled(getenv func(string) string) bool {
+	return getenv("FAAS_OUTBOUNDD_HANDOFF_ENABLED") == "1"
+}
+
+// ignoreHandoffs consumes reload signals while the hand-off is off, so a
+// `systemctl reload` neither starts a successor nor kills the process.
+func ignoreHandoffs(ctx context.Context, log *slog.Logger) {
+	requests := wire.HandoffRequests(ctx)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-requests:
+				log.Warn("outboundd: reload ignored; the hand-off is off (FAAS_OUTBOUNDD_HANDOFF_ENABLED); restart the unit instead")
+			}
+		}
+	}()
+}
+
 // watchHandoffs starts a successor on each SIGUSR2 until one serves, then
 // drops this generation's caches, calls handedOff and closes the returned
 // channel. The caches are written once the hand-off's memory check has

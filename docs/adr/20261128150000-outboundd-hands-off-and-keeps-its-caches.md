@@ -97,3 +97,24 @@ platform Valkey, and to keep preview deployments outside the gateway.
   cache whose loss costs only hit rate.
 - **Carrying the snapshot over the hand-off pipe.** Avoids the file, but a
   plain restart has no pipe; one mechanism covers both.
+
+## Amendment 1 (2026-11-29): off until verified
+
+The hand-off and the cache snapshot have not run on a systemd host, and the
+owner asked for everything AI-gateway related to stay dark until tested. Both
+sit behind `faas_outboundd_handoff_enabled` (control_plane_service, default
+`false`), delivered as `FAAS_OUTBOUNDD_HANDOFF_ENABLED` by the
+`98-faas-outboundd-handoff.conf` drop-in.
+
+- Off: the converge restarts outboundd with `systemctl try-restart` as before
+  this ADR; outboundd neither loads nor writes a cache snapshot, and a
+  `systemctl reload` (USR2) is logged and ignored rather than starting a
+  successor. The unit keeps `Type=notify`, the watchdog and 512M: outboundd
+  notifies readiness and pings the watchdog either way.
+- On: everything above. The binary answers `--handoff-capable` in both
+  states; only the converge's choice of handler and the daemon's own check
+  of the variable differ.
+
+Turning it on: verify a hand-off on a systemd host (reload during a long AI
+stream, caches loaded by the successor), then set the variable in the
+manifest's control plane vars and converge.

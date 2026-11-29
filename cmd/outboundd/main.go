@@ -25,9 +25,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-// outboundd hands off to a second generation on `systemctl reload`
+// outboundd can hand off to a second generation on `systemctl reload`
 // (ADR-1736, ADR-20261128150000), so a release does not cut AI calls that
-// run for minutes.
+// run for minutes. The hand-off and the cache snapshot are off until
+// FAAS_OUTBOUNDD_HANDOFF_ENABLED=1 (faas_outboundd_handoff_enabled); the
+// binary still answers --handoff-capable, and the converge only reloads it
+// when the switch is on.
 func main() { wire.HandoffDaemon("outboundd", run) }
 
 func run(ctx context.Context, log *slog.Logger) error {
@@ -267,8 +270,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if handler.Prompts, err = outbound.NewPostgresPromptResolver(pool); err != nil {
 		return err
 	}
-	// ADR-20261128150000: the caches the previous generation handed over.
-	cacheDir := os.Getenv("FAAS_OUTBOUNDD_CACHE_SNAPSHOT_DIR")
+	// ADR-20261128150000: the caches the previous generation handed over,
+	// only while the hand-off is switched on.
+	handoffOn := handoffEnabled(os.Getenv)
+	cacheDir := ""
+	if handoffOn {
+		cacheDir = os.Getenv("FAAS_OUTBOUNDD_CACHE_SNAPSHOT_DIR")
+	}
 	if loaded, err := handler.LoadCacheSnapshot(cacheDir, time.Now()); err != nil {
 		log.Warn("outboundd: cache snapshot not loaded; starting with empty caches", "err", err)
 	} else if loaded > 0 {
@@ -387,7 +395,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	notifyStop := wire.NotifyReadyWhen(ctx, readyProbe.ReadyFunc())
 	defer notifyStop()
 	defer wire.StartWatchdog(ctx, wire.NewLiveness(), ops, log)()
-	handoff := watchHandoffs(ctx, handler, cacheDir, log, endGeneration)
+	var handoff <-chan struct{}
+	if handoffOn {
+		handoff = watchHandoffs(ctx, handler, cacheDir, log, endGeneration)
+	} else {
+		ignoreHandoffs(ctx, log)
+	}
 	return serveGeneration(stopping, ctx, handoff, servers, handler, handler, cacheDir, log)
 }
 
