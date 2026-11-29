@@ -277,23 +277,33 @@ func TestDataAPICheckRenderDeadlineAndBoundedInput(t *testing.T) {
 	}
 }
 
+// dataAPIAdvancedHasSub reports whether `data-api advanced` lists name.
+func dataAPIAdvancedHasSub(command cliCommand, name string) bool {
+	for _, sub := range command.Subcommands {
+		if sub.Name != "advanced" {
+			continue
+		}
+		for _, child := range sub.Subcommands {
+			if child.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestDataAPICheckHelpAndInvalidTargets(t *testing.T) {
 	command, ok := lookupCliCommand("data-api")
 	if !ok {
 		t.Fatal("data-api metadata missing")
 	}
-	found := false
-	for _, sub := range command.Subcommands {
-		if sub.Name == "check" {
-			found = true
-		}
-	}
-	if !found {
+	// check lives under `data-api advanced` (ADR-20261129120000).
+	if !dataAPIAdvancedHasSub(command, "check") {
 		t.Fatal("check metadata missing")
 	}
 	stdout, _, restore := swapIO(t)
 	defer restore()
-	if code := run([]string{"data-api", "check", "--help"}); code != 0 || !strings.Contains(stdout.String(), "--baseline") || !strings.Contains(stdout.String(), "--types") {
+	if code := run([]string{"data-api", "advanced", "check", "--help"}); code != 0 || !strings.Contains(stdout.String(), "--baseline") || !strings.Contains(stdout.String(), "--types") {
 		t.Fatalf("help exit=%d %s", code, stdout.String())
 	}
 	for _, args := range [][]string{

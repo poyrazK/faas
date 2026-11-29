@@ -425,8 +425,8 @@ For a combined CLI report, save a trusted local command in `rotation-check.json`
 ```
 
 ```sh
-gregale --json data-api rotation preflight notes-data --binding YOUR_BINDING_UUID --owner-check rotation-check.json
-gregale --json data-api rotation status notes-data --binding YOUR_BINDING_UUID
+gregale --json data-api advanced rotation preflight notes-data --binding YOUR_BINDING_UUID --owner-check rotation-check.json
+gregale --json data-api advanced rotation status notes-data --binding YOUR_BINDING_UUID
 gregale --json data-api diagnostics notes-data --rotation-binding YOUR_BINDING_UUID
 ```
 
@@ -848,7 +848,7 @@ JSON events with fingerprints, change paths/reasons, and a breaking count.
 The session receipt includes the latest comparison. Offline comparisons use:
 
 ```sh
-gregale data-api diff --baseline schema.json --current candidate.json --check
+gregale data-api advanced diff --baseline schema.json --current candidate.json --check
 ```
 
 Both files use the versioned JSON format from `data-api types --snapshot` or the
@@ -1057,7 +1057,7 @@ gregale data-api configure notes-data --no-allow-without-rls   # remove all exem
 Exemptions use the `--public-read` format (at most 64 `schema.relation`
 names). In local development, list them as `"allow_without_rls": [...]` in
 `data-api.dev.json`. The API reads its relations at startup: a table created
-later answers `404 not_found` until `gregale data-api refresh`. It rechecks
+later answers `404 not_found` until `gregale data-api advanced refresh`. It rechecks
 their row-level security at most once a minute while it serves and after
 every wake, so a migration that disables RLS on a served table, or recreates
 it without RLS, closes it (`403 rls_required`) within a minute, without a
@@ -1861,7 +1861,7 @@ plain dictionaries.
 ## Refresh after a migration
 
 ```sh
-gregale data-api refresh notes-data --wait --timeout 5m
+gregale data-api advanced refresh notes-data --wait --timeout 5m
 gregale data-api types notes-data --output src/database.types.ts
 # Run your application's TypeScript checks before deploying the new client.
 ```
@@ -3106,7 +3106,7 @@ Exact matching remains the default. To allow a selected older client contract,
 compare its saved snapshot against the intended serving snapshot:
 
 ```sh
-gregale data-api diff --baseline old-schema.json --current new-schema.json \
+gregale data-api advanced diff --baseline old-schema.json --current new-schema.json \
   --accept-contract accepted-contracts.json
 ```
 
@@ -3231,8 +3231,8 @@ After applying migrations to a candidate database, compare its Data API app with
 that baseline before promoting the application change:
 
 ```sh
-gregale data-api diff notes-data --baseline schema.json
-gregale --json data-api diff notes-data --baseline schema.json --check
+gregale data-api advanced diff notes-data --baseline schema.json
+gregale --json data-api advanced diff notes-data --baseline schema.json --check
 ```
 
 Diff inspects the current database with a bounded, owner-authenticated private
@@ -3279,7 +3279,7 @@ intentional break. First obtain the candidate contract and JSON report:
 
 ```sh
 gregale data-api types notes-data --snapshot --output candidate.json
-gregale --json data-api diff --baseline schema.json --current candidate.json
+gregale --json data-api advanced diff --baseline schema.json --current candidate.json
 ```
 
 Create a reviewed `compatibility-approval.json` using the report's exact
@@ -3304,7 +3304,7 @@ to accept, with a rationale for each:
 Commit the approval alongside the baseline and migration, then check the candidate:
 
 ```sh
-gregale --json data-api diff --baseline schema.json --current candidate.json \
+gregale --json data-api advanced diff --baseline schema.json --current candidate.json \
   --check-compatible --approval compatibility-approval.json
 gregale data-api serve --once --baseline schema.json --check-breaking \
   --approval compatibility-approval.json
@@ -3541,7 +3541,7 @@ npm ci --prefix data-api-runtime
 node data-api-runtime/refresh.mjs install YOUR_BINDING_LOGIN_ROLE
 # Deploy the current runtime to every instance using this binding first.
 gregale env set --app notes-data DATA_API_COORDINATED_REFRESH=1
-gregale data-api refresh notes-data --wait
+gregale data-api advanced refresh notes-data --wait
 gregale data-api types notes-data --snapshot --output schema.before.json
 ```
 
@@ -3717,10 +3717,10 @@ data. JWT payload decoding checks distinct subjects locally; the hosted runtime
 verifies signatures, issuer, audience and token validity.
 
 ```sh
-gregale data-api replay notes-data \
+gregale data-api advanced replay notes-data \
   --collection data-api.requests.json \
   --identities data-api.identities.json --scenario notes-rls
-gregale --json data-api replay notes-data \
+gregale --json data-api advanced replay notes-data \
   --collection data-api.requests.json --identities data-api.identities.json
 ```
 
@@ -3798,7 +3798,7 @@ Use `data-api check` to compare a committed contract baseline and TypeScript
 file with the current database in one read-only check:
 
 ```sh
-gregale --json data-api check notes-data \
+gregale --json data-api advanced check notes-data \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -3833,7 +3833,7 @@ For an offline check, export the candidate snapshot once and omit the app name:
 
 ```sh
 gregale data-api types notes-data --snapshot --output candidate.json
-gregale --json data-api check --current candidate.json \
+gregale --json data-api advanced check --current candidate.json \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -3846,7 +3846,7 @@ its candidate from project migrations before running the offline check:
 ```sh
 gregale data-api serve --port 0 --once --output .gregale/ci-database.types.ts
 # dev writes disposable CI types and its current contract outside the baseline.
-gregale --json data-api check --current .gregale/data-api-contract.json \
+gregale --json data-api advanced check --current .gregale/data-api-contract.json \
   --baseline schema.json --types client/src/database.types.ts
 ```
 
@@ -4318,7 +4318,7 @@ paths. Keep a customer-owned dependency manifest alongside your migrations:
 ```
 
 ```sh
-gregale --json data-api diff --baseline before.json --current after.json \
+gregale --json data-api advanced diff --baseline before.json --current after.json \
   --dependencies data-api.dependencies.json --check
 ```
 
@@ -4344,7 +4344,7 @@ validation, so a misspelled field cannot silently disappear from the impact repo
 Run a migration rehearsal from your project directory:
 
 ```sh
-gregale --json data-api migration preview --baseline schema.json \
+gregale --json data-api advanced migration preview --baseline schema.json \
   --dependencies data-api.dependencies.json --replay data-api.requests.json \
   > migration-preview.json
 ```
@@ -4398,7 +4398,7 @@ Add `--from-version N` to build the selected older schema before applying the
 pending migrations:
 
 ```sh
-gregale --json data-api migration preview --baseline schema-v10.json \
+gregale --json data-api advanced migration preview --baseline schema-v10.json \
   --from-version 10 --fixture testdata/pre-upgrade.sql \
   --data-check testdata/post-upgrade.json --replay data-api.requests.json \
   > upgrade-preview.json
@@ -4480,7 +4480,7 @@ allowlisted slice of a PostgreSQL database. Supply the connection through an
 environment variable, as you would other database bindings:
 
 ```sh
-gregale --json data-api fixture build --config fixture-policy.json \
+gregale --json data-api advanced fixture build --config fixture-policy.json \
   --database-url-env DATA_API_FIXTURE_DATABASE_URL \
   --api-role gregale_data_api --output fixtures/before-upgrade
 ```
@@ -4588,7 +4588,7 @@ review them before sharing. A failed build preserves existing output directories
 Use the package directly in an upgrade rehearsal:
 
 ```sh
-gregale --json data-api migration preview --from-version 10 \
+gregale --json data-api advanced migration preview --from-version 10 \
   --baseline fixtures/before-upgrade/contract.json \
   --fixture fixtures/before-upgrade/fixture.sql \
   --data-check fixtures/before-upgrade/data-checks.json \
@@ -4610,10 +4610,10 @@ data or a SQL fixture; writes, RPC calls and unresolved capture variables are
 skipped. A report passes only when at least one read is planned and none fail.
 
 ```sh
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql > plans-before.json
 # Add a reviewed index migration, then compare the same workload and fixture.
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql \
   --baseline plans-before.json > plans-after.json
 ```
@@ -4641,7 +4641,7 @@ Use the same deterministic fixture and saved collection for the approved baselin
 and candidate migrations. Checked runs require a baseline and an explicit budget:
 
 ```sh
-gregale --json data-api explain --collection data-api.requests.json \
+gregale --json data-api advanced explain --collection data-api.requests.json \
   --fixture fixtures/before-upgrade/fixture.sql --baseline plans-before.json \
   --check --budget budgets.json > plans-candidate.json
 ```
@@ -4692,7 +4692,7 @@ project's required authorization checks through the local API. No hosted databas
 or credentials are used, and types, contracts and input manifests stay unchanged.
 
 ```sh
-gregale --json data-api verify --checks data-checks.json \
+gregale --json data-api advanced verify --checks data-checks.json \
   --fixture fixtures/current.sql > verification.json
 ```
 
@@ -4764,7 +4764,7 @@ Use `data-api verify init` offline with a saved schema contract and development
 config. Choose a new output directory; existing files are never replaced:
 
 ```sh
-gregale data-api verify init --schema .gregale/data-api-contract.json \
+gregale data-api advanced verify init --schema .gregale/data-api-contract.json \
   --config data-api.dev.json --output verification --plans plans-before.json
 ```
 
@@ -4798,7 +4798,7 @@ application-specific assertions provide stronger migration coverage.
 offline. It does not run checks or infer what a named check proves:
 
 ```sh
-gregale --json data-api verify coverage --schema schema.json \
+gregale --json data-api advanced verify coverage --schema schema.json \
   --policy coverage-policy.json --verification verified.json \
   --plans checked-plans.json --baseline-schema previous-schema.json --check
 ```
@@ -4856,7 +4856,7 @@ is a review guide, not this policy or evidence of passing checks.
 query-budget enforcement and coverage validation in order, then emits one report:
 
 ```sh
-gregale --json data-api verify release --config data-api.release.json \
+gregale --json data-api advanced verify release --config data-api.release.json \
   > release-report.json
 ```
 
@@ -4912,7 +4912,7 @@ policy waivers and assertion semantics remain customer-controlled.
 reviewable client updates without editing application files:
 
 ```sh
-gregale --json data-api migration guide --baseline schema-before.json \
+gregale --json data-api advanced migration guide --baseline schema-before.json \
   --current schema-candidate.json --requests data-api.requests.json \
   --dependencies data-api.dependencies.json \
   --coverage-policy coverage-policy.json > migration-guide.json
@@ -5004,7 +5004,7 @@ TypeScript arguments/results from the schema. Use the reusable transaction start
 for an editable tenant-scoped order/inventory example:
 
 ```sh
-gregale data-api transaction init --name place_order --output transactions/place-order
+gregale data-api advanced transaction init --name place_order --output transactions/place-order
 ```
 
 The parent directory must exist. Existing output directories are never replaced.
@@ -5052,7 +5052,7 @@ Use the opt-in v2 package for new operations that need bounded replay and
 read-only recovery:
 
 ```sh
-gregale data-api transaction init --name place_order --contract v2 --output transactions/place-order-v2
+gregale data-api advanced transaction init --name place_order --contract v2 --output transactions/place-order-v2
 ```
 
 It generates `api.place_order_v2`, `api.read_place_order_receipt_v2`, separate
@@ -5609,7 +5609,7 @@ excluding response data, fixture values and credentials.
 Run the same manifest in CI against a disposable migrated database:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.access.json --fixture fixture.sql --json
 ```
 
@@ -5661,7 +5661,7 @@ Set `status` to `reviewed`, seed the named synthetic rows in `fixture.sql`, then
 run:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.mutations.json --fixture fixture.sql --json
 ```
 
@@ -5734,7 +5734,7 @@ permissions until token expiry.
 Run the reviewed scaffold with your synthetic seed or an explicit SQL fixture:
 
 ```sh
-gregale data-api verify --directory . \
+gregale data-api advanced verify --directory . \
   --access-checks data-api.lifecycle.json --fixture fixture.sql --json
 ```
 

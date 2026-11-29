@@ -81,7 +81,7 @@ func TestDataAPIPolicyAddWritesTheNextMigration(t *testing.T) {
 		t.Fatal("policy add failed", code)
 	}
 	written, err := os.ReadFile(filepath.Join(sqlDir, "0011_rls_notes.sql"))
-	if err != nil || !strings.Contains(string(written), `"notes_owner"`) {
+	if err != nil || !strings.Contains(string(written), `'notes_owner'`) {
 		t.Fatalf("migration not written: %v\n%s", err, written)
 	}
 	// Writing the same name again never replaces a file.
