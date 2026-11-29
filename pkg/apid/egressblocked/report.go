@@ -12,13 +12,11 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Settings are the app egress settings a reason is inferred from.
@@ -26,20 +24,29 @@ type Settings struct {
 	Slug      string
 	Allowlist []netip.Prefix
 	Ports     []int
-	// ExtraPortsMax is how many extra ports the app's plan may open.
-	ExtraPortsMax int
+	// ExtraPortsMax is how many extra ports the app's plan may open, and
+	// UpgradeRaisesPorts whether a higher plan allows more.
+	ExtraPortsMax      int
+	UpgradeRaisesPorts bool
+}
+
+// Group is one blocked destination as the store summarises it.
+type Group struct {
+	IP                  netip.Addr
+	Port                int
+	Protocol            string
+	Attempts            int
+	FirstSeen, LastSeen time.Time
 }
 
 // Input is one report.
 type Input struct {
 	Settings     Settings
-	Rows         []state.EgressFlowRecord
+	Groups       []Group
 	Since, Until time.Time
-	// RowLimit is the row cap the rows were read with; a full read marks
-	// the report truncated.
-	RowLimit int
-	// Limit caps the destinations returned.
-	Limit int
+	// Total is the number of blocked destinations in the window before
+	// the limit; more than len(Groups) marks the report truncated.
+	Total int
 }
 
 var (
@@ -55,58 +62,22 @@ func mustPrefixes(cidrs []string) []netip.Prefix {
 	return out
 }
 
-type key struct {
-	ip    netip.Addr
-	port  uint16
-	proto string
-}
-
-// Build groups blocked rows by destination, most recently blocked first, and
-// explains each.
+// Build explains each blocked destination, keeping the store's order (most
+// recently blocked first).
 func Build(in Input) api.AppBlockedEgressResponse {
-	groups := map[key]*api.AppBlockedEgressDestination{}
-	for _, r := range in.Rows {
-		if !r.Blocked {
-			continue
-		}
-		proto := r.Protocol
+	out := api.AppBlockedEgressResponse{App: in.Settings.Slug, Since: in.Since, Until: in.Until,
+		Destinations: make([]api.AppBlockedEgressDestination, 0, len(in.Groups)),
+		Total:        max(in.Total, len(in.Groups)),
+		Truncated:    in.Total > len(in.Groups)}
+	for _, g := range in.Groups {
+		proto := g.Protocol
 		if proto == "" {
 			proto = "tcp"
 		}
-		k := key{r.RemoteIP, r.RemotePort, proto}
-		g := groups[k]
-		if g == nil {
-			g = &api.AppBlockedEgressDestination{RemoteIP: r.RemoteIP.String(), RemotePort: int(r.RemotePort), Protocol: proto,
-				FirstSeen: r.ObservedAt, LastSeen: r.ObservedAt}
-			Explain(in.Settings, r.RemoteIP, proto, int(r.RemotePort), g)
-			groups[k] = g
-		}
-		g.Attempts++
-		if r.ObservedAt.Before(g.FirstSeen) {
-			g.FirstSeen = r.ObservedAt
-		}
-		if r.ObservedAt.After(g.LastSeen) {
-			g.LastSeen = r.ObservedAt
-		}
-	}
-	out := api.AppBlockedEgressResponse{App: in.Settings.Slug, Since: in.Since, Until: in.Until,
-		Destinations: make([]api.AppBlockedEgressDestination, 0, len(groups)),
-		Truncated:    in.RowLimit > 0 && len(in.Rows) >= in.RowLimit}
-	for _, g := range groups {
-		out.Destinations = append(out.Destinations, *g)
-	}
-	sort.Slice(out.Destinations, func(i, j int) bool {
-		a, b := out.Destinations[i], out.Destinations[j]
-		if !a.LastSeen.Equal(b.LastSeen) {
-			return a.LastSeen.After(b.LastSeen)
-		}
-		if a.RemoteIP != b.RemoteIP {
-			return a.RemoteIP < b.RemoteIP
-		}
-		return a.RemotePort < b.RemotePort
-	})
-	if in.Limit > 0 && len(out.Destinations) > in.Limit {
-		out.Destinations, out.Truncated = out.Destinations[:in.Limit], true
+		d := api.AppBlockedEgressDestination{RemoteIP: g.IP.String(), RemotePort: g.Port, Protocol: proto,
+			Attempts: g.Attempts, FirstSeen: g.FirstSeen, LastSeen: g.LastSeen}
+		Explain(in.Settings, g.IP, proto, g.Port, &d)
+		out.Destinations = append(out.Destinations, d)
 	}
 	return out
 }
@@ -122,10 +93,12 @@ func inAny(prefixes []netip.Prefix, ip netip.Addr) bool {
 }
 
 // Explain sets the reason, detail and fix for one blocked destination. The
-// checks follow the policy's order where it is known: address ranges, then
-// protocol, closed ports, the allowlist (which refuses every other
-// destination on any port), ports outside the app's set, and last the check
-// that the app looked the address up through the platform resolver.
+// policy drops, in order: internal ranges, non-TCP, then accepts allowlisted
+// destinations, then drops addresses the app never resolved, mail ports, ports
+// outside the app's set and, with an allowlist, everything else. The resolver
+// set is not logged, so a non-allowlisted attempt on a closed port may have
+// been dropped by either check; that fix names both. Reasons are ordered by
+// which fix is needed first, not by which rule fired.
 func Explain(s Settings, ip netip.Addr, proto string, port int, d *api.AppBlockedEgressDestination) {
 	app := s.Slug
 	allowlisted := inAny(s.Allowlist, ip)
@@ -169,15 +142,21 @@ func Explain(s Settings, ip netip.Addr, proto string, port int, d *api.AppBlocke
 	case !allowlisted && !slices.Contains(openPorts(s), port):
 		d.Reason = api.EgressBlockedReasonPortNotOpen
 		d.Detail = "Apps may connect to ports 80 and 443 and to the extra ports they open; port " + strconv.Itoa(port) + " is not open."
-		if len(s.Ports) >= s.ExtraPortsMax {
+		switch {
+		case len(s.Ports) < s.ExtraPortsMax:
+			d.Fix = "Open the port for this app."
+			d.FixCommand = "gregale app " + app + " egress-ports add " + strconv.Itoa(port)
+		case s.ExtraPortsMax == 0 && s.UpgradeRaisesPorts:
+			d.Fix = "Your plan does not include extra egress ports. Upgrade the plan, or reach the service over port 443."
+		case s.UpgradeRaisesPorts:
 			d.Fix = fmt.Sprintf("Your plan allows %d extra egress ports and the app uses %d. Free one or upgrade the plan.", s.ExtraPortsMax, len(s.Ports))
-			if s.ExtraPortsMax == 0 {
-				d.Fix = "Your plan does not include extra egress ports. Upgrade the plan, or reach the service over port 443."
-			}
-			break
+		default:
+			d.Fix = fmt.Sprintf("The app uses all %d extra egress ports its plan allows. Free one, or reach the service over port 443.", s.ExtraPortsMax)
 		}
-		d.Fix = "Open the port for this app."
-		d.FixCommand = "gregale app " + app + " egress-ports add " + strconv.Itoa(port)
+		// The resolver check runs before the port policy, so an address the
+		// app never looked up was refused there whatever the port; opening
+		// the port alone would not let it through.
+		d.Fix += " The app must also connect by hostname: an address it never looked up through the platform resolver is refused on every port."
 	case !allowlisted:
 		d.Reason = api.EgressBlockedReasonUnresolved
 		d.Detail = "Apps may connect only to addresses they looked up through the platform resolver; this address was never resolved, or its lookup expired."
@@ -238,15 +217,21 @@ func ParseQuery(q url.Values, now time.Time) (Window, *api.Problem) {
 		} else {
 			window, err = time.ParseDuration(raw)
 		}
-		if err != nil || window <= 0 || window > maxWindow {
-			return w, api.ErrValidation(fmt.Sprintf("since must be a positive duration of at most %dd, such as 1h, 24h or 7d", api.AppBlockedEgressWindowMaxDays))
+		if err != nil || window <= 0 {
+			return w, api.ErrValidation("since must be a positive duration such as 1h, 24h or 7d")
+		}
+		if window > maxWindow {
+			return w, api.ErrAppBlockedEgressWindow(int64((window + time.Hour - 1) / time.Hour))
 		}
 	}
 	w.Since = now.Add(-window)
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > api.AppBlockedEgressDestinationsMax {
-			return w, api.ErrValidation(fmt.Sprintf("limit must be between 1 and %d", api.AppBlockedEgressDestinationsMax))
+		if err != nil || n < 1 {
+			return w, api.ErrValidation(fmt.Sprintf("limit must be a whole number between 1 and %d", api.AppBlockedEgressDestinationsMax))
+		}
+		if n > api.AppBlockedEgressDestinationsMax {
+			return w, api.ErrAppBlockedEgressLimit(int64(n))
 		}
 		w.Limit = n
 	}

@@ -44,6 +44,7 @@ type appNetworkSnapshot struct {
 type appNetworkBlockedEgress struct {
 	Available    bool                              `json:"available"`
 	Destinations []api.AppBlockedEgressDestination `json:"destinations"`
+	Total        int                               `json:"total"`
 	Truncated    bool                              `json:"truncated,omitempty"`
 	Error        string                            `json:"error,omitempty"`
 }
@@ -228,7 +229,7 @@ func loadAppNetworkSnapshot(ctx context.Context, client *Client, slug string) (a
 	if blockedErr != nil {
 		snapshot.BlockedEgress.Error = blockedErr.Error()
 	} else {
-		snapshot.BlockedEgress = appNetworkBlockedEgress{Available: true, Destinations: blocked.Destinations, Truncated: blocked.Truncated}
+		snapshot.BlockedEgress = appNetworkBlockedEgress{Available: true, Destinations: blocked.Destinations, Total: blocked.Total, Truncated: blocked.Truncated}
 	}
 	return snapshot, nil
 }

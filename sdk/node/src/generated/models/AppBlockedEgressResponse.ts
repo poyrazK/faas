@@ -15,7 +15,11 @@ export type AppBlockedEgressResponse = {
   until: string;
   destinations: Array<AppBlockedEgressDestination>;
   /**
-   * More blocked attempts exist than this response summarises; narrow the window or raise the limit.
+   * Number of blocked destinations in the window.
+   */
+  total: number;
+  /**
+   * More destinations were blocked than `destinations` holds; raise `limit` to see the rest.
    */
   truncated: boolean;
 };

@@ -1,6 +1,37 @@
 package api
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
+
+// ErrAppBlockedEgressWindow is returned when since asks for more history
+// than the blocked-connection view keeps; limit and observed are hours.
+func ErrAppBlockedEgressWindow(observedHours int64) *Problem {
+	return ErrValidation(fmt.Sprintf("since may look back at most %dd (%d hours); got %d hours.",
+		AppBlockedEgressWindowMaxDays, AppBlockedEgressWindowMaxDays*24, observedHours)).
+		WithLimit(AppBlockedEgressWindowMaxDays*24, observedHours).
+		WithDocs(docsBase + "/networking#see-what-was-blocked")
+}
+
+// ErrAppBlockedEgressLimit is returned when limit exceeds the most
+// destinations one response returns.
+func ErrAppBlockedEgressLimit(observed int64) *Problem {
+	return ErrValidation(fmt.Sprintf("limit must be between 1 and %d; got %d.", AppBlockedEgressDestinationsMax, observed)).
+		WithLimit(AppBlockedEgressDestinationsMax, observed).
+		WithDocs(docsBase + "/networking#see-what-was-blocked")
+}
+
+// EgressExtraPortsUpgradeHelps reports whether some plan allows more extra
+// egress ports than p, so "upgrade the plan" is advice that can be followed.
+func (p Plan) EgressExtraPortsUpgradeHelps() bool {
+	for _, other := range []Plan{PlanFree, PlanHobby, PlanPro, PlanScale} {
+		if other.EgressExtraPortsMax() > p.EgressExtraPortsMax() {
+			return true
+		}
+	}
+	return false
+}
 
 // Reasons an app's outbound connection was blocked, as GET
 // /v1/apps/{slug}/egress/blocked reports them. The platform records the
@@ -27,8 +58,10 @@ type AppBlockedEgressResponse struct {
 	Since        time.Time                     `json:"since"`
 	Until        time.Time                     `json:"until"`
 	Destinations []AppBlockedEgressDestination `json:"destinations"`
-	// Truncated is true when the window held more blocked attempts than
-	// one response summarises; narrow the window to see older ones.
+	// Total is the number of blocked destinations in the window;
+	// Truncated is true when it is more than Destinations holds (raise
+	// limit to see the rest).
+	Total     int  `json:"total"`
 	Truncated bool `json:"truncated"`
 }
 

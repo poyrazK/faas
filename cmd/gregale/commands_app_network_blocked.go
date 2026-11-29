@@ -31,14 +31,18 @@ func cmdAppNetworkBlocked(slug string, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := client.GetAppBlockedEgress(ctx, slug, strings.TrimSpace(*since), *limit)
+	window := strings.TrimSpace(*since)
+	if window == "" {
+		window = "24h"
+	}
+	out, err := client.GetAppBlockedEgress(ctx, slug, window, *limit)
 	if err != nil {
 		return printErr("Could not load blocked connections", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
-	renderAppBlockedEgress(osStdout, slug, *since, out)
+	renderAppBlockedEgress(osStdout, slug, window, out)
 	return 0
 }
 
@@ -57,7 +61,8 @@ func renderAppBlockedEgress(w io.Writer, slug, since string, out api.AppBlockedE
 		}
 	}
 	if out.Truncated {
-		_, _ = fmt.Fprintln(w, "\nMore blocked attempts exist; use --since with a shorter window or --limit to see more.")
+		_, _ = fmt.Fprintf(w, "\nShowing %d of %d blocked destinations; raise --limit (at most %d) to see more.\n",
+			len(out.Destinations), out.Total, api.AppBlockedEgressDestinationsMax)
 	}
 	_, _ = fmt.Fprintln(w, "\nReasons reflect the app's current egress settings. Repeats from one instance within 10 minutes count once.")
 }
@@ -90,12 +95,10 @@ func blockedEgressCheck(snapshot appNetworkSnapshot) appNetworkCheck {
 		}
 		shown = append(shown, blockedEgressTarget(d)+" ("+d.Reason+")")
 	}
+	total := max(b.Total, len(b.Destinations))
 	more := ""
-	if n := len(b.Destinations); n > 3 || b.Truncated {
-		more = fmt.Sprintf(" and %d more", n-len(shown))
-		if b.Truncated {
-			more = " and more"
-		}
+	if total > len(shown) {
+		more = fmt.Sprintf(" and %d more", total-len(shown))
 	}
 	fix := b.Destinations[0].FixCommand
 	if fix == "" {
@@ -106,7 +109,7 @@ func blockedEgressCheck(snapshot appNetworkSnapshot) appNetworkCheck {
 	return appNetworkCheck{
 		Name:        "blocked-egress",
 		Status:      "warn",
-		Detail:      fmt.Sprintf("%d destination(s) were blocked in the last 24h", len(b.Destinations)),
+		Detail:      fmt.Sprintf("%d destination(s) were blocked in the last 24h", total),
 		Observed:    strings.Join(shown, ", ") + more,
 		Remediation: fix + " See every destination with `gregale app " + slug + " network blocked`.",
 	}

@@ -40,8 +40,10 @@ func TestDoctorBlockedEgressCheck(t *testing.T) {
 	}{
 		{"unreadable", main.AppNetworkBlockedEgress{Error: "boom"}, "skipped", []string{"boom"}},
 		{"none", main.AppNetworkBlockedEgress{Available: true}, "ok", nil},
-		{"blocked", main.AppNetworkBlockedEgress{Available: true, Destinations: []api.AppBlockedEgressDestination{blockedSMTP()}}, "warn",
-			[]string{"tcp 198.51.100.25:25 (mail_port)", "`gregale app demo egress-allowlist add <provider-cidr>`", "gregale app demo network blocked"}},
+		{"blocked", main.AppNetworkBlockedEgress{Available: true, Destinations: []api.AppBlockedEgressDestination{blockedSMTP()}, Total: 1}, "warn",
+			[]string{"1 destination(s)", "tcp 198.51.100.25:25 (mail_port)", "`gregale app demo egress-allowlist add <provider-cidr>`", "gregale app demo network blocked"}},
+		{"truncated counts the total", main.AppNetworkBlockedEgress{Available: true, Destinations: []api.AppBlockedEgressDestination{blockedSMTP()}, Total: 120, Truncated: true}, "warn",
+			[]string{"120 destination(s)", "and 119 more"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,9 +66,9 @@ func TestDoctorBlockedEgressCheck(t *testing.T) {
 func TestRenderAppBlockedEgress(t *testing.T) {
 	var buf bytes.Buffer
 	main.RenderAppBlockedEgress(&buf, "demo", "24h", api.AppBlockedEgressResponse{
-		Destinations: []api.AppBlockedEgressDestination{blockedSMTP()}, Truncated: true})
+		Destinations: []api.AppBlockedEgressDestination{blockedSMTP()}, Total: 4, Truncated: true})
 	out := buf.String()
-	for _, w := range []string{"tcp 198.51.100.25:25  mail_port  attempts=3", "why: Port 25", "run: gregale app demo egress-allowlist add", "More blocked attempts exist"} {
+	for _, w := range []string{"tcp 198.51.100.25:25  mail_port  attempts=3", "why: Port 25", "run: gregale app demo egress-allowlist add", "Showing 1 of 4 blocked destinations"} {
 		if !strings.Contains(out, w) {
 			t.Fatalf("output lacks %q:\n%s", w, out)
 		}

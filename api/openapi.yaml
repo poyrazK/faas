@@ -37600,6 +37600,9 @@ paths:
         rule that blocked it; the reason is inferred from the destination
         and the app's current egress settings. Repeats from one instance
         within 10 minutes are logged once. ICMP is not recorded.
+
+        A `since` beyond 7 days or a `limit` above 200 is refused with the
+        limit and the value sent.
       parameters:
         - name: since
           in: query
@@ -141736,7 +141739,7 @@ components:
     AppBlockedEgressResponse:
       description: Destinations an app tried to reach and the egress policy blocked.
       type: object
-      required: [app, since, until, destinations, truncated]
+      required: [app, since, until, destinations, total, truncated]
       properties:
         app: { type: string, description: App slug. }
         since: { type: string, format: date-time }
@@ -141744,9 +141747,12 @@ components:
         destinations:
           type: array
           items: { $ref: '#/components/schemas/AppBlockedEgressDestination' }
+        total:
+          type: integer
+          description: Number of blocked destinations in the window.
         truncated:
           type: boolean
-          description: More blocked attempts exist than this response summarises; narrow the window or raise the limit.
+          description: More destinations were blocked than `destinations` holds; raise `limit` to see the rest.
     AppBlockedEgressDestination:
       description: One blocked destination with why it was blocked and how to allow it.
       type: object

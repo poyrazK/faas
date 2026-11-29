@@ -354,6 +354,9 @@ export class NetworkingService {
    * and the app's current egress settings. Repeats from one instance
    * within 10 minutes are logged once. ICMP is not recorded.
    *
+   * A `since` beyond 7 days or a `limit` above 200 is refused with the
+   * limit and the value sent.
+   *
    * @returns AppBlockedEgressResponse Blocked destinations in the window.
    * @throws ApiError
    */
