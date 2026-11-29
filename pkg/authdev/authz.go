@@ -36,7 +36,7 @@ func authzRoutes() []route {
 		{"POST", p(`^/authz/v1/authorize$`), a((*Server).authorize)},
 		{"GET", p(`^/authz/v1/suggested-organizations$`), a(func(*Server, *request) (int, any) { return 200, map[string]any{"organizations": []any{}} })},
 		{"DELETE", p(`^/authz/v1/account$`), a((*Server).deleteAccount)},
-		{"POST", p(`^/settings/v1/test-sessions$`), (*Server).testSession},
+		{"POST", p(`^/admin/v1/test-sessions$`), (*Server).testSession},
 	}
 }
 

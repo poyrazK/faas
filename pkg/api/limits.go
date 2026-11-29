@@ -18597,6 +18597,11 @@ const (
 	// never addresses, and live in the owner's own database.
 	AuthSecurityLogDaysDefault = 30
 	AuthSecurityLogMaxDays     = 365
+	// AuthTestCodeMinDigits and AuthTestCodeMaxDigits bound an Auth app's
+	// test code, the fixed code its test addresses sign in with outside
+	// production (ADR-20261129091127); `gregale auth dev` defaults to 424242.
+	AuthTestCodeMinDigits = 6
+	AuthTestCodeMaxDigits = 10
 	// AuthSecurityEventsQueued bounds the security-event rows an Auth app
 	// instance holds waiting for its one writer; alike events merge into a
 	// waiting row's count, and past the bound events are dropped (and the

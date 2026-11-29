@@ -48,7 +48,7 @@ func parseAuthDevFlags(args []string) (authDevOptions, bool) {
 	fs.Var(&opts.redirects, "redirect-url", "another URL sign-ins may return to (repeatable)")
 	fs.StringVar(&opts.state, "state", "", "state file (default DIR/.gregale/auth-dev/state.json, kept out of git)")
 	fs.BoolVar(&opts.reset, "reset", false, "start with no users, sessions or organizations")
-	fs.StringVar(&opts.testCode, "test-code", authDevTestCode, "code test addresses (*.test, +1 555 0100-0199) receive")
+	fs.StringVar(&opts.testCode, "test-code", authDevTestCode, "code test addresses (*.test, +1 555 555 0100-0199) receive")
 	fs.StringVar(&opts.orgClaims, "org-claims", "on", "put the active organization in tokens: on or off")
 	fs.StringVar(&opts.authz, "authz", "", "roles and policies file, as for gregale auth create --authz")
 	fs.StringVar(&opts.app, "app", "", "application name on the sign-in pages (default: the directory name)")
@@ -171,8 +171,12 @@ func printAuthDevBanner(origin string, opts authdev.Options, kid string) {
 	_, _ = fmt.Fprintf(w, "  sign-in page: %s/ui/sign-in?redirect_to=%s\n", origin, opts.SiteURL)
 	_, _ = fmt.Fprintf(w, "  returns to:   %s%s\n", opts.SiteURL, strings.Join(append([]string{""}, opts.RedirectURLs...), ", "))
 	_, _ = fmt.Fprintf(w, "  point your app at it: NEXT_PUBLIC_GREGALE_AUTH_URL / VITE_GREGALE_AUTH_URL / GREGALE_AUTH_URL=%s\n", origin)
-	_, _ = fmt.Fprintf(w, "  test users:   any address ending in .test or a +1 555 0100-0199 number; their code is %s\n", opts.TestCode)
-	_, _ = fmt.Fprintf(w, "  test session: curl -X POST %s/settings/v1/test-sessions -d '{\"email\":\"ci@app.test\"}'\n", origin)
+	_, _ = fmt.Fprintf(w, "  test users:   any address ending in .test or a +1 555 555 0100-0199 number; their code is %s\n", opts.TestCode)
+	port := ""
+	if !strings.HasSuffix(origin, fmt.Sprintf(":%d", authDevDefaultPort)) {
+		port = " --port " + origin[strings.LastIndex(origin, ":")+1:]
+	}
+	_, _ = fmt.Fprintf(w, "  test session: gregale auth test-session --local%s ci@app.test --access-token\n", port)
 	_, _ = fmt.Fprintf(w, "  state:        %s (--reset to start over)\n", opts.StatePath)
 	_, _ = fmt.Fprintln(w, "  Messages are printed here, never sent. Press Ctrl-C to stop.")
 }

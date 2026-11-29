@@ -202,7 +202,7 @@ function hookReply(res, error) {
 
 // createHookServer serves only GoTrue on loopback. It is a separate listener
 // from the public front, so the gateway can never route to it.
-export function createHookServer({ secret, mailer, api, app, accessToken = null, beforeUserCreated = null, templates = async () => ({}) }) {
+export function createHookServer({ secret, mailer, api, app, accessToken = null, beforeUserCreated = null, templates = async () => ({}), dropRecipient = null }) {
   return http.createServer((req, res) => {
     const tokenHook = accessToken && req.url === hookAddress.accessTokenPath
     const signupHook = beforeUserCreated && req.url === hookAddress.beforeUserCreatedPath
@@ -226,7 +226,9 @@ export function createHookServer({ secret, mailer, api, app, accessToken = null,
           console.error(JSON.stringify({ level: 'warning', event: 'auth_email_templates_unavailable' }))
           return {}
         })
-        const messages = messagesFor(JSON.parse(body.toString('utf8')), { api, app, templates: owned })
+        // Mail to test addresses is never sent (testusers.mjs): they sign
+        // in with the app's test code.
+        const messages = messagesFor(JSON.parse(body.toString('utf8')), { api, app, templates: owned }).filter(m => !dropRecipient?.(m.to))
         // One idempotency key per message lets GoTrue's retries reuse it.
         for (const [i, m] of messages.entries()) await mailer.send(m, `${req.headers['webhook-id']}-${i}`)
         hookReply(res)

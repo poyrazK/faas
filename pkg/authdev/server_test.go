@@ -193,9 +193,9 @@ func TestTestAddressesGetTheTestCodeAndLinksReturnWithASession(t *testing.T) {
 
 func TestPhoneCodes(t *testing.T) {
 	e := newEmu(t)
-	e.must(200, "POST", "/auth/v1/otp", "", map[string]any{"phone": "+1 555 010 0042", "channel": "sms", "create_user": true})
-	session := e.must(200, "POST", "/auth/v1/verify", "", map[string]string{"type": "sms", "phone": "+15550100042", "token": "424242"})
-	if e.claimsOf(session["access_token"].(string))["phone"] != "15550100042" {
+	e.must(200, "POST", "/auth/v1/otp", "", map[string]any{"phone": "+1 555 555 0142", "channel": "sms", "create_user": true})
+	session := e.must(200, "POST", "/auth/v1/verify", "", map[string]string{"type": "sms", "phone": "+15555550142", "token": "424242"})
+	if e.claimsOf(session["access_token"].(string))["phone"] != "15555550142" {
 		t.Fatal("phone claim")
 	}
 }
@@ -268,12 +268,13 @@ func TestOrganizationsInvitationsClaimsAndAuthorize(t *testing.T) {
 
 func TestTestSessionsOnlyForTestAddresses(t *testing.T) {
 	e := newEmu(t)
-	session := e.must(200, "POST", "/settings/v1/test-sessions", "", map[string]string{"email": "ci@shop.test"})
+	session := e.must(200, "POST", "/admin/v1/test-sessions", "", map[string]string{"email": "ci@shop.test"})
 	if e.claimsOf(session["access_token"].(string))["email"] != "ci@shop.test" {
 		t.Fatal("test session for the wrong user")
 	}
-	e.must(400, "POST", "/settings/v1/test-sessions", "", map[string]string{"email": "ann@example.com"})
-	e.must(200, "POST", "/settings/v1/test-sessions", "", map[string]string{"phone": "+15550100100"[:12]})
+	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{"email": "ann@example.com"})
+	e.must(200, "POST", "/admin/v1/test-sessions", "", map[string]string{"phone": "+15555550199"})
+	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{"phone": "+15555550200"})
 }
 
 func TestStateSurvivesARestart(t *testing.T) {

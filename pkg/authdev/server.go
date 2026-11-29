@@ -278,7 +278,8 @@ func testEmail(email string) bool {
 	return strings.HasSuffix(strings.ToLower(email), ".test") && strings.Contains(email, "@")
 }
 
-// testPhone reports a number in +1 555 0100 to 0199, reserved for fiction.
+// testPhone reports a number in +1 555 555 0100 to 0199: the 555 area code
+// is unassigned and 555-01xx lines are reserved for fiction.
 func testPhone(phone string) bool {
 	digits := strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
@@ -286,7 +287,7 @@ func testPhone(phone string) bool {
 		}
 		return -1
 	}, phone)
-	return len(digits) == 11 && strings.HasPrefix(digits, "155501")
+	return len(digits) == 11 && strings.HasPrefix(digits, "155555501")
 }
 
 func str(body map[string]any, key string) string {

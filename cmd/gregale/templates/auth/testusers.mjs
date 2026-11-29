@@ -1,0 +1,111 @@
+// Test users (ADR-20261129091127): addresses that can never belong to a
+// person sign in with the app's fixed test code, and an admin key can mint a
+// session for one without any message. They exist only outside production:
+// in an environment scope other than default or production, or in an app
+// its owner marked as a test app. The platform does not tell an app its
+// scope, so the CLI records the scope it turned test users on in
+// (AUTH_TEST_SCOPE) and the app refuses them at start otherwise; a test code
+// set by hand without that stays inert.
+import { HTTPError } from './authz.mjs'
+import { limits } from './config.mjs'
+
+// config.mjs imports this module, so its limits are read when called.
+const validCode = code => new RegExp(`^[0-9]{${limits.testCodeMinDigits},${limits.testCodeMaxDigits}}$`).test(code)
+const productionScopes = new Set(['', 'default', 'production'])
+
+// A test email address is under the reserved .test top-level domain (RFC
+// 6761), which can never receive mail.
+export function testEmail(value) {
+  return typeof value === 'string' && /^[^@\s]+@([a-z0-9-]+\.)*[a-z0-9-]+\.test$/i.test(value.trim())
+}
+
+// testPhoneNumbers are +1 555 555 0100 to 0199: the 555 area code is not
+// assigned and 555-01xx lines are reserved for fiction, so no person has
+// one. GoTrue stores numbers as digits only.
+export const testPhoneNumbers = Object.freeze(Array.from({ length: 100 }, (_, i) => `155555501${String(i).padStart(2, '0')}`))
+const testPhones = new Set(testPhoneNumbers)
+
+export function testPhone(value) {
+  return typeof value === 'string' && testPhones.has(value.replace(/[\s()+-]/g, ''))
+}
+
+// testUsersConfig reads the test-user settings. It returns null when they
+// are off, and when they are on in what may be production, which it logs.
+export function testUsersConfig(env, log = console.error) {
+  if (env.AUTH_TEST_USERS === undefined || env.AUTH_TEST_USERS === '0') return null
+  if (env.AUTH_TEST_USERS !== '1') throw new Error('Invalid AUTH_TEST_USERS')
+  if (env.AUTH_TEST_APP !== undefined && env.AUTH_TEST_APP !== '1' && env.AUTH_TEST_APP !== '0') throw new Error('Invalid AUTH_TEST_APP')
+  if (!validCode(env.AUTH_TEST_CODE ?? '')) throw new Error('AUTH_TEST_CODE must be 6 to 10 digits when AUTH_TEST_USERS is on')
+  const scope = env.AUTH_TEST_SCOPE ?? ''
+  const testApp = env.AUTH_TEST_APP === '1'
+  if (!testApp && productionScopes.has(scope)) {
+    log(JSON.stringify({ level: 'warning', event: 'test_users_refused', reason: 'production_scope' }))
+    return null
+  }
+  return { code: env.AUTH_TEST_CODE, testApp, scope }
+}
+
+// testOTPEnv makes GoTrue answer the test phone numbers with the test code
+// instead of texting them.
+export function testOTPEnv(testUsers) {
+  if (!testUsers) return {}
+  return { GOTRUE_SMS_TEST_OTP: testPhoneNumbers.map(number => `${number}:${testUsers.code}`).join(',') }
+}
+
+// emailVerifyTypes are the /verify types a test code may stand in for, with
+// the link GoTrue's admin API generates for each.
+const emailVerifyTypes = { email: 'magiclink', magiclink: 'magiclink', signup: 'magiclink', recovery: 'recovery' }
+
+// testVerifyBody returns the /verify body to send GoTrue for a test email
+// address that typed the test code: the code GoTrue sent (to nobody) is
+// exchanged for a link GoTrue's admin API generates. It returns null for
+// any other request, which goes to GoTrue unchanged. Test phone numbers
+// need no exchange: GoTrue itself answers them with the test code.
+export async function testVerifyBody({ testUsers, admin }, body) {
+  if (!testUsers) return null
+  let request
+  try { request = JSON.parse(body.toString('utf8')) } catch { return null }
+  const linkType = emailVerifyTypes[request?.type]
+  if (!linkType || !testEmail(request.email) || request.token !== testUsers.code) return null
+  const link = await admin('POST', '/admin/generate_link', { type: linkType, email: request.email.trim().toLowerCase() })
+  if (link.status !== 200) return null
+  const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
+  if (typeof tokenHash !== 'string') return null
+  const type = link.data?.verification_type ?? link.data?.properties?.verification_type ?? linkType
+  return Buffer.from(JSON.stringify({ type, token_hash: tokenHash }))
+}
+
+// createTestSession signs a test address in without any message and returns
+// GoTrue's session: an email address through a generated link, a phone
+// number through GoTrue's test code. The user is made, confirmed, if new.
+export async function createTestSession({ testUsers, admin }, body) {
+  if (!testUsers) throw new HTTPError(404, 'test_users_off')
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : null
+  const phone = typeof body?.phone === 'string' ? body.phone.replace(/[\s()+-]/g, '') : null
+  if ((email === null) === (phone === null)) throw new HTTPError(400, 'email_or_phone_required')
+  if (email !== null && !testEmail(email)) throw new HTTPError(400, 'not_a_test_address')
+  if (phone !== null && !testPhone(phone)) throw new HTTPError(400, 'not_a_test_address')
+  const created = await admin('POST', '/admin/users', email !== null ? { email, email_confirm: true } : { phone, phone_confirm: true })
+  if (created.status !== 200 && !['email_exists', 'phone_exists'].includes(created.data?.error_code)) throw goTrueFailure(created)
+  if (email !== null) {
+    const link = await admin('POST', '/admin/generate_link', { type: 'magiclink', email })
+    if (link.status !== 200) throw goTrueFailure(link)
+    const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
+    if (typeof tokenHash !== 'string') throw new HTTPError(503, 'auth_unavailable')
+    return verified(await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash }))
+  }
+  const sent = await admin('POST', '/otp', { phone, create_user: false })
+  if (sent.status !== 200) throw sent.data?.error_code === 'phone_provider_disabled' ? new HTTPError(409, 'phone_sign_in_off') : goTrueFailure(sent)
+  return verified(await admin('POST', '/verify', { type: 'sms', phone, token: testUsers.code }))
+}
+
+function verified(answer) {
+  if (answer.status !== 200 || typeof answer.data?.access_token !== 'string') throw goTrueFailure(answer)
+  return answer.data
+}
+
+function goTrueFailure({ status, data }) {
+  if (status >= 500 || status === 0) return new HTTPError(503, 'auth_unavailable')
+  const code = typeof data?.error_code === 'string' && /^[a-z0-9_]{1,64}$/.test(data.error_code) ? data.error_code : 'invalid_request'
+  return new HTTPError(status === 422 ? 409 : 400, code)
+}

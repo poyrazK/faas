@@ -1,0 +1,145 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+import { createServer } from '../server.mjs'
+import { adminRoute, requiredScope } from '../admin.mjs'
+import { createTestSession, testEmail, testOTPEnv, testPhone, testPhoneNumbers, testUsersConfig, testVerifyBody } from '../testusers.mjs'
+
+const on = { code: '424242', testApp: false, scope: 'staging' }
+
+test('test addresses are .test emails and +1 555 555 0100 to 0199', () => {
+  for (const value of ['ann@shop.test', 'Ann@QA.Shop.TEST', ' bob@x.test ']) assert.equal(testEmail(value), true, value)
+  for (const value of ['ann@shop.testing', 'ann@test', 'ann@shop.test.com', 'shop.test', null, 42]) assert.equal(testEmail(value), false, String(value))
+  for (const value of ['+15555550100', '+1 555 555 0199', '15555550142', '+1 (555) 555-0123']) assert.equal(testPhone(value), true, value)
+  for (const value of ['+15555550200', '+12025550142', '+1555555010', '5555550100', undefined]) assert.equal(testPhone(value), false, String(value))
+  assert.equal(testPhoneNumbers.length, 100)
+})
+
+test('test users are on only with a code and outside production', () => {
+  const logs = []
+  const log = line => logs.push(JSON.parse(line))
+  assert.equal(testUsersConfig({}, log), null)
+  assert.equal(testUsersConfig({ AUTH_TEST_USERS: '0', AUTH_TEST_CODE: '424242' }, log), null)
+  assert.deepEqual(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: 'staging' }, log), { code: '424242', testApp: false, scope: 'staging' })
+  assert.deepEqual(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '1234567890', AUTH_TEST_APP: '1' }, log), { code: '1234567890', testApp: true, scope: '' })
+  // A code set by hand, or turned on in default or production, stays inert.
+  for (const scope of [undefined, 'default', 'production']) assert.equal(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: scope }, log), null, String(scope))
+  assert.equal(logs.length, 3)
+  assert.deepEqual(logs[0], { level: 'warning', event: 'test_users_refused', reason: 'production_scope' })
+  for (const bad of [{ AUTH_TEST_USERS: 'yes' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345678901' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: 'abcdef', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_APP: 'true' }]) {
+    assert.throws(() => testUsersConfig(bad, log), undefined, JSON.stringify(bad))
+  }
+})
+
+test('GoTrue answers only the test numbers with the test code', () => {
+  assert.deepEqual(testOTPEnv(null), {})
+  const pairs = testOTPEnv(on).GOTRUE_SMS_TEST_OTP.split(',')
+  assert.equal(pairs.length, 100)
+  assert.equal(pairs[0], '15555550100:424242')
+  assert.equal(pairs[99], '15555550199:424242')
+})
+
+function fakeGoTrue(answers) {
+  const calls = []
+  const admin = async (method, path, body) => {
+    calls.push({ method, path, body })
+    const answer = answers[`${method} ${path}`]
+    return typeof answer === 'function' ? answer(body) : answer ?? { status: 404, data: null }
+  }
+  return { admin, calls }
+}
+
+test('a test email address exchanges the test code for a generated link', async () => {
+  const { admin, calls } = fakeGoTrue({ 'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h1', verification_type: 'magiclink' } } })
+  const body = Buffer.from(JSON.stringify({ type: 'email', email: 'Ann@Shop.test', token: '424242' }))
+  assert.deepEqual(JSON.parse(await testVerifyBody({ testUsers: on, admin }, body)), { type: 'magiclink', token_hash: 'h1' })
+  assert.deepEqual(calls, [{ method: 'POST', path: '/admin/generate_link', body: { type: 'magiclink', email: 'ann@shop.test' } }])
+  const recovery = Buffer.from(JSON.stringify({ type: 'recovery', email: 'ann@shop.test', token: '424242' }))
+  await testVerifyBody({ testUsers: on, admin }, recovery)
+  assert.equal(calls[1].body.type, 'recovery')
+  // Anything else goes to GoTrue unchanged.
+  for (const other of [{ type: 'email', email: 'ann@shop.test', token: '111111' }, { type: 'email', email: 'ann@shop.com', token: '424242' }, { type: 'sms', phone: '+15555550100', token: '424242' }, { type: 'email_change', email: 'ann@shop.test', token: '424242' }]) {
+    assert.equal(await testVerifyBody({ testUsers: on, admin }, Buffer.from(JSON.stringify(other))), null, JSON.stringify(other))
+  }
+  assert.equal(await testVerifyBody({ testUsers: on, admin }, Buffer.from('not json')), null)
+  assert.equal(await testVerifyBody({ testUsers: null, admin }, body), null)
+  assert.equal(calls.length, 2)
+})
+
+test('a test session makes and signs in a test user without a message', async () => {
+  const session = { access_token: 'a', refresh_token: 'r', user: { id: 'u1' } }
+  const { admin, calls } = fakeGoTrue({
+    'POST /admin/users': { status: 422, data: { error_code: 'email_exists' } },
+    'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h2', verification_type: 'magiclink' } },
+    'POST /verify': body => body.token_hash === 'h2' || body.token === '424242' ? { status: 200, data: session } : { status: 403, data: { error_code: 'otp_expired' } },
+    'POST /otp': { status: 200, data: {} },
+  })
+  assert.deepEqual(await createTestSession({ testUsers: on, admin }, { email: 'ann@shop.test' }), session)
+  assert.deepEqual(calls.map(c => c.path), ['/admin/users', '/admin/generate_link', '/verify'])
+  calls.length = 0
+  assert.deepEqual(await createTestSession({ testUsers: on, admin }, { phone: '+1 555 555 0142' }), session)
+  assert.deepEqual(calls.map(c => [c.path, c.body]), [['/admin/users', { phone: '15555550142', phone_confirm: true }], ['/otp', { phone: '15555550142', create_user: false }], ['/verify', { type: 'sms', phone: '15555550142', token: '424242' }]])
+  for (const [body, code] of [[{ email: 'ann@shop.com' }, 'not_a_test_address'], [{ phone: '+12025550142' }, 'not_a_test_address'], [{}, 'email_or_phone_required'], [{ email: 'a@b.test', phone: '+15555550100' }, 'email_or_phone_required']]) {
+    await assert.rejects(createTestSession({ testUsers: on, admin }, body), { code }, JSON.stringify(body))
+  }
+  await assert.rejects(createTestSession({ testUsers: null, admin }, { email: 'ann@shop.test' }), { status: 404, code: 'test_users_off' })
+  const noPhone = fakeGoTrue({ 'POST /admin/users': { status: 200, data: {} }, 'POST /otp': { status: 422, data: { error_code: 'phone_provider_disabled' } } })
+  await assert.rejects(createTestSession({ testUsers: on, admin: noPhone.admin }, { phone: '+15555550100' }), { status: 409, code: 'phone_sign_in_off' })
+})
+
+test('the admin API mints test sessions with users:write and records them', async () => {
+  assert.equal(requiredScope('POST', ['test-sessions']), 'users:write')
+  const { admin } = fakeGoTrue({
+    'POST /admin/users': { status: 200, data: {} },
+    'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h3' } },
+    'POST /verify': { status: 200, data: { access_token: 'a', user: { id: 'u2' } } },
+  })
+  const events = []
+  const securityLog = { record: (kind, entry) => events.push([kind, entry]) }
+  const [status, payload] = await adminRoute({ pool: null, admin, testUsers: on, securityLog, keyId: 'ABCD1234' }, 'POST', new URL('http://admin.invalid/admin/v1/test-sessions'), { email: 'ann@shop.test' })
+  assert.equal(status, 200)
+  assert.equal(payload.access_token, 'a')
+  assert.deepEqual(events, [['test_user_signed_in', { userId: 'u2', detail: { method: 'test_session', admin_key: 'ABCD1234' } }]])
+})
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return server.address().port
+}
+
+test('the front swaps a test code on /verify, records the sign-in and spends no message budget', async t => {
+  const seen = []
+  const upstream = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      seen.push({ url: req.url, body })
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ access_token: 'x.eyJzdWIiOiJ1MyIsInNlc3Npb25faWQiOiJzMyJ9.y', refresh_token: 'r', user: { id: 'u3' } }))
+    })
+  })
+  const upstreamPort = await listen(upstream)
+  const { admin } = fakeGoTrue({ 'POST /admin/generate_link': { status: 200, data: { hashed_token: 'h4', verification_type: 'magiclink' } } })
+  const events = []
+  const taken = []
+  const sends = { recipients: async () => ['email:ann@shop.test', 'email:bob@shop.com'], take: async recipients => { taken.push(recipients); return { taken: [] } }, release: async () => {} }
+  const front = createServer({ upstreamPort, testUsers: on, goTrue: admin, sends, securityLog: { record: (kind, entry) => events.push([kind, entry]) } })
+  const port = await listen(front)
+  t.after(() => { front.close(); upstream.close() })
+  const post = (path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  assert.equal((await post('/auth/v1/verify', { type: 'email', email: 'ann@shop.test', token: '424242' })).status, 200)
+  assert.deepEqual(JSON.parse(seen[0].body), { type: 'magiclink', token_hash: 'h4' })
+  assert.equal(events[0][0], 'test_user_signed_in')
+  assert.equal(events[0][1].detail.method, 'email_code')
+  // Another code, or another address, goes to GoTrue as sent and is no test sign-in.
+  await post('/auth/v1/verify', { type: 'email', email: 'ann@shop.com', token: '424242' })
+  assert.deepEqual(JSON.parse(seen[1].body), { type: 'email', email: 'ann@shop.com', token: '424242' })
+  // GoTrue itself answers a test number's code; the sign-in is still recorded.
+  await post('/auth/v1/verify', { type: 'sms', phone: '+15555550100', token: '424242' })
+  assert.deepEqual(JSON.parse(seen[2].body), { type: 'sms', phone: '+15555550100', token: '424242' })
+  assert.deepEqual(events.map(([kind, entry]) => [kind, entry.detail.method]), [['test_user_signed_in', 'email_code'], ['test_user_signed_in', 'phone_code']])
+  await post('/auth/v1/otp', { email: 'ann@shop.test' })
+  assert.deepEqual(taken, [['email:bob@shop.com']])
+})

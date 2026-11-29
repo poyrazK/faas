@@ -83,24 +83,59 @@ roles and policies you give `gregale auth create --authz`, and `--org-claims
 off` leaves the active organization out of tokens.
 
 Anything else (sign-in providers, passkeys, SSO, SCIM, the OAuth server,
-CAPTCHA, hooks, rate limits, the admin API) answers `501 not_in_emulator`, so
-you know to try it on a deployed Auth app.
+CAPTCHA, hooks, rate limits, the rest of the admin API) answers `501
+not_in_emulator`, so you know to try it on a deployed Auth app.
 
 ### Test users
 
 Email addresses ending in `.test` (`ann@shop.test`) and the phone numbers
-+1 555 0100 to 0199 are test users: they can never belong to a real person.
-Their sign-in code is the test code (`424242`, or `--test-code`), so end-to-end
-tests type it into the real pages. In `gregale auth dev` it also completes the
-authenticator-app step. To skip the pages, sign a test user in directly; the
-user is created if needed:
++1 555 555 0100 to 0199 are test users: they can never belong to a real
+person. Nothing is ever sent to them. Their sign-in code is the test code
+(`424242`, or `--test-code`), so end-to-end tests type it into the real pages.
+In `gregale auth dev` it also completes the authenticator-app step. To skip
+the pages, sign a test user in directly; the user is created if needed:
 
 ```sh
-curl -X POST http://localhost:9999/settings/v1/test-sessions -d '{"email":"ci@shop.test"}'
+TOKEN=$(gregale auth test-session --local ci@shop.test --access-token)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:3000/api/me
 ```
 
-The answer is the session JSON (`access_token`, `refresh_token`, ...). Store
-it the way the SDK does, or send the access token to your API.
+Without `--access-token` it prints the whole session JSON (`access_token`,
+`refresh_token`, `user`, ...). From a Node test, `createTestSession` in
+`@gregale/auth/server` does the same:
+
+```ts
+import { createTestSession } from '@gregale/auth/server'
+const { access_token } = await createTestSession({ url: 'http://localhost:9999', email: 'ci@shop.test' })
+```
+
+#### Test users on a deployed Auth app
+
+A deployed Auth app has test users too, but only outside production. Turn
+them on in a staging or preview scope with the code tests will type:
+
+```sh
+gregale auth config shop-auth --env staging --test-users on --test-code 424242
+```
+
+The CLI refuses this in the `default` and `production` scopes, and the Auth
+app checks again at start, unless the app never serves real users and you mark
+it with `--test-app on`. The code is never shown in `/settings/v1`; `gregale
+auth config` shows `test users: on` (and `(test app)`).
+
+There, a test session needs an admin key with `users:write` (`gregale auth
+admin-key create shop-auth --scopes users:write`):
+
+```sh
+gregale auth test-session --url https://shop-auth-staging.gregale.app ci@shop.test --access-token --admin-key-stdin < admin-key.txt
+```
+
+and `createTestSession({ url, email, adminKey })` takes it as `adminKey`.
+Every test sign-in and test session is a security event of kind
+`test_user_signed_in` (`gregale auth activity shop-auth --security --kind
+test_user_signed_in`). Test numbers need phone sign-in on and count against
+its 30 texts an hour, though none is sent; prefer `.test` emails in busy
+suites. Fixed SMS codes (`GOTRUE_SMS_TEST_OTP`) cannot be set by hand.
 
 ## Create it
 
@@ -701,6 +736,7 @@ passwords from a user who forgot theirs:
 | `message_limited` | A message refused because a budget is spent (`429 too_many_messages`) |
 | `new_device_alert` | A sign-in from a network and a device the account had not used in 90 days (`emailed` says whether the new-device email went out) |
 | `released` | An administrator released the user's holds (`budgets` cleared, `admin_key`) |
+| `test_user_signed_in` | A test address signed in with the test code, or an admin key minted a test session (`method`: `email_code`, `phone_code` or `test_session`, with `admin_key`) |
 
 Alike events share one entry with a count: wrong passwords for one account
 from one network in one minute, or every attempt one spent budget refused

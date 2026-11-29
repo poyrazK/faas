@@ -56,27 +56,40 @@ production; both fixed codes and a session API.
 
 7. A test address is an email address under the reserved `.test` top-level
    domain (RFC 6761: it can never receive mail), such as `ann@shop.test`, or a
-   phone number in +1 555 0100 to 0199 (reserved for fiction). Messages to
-   test addresses are never sent. A code sent to one is the app's test code
+   phone number in +1 555 555 0100 to 0199 (the 555 area code is unassigned
+   and 555-01xx lines are reserved for fiction; one hundred numbers, so GoTrue
+   can list them). Messages to test addresses are never sent and spend no
+   message budget. A code sent to one is the app's test code
    (`--test-code`, six to ten digits), so UI tests type a known code through
    the real pages. In the emulator a test user's test code also completes the
    authenticator-app step, so tests need not compute TOTP; real Auth apps do
    not extend it to second steps.
 8. A test session is minted for a test address without any message: `POST
-   /settings/v1/test-sessions {"email"|"phone"}` with an admin key on a real
-   Auth app, without one on the emulator. It creates the user if needed and
-   returns GoTrue's session JSON. `gregale auth test-session APP|--local
-   ADDRESS` prints it, and `createTestSession` in `@gregale/auth/server` calls
+   /admin/v1/test-sessions {"email"|"phone"}` with an admin key holding
+   `users:write` on a real Auth app, without one on the emulator. It creates
+   the user, confirmed, if needed and returns GoTrue's session JSON. `gregale
+   auth test-session (NAME | --url URL | --local) ADDRESS` prints it (or just
+   the access token), and `createTestSession` in `@gregale/auth/server` calls
    it, for API tests that skip the sign-in pages.
 9. On real Auth apps test users are off unless turned on with `gregale auth
    config APP --test-users on --test-code CODE`, and allowed only outside
-   production: automatically in any scope other than `default` (staging, PR
-   previews, environment branches), and in the default scope only for an app
-   marked `--test-app on`. A test app says so in `gregale auth status` and
-   `/settings/v1`. The CLI refuses the setting otherwise; the Auth app checks
-   the same condition from its own configuration at start, so a test code set
-   by hand on a production app stays inert. Each test sign-in and test
-   session is a security event (`auth.test_user.signed_in`).
+   production: automatically in any scope other than `default` and
+   `production` (staging, PR previews, environment branches), and there only
+   for an app marked `--test-app on`. A test app says so in `gregale auth
+   config` and `/settings/v1`. The CLI refuses the setting otherwise. The
+   platform does not tell an app its scope, so the CLI also records the scope
+   it turned test users on in (`AUTH_TEST_SCOPE`), and the Auth app refuses
+   them at start unless that scope is not a production one or the app is a
+   test app: a test code set by hand stays inert. Fixed SMS codes
+   (`GOTRUE_SMS_TEST_OTP`) are no longer an owner's passthrough setting; only
+   this setting sets them, for the test numbers alone. Each test sign-in and
+   test session is a security event (`test_user_signed_in`).
+10. How a real Auth app honours the test code: GoTrue itself answers the test
+   numbers with it (`GOTRUE_SMS_TEST_OTP`), so it never texts them; for a test
+   email address the front drops the email GoTrue asks it to send, and when
+   `/verify` brings the test code it exchanges it for a link GoTrue's admin
+   API generates (`/admin/generate_link`), so GoTrue verifies a code of its
+   own. GoTrue is not patched.
 
 ## Consequences
 
@@ -86,5 +99,10 @@ production; both fixed codes and a session API.
   server, CAPTCHA, hooks and rate limits are not emulated (501).
 - Test codes and sessions never exist on production apps by default, and
   test addresses cannot belong to real people.
+- Test numbers still count against GoTrue's texts-sent rate limit (30 an
+  hour per app); suites that sign in often should use `.test` emails.
+- Copying a staging scope's secrets into production would carry
+  `AUTH_TEST_SCOPE` with them; the CLI never does, and the setting shows in
+  `gregale auth config` for that scope.
 - The emulator ships in slice 1; test users on real Auth apps (front, CLI
   config, `test-session`, SDK helper) in slice 2.

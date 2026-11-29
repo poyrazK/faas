@@ -22,6 +22,7 @@ import { signupRefusal } from './signups.mjs'
 import { impersonated, impersonationBlocked } from './impersonation.mjs'
 import { setDomainJoin } from './orgsso.mjs'
 import { goMemoryLimit, gotrue, limits, pagePolicy, runtimeConfig } from './config.mjs'
+import { testEmail, testPhone, testVerifyBody } from './testusers.mjs'
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
 
@@ -182,7 +183,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -251,6 +252,10 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     }
     // Password sign-ins and second-step codes spend failed-attempt budgets
     // the instances share (attempts.mjs).
+    // A test address's test code is exchanged for a real one (testusers.mjs).
+    if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
+      return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog }))
+    }
     const guarded = attempts ? guardedPath(req.method, path) : null
     if (guarded) return readBody(req, res, bodyBytes, body => guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind: guarded, bearer, signIns, signedIn, captcha, securityLog }))
     // A request that may send a message is read whole, checked against the
@@ -258,7 +263,7 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // forwarded as read.
     const send = sends ? sendRoute(req.method, path) : null
     const sms = smsCountries !== null && smsSendPath(req.method, req.url)
-    if (send || sms) return readBody(req, res, bodyBytes, body => forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog }))
+    if (send || sms) return readBody(req, res, bodyBytes, body => forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries: sms ? smsCountries : null, bearer, securityLog, testUsers }))
     // Other answers that hand out a session are read to record it.
     const issuing = signIns ? tokenRoute(req.method, path) : null
     const observe = issuing === null ? null : async (status, answer) => { if (status === 200) signedIn(req, sessionFromAnswer(answer), { trust: issuing === 'refresh_token' ? 'known' : true }) }
@@ -385,13 +390,15 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
 // forwardSend checks a request that may send a message: a texted number
 // against the country allowlist, then the message budgets. A budget GoTrue's
 // refusal shows was not spent is given back.
-async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog }) {
+async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog, testUsers = null }) {
   if (smsCountries && !bodyAllowed(body, smsCountries)) return problem(res, 422, 'sms_country_not_allowed')
   let taken = [], passes = []
   if (send) {
     let recipients
     try {
       recipients = await sends.recipients(send, body, bearer)
+      // Nothing is sent to test addresses, so they spend no message budget.
+      if (testUsers) recipients = recipients.filter(recipient => !testRecipient(recipient))
     } catch (err) {
       if (err.message === 'ambiguous') return problem(res, 400, 'ambiguous_recipient')
       logFailure('message_budget_failed')(err)
@@ -425,6 +432,37 @@ async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn
     if (status === 200) signedIn(req, sessionFromAnswer(answer))
   }
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(body.length) }, { oauth, observe, signedIn, onError: giveBack }).end(body)
+}
+
+// testRecipient reports a message budget recipient that is a test address.
+function testRecipient(recipient) {
+  return recipient.startsWith('email:') ? testEmail(recipient.slice(6)) : recipient.startsWith('phone:') && testPhone(recipient.slice(6))
+}
+
+// verifyTestCode forwards a /verify request, with a test address's test
+// code exchanged for a link GoTrue's admin API generated, and records the
+// session it hands over: a test sign-in is a security event.
+async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog }) {
+  let exchanged = null
+  try {
+    exchanged = await testVerifyBody({ testUsers, admin: goTrue }, body)
+  } catch (err) {
+    logFailure('test_code_exchange_failed')(err)
+    return problem(res, 503, 'auth_unavailable')
+  }
+  let request = null
+  try { request = JSON.parse(body.toString('utf8')) } catch { /* GoTrue answers a body it cannot read */ }
+  const test = exchanged !== null || (request?.type === 'sms' && testPhone(request?.phone) && request?.token === testUsers.code)
+  const sent = exchanged ?? body
+  const headers = forwardHeaders(req.headers)
+  delete headers['content-length']
+  const observe = async (status, answer) => {
+    if (status !== 200) return
+    const session = sessionFromAnswer(answer)
+    if (test) securityLog?.record('test_user_signed_in', { userId: session?.userId ?? null, address: clientAddress(req), detail: { method: request?.type === 'sms' ? 'phone_code' : 'email_code' } })
+    if (signIns) signedIn(req, session)
+  }
+  upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(sent.length) }, { oauth, observe, signedIn }).end(sent)
 }
 
 // upstreamRequest opens the request to GoTrue and relays its answer, with
@@ -550,7 +588,7 @@ export function start(env = process.env) {
   // providers stay connected after AUTH_ORG_SSO is turned off, so it runs
   // whenever SAML does.
   const beforeUserCreated = config.signups || config.gotrueEnv.GOTRUE_SAML_ENABLED === 'true' ? payload => signupRefusal(pool, config.signups, payload) : null
-  const hooks = createHookServer({ secret, mailer, api: config.api, app: config.app, accessToken, beforeUserCreated, templates: () => loadEmailTemplates(pool) })
+  const hooks = createHookServer({ secret, mailer, api: config.api, app: config.app, accessToken, beforeUserCreated, templates: () => loadEmailTemplates(pool), dropRecipient: config.testUsers ? testEmail : null })
   hooks.listen(hookAddress.port, hookAddress.host)
   const child = spawn(gotrue.binary, ['serve'], { env: { ...config.gotrueEnv, ...hookEnv(secret, { accessToken: tokenHook, beforeUserCreated: Boolean(beforeUserCreated) }), GOMEMLIMIT: goMemoryLimit() }, stdio: ['ignore', 'pipe', 'pipe'] })
   filterLogs(child.stdout, process.stdout)
@@ -577,7 +615,8 @@ export function start(env = process.env) {
   try { dashboard = [new URL(env.AUTH_GREGALE_API_URL).origin] } catch { /* no dashboard origin sealed */ }
   const adminKeys = adminKeyHashes(env)
   const admin = createAdminHandler({ pool, admin: goTrue, keys: adminKeys, origins: dashboard, external: config.external, emails: { mailer, api: config.api, app: config.app },
-    impersonation: config.impersonation ? { siteURL: config.gotrueEnv.GOTRUE_SITE_URL } : null, serviceAccounts: config.serviceAccounts })
+    impersonation: config.impersonation ? { siteURL: config.gotrueEnv.GOTRUE_SITE_URL } : null, serviceAccounts: config.serviceAccounts,
+    testUsers: config.testUsers, securityLog: { record: (...args) => securityLog.record(...args) } })
   const scim = createScimHandler({ pool, admin: goTrue, base: config.external })
   const oauth = config.oauth ? {
     location: location => consentLocation(location, config.gotrueEnv.GOTRUE_SITE_URL, config.external),
@@ -594,7 +633,9 @@ export function start(env = process.env) {
     // /settings/v1/admin-keys/<ID> for each key it finds among the secrets.
     settings: config.settings, adminKeys: adminKeySummary(adminKeys), smsCountries: config.smsCountries, scim, oauth, serviceAccounts, attempts,
     // Trusted networks and new-device alerts, and message budgets.
-    signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog })
+    signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog,
+    // Test addresses' codes and sessions (testusers.mjs), outside production.
+    testUsers: config.testUsers, goTrue })
   // Lifecycle events publish after requests that may change users, and
   // once at startup for anything recorded while the app was parked.
   const lifecycle = lifecycleConfig(env)

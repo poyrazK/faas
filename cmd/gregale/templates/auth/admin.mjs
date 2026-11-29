@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, randomBytes, sign, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import { gotrue, limits } from './config.mjs'
+import { createTestSession } from './testusers.mjs'
 import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } from './authz.mjs'
 import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
 import { ssoRoute } from './sso.mjs'
@@ -58,6 +59,8 @@ export function requiredScope(method, parts) {
   if (parts[0] === 'service-accounts') return 'service-accounts'
   if (parts[0] === 'emails') return 'emails'
   if (['users', 'signups', 'activity', 'security-events', 'orgs'].includes(parts[0])) return reads ? 'users:read' : 'users:write'
+  // A test session makes a test user if needed and signs it in.
+  if (parts[0] === 'test-sessions') return 'users:write'
   return 'all'
 }
 
@@ -305,9 +308,14 @@ async function activity(query, params) {
 }
 
 // adminRoute returns [status, body] for one authorized request.
-export async function adminRoute({ pool, admin, external, emails = {}, impersonation = null, serviceAccounts = false, keyId = null }, method, url, body) {
+export async function adminRoute({ pool, admin, external, emails = {}, impersonation = null, serviceAccounts = false, keyId = null, testUsers = null, securityLog = null }, method, url, body) {
   const path = url.pathname.replace(/^\/admin\/v1/, '')
   const parts = path.split('/').filter(Boolean)
+  if (parts[0] === 'test-sessions' && parts.length === 1 && method === 'POST') {
+    const session = await createTestSession({ testUsers, admin }, body)
+    securityLog?.record('test_user_signed_in', { userId: session.user?.id ?? null, detail: { method: 'test_session', admin_key: keyId } })
+    return [200, session]
+  }
   const query = async (sql, args) => (await pool.query(sql, args)).rows
   if (parts[0] === 'sso') return ssoRoute({ query, admin, goTrueError, external }, method, parts, body)
   if (parts[0] === 'oauth') return oauthRoute({ admin, goTrueError }, method, parts, body)
@@ -419,7 +427,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
 }
 
 // createAdminHandler serves /admin/v1. Without a key it does not exist.
-export function createAdminHandler({ pool, admin, keys, origins = [], external, emails = {}, impersonation = null, serviceAccounts = false, now = Date.now }) {
+export function createAdminHandler({ pool, admin, keys, origins = [], external, emails = {}, impersonation = null, serviceAccounts = false, testUsers = null, securityLog = null, now = Date.now }) {
   const allowed = new Set(origins)
   return async (req, res) => {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
@@ -440,7 +448,7 @@ export function createAdminHandler({ pool, admin, keys, origins = [], external, 
       if (!keyAllows(key, requiredScope(req.method, url.pathname.replace(/^\/admin\/v1/, '').split('/').filter(Boolean)))) { req.resume(); throw new HTTPError(403, 'admin_key_scope') }
       const keyId = key.id
       const body = await readJSON(req, limits.adminBodyBytes)
-      const [status, payload] = await adminRoute({ pool, admin, external, emails, impersonation, serviceAccounts, keyId }, req.method, url, body)
+      const [status, payload] = await adminRoute({ pool, admin, external, emails, impersonation, serviceAccounts, keyId, testUsers, securityLog }, req.method, url, body)
       reply(status, payload)
     } catch (err) {
       const failure = err instanceof HTTPError ? err : new HTTPError(500, 'internal_error')

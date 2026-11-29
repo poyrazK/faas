@@ -1,9 +1,10 @@
 // Mirrors pkg/api/limits.go; TestAuthTemplateRuntimeBounds checks this contract.
-export const limits = Object.freeze({ accessTokenSeconds: 600, pool: 4, frontPool: 2, bodyBytes: 1048576, authzBodyBytes: 65536, authzConfigBytes: 65536, redirectURLs: 50, migrationStatementMs: 600000, invitationSeconds: 604800, emailTimeoutMs: 10000, hookBodyBytes: 262144, storageURLSeconds: 60, adminBodyBytes: 1048576, importBatch: 100, adminPageSize: 100, customClaimsBytes: 1000, signupDomains: 100, waitlistPending: 10000, signupApproveBatch: 100, impersonationDefaultMinutes: 30, impersonationMaxMinutes: 60, reauthenticationSeconds: 600, sessionMinMinutes: 15, sessionMaxMinutes: 525600, emailSubjectChars: 150, emailBodyBytes: 4000, signingKeys: 4, uiNameChars: 60, auditRetentionMaxDays: 3650, auditPruneBatch: 5000, auditPruneBatches: 20, auditPruneIntervalSeconds: 21600, eventBatch: 50, eventLeaseSeconds: 120, eventMaxBackoffSeconds: 3600, eventRetentionSeconds: 259200, smsCodeSeconds: 300, ssoMetadataBytes: 524288, ssoDomains: 50, smsCountries: 50, goTrueMemoryDivisor: 3, goTrueMemoryMinMiB: 32, scimPageSize: 100, scimBodyBytes: 65536, oauthClients: 1000, anonymousRetentionMaxDays: 3650, teamMembers: 500, teamInvitations: 500, teamEmailBytes: 320, teamContextBytes: 4096, teamInvitationMinSeconds: 300, teamInvitationMaxSeconds: 1209600, teamHistoryPageSize: 100, teamCursorBytes: 1024, emailGrantSeconds: 2592000, serviceAccountsPerOrg: 50, serviceAccountSecrets: 2, serviceAccountSecretMaxDays: 3650, serviceAccountTokensPerMinute: 60, passwordMinLength: 8, passwordFailuresPerAddress: 10, passwordFailuresPerAccount: 50, secondStepFailuresPerUser: 10, attemptWindowSeconds: 900, oauthRegistrationsPerAddress: 10, oauthRegistrationWindowSeconds: 3600, oauthUnusedClientHours: 24, oauthUnusedClients: 500, adminKeyLookupsPerAddress: 60, trustedNetworkDays: 30, trustedNetworkMaxAccounts: 20, trustedBudgetMultiplier: 4, newDeviceDays: 90, signInSeenRefreshSeconds: 3600, messagesPerRecipientDefault: 5, messagesPerRecipientMax: 50, messagesPerNetworkMax: 1000, messageWindowSeconds: 3600, securityLogDaysDefault: 30, securityLogMaxDays: 365, securityEventsQueued: 1000, storageUploadDefaultBytes: 104857600, storageUploadMaxBytes: 5368709120 })
+export const limits = Object.freeze({ accessTokenSeconds: 600, pool: 4, frontPool: 2, bodyBytes: 1048576, authzBodyBytes: 65536, authzConfigBytes: 65536, redirectURLs: 50, migrationStatementMs: 600000, invitationSeconds: 604800, emailTimeoutMs: 10000, hookBodyBytes: 262144, storageURLSeconds: 60, adminBodyBytes: 1048576, importBatch: 100, adminPageSize: 100, customClaimsBytes: 1000, signupDomains: 100, waitlistPending: 10000, signupApproveBatch: 100, impersonationDefaultMinutes: 30, impersonationMaxMinutes: 60, reauthenticationSeconds: 600, sessionMinMinutes: 15, sessionMaxMinutes: 525600, emailSubjectChars: 150, emailBodyBytes: 4000, signingKeys: 4, uiNameChars: 60, auditRetentionMaxDays: 3650, auditPruneBatch: 5000, auditPruneBatches: 20, auditPruneIntervalSeconds: 21600, eventBatch: 50, eventLeaseSeconds: 120, eventMaxBackoffSeconds: 3600, eventRetentionSeconds: 259200, smsCodeSeconds: 300, ssoMetadataBytes: 524288, ssoDomains: 50, smsCountries: 50, goTrueMemoryDivisor: 3, goTrueMemoryMinMiB: 32, scimPageSize: 100, scimBodyBytes: 65536, oauthClients: 1000, anonymousRetentionMaxDays: 3650, teamMembers: 500, teamInvitations: 500, teamEmailBytes: 320, teamContextBytes: 4096, teamInvitationMinSeconds: 300, teamInvitationMaxSeconds: 1209600, teamHistoryPageSize: 100, teamCursorBytes: 1024, emailGrantSeconds: 2592000, serviceAccountsPerOrg: 50, serviceAccountSecrets: 2, serviceAccountSecretMaxDays: 3650, serviceAccountTokensPerMinute: 60, passwordMinLength: 8, passwordFailuresPerAddress: 10, passwordFailuresPerAccount: 50, secondStepFailuresPerUser: 10, attemptWindowSeconds: 900, oauthRegistrationsPerAddress: 10, oauthRegistrationWindowSeconds: 3600, oauthUnusedClientHours: 24, oauthUnusedClients: 500, adminKeyLookupsPerAddress: 60, trustedNetworkDays: 30, trustedNetworkMaxAccounts: 20, trustedBudgetMultiplier: 4, newDeviceDays: 90, signInSeenRefreshSeconds: 3600, messagesPerRecipientDefault: 5, messagesPerRecipientMax: 50, messagesPerNetworkMax: 1000, messageWindowSeconds: 3600, securityLogDaysDefault: 30, securityLogMaxDays: 365, securityEventsQueued: 1000, storageUploadDefaultBytes: 104857600, storageUploadMaxBytes: 5368709120, testCodeMinDigits: 6, testCodeMaxDigits: 10 })
 
 import { createECDH, createPrivateKey } from 'node:crypto'
 import { totalmem } from 'node:os'
 import { smsCountries } from './sms.mjs'
+import { testOTPEnv, testUsersConfig } from './testusers.mjs'
 
 // GoTrue sends people to SITE_URL + consentPath to approve an OAuth client;
 // the front redirects them to the hosted consent page (oauth.mjs). Tokens
@@ -37,7 +38,9 @@ const passthroughPrefixes = ['GOTRUE_EXTERNAL_', 'GOTRUE_MFA_', 'GOTRUE_PASSWORD
 // stays at GoTrue's 30 an hour against SMS pumping. A limit is a number of
 // events per hour ("30", "2.5") or events over a duration ("10/5m");
 // anything else would stop GoTrue at start, so it is refused here first.
-const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT'])
+// Fixed SMS codes come only from the test-user setting, for test numbers
+// outside production (testusers.mjs), never by hand for any number.
+const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT', 'GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL'])
 const rateLimitValue = /^([0-9]{1,9}(\.[0-9]{1,6})?|[0-9]{1,9}\/[0-9]{1,6}(ms|s|m|h))$/
 
 // SMS services GoTrue v2.197.0 sends phone sign-in codes through, with the
@@ -325,7 +328,8 @@ export function runtimeConfig(env) {
   const email = emailConfig(env)
   const branding = brandingConfig(env, site)
   const sessions = sessionPolicy(env)
-  Object.assign(gotrueEnv, smsEnv(passthrough, branding.name), samlEnv(env), phoneMFAEnv(passthrough, branding.name), oauthEnv(env), sessions.gotrueEnv)
+  const testUsers = testUsersConfig(env)
+  Object.assign(gotrueEnv, smsEnv(passthrough, branding.name), samlEnv(env), phoneMFAEnv(passthrough, branding.name), oauthEnv(env), sessions.gotrueEnv, testOTPEnv(testUsers))
   const captcha = captchaConfig(env)
   const retention = env.AUTH_AUDIT_RETENTION_DAYS ?? ''
   if (retention !== '' && (!/^[1-9][0-9]{0,3}$/.test(retention) || Number(retention) > limits.auditRetentionMaxDays)) throw new Error(`AUTH_AUDIT_RETENTION_DAYS must be 1 to ${limits.auditRetentionMaxDays}`)
@@ -346,6 +350,9 @@ export function runtimeConfig(env) {
     serviceAccounts: env.AUTH_SERVICE_ACCOUNTS === '1',
     // Wallet sign-in (Sign-In With Ethereum / Solana), verified by GoTrue.
     web3: { ethereum: gotrueEnv.GOTRUE_EXTERNAL_WEB3_ETHEREUM_ENABLED === 'true', solana: gotrueEnv.GOTRUE_EXTERNAL_WEB3_SOLANA_ENABLED === 'true' },
+    // Test addresses sign in with the test code, outside production only;
+    // a test app is one its owner marked as not production.
+    testUsers, testApp: env.AUTH_TEST_APP === '1',
     oauth: env.AUTH_OAUTH_SERVER === '1', selfDeletion: env.AUTH_SELF_DELETION === '1', orgClaims: env.AUTH_ORG_CLAIMS === '1', sessions: sessions.policy, anonymousRetentionDays: anonymousRetention === '' ? null : Number(anonymousRetention), productControlTeamEnabled: env.AUTH_PRODUCT_CONTROL_TEAM_ENABLED === '1', productControlEmailEnabled: env.AUTH_PRODUCT_CONTROL_EMAIL_ENABLED === '1', security: securityConfig(env) }
   return { ...config, settings: publicSettings(config) }
 }
@@ -354,7 +361,7 @@ export function runtimeConfig(env) {
 // anyway (published key IDs, enabled providers, rules a sign-up form shows)
 // or harmless. The CLI and dashboard read settings here because app secrets
 // are write-only.
-export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, branding, captcha, lifecycleEvents, auditRetentionDays, smsCountries: countries, orgSSO, anonymousRetentionDays, selfDeletion, orgClaims, signups, impersonation, web3, sessions, orgDomains, domainJoin, serviceAccounts, security }) {
+export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, branding, captcha, lifecycleEvents, auditRetentionDays, smsCountries: countries, orgSSO, anonymousRetentionDays, selfDeletion, orgClaims, signups, impersonation, web3, sessions, orgDomains, domainJoin, serviceAccounts, security, testUsers, testApp }) {
   const passkeys = g.GOTRUE_PASSKEY_ENABLED === 'true'
   const flag = (value, fallback) => value === undefined ? fallback : value === 'true'
   const required = (g.GOTRUE_PASSWORD_REQUIRED_CHARACTERS ?? '').split(':').filter(Boolean)
@@ -388,6 +395,9 @@ export function publicSettings({ gotrueEnv: g, redirects, keys, email, app, bran
     organization_claims: orgClaims === true,
     // Support staff with the admin key may open sessions as users.
     impersonation: impersonation === true,
+    // Test addresses sign in with the app's test code (never shown here),
+    // and test_app says the owner marked this app as not production.
+    test_users: { enabled: Boolean(testUsers), test_app: testApp === true },
     // Organizations' service accounts and where they get tokens.
     service_accounts: serviceAccounts === true
       ? { enabled: true, token_endpoint: `${g.API_EXTERNAL_URL}/oauth/token` }
