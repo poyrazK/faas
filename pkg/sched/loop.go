@@ -4514,6 +4514,13 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		responseLimit = api.MaxExclusiveGatewayResponseBytes
 	}
 	if err := httpjson.Decode(resp.Body, responseLimit, &out); err != nil {
+		if errors.Is(err, httpjson.ErrResponseTooLarge) {
+			// The gateway answered 200: the handler ran to completion and
+			// only its result is too large to keep. Running it again would
+			// repeat its side effects and hit the same bound (gateways that
+			// predate the result cap, 2026-11-29 async review).
+			return inv, 0, fmt.Errorf("%w: sched: invocation response: %w", ErrPermanentInvoke, err)
+		}
 		return inv, 0, fmt.Errorf("sched: invocation response: %w", err)
 	}
 	if out.State != "" {

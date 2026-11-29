@@ -194,7 +194,7 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 	}
 	var backlog *state.InvocationBacklogBytesError
 	if errors.As(err, &backlog) {
-		api.WriteProblem(w, api.ErrPlanQueueBacklogBytes(backlog.Limit, backlog.Observed).WithHeader("Retry-After", "60"))
+		api.WriteProblem(w, api.ErrPlanQueueBacklogBytes(backlog.Limit, backlog.Observed))
 		h.observeAsyncRule(rule, "blocked", "error")
 		return true
 	}
