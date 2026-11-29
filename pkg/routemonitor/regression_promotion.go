@@ -23,6 +23,9 @@ type RegressionHealthyWindow struct {
 	RouteIndex int                              `json:"route_index"`
 	BudgetMS   int64                            `json:"budget_ms"`
 	Window     api.RouteMonitorRegressionWindow `json:"window"`
+	// DeploymentID names the release a carried reference came from when it
+	// is older than the promotion's DeploymentID (two releases within the hour).
+	DeploymentID string `json:"deployment_id,omitempty"`
 }
 
 // RegressionPromotion is the previous release's healthy references still
@@ -112,8 +115,30 @@ func carryPromotion(prior RegressionState, report api.RouteMonitorReport, until 
 	case !sameScope && sameRevision && prior.DeploymentID != "" && report.ObservationAnchor != nil:
 		anchor := *report.ObservationAnchor
 		promotion = &RegressionPromotion{DeploymentID: prior.DeploymentID, Anchor: anchor}
+		eligible := func(saved RegressionHealthyWindow) bool {
+			return !saved.Window.Until.After(anchor) && !saved.Window.Until.Before(anchor.Add(-promotionReferenceMaxAge))
+		}
+		// A release replaced before its own routes were scored hands on the
+		// references it was still waiting to use, attributed to their release.
+		var inherited []RegressionHealthyWindow
+		if prior.Promotion != nil {
+			for _, saved := range prior.Promotion.Windows {
+				if eligible(saved) {
+					inherited = append(inherited, saved)
+				}
+			}
+		}
 		for _, saved := range prior.HealthyWindows {
-			if !saved.Window.Until.After(anchor) && !saved.Window.Until.Before(anchor.Add(-promotionReferenceMaxAge)) {
+			if eligible(saved) {
+				promotion.Windows = append(promotion.Windows, saved)
+			}
+		}
+		// The middle release's own healthy window, when it has one, is newer.
+		for _, saved := range inherited {
+			if !slices.ContainsFunc(promotion.Windows, func(s RegressionHealthyWindow) bool { return s.RouteIndex == saved.RouteIndex }) {
+				if saved.DeploymentID == "" {
+					saved.DeploymentID = prior.Promotion.DeploymentID
+				}
 				promotion.Windows = append(promotion.Windows, saved)
 			}
 		}
@@ -135,8 +160,12 @@ func applyPromotion(promotion *RegressionPromotion, indexes map[[2]string]int, o
 		if !ok || position < 0 || promotion.Windows[position].BudgetMS != observation.Route.MaxP95MS {
 			continue
 		}
-		observations[i].Baseline = promotion.Windows[position].Window
+		saved := promotion.Windows[position]
+		observations[i].Baseline = saved.Window
 		observations[i].BaselineDeploymentID = promotion.DeploymentID
+		if saved.DeploymentID != "" {
+			observations[i].BaselineDeploymentID = saved.DeploymentID
+		}
 		if observation.Current.Requests >= regressionMinRequests {
 			promotion.Windows = slices.Delete(promotion.Windows, position, position+1)
 		}

@@ -215,6 +215,7 @@ var memDispatched = map[string]bool{
 	"RouteInsightCandidateApps":                               true,
 	"RouteInsightsDetectedSince":                              true,
 	"RouteMonitorIncidentsSince":                              true,
+	"RouteMonitorIncidentOpenedBy":                            true,
 	"AIBudgetAlertsSince":                                     true,
 	"CountAccountFailedJobRuns":                               true,
 	"CountFailedCronInvocations":                              true,
@@ -990,6 +991,15 @@ func (s *Mem) RouteMonitorIncidentsSince(p0 context.Context, p1 string, p2 time.
 		return o.RouteMonitorIncidentsSince(p0, p1, p2, p3)
 	}
 	return s.MemStore.RouteMonitorIncidentsSince(p0, p1, p2, p3)
+}
+
+func (s *Mem) RouteMonitorIncidentOpenedBy(p0 context.Context, p1 string, p2, p3 time.Time) (string, error) {
+	if o, ok := s.over.(interface {
+		RouteMonitorIncidentOpenedBy(context.Context, string, time.Time, time.Time) (string, error)
+	}); ok {
+		return o.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
+	}
+	return s.MemStore.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
 }
 
 func (s *Mem) RouteHealthHoldsSince(p0 context.Context, p1 string, p2 time.Time, p3 int) ([]state.RouteHealthHoldAlert, int64, error) {

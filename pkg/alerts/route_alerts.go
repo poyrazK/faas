@@ -17,22 +17,21 @@ import (
 )
 
 func (e *Evaluator) routeMonitorAlertPath(ctx context.Context, rule state.AlertRule, slug string, firedAt time.Time) string {
-	store, ok := e.store.(state.RouteAlertStore)
+	store, ok := e.store.(state.RouteMonitorIncidentLinkStore)
 	if !ok || firedAt.IsZero() {
 		return ""
 	}
-	since := e.windowStart(rule.WindowSpec, firedAt)
-	incidents, _, err := store.RouteMonitorIncidentsSince(ctx, rule.AppID, since, api.RouteMonitorMaxPage)
+	// Bounded by firedAt in the query, so incidents opened after the alert
+	// fired cannot push the one it fired on out of the read.
+	id, err := store.RouteMonitorIncidentOpenedBy(ctx, rule.AppID, e.windowStart(rule.WindowSpec, firedAt), firedAt)
 	if err != nil {
 		e.log.Warn("alerts: read route monitor investigation link", "rule", rule.ID, "err", err)
 		return ""
 	}
-	for _, incident := range incidents {
-		if !incident.OpenedAt.After(firedAt) {
-			return api.RouteMonitorDashboardPath(slug, incident.ID)
-		}
+	if id == "" {
+		return ""
 	}
-	return ""
+	return api.RouteMonitorDashboardPath(slug, id)
 }
 
 func (e *Evaluator) observeRouteAlert(ctx context.Context, rule state.AlertRule) (float64, bool, string) {

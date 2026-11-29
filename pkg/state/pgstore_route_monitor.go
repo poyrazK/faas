@@ -520,7 +520,7 @@ func (s *PgStore) evaluateRouteMonitor(ctx context.Context, accountID, appID str
 		return false, err
 	}
 	if err := s.updateRouteMonitorRegression(ctx, accountID, r); err != nil {
-		slog.WarnContext(ctx, "evaluate route regression shadow", "app_id", appID)
+		slog.WarnContext(ctx, "evaluate route regression shadow", "app_id", appID, "err", err)
 	}
 	return true, nil
 }

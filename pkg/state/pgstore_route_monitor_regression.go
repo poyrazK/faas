@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -32,13 +33,13 @@ func (s *PgStore) readRouteMonitorRegression(ctx context.Context, accountID stri
 	})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.WarnContext(ctx, "read route regression shadow", "app_id", report.AppID)
+			slog.WarnContext(ctx, "read route regression shadow", "app_id", report.AppID, "err", err)
 		}
 		return nil
 	}
 	var shadow api.RouteMonitorRegressionShadow
 	if err := json.Unmarshal(body, &shadow); err != nil {
-		slog.WarnContext(ctx, "decode route regression shadow", "app_id", report.AppID)
+		slog.WarnContext(ctx, "decode route regression shadow", "app_id", report.AppID, "err", err)
 		return nil
 	}
 	if shadow.DeploymentID != report.DeploymentID || shadow.Revision != report.Revision {
@@ -85,7 +86,7 @@ func (s *PgStore) updateRouteMonitorRegression(ctx context.Context, accountID st
 	defer cancel()
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
-		return err
+		return fmt.Errorf("begin route regression shadow: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := sqlc.New()
@@ -96,14 +97,14 @@ func (s *PgStore) updateRouteMonitorRegression(ctx context.Context, accountID st
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("lock route regression shadow: %w", err)
 	}
 	var prior routemonitor.RegressionState
 	if err := json.Unmarshal(body, &prior); err != nil {
-		return err
+		return fmt.Errorf("decode route regression shadow: %w", err)
 	}
 	if err := archiveRouteRegressionRollback(ctx, tx, accountID, report, until); err != nil {
-		return err
+		return fmt.Errorf("archive route regression rollback: %w", err)
 	}
 	if currentFrom.Before(*report.ObservationAnchor) ||
 		prior.Revision == report.Revision && prior.DeploymentID == report.DeploymentID && !until.After(prior.WindowUntil) {
@@ -112,23 +113,23 @@ func (s *PgStore) updateRouteMonitorRegression(ctx context.Context, accountID st
 
 	status, observations, err := routeMonitorRegressionObservations(ctx, tx, accountID, report, routes, baselineFrom, currentFrom, until)
 	if err != nil {
-		return err
+		return fmt.Errorf("read route regression observations: %w", err)
 	}
 	shadow := routemonitor.UpdateRegressionState(prior, report, until, status, observations)
 	if err := archiveRouteRegressions(ctx, tx, accountID, report.AppID, report.CustomerGroupBy, prior.RouteMonitorRegressionShadow, shadow.RouteMonitorRegressionShadow); err != nil {
-		return err
+		return fmt.Errorf("archive route regressions: %w", err)
 	}
 	body, err = json.Marshal(shadow)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode route regression shadow: %w", err)
 	}
 	if err := q.WriteRouteMonitorRegressionShadow(ctx, tx, sqlc.WriteRouteMonitorRegressionShadowParams{
 		AccountID: accountID, AppID: report.AppID, Shadow: body,
 	}); err != nil {
-		return err
+		return fmt.Errorf("write route regression shadow (%d bytes): %w", len(body), err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return fmt.Errorf("commit route regression shadow: %w", err)
 	}
 	slog.InfoContext(ctx, "route regression shadow evaluation", "app_id", report.AppID,
 		"deployment_id", report.DeploymentID, "revision", report.Revision, "window_until", until,

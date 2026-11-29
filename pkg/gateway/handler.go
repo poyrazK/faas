@@ -10212,6 +10212,7 @@ func (h *Handler) EnsureServiceDeploymentCapacity(ctx context.Context, app App, 
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.serviceRoutingWakeMaximum(ctx, app, deploymentID)
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)
@@ -10233,6 +10234,7 @@ func (h *Handler) EnsureRevisionDeploymentCapacity(ctx context.Context, app App,
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.publicRoutingWakeMaximum(app, PublicRoutingSnapshot{SelectionReason: "revision", SelectedDeploymentID: deploymentID})
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)

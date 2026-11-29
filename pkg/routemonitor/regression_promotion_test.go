@@ -102,6 +102,40 @@ func TestRegressionStateKeepsPromotionReferenceAcrossFirstWindowGap(t *testing.T
 	}
 }
 
+// A second release within the hour, before the first was scored, inherits the
+// references the first was still waiting to use, attributed to their release.
+func TestRegressionStateCarriesPromotionAcrossSecondRelease(t *testing.T) {
+	anchorB := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	anchorC := anchorB.Add(20 * time.Minute)
+	route := api.RouteMonitorRoute{Method: "POST", Path: "/checkout", MaxP95MS: 550}
+	prior := RegressionState{
+		RouteMonitorRegressionShadow: api.RouteMonitorRegressionShadow{DeploymentID: "a", Revision: 2, WindowUntil: anchorB},
+		HealthyWindows: []RegressionHealthyWindow{{RouteIndex: 0, BudgetMS: 550, Window: api.RouteMonitorRegressionWindow{
+			From: anchorB.Add(-RegressionWindow), Until: anchorB, Requests: 200, BreachMin: 8, BreachMax: 8,
+		}}},
+	}
+	report := api.RouteMonitorReport{
+		DeploymentID: "b", Revision: 2, ObservationAnchor: &anchorB,
+		Routes: []api.RouteMonitorFinding{{Route: route}},
+	}
+	until := anchorB.Add(RegressionWindow)
+	report.CheckedAt = until.Add(api.RequestAnalyticsSettleLag)
+	gap := UpdateRegressionState(prior, report, until, "incomplete_telemetry", nil)
+	if gap.Promotion == nil {
+		t.Fatalf("release B's gap dropped release A's reference: %+v", gap)
+	}
+
+	report.DeploymentID, report.ObservationAnchor = "c", &anchorC
+	until = FirstSettledRegressionWindow(anchorC)
+	report.CheckedAt = until.Add(api.RequestAnalyticsSettleLag)
+	got := UpdateRegressionState(gap, report, until, "available", []RegressionObservation{{Route: route,
+		Current: api.RouteMonitorRegressionWindow{From: until.Add(-RegressionWindow), Until: until, Requests: 300, BreachMin: 80, BreachMax: 80},
+	}})
+	if len(got.Incidents) != 1 || got.Incidents[0].BaselineDeploymentID != "a" || got.Incidents[0].Baseline.Requests != 200 {
+		t.Fatalf("wanted release C compared with release A: %+v", got)
+	}
+}
+
 func TestRegressionStateRejectsIneligiblePromotionReferences(t *testing.T) {
 	anchor := time.Date(2026, 11, 27, 14, 30, 0, 0, time.UTC)
 	route := api.RouteMonitorRoute{Method: "GET", Path: "/status", MaxP95MS: 550}

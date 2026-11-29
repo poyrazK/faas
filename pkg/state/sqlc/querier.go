@@ -8608,6 +8608,10 @@ type Querier interface {
 	// Only five cohorts and one hundred recovery identities per route are returned;
 	// full verdict and distinct counts are computed before either output cap.
 	RouteMonitorCustomerObservations(ctx context.Context, db DBTX, arg RouteMonitorCustomerObservationsParams) ([]byte, error)
+	// The newest of an app's monitor incidents open at any time at or after since
+	// that had opened by opened_by: the incident a fired route alert links to,
+	// however many opened after it fired.
+	RouteMonitorIncidentOpenedBy(ctx context.Context, db DBTX, arg RouteMonitorIncidentOpenedByParams) (string, error)
 	// ADR-20261028110044: an app's production route monitor incidents open at any
 	// time at or after since (still open, or closed at or after since), newest
 	// first, for the route_monitor_incidents alert metric. total counts every
