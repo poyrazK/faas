@@ -82,6 +82,9 @@ var toolCapability = map[string]string{
 	"gregale_list_insight_cohorts":  "product-analytics",
 	"gregale_list_saved_insights":   "saved-insights",
 	"gregale_run_saved_insight":     "saved-insights",
+	"gregale_auth_setup":            "application-auth",
+	"gregale_auth_status":           "application-auth",
+	"gregale_get_auth_config":       "application-auth",
 }
 
 // unavailableCapabilities reads the account's hidden and disabled

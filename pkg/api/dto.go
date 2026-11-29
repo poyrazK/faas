@@ -8412,6 +8412,13 @@ type AppStaticEgressIPResponse struct {
 	SetAt       *time.Time  `json:"set_at"`
 	PlanCap     int         `json:"plan_cap"`
 	PlanAllowed bool        `json:"plan_allowed"`
+	// Active reports whether the pin is in effect: an IP is set and the
+	// account's plan allows static egress. A pin kept after a downgrade is
+	// inactive and the app leaves through shared egress until an upgrade.
+	Active bool `json:"active"`
+	// AvailableIPs are the static egress addresses assigned to the account,
+	// the only addresses its apps can pin.
+	AvailableIPs []netip.Addr `json:"available_ips"`
 }
 
 // SetAppStaticEgressIPRequest is the body of PUT
@@ -13844,7 +13851,8 @@ type CustomMetricListResponse struct {
 }
 
 // EgressFlowLogEntry is one ADR-371 egress flow log row: a destination
-// address and TCP port a tenant guest opened a new flow to.
+// address and port a tenant guest opened a new flow to or, when Blocked,
+// tried to and the egress policy dropped. Protocol is "tcp" or "udp".
 type EgressFlowLogEntry struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Node       string    `json:"node"`
@@ -13853,6 +13861,8 @@ type EgressFlowLogEntry struct {
 	InstanceID string    `json:"instance_id"`
 	RemoteIP   string    `json:"remote_ip"`
 	RemotePort int       `json:"remote_port"`
+	Protocol   string    `json:"protocol"`
+	Blocked    bool      `json:"blocked"`
 }
 
 // EgressFlowLogResponse is GET /v1/admin/egress-flows. Truncated is true

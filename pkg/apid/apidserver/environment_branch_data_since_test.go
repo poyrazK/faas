@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -56,5 +57,40 @@ func TestEnvironmentBranchDataInProgressBudgetStartsWithTheCopy(t *testing.T) {
 	}
 	if err := apidserver.CopyStarted(copyAt, nil); err != nil {
 		t.Fatalf("CopyStarted(nil) = %v", err)
+	}
+}
+
+// A branch reads its parent as of 2 s before its creation, a point the
+// provider can restore at once (owner decision 2026-11-28). A database made
+// inside those 2 s is copied as of its creation; one made after the branch
+// is not copied (a restore before its creation would fail for good). A
+// branch made before 2026-11-28 (point = creation) copies as before.
+func TestEnvironmentBranchCopyPoint(t *testing.T) {
+	if apidserver.EnvironmentBranchPointLag != managedpostgres.LatestRestoreLag {
+		t.Fatalf("branch point lag = %s; want a latest restore's %s", apidserver.EnvironmentBranchPointLag, managedpostgres.LatestRestoreLag)
+	}
+	created := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
+	point := created.Add(-apidserver.EnvironmentBranchPointLag)
+	branch := state.ProjectEnvironmentBranch{BranchPoint: point, CreatedAt: created}
+	older := state.ProjectEnvironmentBranch{BranchPoint: created, CreatedAt: created}
+	for _, tc := range []struct {
+		name   string
+		branch state.ProjectEnvironmentBranch
+		source time.Time
+		want   time.Time
+		copied bool
+	}{
+		{"made before the branch point", branch, point.Add(-time.Hour), point, true},
+		{"made inside the lag", branch, point.Add(time.Second), point.Add(time.Second), true},
+		{"made inside the lag, rounded up to a microsecond", branch, point.Add(time.Second + 1500), point.Add(time.Second + 2*time.Microsecond), true},
+		{"made with the branch", branch, created, created, true},
+		{"made after the branch", branch, created.Add(time.Millisecond), time.Time{}, false},
+		{"older branch, made before it", older, created.Add(-time.Second), created, true},
+		{"older branch, made after it", older, created.Add(time.Second), time.Time{}, false},
+	} {
+		got, copied := apidserver.EnvironmentBranchCopyPoint(tc.branch, managedpostgres.Database{CreatedAt: tc.source})
+		if copied != tc.copied || !got.Equal(tc.want) {
+			t.Errorf("%s: copy point = %v, %v; want %v, %v", tc.name, got, copied, tc.want, tc.copied)
+		}
 	}
 }

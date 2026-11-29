@@ -48944,6 +48944,13 @@ components:
           type: string
           description: 'The canonical log search filters a log_search_matches rule counts. Present only when metric is log_search_matches.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          description: 'The job a job_failures rule counts; absent when it counts every job of the account.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the app.'
         slo_id:
           type: string
           format: uuid
@@ -49055,6 +49062,15 @@ components:
           maxLength: 2048
           description: 'Required when metric is log_search_matches; omit otherwise. URL query string of log search filters (source, level, status, route, deployment_id, request_id, trace_id, q); the rule counts matching log events in its window. Webhook action only, windows up to 24h.'
           example: level=error&q=timeout&source=runtime
+        job_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'job_failures rules only. Count only the failed runs of the account''s job with this name; omitted counts every job. The job must exist.'
+        cron_id:
+          type: string
+          format: uuid
+          description: 'failed_invocations rules with failure_source cron only. Count only this cron''s failed invocations; omitted counts every cron of the app. The cron must belong to the app.'
         slo_id:
           type: string
           format: uuid
@@ -49119,6 +49135,13 @@ components:
         notify_resolved:
           type: boolean
           description: "Turn the webhook's alert.resolved events on or off. Turning them on requires the rule to have a webhook_url."
+        job_name:
+          type: string
+          maxLength: 128
+          description: 'Change a job_failures rule''s job filter. Omission preserves it and an empty string clears it.'
+        cron_id:
+          type: string
+          description: 'Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.'
         name: {type: string}
         enabled: {type: boolean}
         metric:
@@ -53798,6 +53821,18 @@ components:
           items: {$ref: '#/components/schemas/RouteCustomerObservation'}
         customers_truncated: {type: boolean, description: "More identity pairs matched than the customer detail limit."}
         other_customer_requests: {type: integer, format: int64, minimum: 0, description: "Identified requests belonging to identity pairs omitted by the detail cap."}
+    MCPToolScanFinding:
+      description: "One rule match of a tool safety scan."
+      type: object
+      required: [rule, severity, kind, name, path]
+      properties:
+        rule: {type: string, description: "Such as instruction_override, concealment, sensitive_file or exfiltration."}
+        severity: {type: string, enum: [high, medium, low]}
+        kind: {type: string, enum: [tool, prompt, resource, resource_template]}
+        name: {type: string}
+        path: {type: string, description: "JSON pointer to the matched text within the item."}
+        excerpt: {type: string, description: "The matched text, escaped and at most 120 characters."}
+        text_sha256: {type: string, description: "SHA-256 of the whole field; a review covers exactly this text."}
     RouteCustomerUsageResponse:
       type: object
       description: "Bounded observed customer usage for one app, deployment and half-open retained telemetry window."
@@ -55381,6 +55416,12 @@ components:
             programmatic consumer can render the same UI for both
             rejection paths. Optional + omitempty.
           items: {$ref: '#/components/schemas/SecretFinding'}
+        tool_scan_findings:
+          type: array
+          description: |
+            High-severity tool safety scan findings. Populated by 422
+            `code: mcp_tool_scan_blocked`.
+          items: {$ref: '#/components/schemas/MCPToolScanFinding'}
         secret_hint:
           type: string
           description: |
