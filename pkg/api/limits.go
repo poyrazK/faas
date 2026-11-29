@@ -12408,6 +12408,12 @@ var (
 	// above either runs only on the nodes that declare large shapes.
 	SandboxLargeShapeRAMMB = 4096
 	SandboxLargeShapeVCPU  = 2
+	// SandboxEphemeralRAMMBBound and SandboxEphemeralVCPUBound are the
+	// largest caps the operator's sandbox_ephemeral_shape may give an
+	// ephemeral session (ADR-20261128180407 §3): the largest persistent
+	// shape.
+	SandboxEphemeralRAMMBBound = 16_384
+	SandboxEphemeralVCPUBound  = 8
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
@@ -12531,6 +12537,16 @@ const (
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).
 	SandboxTemplateSnapshotSweepSec = 300
+	// SandboxPrewarmEverySec is how often schedd captures the operator's
+	// prewarm shapes on agent-pool nodes whose slot is empty
+	// (ADR-20261128180407 amendment 2 §5).
+	SandboxPrewarmEverySec = 300
+	// SandboxPrewarmMaxResidencyPct is the share of a node's admission
+	// ceiling its admitted RAM, the capture included, may reach for schedd
+	// to prewarm there: a capture holds its reservation for minutes, so it
+	// leaves room for sessions arriving meanwhile (ADR-20261128180407
+	// amendment 2 §5).
+	SandboxPrewarmMaxResidencyPct = 50
 	// Measured charge and reservation of agent run VMs on agent nodes
 	// (ADR-20261027090015 §3, proposed; schedd agent_measured_charge). A run
 	// is charged max(memory, its version's p95 private peak,

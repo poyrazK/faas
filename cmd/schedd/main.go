@@ -2156,6 +2156,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("sandbox sessions enabled")
 			// ADR-20261027090013 §12: a deleted template's warm snapshots go.
 			go agentRunner.RunSandboxTemplateSnapshotSweep(ctx)
+			// ADR-20261128180407 amendment 2 §5: the operator's warm shapes.
+			go agentRunner.RunSandboxPrewarm(ctx)
 		}
 	}
 	// An empty NodeName is the single-box, Unix-socket posture. Passing a
