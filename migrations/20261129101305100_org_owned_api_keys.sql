@@ -1,4 +1,4 @@
--- filename: 20261128210916609_org_owned_api_keys.sql
+-- filename: 20261129101305100_org_owned_api_keys.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -12,10 +12,8 @@ ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS org_role text;
 -- The minter picked org_role when minting: it then only narrows with the
 -- minter. Otherwise the key follows the minter's role while they are a member.
 ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS org_role_chosen boolean NOT NULL DEFAULT false;
-ALTER TABLE api_keys DROP CONSTRAINT IF EXISTS api_keys_org_role_check;
 ALTER TABLE api_keys ADD CONSTRAINT api_keys_org_role_check
     CHECK (org_role IS NULL OR org_role IN ('owner', 'admin', 'developer', 'viewer', 'billing')) NOT VALID;
-ALTER TABLE api_keys VALIDATE CONSTRAINT api_keys_org_role_check;
 
 -- The narrower of two organization roles: owner > admin > the rest, and two
 -- different other roles narrow to viewer.
@@ -158,17 +156,6 @@ DROP TRIGGER IF EXISTS org_member_keys_narrowed ON org_memberships;
 CREATE TRIGGER org_member_keys_narrowed
 AFTER UPDATE OF role ON org_memberships
 FOR EACH ROW EXECUTE FUNCTION narrow_org_member_keys();
-
--- Live keys of shared organizations become the organization's, with their
--- minter's current role. Keys already revoked with a departed member, and
--- agents' sign-in keys, stay as they are.
-UPDATE api_keys k
-SET org_role = m.role
-FROM org_memberships m JOIN orgs o ON o.id = m.org_id
-WHERE m.org_id = k.org_id AND m.account_id = k.account_id
-  AND m.removed_at IS NULL AND o.personal_org IS FALSE
-  AND k.org_role IS NULL AND k.status <> 'revoked'
-  AND k.label IS DISTINCT FROM 'mcp-login';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

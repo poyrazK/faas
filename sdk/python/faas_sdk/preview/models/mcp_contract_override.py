@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.mcp_contract_override_kind import MCPContractOverrideKind, check_mcp_contract_override_kind
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="MCPContractOverride")
@@ -15,9 +16,13 @@ T = TypeVar("T", bound="MCPContractOverride")
 
 @_attrs_define
 class MCPContractOverride:
-    """An audited permission for one breaking or unverified candidate."""
+    """An audited permission for one breaking or unverified candidate (kind contract) or one candidate with unreviewed high
+    tool safety scan findings (kind tool_scan).
+
+    """
 
     id: UUID
+    kind: MCPContractOverrideKind
     reason: str
     created_by: str
     created_at: datetime.datetime
@@ -28,6 +33,8 @@ class MCPContractOverride:
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
+
+        kind: str = self.kind
 
         reason = self.reason
 
@@ -46,6 +53,7 @@ class MCPContractOverride:
         field_dict.update(
             {
                 "id": id,
+                "kind": kind,
                 "reason": reason,
                 "created_by": created_by,
                 "created_at": created_at,
@@ -61,6 +69,8 @@ class MCPContractOverride:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         id = UUID(d.pop("id"))
+
+        kind = check_mcp_contract_override_kind(d.pop("kind"))
 
         reason = d.pop("reason")
 
@@ -79,6 +89,7 @@ class MCPContractOverride:
 
         mcp_contract_override = cls(
             id=id,
+            kind=kind,
             reason=reason,
             created_by=created_by,
             created_at=created_at,

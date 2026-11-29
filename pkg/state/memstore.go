@@ -692,6 +692,8 @@ type MemStore struct {
 	// as the Postgres table. Test fixture only.
 	staticEgressProvisioningSources map[string][]StaticEgressIPGrant
 	provisionedStaticEgressIPs      map[string]map[string]netip.Addr // accountID → customerIP → Addr
+	// staticEgressAddresses is the operator inventory (ADR-20261128090000).
+	staticEgressAddresses map[netip.Addr]StaticEgressAddress
 	// githubBindings is keyed by appID. Holds the (install_id,
 	// repo_full_name, production_branch) tuple the /oauth/callback
 	// handler writes after verifying the install against api.github.com
@@ -25937,7 +25939,7 @@ func (m *MemStore) CreateAlertRule(_ context.Context, in AlertRule) (AlertRule, 
 	if in.RecoveryConfirmationChecks == 0 {
 		in.RecoveryConfirmationChecks = 1
 	}
-	if !validMCPProtocolAlert(in) || !validAlertRollbackWindow(in) || !validAlertObservationMode(in) || !validAlertRecoveryConfirmation(in) || (len(in.CustomMetricLabels) > 0 && in.Metric != AlertMetricCustomMetric) {
+	if !validMCPProtocolAlert(in) || !validAlertRollbackWindow(in) || !validAlertFailureFilter(in) || !validAlertObservationMode(in) || !validAlertRecoveryConfirmation(in) || (len(in.CustomMetricLabels) > 0 && in.Metric != AlertMetricCustomMetric) {
 		return AlertRule{}, ErrInvalidArgument
 	}
 	in.CustomMetricLabels = cloneCustomMetricLabels(in.CustomMetricLabels)
@@ -25977,7 +25979,7 @@ func (m *MemStore) CreateAlertRuleIfUnderQuota(_ context.Context, in AlertRule, 
 	if in.RecoveryConfirmationChecks == 0 {
 		in.RecoveryConfirmationChecks = 1
 	}
-	if !validMCPProtocolAlert(in) || !validAlertRollbackWindow(in) || !validAlertObservationMode(in) || !validAlertRecoveryConfirmation(in) || (len(in.CustomMetricLabels) > 0 && in.Metric != AlertMetricCustomMetric) {
+	if !validMCPProtocolAlert(in) || !validAlertRollbackWindow(in) || !validAlertFailureFilter(in) || !validAlertObservationMode(in) || !validAlertRecoveryConfirmation(in) || (len(in.CustomMetricLabels) > 0 && in.Metric != AlertMetricCustomMetric) {
 		return AlertRule{}, ErrInvalidArgument
 	}
 	in.CustomMetricLabels = cloneCustomMetricLabels(in.CustomMetricLabels)
@@ -26153,6 +26155,12 @@ func (m *MemStore) UpdateAlertRule(_ context.Context, id string, p UpdateAlertRu
 	if p.NotifyResolved != nil {
 		r.NotifyResolved = *p.NotifyResolved
 	}
+	if p.JobName != nil {
+		r.JobName = *p.JobName
+	}
+	if p.CronID != nil {
+		r.CronID = *p.CronID
+	}
 	// Action (issue #976 / ADR-122 / SAFE-RELEASES-B). Pointer PATCH
 	// shape so a missing field leaves the row alone. Mirrors the
 	// pgstore's coalesce($N, action) in the UPDATE statement.
@@ -26162,7 +26170,7 @@ func (m *MemStore) UpdateAlertRule(_ context.Context, id string, p UpdateAlertRu
 	if p.PostDeployRollbackWindowSeconds != nil {
 		r.PostDeployRollbackWindowSeconds = *p.PostDeployRollbackWindowSeconds
 	}
-	if !validMCPProtocolAlert(r) || !validAlertRollbackWindow(r) || !validAlertObservationMode(r) || !validAlertRecoveryConfirmation(r) ||
+	if !validMCPProtocolAlert(r) || !validAlertRollbackWindow(r) || !validAlertFailureFilter(r) || !validAlertObservationMode(r) || !validAlertRecoveryConfirmation(r) ||
 		!alertScopeEditAllowed(before, p, r.ObserveOnly) {
 		return AlertRule{}, ErrInvalidArgument
 	}
@@ -29595,6 +29603,9 @@ func (m *MemStore) ProvisionedStaticEgressIPExists(_ context.Context, accountID 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, ok := m.provisionedStaticEgressIPs[accountID][ip.String()]
+	if m.staticEgressAddressGrantedLocked(accountID, ip) {
+		return true, nil
+	}
 	for _, grants := range m.staticEgressProvisioningSources {
 		for _, grant := range grants {
 			if grant.AccountID == accountID && grant.IP == ip {
