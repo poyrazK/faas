@@ -61,10 +61,14 @@ func TestPostgresUsageTags(t *testing.T) {
 	if err != nil || len(logged) != 1 || len(logged[0].Tags) != 2 || logged[0].Tags[1] != "tier=free" {
 		t.Fatalf("request log = %+v, %v", logged, err)
 	}
-	// 40 settled plus a 70 reservation passes 100; an untagged call does not
-	// read the limit.
+	// 40 settled plus a 70 reservation passes 100: the tag is not spent, the
+	// call is too big for its 60 left (ADR-20261128190000), which a call
+	// naming no output ceiling is capped to. An untagged call does not read
+	// the limit.
 	spec.AIReservedCostMillicents = 70
-	if refused, err := backend.Admit(ctx, spec); err != nil || refused.Granted || refused.Reason != ReasonTagDailyCostLimit {
+	if refused, err := backend.Admit(ctx, spec); err != nil || refused.Granted ||
+		refused.Reason != ReasonTagDailyCostLimit+ReasonReservationSuffix ||
+		refused.AIBudgetLeft == nil || refused.AIBudgetLeft.CostMillicents != 60 {
 		t.Fatalf("over the settled day = %+v, %v", refused, err)
 	}
 	spec.AITags = nil

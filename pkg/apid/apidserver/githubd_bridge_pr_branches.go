@@ -291,7 +291,7 @@ func (s *server) reopenPullRequestBranchData(ctx context.Context, app state.App,
 // pullRequestBranchMissesBinding reports whether app has a production
 // binding of a database its pull requests get whose environment key branch's
 // scope does not bind. A pull request gets a database with previews copy that
-// existed at the branch point (a later one has nothing to copy as of then), or
+// existed when the branch was made (a later one has nothing to copy), or
 // one with previews empty while app has the preview databases capability; the
 // branch data reconciler would otherwise fail on every reopen.
 func (s *server) pullRequestBranchMissesBinding(ctx context.Context, acct state.Account, app state.App, branch state.ProjectEnvironmentBranch) (bool, error) {
@@ -311,7 +311,7 @@ func (s *server) pullRequestBranchMissesBinding(ctx context.Context, acct state.
 	for _, database := range databases {
 		switch database.Previews {
 		case managedpostgres.PreviewsCopy:
-			previewed[database.Name] = !database.CreatedAt.After(branch.BranchPoint)
+			_, previewed[database.Name] = environmentBranchCopyPoint(branch, database)
 		case managedpostgres.PreviewsEmpty:
 			previewed[database.Name] = empties
 		}
