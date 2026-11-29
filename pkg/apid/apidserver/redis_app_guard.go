@@ -29,6 +29,14 @@ var managedCacheAppRoutes = map[string]bool{
 	// Purging a deleted cache frees its name; the name-taken refusal of
 	// redis create sends the customer here.
 	"POST /v1/deleted-apps/{id}/purge": true,
+	// Alert rules on a cache's usage samples (ADR-20261116192126
+	// amendment 2) are set on the cache's app; they never change it.
+	"POST /v1/apps/{slug}/alerts":                      true,
+	"PATCH /v1/apps/{slug}/alerts/{id}":                true,
+	"DELETE /v1/apps/{slug}/alerts/{id}":               true,
+	"POST /v1/apps/{slug}/alerts/{id}/rotate-secret":   true,
+	"POST /v1/apps/{slug}/alert-presets/{name}/enable": true,
+	"POST /v1/apps/{slug}/alert-presets/{name}/test":   true,
 }
 
 // refuseManagedCacheAppChange refuses a mutating /v1 app route that

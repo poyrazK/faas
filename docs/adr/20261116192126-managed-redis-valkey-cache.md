@@ -330,6 +330,27 @@ closed by a later slice:
   the size the customer chose, would advertise memory the cache can't use.
   Existing caches move to the new VM size on their next `redis update` or
   resize (the handoff recomputes RAM).
+- **Amendment 2 (2026-11-30): usage samples and cache alerts.** Owner asked
+  for usage stats in `redis get` and alerts on memory, evictions and a cache
+  restarting empty. A sampler that opened its own connection would wake
+  parked caches and count as activity, so sampling rides on client sessions:
+  a `redisSession` whose leg is attached, with nothing outstanding and no
+  MULTI, WATCH or subscription, sends one `INFO server memory stats clients
+  keyspace` before forwarding the client's command, at most once a minute per
+  cache per gatewayd-internal, and reads that reply itself
+  (`pkg/gateway/redis_stats.go`). Samples go to
+  `managed_valkey_cache_samples` (7 days), written off the session path; a
+  full queue drops them. A cache nobody uses has no samples and its memory
+  cannot change. Each sample stores the eviction delta against the previous
+  sample of the same Valkey `run_id`, and marks a reset when a new `run_id`
+  appears on a deployment that already had another: a snapshot wake keeps
+  the `run_id`, and a resize or update is a new deployment. `GET
+  /v1/redis/{name}` returns the latest sample as `usage`. Alert metrics
+  `cache_memory_used_pct` (highest sample), `cache_evicted_keys` and
+  `cache_resets` are app-scoped on the cache's app, webhook action only, with
+  route-alert windows; presets `cache_memory_high` (≥ 90% over 15 min) and
+  `cache_reset` (any in 1 h). The cache guard allows the alert rule and
+  preset routes on a cache's app; they never change it.
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session

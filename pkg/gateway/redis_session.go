@@ -97,6 +97,12 @@ type redisSession struct {
 
 	pending atomic.Int64 // replies the cache still owes the client
 	swallow atomic.Int64 // replay replies to drop before pending ones
+	// capture counts INFO replies the session asked for itself (usage
+	// samples, redis_stats.go); they come before any pending reply.
+	capture    atomic.Int64
+	stats      *RedisStatsRecorder
+	statsAppID string
+	endpoint   ServiceEndpoint // the current leg's replica, for samples
 	// drained is signalled when pending reaches zero or a leg ends, so a
 	// reply the session makes itself waits behind the cache's replies to
 	// earlier commands (see writeOwnReply).
@@ -175,6 +181,8 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 			return false, s.writeOwnReply(ctx, []byte(redisUnavailableReply))
 		}
 	}
+	// Before remember: an EXEC still runs inside its transaction.
+	s.maybeSample()
 	s.remember(cmd)
 
 	s.mu.Lock()
@@ -226,6 +234,34 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 		}
 	}
 	return cmd.name == "QUIT", nil
+}
+
+// maybeSample sends the cache one INFO for a usage sample when this cache is
+// due one and the leg is quiet: attached, no reply outstanding, no replay
+// reply pending and no transaction, WATCH or subscription. It runs on the
+// client goroutine, so it never interleaves with a command being written.
+func (s *redisSession) maybeSample() {
+	if s.stats == nil || s.pending.Load() != 0 || s.swallow.Load() != 0 || s.capture.Load() != 0 {
+		return
+	}
+	s.mu.Lock()
+	up := s.up
+	quiet := up != nil && !s.pinned && !s.multi && !s.watch
+	s.mu.Unlock()
+	if !quiet || !s.stats.claim(s.statsAppID) {
+		return
+	}
+	s.capture.Add(1)
+	if _, err := up.Write(redisStatsCommand); err != nil {
+		s.capture.Add(-1)
+	}
+}
+
+// setEndpoint records the replica the current leg reached.
+func (s *redisSession) setEndpoint(endpoint ServiceEndpoint) {
+	s.mu.Lock()
+	s.endpoint = endpoint
+	s.mu.Unlock()
 }
 
 // localReply answers the commands a detached session can answer itself.
@@ -318,6 +354,7 @@ func (s *redisSession) attach(ctx context.Context) error {
 	// sent it separately, which is harmless either way.
 	s.swallow.Store(int64(len(replay)))
 	s.pending.Store(0)
+	s.capture.Store(0)
 	go s.pump(local, legDone)
 	for _, c := range replay {
 		if _, err := local.Write(c); err != nil {
@@ -346,8 +383,13 @@ func (s *redisSession) pump(up net.Conn, legDone chan struct{}) {
 	for {
 		var dst io.Writer = &lockedWriter{mu: &s.clientMu, w: s.client}
 		dropping := s.swallow.Load() > 0
-		if dropping {
+		var sample *boundedBuffer
+		switch {
+		case dropping:
 			dst = io.Discard
+		case s.capture.Load() > 0:
+			sample = &boundedBuffer{limit: redisStatsMaxReply}
+			dst = sample
 		}
 		kind, err := respCopyValue(r, dst)
 		if err != nil {
@@ -359,6 +401,16 @@ func (s *redisSession) pump(up net.Conn, legDone chan struct{}) {
 		}
 		if dropping {
 			s.swallow.Add(-1)
+			continue
+		}
+		if sample != nil {
+			s.capture.Add(-1)
+			if !sample.overflow {
+				s.mu.Lock()
+				endpoint := s.endpoint
+				s.mu.Unlock()
+				s.stats.record(s.statsAppID, endpoint, sample.Bytes())
+			}
 			continue
 		}
 		if s.pending.Add(-1) == 0 {

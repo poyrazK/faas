@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,7 +80,34 @@ func (s *server) getRedisCache(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		response.BoundApps = bound
 	}
+	response.Usage = s.redisCacheUsage(r.Context(), app.ID)
 	writeJSON(w, http.StatusOK, response)
+}
+
+// redisCacheUsage is the cache's latest usage sample, or nil when there is
+// none yet or the store keeps none.
+func (s *server) redisCacheUsage(ctx context.Context, appID string) *api.RedisCacheUsage {
+	stats, ok := s.store.(state.ManagedValkeyStatsStore)
+	if !ok {
+		return nil
+	}
+	sample, err := stats.LatestManagedValkeyCacheSample(ctx, appID)
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(ctx, "apid: read managed cache usage", "cache_app_id", appID, "err", err)
+		}
+		return nil
+	}
+	usage := &api.RedisCacheUsage{
+		SampledAt: sample.SampledAt, UsedMemoryBytes: sample.UsedMemoryBytes, MaxMemoryBytes: sample.MaxmemoryBytes,
+		Keys: sample.Keys, EvictedKeys: sample.EvictedKeys, ExpiredKeys: sample.ExpiredKeys,
+		KeyspaceHits: sample.KeyspaceHits, KeyspaceMisses: sample.KeyspaceMisses,
+		ConnectedClients: sample.ConnectedClients, UptimeSeconds: sample.UptimeSeconds,
+	}
+	if sample.MaxmemoryBytes > 0 {
+		usage.UsedMemoryPct = math.Round(float64(sample.UsedMemoryBytes)*1000/float64(sample.MaxmemoryBytes)) / 10
+	}
+	return usage
 }
 
 // loadRedisCache resolves {name} to the caller's cache app.

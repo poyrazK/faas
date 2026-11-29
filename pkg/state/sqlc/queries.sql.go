@@ -16547,6 +16547,27 @@ func (q *Queries) DeleteLogArchiveErasure(ctx context.Context, db DBTX, accountI
 	return err
 }
 
+const deleteManagedValkeyCacheSamplesBefore = `-- name: DeleteManagedValkeyCacheSamplesBefore :execrows
+DELETE FROM managed_valkey_cache_samples
+WHERE ctid IN (
+    SELECT ctid FROM managed_valkey_cache_samples
+    WHERE sampled_at < $1::timestamptz
+    LIMIT $2::integer)
+`
+
+type DeleteManagedValkeyCacheSamplesBeforeParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+func (q *Queries) DeleteManagedValkeyCacheSamplesBefore(ctx context.Context, db DBTX, arg DeleteManagedValkeyCacheSamplesBeforeParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteManagedValkeyCacheSamplesBefore, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNotificationChannel = `-- name: DeleteNotificationChannel :execrows
 DELETE FROM notification_channels WHERE account_id = $1::uuid AND id = $2::uuid
 `
@@ -37671,6 +37692,82 @@ func (q *Queries) InsertManagedPostgresUsageImport(ctx context.Context, db DBTX,
 	return err
 }
 
+const insertManagedValkeyCacheSample = `-- name: InsertManagedValkeyCacheSample :execrows
+INSERT INTO managed_valkey_cache_samples (
+    app_id, sampled_at, deployment_id, instance_id, run_id,
+    used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds, evicted_delta, reset)
+SELECT $1::uuid, $2::timestamptz,
+    $3::text, $4::text, $5::text,
+    $6::bigint, $7::bigint,
+    $8::bigint, $9::bigint,
+    $10::bigint, $11::bigint,
+    $12::bigint, $13::bigint,
+    $14::integer, $15::bigint,
+    GREATEST($10::bigint - COALESCE((
+        SELECT p.evicted_keys FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid AND p.run_id = $5::text
+          AND p.sampled_at < $2::timestamptz
+        ORDER BY p.sampled_at DESC LIMIT 1), 0), 0),
+    NOT EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid AND p.run_id = $5::text)
+    AND $3::text <> ''
+    AND EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid
+          AND p.deployment_id = $3::text
+          AND p.run_id <> $5::text)
+ON CONFLICT (app_id, sampled_at) DO NOTHING
+`
+
+type InsertManagedValkeyCacheSampleParams struct {
+	AppID            pgtype.UUID
+	SampledAt        pgtype.Timestamptz
+	DeploymentID     string
+	InstanceID       string
+	RunID            string
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+}
+
+// One INFO sample of a cache (ADR-20261116192126 amendment 2).
+// evicted_delta counts evictions since the last sample of the same Valkey
+// run. reset marks the first sample of a run on a deployment that already
+// had another run: Valkey restarted empty without a resize or update.
+func (q *Queries) InsertManagedValkeyCacheSample(ctx context.Context, db DBTX, arg InsertManagedValkeyCacheSampleParams) (int64, error) {
+	result, err := db.Exec(ctx, insertManagedValkeyCacheSample,
+		arg.AppID,
+		arg.SampledAt,
+		arg.DeploymentID,
+		arg.InstanceID,
+		arg.RunID,
+		arg.UsedMemoryBytes,
+		arg.RssBytes,
+		arg.MaxmemoryBytes,
+		arg.Keys,
+		arg.EvictedKeys,
+		arg.ExpiredKeys,
+		arg.KeyspaceHits,
+		arg.KeyspaceMisses,
+		arg.ConnectedClients,
+		arg.UptimeSeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertMigrationRecovery = `-- name: InsertMigrationRecovery :exec
 INSERT INTO project_migration_recoveries(account_id,attempt_id,project_id,request_id,request_hash,task_id,generation,
 replacement_attempt_id,replacement_release_id,config_version,config_hash,runtime_fingerprints,evidence_hash,resolved_at)
@@ -44933,6 +45030,48 @@ func (q *Queries) LatestInstanceReadinessForTargets(ctx context.Context, db DBTX
 		return nil, err
 	}
 	return items, nil
+}
+
+const latestManagedValkeyCacheSample = `-- name: LatestManagedValkeyCacheSample :one
+SELECT sampled_at, used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds
+FROM managed_valkey_cache_samples
+WHERE app_id = $1::uuid
+ORDER BY sampled_at DESC LIMIT 1
+`
+
+type LatestManagedValkeyCacheSampleRow struct {
+	SampledAt        pgtype.Timestamptz
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+}
+
+func (q *Queries) LatestManagedValkeyCacheSample(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestManagedValkeyCacheSampleRow, error) {
+	row := db.QueryRow(ctx, latestManagedValkeyCacheSample, appID)
+	var i LatestManagedValkeyCacheSampleRow
+	err := row.Scan(
+		&i.SampledAt,
+		&i.UsedMemoryBytes,
+		&i.RssBytes,
+		&i.MaxmemoryBytes,
+		&i.Keys,
+		&i.EvictedKeys,
+		&i.ExpiredKeys,
+		&i.KeyspaceHits,
+		&i.KeyspaceMisses,
+		&i.ConnectedClients,
+		&i.UptimeSeconds,
+	)
+	return i, err
 }
 
 const latestRetainedRollbackDeployment = `-- name: LatestRetainedRollbackDeployment :one
@@ -68358,6 +68497,46 @@ func (q *Queries) ManagedPostgresUsageForSubject(ctx context.Context, db DBTX, a
 		&i.SnapshotByteSeconds,
 		&i.EgressBytes,
 		&i.CostMillicents,
+	)
+	return i, err
+}
+
+const managedValkeyCacheWindowStats = `-- name: ManagedValkeyCacheWindowStats :one
+SELECT
+    COALESCE(MAX(CASE WHEN maxmemory_bytes > 0
+        THEN used_memory_bytes::double precision * 100 / maxmemory_bytes END), 0)::double precision AS max_used_pct,
+    COALESCE(SUM(evicted_delta), 0)::bigint AS evicted_keys,
+    COUNT(*) FILTER (WHERE reset)::bigint AS resets,
+    COUNT(*)::bigint AS samples
+FROM managed_valkey_cache_samples
+WHERE app_id = $1::uuid
+  AND sampled_at >= $2::timestamptz
+  AND sampled_at <= $3::timestamptz
+`
+
+type ManagedValkeyCacheWindowStatsParams struct {
+	AppID pgtype.UUID
+	Since pgtype.Timestamptz
+	Until pgtype.Timestamptz
+}
+
+type ManagedValkeyCacheWindowStatsRow struct {
+	MaxUsedPct  float64
+	EvictedKeys int64
+	Resets      int64
+	Samples     int64
+}
+
+// The cache alert metrics over [since, until]: the highest memory use, the
+// evictions and the resets.
+func (q *Queries) ManagedValkeyCacheWindowStats(ctx context.Context, db DBTX, arg ManagedValkeyCacheWindowStatsParams) (ManagedValkeyCacheWindowStatsRow, error) {
+	row := db.QueryRow(ctx, managedValkeyCacheWindowStats, arg.AppID, arg.Since, arg.Until)
+	var i ManagedValkeyCacheWindowStatsRow
+	err := row.Scan(
+		&i.MaxUsedPct,
+		&i.EvictedKeys,
+		&i.Resets,
+		&i.Samples,
 	)
 	return i, err
 }

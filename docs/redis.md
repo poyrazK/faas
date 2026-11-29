@@ -148,6 +148,49 @@ One change runs at a time: a resize or update while an earlier create, resize
 or update is still starting its VM answers `409 redis_change_in_progress`.
 Retry when `gregale redis get sessions` shows it active.
 
+## Usage and alerts
+
+`gregale redis get sessions` shows the cache's latest usage sample: memory
+used out of its limit, keys, hit rate, evicted keys and connected clients.
+The counters run from the cache's last start.
+
+```text
+Used:      92.4 MiB of 128.0 MiB (72.2%)
+Keys:      18342
+Hit rate:  94.1%
+Evicted:   0 keys since start
+Clients:   3
+Sampled:   2026-11-30T10:42:07Z
+```
+
+Samples are taken while an app is connected, at most once a minute, on that
+app's own connection, so sampling never wakes a parked cache or keeps it
+awake. A cache nobody has used yet shows no sample. Samples are kept for 7
+days.
+
+Alert on a cache like on an app, by its name:
+
+```bash
+gregale alert preset enable cache_memory_high --app sessions --channel OPS_SLACK_ID
+gregale alert preset enable cache_reset --app sessions --channel OPS_SLACK_ID
+gregale alert create --app sessions --metric cache_evicted_keys \
+  --name evictions --comparison gt --threshold 100 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+- `cache_memory_used_pct`: the highest memory use within the window, as a
+  percentage of the limit. The `cache_memory_high` preset fires at 90% over
+  15 minutes.
+- `cache_evicted_keys`: keys the cache evicted within the window to stay
+  under its limit.
+- `cache_resets`: times the cache came back empty within the window, because
+  its VM restarted instead of resuming with its data. A resize or update
+  keeps the data and does not count. The `cache_reset` preset fires on any
+  reset within an hour.
+
+These alerts notify only (channels or webhook) and read samples, so a cache
+with no connected app does not fire them. They take windows of 5m, 15m, 1h,
+6h or 24h.
+
 ## Limits
 
 - Commands that change the server (`CONFIG`, `DEBUG`, `MODULE`, `SHUTDOWN`,

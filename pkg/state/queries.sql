@@ -10380,6 +10380,68 @@ WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY a.slug;
 
+-- name: InsertManagedValkeyCacheSample :execrows
+-- One INFO sample of a cache (ADR-20261116192126 amendment 2).
+-- evicted_delta counts evictions since the last sample of the same Valkey
+-- run. reset marks the first sample of a run on a deployment that already
+-- had another run: Valkey restarted empty without a resize or update.
+INSERT INTO managed_valkey_cache_samples (
+    app_id, sampled_at, deployment_id, instance_id, run_id,
+    used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds, evicted_delta, reset)
+SELECT sqlc.arg(app_id)::uuid, sqlc.arg(sampled_at)::timestamptz,
+    sqlc.arg(deployment_id)::text, sqlc.arg(instance_id)::text, sqlc.arg(run_id)::text,
+    sqlc.arg(used_memory_bytes)::bigint, sqlc.arg(rss_bytes)::bigint,
+    sqlc.arg(maxmemory_bytes)::bigint, sqlc.arg(keys)::bigint,
+    sqlc.arg(evicted_keys)::bigint, sqlc.arg(expired_keys)::bigint,
+    sqlc.arg(keyspace_hits)::bigint, sqlc.arg(keyspace_misses)::bigint,
+    sqlc.arg(connected_clients)::integer, sqlc.arg(uptime_seconds)::bigint,
+    GREATEST(sqlc.arg(evicted_keys)::bigint - COALESCE((
+        SELECT p.evicted_keys FROM managed_valkey_cache_samples p
+        WHERE p.app_id = sqlc.arg(app_id)::uuid AND p.run_id = sqlc.arg(run_id)::text
+          AND p.sampled_at < sqlc.arg(sampled_at)::timestamptz
+        ORDER BY p.sampled_at DESC LIMIT 1), 0), 0),
+    NOT EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = sqlc.arg(app_id)::uuid AND p.run_id = sqlc.arg(run_id)::text)
+    AND sqlc.arg(deployment_id)::text <> ''
+    AND EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = sqlc.arg(app_id)::uuid
+          AND p.deployment_id = sqlc.arg(deployment_id)::text
+          AND p.run_id <> sqlc.arg(run_id)::text)
+ON CONFLICT (app_id, sampled_at) DO NOTHING;
+
+-- name: LatestManagedValkeyCacheSample :one
+SELECT sampled_at, used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds
+FROM managed_valkey_cache_samples
+WHERE app_id = sqlc.arg(app_id)::uuid
+ORDER BY sampled_at DESC LIMIT 1;
+
+-- name: ManagedValkeyCacheWindowStats :one
+-- The cache alert metrics over [since, until]: the highest memory use, the
+-- evictions and the resets.
+SELECT
+    COALESCE(MAX(CASE WHEN maxmemory_bytes > 0
+        THEN used_memory_bytes::double precision * 100 / maxmemory_bytes END), 0)::double precision AS max_used_pct,
+    COALESCE(SUM(evicted_delta), 0)::bigint AS evicted_keys,
+    COUNT(*) FILTER (WHERE reset)::bigint AS resets,
+    COUNT(*)::bigint AS samples
+FROM managed_valkey_cache_samples
+WHERE app_id = sqlc.arg(app_id)::uuid
+  AND sampled_at >= sqlc.arg(since)::timestamptz
+  AND sampled_at <= sqlc.arg(until)::timestamptz;
+
+-- name: DeleteManagedValkeyCacheSamplesBefore :execrows
+DELETE FROM managed_valkey_cache_samples
+WHERE ctid IN (
+    SELECT ctid FROM managed_valkey_cache_samples
+    WHERE sampled_at < sqlc.arg(cutoff)::timestamptz
+    LIMIT sqlc.arg(max_rows)::integer);
+
 -- name: ListManagedValkeyCacheAppIDs :many
 -- The caches among a set of apps, for the idle reaper.
 SELECT app_id::text AS app_id FROM managed_valkey_caches
