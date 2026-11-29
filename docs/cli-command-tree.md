@@ -586,6 +586,10 @@ touch them. The tables below map each earlier name.
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments env list` | `gregale environment env list` |
+| `gregale projects environments env push` | `gregale environment env push` |
+| `gregale projects environments env set` | `gregale environment env set` |
+| `gregale projects environments env unset` | `gregale environment env unset` |
 | `gregale projects environments gitops adoption-preview` | `gregale environment gitops adopt --dry-run` |
 | `gregale projects environments gitops promotion-plan` | `gregale environment gitops promotion create --dry-run` |
 | `gregale projects environments gitops promotion-pr` | `gregale environment gitops promotion create` |

@@ -116,6 +116,27 @@ environment. Changing only document-only keys refreshes nothing.
 Project configuration keeps its own versions. A change to it is not
 recorded in an app's config history, and no config guard watches it.
 
+### Key by key: `gregale environment env`
+
+`gregale environment env` gives a project environment the same verbs as
+`gregale env`, without rewriting the whole document:
+
+```bash
+gregale environment env set shop staging STRIPE_KEY=sk_test_123
+gregale environment env set shop staging LOG_LEVEL=debug --plain
+gregale environment env push shop staging --file .env.staging
+gregale environment env list shop staging
+gregale environment env unset shop staging LOG_LEVEL --plain
+```
+
+Values are sealed unless you pass `--plain`: sealed ones become the
+environment's shared secrets, plain ones are written into the configuration
+document. Plain keys must be upper case, and a value that looks like a
+credential is refused as plain. A key is one kind: setting it as the other
+kind replaces it, and the CLI says so. A plain write only changes the keys
+you name; if someone else changes the document at the same moment, the CLI
+reads it again and retries, so no change is lost.
+
 ## Config history
 
 Every change to an app's variables or secrets records a config revision of

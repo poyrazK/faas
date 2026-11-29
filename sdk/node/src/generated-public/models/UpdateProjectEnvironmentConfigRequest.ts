@@ -7,5 +7,13 @@
  */
 export type UpdateProjectEnvironmentConfigRequest = {
   values: Record<string, any>;
+  /**
+   * The version the caller read. When set, the write answers 409
+   * `project_environment_config_changed` if another version was stored
+   * since; 0 means the environment had no configuration
+   * (ADR-20261128195037 §1.6).
+   *
+   */
+  expected_version?: number;
 };
 

@@ -93,6 +93,16 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    changes are recorded in the project environment's config versions and listed
    by `environment env history`.
 
+   **Amendment (slice 3c, 2026-11-29):** as built, a plain write reads the
+   document and writes it back with `expected_version`, a new optional field
+   of `PUT …/config`; the server checks it under the row lock it already takes
+   and answers `409 project_environment_config_changed` when another version
+   was stored since, and the CLI re-reads and retries (3 attempts). Plain keys
+   follow ADR-1136 (upper case) and the document's existing refusal of
+   secret-shaped names. Switching a key's kind is done by the CLI: it writes
+   the new kind, then removes the other. `environment env history` is not
+   built; config versions are not listable yet.
+
 ### 2. Sealed version history
 
 1. **Table `app_secret_versions`** (and `project_environment_secret_versions`):

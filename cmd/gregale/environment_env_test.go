@@ -87,7 +87,7 @@ func (f *fakeEnvironmentEnv) serve(t *testing.T) {
 // lists both kinds (ADR-20261128195037 §1.6).
 func TestEnvironmentEnv(t *testing.T) {
 	main.ResetJSONOut(t)
-	f := &fakeEnvironmentEnv{sealed: map[string]bool{"OLD_TOKEN": true}, doc: map[string]json.RawMessage{"LOG_LEVEL": json.RawMessage(`"info"`), "region": json.RawMessage(`"us"`)}, version: 4}
+	f := &fakeEnvironmentEnv{sealed: map[string]bool{"OLD_MODE": true}, doc: map[string]json.RawMessage{"LOG_LEVEL": json.RawMessage(`"info"`), "region": json.RawMessage(`"us"`)}, version: 4}
 	f.serve(t)
 	run := func(args ...string) int { return main.Run(append([]string{"environment", "env"}, args...)) }
 
@@ -100,10 +100,10 @@ func TestEnvironmentEnv(t *testing.T) {
 	}
 	// A plain write retries after a concurrent change and removes the sealed copy.
 	f.conflict = 1
-	if code := run("set", "shop", "staging", "OLD_TOKEN=visible", "--plain"); code != 0 {
+	if code := run("set", "shop", "staging", "OLD_MODE=visible", "--plain"); code != 0 {
 		t.Fatalf("set plain exit %d", code)
 	}
-	if f.sealed["OLD_TOKEN"] || string(f.doc["OLD_TOKEN"]) != `"visible"` {
+	if f.sealed["OLD_MODE"] || string(f.doc["OLD_MODE"]) != `"visible"` {
 		t.Fatalf("after plain: sealed=%v doc=%v", f.sealed, f.doc)
 	}
 	// Plain keys are upper case, and credentials are refused as plain.
@@ -118,7 +118,7 @@ func TestEnvironmentEnv(t *testing.T) {
 		t.Fatalf("refused sets wrote %v", f.writes[before:])
 	}
 	// unset --plain removes from the document; unset alone removes sealed.
-	if code := run("unset", "shop", "staging", "OLD_TOKEN", "--plain"); code != 0 || f.doc["OLD_TOKEN"] != nil {
+	if code := run("unset", "shop", "staging", "OLD_MODE", "--plain"); code != 0 || f.doc["OLD_MODE"] != nil {
 		t.Fatalf("unset plain exit %d doc=%v", code, f.doc)
 	}
 	if code := run("unset", "shop", "staging", "LOG_LEVEL"); code != 0 || f.sealed["LOG_LEVEL"] {

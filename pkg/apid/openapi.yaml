@@ -46756,6 +46756,11 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'expected_version is no longer the latest version (project_environment_config_changed), or Git owns the configuration.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/projects/{slug}/environments/{environment}/secrets:
@@ -127107,6 +127112,15 @@ components:
           type: object
           additionalProperties: true
           maxProperties: 256
+        expected_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            The version the caller read. When set, the write answers 409
+            `project_environment_config_changed` if another version was stored
+            since; 0 means the environment had no configuration
+            (ADR-20261128195037 §1.6).
 
     ProjectEnvironmentConfigResponse:
       description: Latest immutable non-secret configuration snapshot for a project environment.
