@@ -50,3 +50,64 @@ runtime from outside `.output` are not shipped in the smaller layout; put them
 in `public/` or `server/assets/` so Nuxt copies them into `.output`.
 
 See [App layer](build.md#app-layer) and [Plans and pricing](plans.md).
+
+## Add PostgreSQL
+
+```bash
+gregale add postgres --app my-app
+```
+
+The connection URL arrives as `DATABASE_URL`, through a connection pooler in
+transaction mode. With [postgres.js](https://github.com/porsager/postgres),
+open the pool on first use in a server utility, and turn off prepared
+statements:
+
+```ts
+// server/utils/db.ts
+import postgres from 'postgres';
+
+let sql: postgres.Sql | undefined;
+
+export function db() {
+  sql ??= postgres(process.env.DATABASE_URL!, { max: 5, prepare: false });
+  return sql;
+}
+```
+
+Run migrations as a release command with their own credential, which only
+the release command receives:
+
+```bash
+gregale postgres attach my-app-postgres my-app --access migration --env MIGRATION_DATABASE_URL
+```
+
+A release command means the deployment ships `node_modules` (see
+[Plans and the app layer](#plans-and-the-app-layer)), and Nuxt's build tools
+make that large: a small app measured 529 MB, over the Hobby plan's 512 MB.
+Keep runtime packages in `dependencies` and the rest in `devDependencies`,
+then remove the development dependencies after the build:
+
+```json
+{
+  "scripts": {
+    "build": "nuxt build && npm prune --omit=dev"
+  }
+}
+```
+
+The server in `.output` bundles what it needs, so the same app measured
+227 MB this way. The example repository below skips the prune in a git
+checkout, so local builds keep their tools.
+
+## Example repository
+
+[gregale-dev/nuxt-postgres](https://github.com/gregale-dev/nuxt-postgres) is
+a Nuxt 4 notes app on this page's setup: server-rendered with `useFetch`, API
+routes in `server/api/`, postgres.js, and migrations as the release command.
+Its `gregale.yaml` creates the database, so one command deploys both:
+
+```bash
+git clone https://github.com/gregale-dev/nuxt-postgres
+cd nuxt-postgres
+gregale deploy --name my-nuxt-app
+```
