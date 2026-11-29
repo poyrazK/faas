@@ -10187,6 +10187,7 @@ const triggerServiceWakeAhead = sched.TriggerServiceWakeAhead
 // restores. A parked target starting to wake may itself wake its measured
 // targets ahead (ADR-977), up to the depth limit.
 func (h *Handler) ensureServiceCapacity(ctx context.Context, app App, trigger string) error {
+	ctx = withoutRequestExecution(ctx)
 	limits, ok := api.LimitsFor(app.Plan)
 	if !ok {
 		limits = api.Limits{}

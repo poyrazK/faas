@@ -87,3 +87,22 @@ func TestRequestExecutionDoesNotInferPath(t *testing.T) {
 		t.Errorf("request with more than one wake: %+v", got)
 	}
 }
+
+// A wake started on another app's behalf (wake-ahead, service wakes) keeps the
+// request's other values but never writes into its execution record.
+func TestWakeOnAnotherAppsBehalfDoesNotTagTheRequest(t *testing.T) {
+	var execution requestExecution
+	ctx := context.WithValue(t.Context(), requestExecutionKey{}, &execution)
+	detached := withoutRequestExecution(context.WithoutCancel(ctx))
+	observeWakeWait(detached, requestExecution{path: "snapshot_restore", wakeID: "dependency"}, time.Second)
+	if execution != (requestExecution{}) {
+		t.Fatalf("dependency wake tagged the request: %+v", execution)
+	}
+	observeWakeWait(ctx, requestExecution{path: "fresh_boot", wakeID: "own"}, time.Millisecond)
+	if got := execution.finish(true); got.wakeID != "own" || got.path != "fresh_boot" {
+		t.Fatalf("own wake not recorded: %+v", got)
+	}
+	if plain := withoutRequestExecution(t.Context()); plain != t.Context() {
+		t.Fatal("context without a record should pass through unchanged")
+	}
+}

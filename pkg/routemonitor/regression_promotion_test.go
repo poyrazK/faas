@@ -56,6 +56,52 @@ func TestRegressionStateComparesFirstSettledWindowAfterPromotion(t *testing.T) {
 	}
 }
 
+// A gap or a missed check in the first window after a release must not drop
+// the previous release's reference: the next scored window still compares
+// with it, not with the new release's own previous window.
+func TestRegressionStateKeepsPromotionReferenceAcrossFirstWindowGap(t *testing.T) {
+	anchor := time.Date(2026, 11, 27, 14, 30, 0, 0, time.UTC)
+	route := api.RouteMonitorRoute{Method: "POST", Path: "/checkout", MaxP95MS: 550}
+	for _, tc := range []struct {
+		name  string
+		first func(RegressionState, api.RouteMonitorReport) RegressionState
+	}{
+		{"telemetry gap", func(prior RegressionState, report api.RouteMonitorReport) RegressionState {
+			until := anchor.Add(RegressionWindow)
+			report.CheckedAt = until.Add(api.RequestAnalyticsSettleLag)
+			return UpdateRegressionState(prior, report, until, "incomplete_telemetry", nil)
+		}},
+		{"missed check", func(prior RegressionState, _ api.RouteMonitorReport) RegressionState { return prior }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := RegressionState{
+				RouteMonitorRegressionShadow: api.RouteMonitorRegressionShadow{DeploymentID: "stable", Revision: 2, WindowUntil: anchor},
+				HealthyWindows: []RegressionHealthyWindow{{RouteIndex: 0, BudgetMS: 550, Window: api.RouteMonitorRegressionWindow{
+					From: anchor.Add(-RegressionWindow), Until: anchor, Requests: 200, BreachMin: 8, BreachMax: 8,
+				}}},
+			}
+			report := api.RouteMonitorReport{
+				DeploymentID: "new", Revision: 2, ObservationAnchor: &anchor,
+				Routes: []api.RouteMonitorFinding{{Route: route}},
+			}
+			afterFirst := tc.first(prior, report)
+			until := anchor.Add(2 * RegressionWindow)
+			report.CheckedAt = until.Add(api.RequestAnalyticsSettleLag)
+			got := UpdateRegressionState(afterFirst, report, until, "available", []RegressionObservation{{Route: route,
+				Current: api.RouteMonitorRegressionWindow{From: until.Add(-RegressionWindow), Until: until, Requests: 300, BreachMin: 80, BreachMax: 80},
+				// What the store would pass: the new release's own previous window.
+				Baseline: api.RouteMonitorRegressionWindow{From: anchor, Until: anchor.Add(RegressionWindow), Requests: 300, BreachMin: 80, BreachMax: 80},
+			}})
+			if len(got.Incidents) != 1 || got.Incidents[0].BaselineDeploymentID != "stable" || got.Incidents[0].Baseline.Requests != 200 {
+				t.Fatalf("wanted a regression against the previous release: %+v", got)
+			}
+			if got.Promotion != nil {
+				t.Fatalf("a scored route should use up its reference: %+v", got.Promotion)
+			}
+		})
+	}
+}
+
 func TestRegressionStateRejectsIneligiblePromotionReferences(t *testing.T) {
 	anchor := time.Date(2026, 11, 27, 14, 30, 0, 0, time.UTC)
 	route := api.RouteMonitorRoute{Method: "GET", Path: "/status", MaxP95MS: 550}
@@ -72,7 +118,7 @@ func TestRegressionStateRejectsIneligiblePromotionReferences(t *testing.T) {
 		{"changed budget", anchor, 2, 500, 200, anchor.Add(15 * time.Minute), "available"},
 		{"stale reference", anchor.Add(-75 * time.Minute), 2, 550, 200, anchor.Add(15 * time.Minute), "available"},
 		{"reference overlaps promotion", anchor.Add(15 * time.Minute), 2, 550, 200, anchor.Add(15 * time.Minute), "available"},
-		{"missed first window", anchor, 2, 550, 200, anchor.Add(30 * time.Minute), "available"},
+		{"reference expired", anchor, 2, 550, 200, anchor.Add(75 * time.Minute), "available"},
 		{"sparse current", anchor, 2, 550, 50, anchor.Add(15 * time.Minute), "available"},
 		{"telemetry gap", anchor, 2, 550, 200, anchor.Add(15 * time.Minute), "incomplete_telemetry"},
 	} {

@@ -67,6 +67,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/deployments":                     authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/deployments/latest":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/deployments/{id}/summary":        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{id}/efficiency":     authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/deployments":                    authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/{id}/cancel":        authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/clear-obsolete":     authz.OrgActionDeployApp,

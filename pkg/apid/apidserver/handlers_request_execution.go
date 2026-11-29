@@ -30,7 +30,7 @@ func (s *server) getAppRequestExecutionPaths(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	window, budget, err := parseRequestExecutionWindow(r, time.Now().UTC(), limits.DebugTelemetryRetentionDays, "24h")
+	window, budget, err := parseRequestExecutionWindow(r, time.Now().UTC(), limits.DebugTelemetryRetentionDays, "6h")
 	if err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return

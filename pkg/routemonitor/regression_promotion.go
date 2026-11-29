@@ -13,12 +13,24 @@ import (
 type RegressionState struct {
 	api.RouteMonitorRegressionShadow
 	HealthyWindows []RegressionHealthyWindow `json:"healthy_windows,omitempty"`
+	// Promotion carries the previous release's references across a release
+	// change until each route's first scored window, so a gap in that first
+	// window cannot turn the comparison into the new release against itself.
+	Promotion *RegressionPromotion `json:"promotion,omitempty"`
 }
 
 type RegressionHealthyWindow struct {
 	RouteIndex int                              `json:"route_index"`
 	BudgetMS   int64                            `json:"budget_ms"`
 	Window     api.RouteMonitorRegressionWindow `json:"window"`
+}
+
+// RegressionPromotion is the previous release's healthy references still
+// waiting for a scored window of the new release.
+type RegressionPromotion struct {
+	DeploymentID string                    `json:"deployment_id"`
+	Anchor       time.Time                 `json:"anchor"`
+	Windows      []RegressionHealthyWindow `json:"windows"`
 }
 
 const promotionReferenceMaxAge = time.Hour
@@ -33,8 +45,9 @@ func FirstSettledRegressionWindow(anchor time.Time) time.Time {
 }
 
 // UpdateRegressionState uses the most recent healthy production sample of the
-// same route budget for the first full window after a serving release change.
-// Subsequent windows retain an incident's opening reference until recovery.
+// same route budget for each route's first scored full window after a serving
+// release change, within promotionReferenceMaxAge of the change. Subsequent
+// windows retain an incident's opening reference until recovery.
 func UpdateRegressionState(prior RegressionState, report api.RouteMonitorReport, until time.Time, status string, observations []RegressionObservation) RegressionState {
 	sameRevision := prior.Revision == report.Revision
 	sameScope := sameRevision && prior.DeploymentID == report.DeploymentID
@@ -46,29 +59,17 @@ func UpdateRegressionState(prior RegressionState, report api.RouteMonitorReport,
 	for i, finding := range report.Routes {
 		indexes[[2]string{finding.Route.Method, finding.Route.Path}] = i
 	}
-	anchor := report.ObservationAnchor
-	afterPromotion := !sameScope && sameRevision && prior.DeploymentID != "" && anchor != nil &&
-		until.Equal(FirstSettledRegressionWindow(*anchor))
-	if afterPromotion {
-		observations = slices.Clone(observations)
-		references := make(map[int]RegressionHealthyWindow, len(prior.HealthyWindows))
-		for _, saved := range prior.HealthyWindows {
-			if !saved.Window.Until.After(*anchor) && !saved.Window.Until.Before(anchor.Add(-promotionReferenceMaxAge)) {
-				references[saved.RouteIndex] = saved
-			}
-		}
-		for i, observation := range observations {
-			index, ok := indexes[[2]string{observation.Route.Method, observation.Route.Path}]
-			saved, exists := references[index]
-			if ok && exists && saved.BudgetMS == observation.Route.MaxP95MS {
-				observations[i].Baseline = saved.Window
-				observations[i].BaselineDeploymentID = prior.DeploymentID
-			}
+	promotion := carryPromotion(prior, report, until, sameScope, sameRevision)
+	if promotion != nil && !until.Before(FirstSettledRegressionWindow(promotion.Anchor)) {
+		observations = applyPromotion(promotion, indexes, observations)
+		if len(promotion.Windows) == 0 {
+			promotion = nil
 		}
 	}
 
 	next := RegressionState{
 		RouteMonitorRegressionShadow: EvaluateRegressionShadow(prior.RouteMonitorRegressionShadow, report, until, status, observations),
+		Promotion:                    promotion,
 	}
 	if sameScope {
 		next.HealthyWindows = slices.Clone(prior.HealthyWindows)
@@ -93,4 +94,52 @@ func UpdateRegressionState(prior RegressionState, report api.RouteMonitorReport,
 		}
 	}
 	return next
+}
+
+// carryPromotion returns the previous release's references that may still be
+// compared with the new release at this evaluation, or nil. They are captured
+// when the serving deployment changes under the same monitor revision and
+// expire promotionReferenceMaxAge after the change.
+func carryPromotion(prior RegressionState, report api.RouteMonitorReport, until time.Time, sameScope, sameRevision bool) *RegressionPromotion {
+	var promotion *RegressionPromotion
+	switch {
+	case sameScope && prior.Promotion != nil:
+		promotion = &RegressionPromotion{
+			DeploymentID: prior.Promotion.DeploymentID,
+			Anchor:       prior.Promotion.Anchor,
+			Windows:      slices.Clone(prior.Promotion.Windows),
+		}
+	case !sameScope && sameRevision && prior.DeploymentID != "" && report.ObservationAnchor != nil:
+		anchor := *report.ObservationAnchor
+		promotion = &RegressionPromotion{DeploymentID: prior.DeploymentID, Anchor: anchor}
+		for _, saved := range prior.HealthyWindows {
+			if !saved.Window.Until.After(anchor) && !saved.Window.Until.Before(anchor.Add(-promotionReferenceMaxAge)) {
+				promotion.Windows = append(promotion.Windows, saved)
+			}
+		}
+	}
+	if promotion == nil || len(promotion.Windows) == 0 || until.After(promotion.Anchor.Add(promotionReferenceMaxAge)) {
+		return nil
+	}
+	return promotion
+}
+
+// applyPromotion compares each matching route with the previous release's
+// reference. A route's reference is used up once its window has enough
+// requests to be scored; a sparse window keeps it for the next one.
+func applyPromotion(promotion *RegressionPromotion, indexes map[[2]string]int, observations []RegressionObservation) []RegressionObservation {
+	observations = slices.Clone(observations)
+	for i, observation := range observations {
+		index, ok := indexes[[2]string{observation.Route.Method, observation.Route.Path}]
+		position := slices.IndexFunc(promotion.Windows, func(s RegressionHealthyWindow) bool { return s.RouteIndex == index })
+		if !ok || position < 0 || promotion.Windows[position].BudgetMS != observation.Route.MaxP95MS {
+			continue
+		}
+		observations[i].Baseline = promotion.Windows[position].Window
+		observations[i].BaselineDeploymentID = promotion.DeploymentID
+		if observation.Current.Requests >= regressionMinRequests {
+			promotion.Windows = slices.Delete(promotion.Windows, position, position+1)
+		}
+	}
+	return observations
 }

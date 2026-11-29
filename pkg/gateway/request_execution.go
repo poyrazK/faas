@@ -24,6 +24,16 @@ func recordWakeResult(ctx context.Context, id string, method WakeMethod) {
 	}
 }
 
+// withoutRequestExecution detaches ctx from the request's execution record.
+// A wake started on another app's behalf (wake-ahead, service wakes) must not
+// write that app's wake into the request, and it may outlive the handler.
+func withoutRequestExecution(ctx context.Context) context.Context {
+	if observation, _ := ctx.Value(requestExecutionKey{}).(*requestExecution); observation == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, requestExecutionKey{}, (*requestExecution)(nil))
+}
+
 func observeWakeWait(ctx context.Context, result requestExecution, wait time.Duration) {
 	observation, _ := ctx.Value(requestExecutionKey{}).(*requestExecution)
 	if observation != nil {
