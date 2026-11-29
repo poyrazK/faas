@@ -675,9 +675,10 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
-- A `waf` rule in block mode refuses only what its in-path check sees: the
-  first 12 fields of an uncompressed body. Once sampled detections are
-  released to your account, an attack the rule let through (past those
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
   fields, in a compressed body, or when the check was skipped under load)
   that the sampled check finds later also counts as a refusal, so a client
   that keeps sending one is boxed. Its request was already served; the box

@@ -578,7 +578,7 @@ var catalog = []Spec{
 	{
 		Key:   EdgeWAFSampledPenalty,
 		Label: "Edge WAF penalties from sampled detections",
-		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking and edge_penalty_box: when a block-mode waf rule with a penalty lets a request through " +
+		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking, edge_penalty_box, edge_waf_strict_inspection and edge_waf_inline_body: when a block-mode waf rule with a penalty lets a request through " +
 			"(an attack past the in-path body bound, in a compressed body, or a skipped check) and the off-path check then detects it, the detection counts toward the rule's penalty box " +
 			"like a refusal, so the client's next requests are refused. Cookie-only and oversized detections never count. Off by default because existing penalties start boxing clients they did not box before.",
 		ADR:        "ADR-831",

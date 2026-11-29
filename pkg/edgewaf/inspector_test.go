@@ -223,6 +223,12 @@ func TestInspectorPenalizesDetection(t *testing.T) {
 		"attack only in a cookie": {s: sample(http.MethodGet, "/", http.Header{"Cookie": {"pref=1' OR 1=1--"}}, ""),
 			want: []call{{cookiesOnly: true}}},
 		"clean request": {s: sample(http.MethodPost, "/api/orders", nil, `{"note":"leave at the door","id":7}`)},
+		// A URI past the bound is a detection on its own, which never boxes;
+		// an attack scored elsewhere in the same request still does.
+		"oversized URI alone": {s: strictSample(sample(http.MethodPost, "/api/orders?pad="+strings.Repeat("a", api.EdgeWAFMaxInspectURIBytes), nil, `{"note":"leave at the door"}`)),
+			want: []call{{oversized: true}}},
+		"oversized URI with a body attack": {s: strictSample(sample(http.MethodPost, "/api/orders?pad="+strings.Repeat("a", api.EdgeWAFMaxInspectURIBytes), nil, `{"note":"1' OR 1=1--","id":7}`)),
+			want: []call{{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []call
@@ -233,4 +239,9 @@ func TestInspectorPenalizesDetection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func strictSample(s gateway.WAFSample) gateway.WAFSample {
+	s.Strict = true
+	return s
 }

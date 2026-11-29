@@ -466,13 +466,3 @@ func (h *Handler) recordPenaltyBoxEvent(r *http.Request, ruleID, appID string) {
 	}
 	rec.RecordEdgeRuleEvent(outcomeEvent(r, ruleID, appID, EdgeRuleEventBoxed))
 }
-
-// recordPenaltyBoxEventValue is recordPenaltyBoxEvent for a box made after
-// the request finished, from the event taken while it was served.
-func (h *Handler) recordPenaltyBoxEventValue(ruleID string, ev EdgeRuleEvent) {
-	rec, ok := h.edgeRuleHits.(PenaltyEventRecorder)
-	if !ok || !rec.SampleEdgePenaltyBox(ruleID) {
-		return
-	}
-	rec.RecordEdgeRuleEvent(ev)
-}

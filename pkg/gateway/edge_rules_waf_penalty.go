@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
@@ -17,31 +18,31 @@ import (
 
 // sampledWAFPenalty returns the func that counts an off-path detection of
 // ruleID toward its penalty box, or nil when the detection would not count:
-// the account is outside edge_waf_sampled_penalty or edge_penalty_box, or
-// the rule has no enforced penalty here. Everything the count needs is taken
-// from r now, because the sampled check runs after the request has finished.
+// no inspector will see the sample; the account is outside
+// edge_waf_sampled_penalty or edge_penalty_box, or outside
+// edge_waf_strict_inspection and edge_waf_inline_body, without which the
+// in-path check reads no body and leaves out rule families the sampled check
+// runs, so the sample would box what this rule never refuses; or the rule
+// has no enforced penalty here. The penalty, client and cross-site flag are
+// taken from r now; the boxed event is built only if a box is made, because
+// the sampled check runs after the request has finished.
 func (h *Handler) sampledWAFPenalty(r *http.Request, app App, ruleID string) func(cookiesOnly, oversized bool) {
-	if h.penaltyBox == nil || !h.edgeFeatureReleased(platformflags.EdgeWAFSampledPenalty, app) ||
-		!h.edgeFeatureReleased(platformflags.EdgePenaltyBox, app) {
+	if h.penaltyBox == nil || h.wafInspector == nil || !h.sampledWAFPenaltyReleased(app) {
 		return nil
 	}
 	p, ok := h.edgeRulePenalty(r, ruleID)
 	if !ok {
 		return nil
 	}
-	hit := h.penaltyBox.Hit
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		hit = h.penaltyBox.HitCrossSite
-	}
 	ip := challengeClientIP(r)
 	if ip == nil {
 		return nil
 	}
-	var event *EdgeRuleEvent
-	if _, ok := h.edgeRuleHits.(PenaltyEventRecorder); ok {
-		ev := outcomeEvent(r, ruleID, app.ID, EdgeRuleEventBoxed)
-		event = &ev
+	hit := h.penaltyBox.Hit
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		hit = h.penaltyBox.HitCrossSite
 	}
+	event := boxedEventLater(r, ruleID, app.ID)
 	return func(cookiesOnly, oversized bool) {
 		// The same detections that block without boxing in-path never box
 		// here: a planted cookie (amendment 18) or an oversized URI.
@@ -49,9 +50,40 @@ func (h *Handler) sampledWAFPenalty(r *http.Request, app App, ruleID string) fun
 			return
 		}
 		h.metrics.ObserveEdgePenalty(app.ID, "boxed")
-		if event != nil {
-			h.recordPenaltyBoxEventValue(ruleID, *event)
+		if rec, ok := h.edgeRuleHits.(PenaltyEventRecorder); ok && rec.SampleEdgePenaltyBox(ruleID) {
+			rec.RecordEdgeRuleEvent(event())
 		}
+	}
+}
+
+func (h *Handler) sampledWAFPenaltyReleased(app App) bool {
+	for _, flag := range []string{platformflags.EdgeWAFSampledPenalty, platformflags.EdgePenaltyBox,
+		platformflags.EdgeWAFStrictInspection, platformflags.EdgeWAFInlineBody} {
+		if !h.edgeFeatureReleased(flag, app) {
+			return false
+		}
+	}
+	return true
+}
+
+// boxedEventLater returns a func that builds r's boxed event when a box is
+// made, after r has finished. With a match context it reads only what the
+// context fixed at match time and resolves the country then, so a request
+// that never boxes costs no GeoIP lookup; without one the event is the
+// request's few header fields, copied now. Either way it is stamped with
+// the time of the box.
+func boxedEventLater(r *http.Request, ruleID, appID string) func() EdgeRuleEvent {
+	if m := edgeRuleMatchContextFrom(r.Context()); m != nil {
+		return func() EdgeRuleEvent {
+			ev := m.event(ruleID, appID, false)
+			ev.Outcome = EdgeRuleEventBoxed
+			return ev
+		}
+	}
+	ev := outcomeEvent(r, ruleID, appID, EdgeRuleEventBoxed)
+	return func() EdgeRuleEvent {
+		ev.At = time.Now().UTC()
+		return ev
 	}
 }
 

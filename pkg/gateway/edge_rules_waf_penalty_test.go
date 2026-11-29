@@ -14,7 +14,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
-var sampledPenaltyFlags = []string{platformflags.EdgeWAFBlocking, platformflags.EdgePenaltyBox, platformflags.EdgeWAFSampledPenalty}
+var sampledPenaltyFlags = []string{platformflags.EdgeWAFBlocking, platformflags.EdgePenaltyBox, platformflags.EdgeWAFSampledPenalty,
+	platformflags.EdgeWAFStrictInspection, platformflags.EdgeWAFInlineBody}
+
+// without returns sampledPenaltyFlags less flag.
+func without(flag string) []string {
+	var out []string
+	for _, f := range sampledPenaltyFlags {
+		if f != flag {
+			out = append(out, f)
+		}
+	}
+	return out
+}
 
 func TestSampledWAFDetectionCountsTowardPenalty(t *testing.T) {
 	app := App{ID: "app-1", AccountID: "acct-1"}
@@ -34,17 +46,16 @@ func TestSampledWAFDetectionCountsTowardPenalty(t *testing.T) {
 		"block rule, skipped in-path check": {mode: api.EdgeWAFModeBlock, inline: WAFInlineSkipped, wantBoxed: true},
 		"cross-site request is boxed briefly": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, crossSite: true, wantBoxed: true,
 			wantMaxLeft: api.EdgePenaltyCrossSiteMaxSeconds * time.Second},
-		"cookie-only detection never boxes": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, cookiesOnly: true},
-		"oversized detection never boxes":   {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, oversized: true},
-		"rule without a penalty":            {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, noPenalty: true},
-		"warn rule never boxes":             {mode: api.EdgeWAFModeWarn, inline: WAFInlineClean},
-		"observe rule never boxes":          {mode: api.EdgeWAFModeObserve, inline: WAFInlineClean},
-		"flag off": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean,
-			flags: []string{platformflags.EdgeWAFBlocking, platformflags.EdgePenaltyBox}},
-		"penalty box flag off": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean,
-			flags: []string{platformflags.EdgeWAFBlocking, platformflags.EdgeWAFSampledPenalty}},
-		"blocking flag off inspects as observe": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean,
-			flags: []string{platformflags.EdgePenaltyBox, platformflags.EdgeWAFSampledPenalty}},
+		"cookie-only detection never boxes":     {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, cookiesOnly: true},
+		"oversized detection never boxes":       {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, oversized: true},
+		"rule without a penalty":                {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, noPenalty: true},
+		"warn rule never boxes":                 {mode: api.EdgeWAFModeWarn, inline: WAFInlineClean},
+		"observe rule never boxes":              {mode: api.EdgeWAFModeObserve, inline: WAFInlineClean},
+		"flag off":                              {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, flags: without(platformflags.EdgeWAFSampledPenalty)},
+		"penalty box flag off":                  {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, flags: without(platformflags.EdgePenaltyBox)},
+		"strict inspection off":                 {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, flags: without(platformflags.EdgeWAFStrictInspection)},
+		"in-path body checks off":               {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, flags: without(platformflags.EdgeWAFInlineBody)},
+		"blocking flag off inspects as observe": {mode: api.EdgeWAFModeBlock, inline: WAFInlineClean, flags: without(platformflags.EdgeWAFBlocking)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rule := &EdgeRuleWAFResolved{ID: "rule-1", AccountID: "acct-1", ParanoiaLevel: 1, AnomalyThreshold: 5, Mode: tc.mode}
