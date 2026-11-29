@@ -12971,6 +12971,9 @@
       "account_id",
       "app_id",
       "baseline_sha256",
+      "behavior",
+      "behavior_failed",
+      "behavior_override_id",
       "candidate",
       "candidate_sha256",
       "changes",
@@ -13009,6 +13012,8 @@
     "columns": [
       "account_id",
       "app_id",
+      "behavior_checks",
+      "behavior_checks_sha256",
       "contract",
       "contract_sha256",
       "endpoint",

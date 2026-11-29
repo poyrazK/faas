@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -30,7 +33,18 @@ type SmokeCase struct {
 	MessageRoles    []string          `json:"message_roles,omitempty"`
 	Credential      string            `json:"credential,omitempty"`
 	ExpectedStatus  int               `json:"expected_status,omitempty"`
+	// Match is how expected_result is compared: "exact" (the default here)
+	// or "subset" (every expected member present with the same value;
+	// listing behavior checks default to it, ADR-20261129075023).
+	Match string `json:"match,omitempty"`
 }
+
+// Fixture result matching modes.
+const (
+	MatchExact  = "exact"
+	MatchSubset = "subset"
+)
+
 type SmokeReport struct {
 	OK     bool    `json:"ok"`
 	Checks []Check `json:"checks"`
@@ -64,6 +78,9 @@ func (s SmokeSuite) Validate() error {
 			return errors.New("fixture names must be unique nonempty labels up to 128 bytes")
 		}
 		seen[c.Name] = true
+		if c.Match != "" && c.Match != MatchExact && c.Match != MatchSubset || c.Match != "" && len(c.ExpectedResult) == 0 {
+			return errors.New("match must be exact or subset, and only with expected_result")
+		}
 		if len(c.ExpectedResult) > 0 && (!json.Valid(c.ExpectedResult) || bytes.Equal(bytes.TrimSpace(c.ExpectedResult), []byte("null"))) {
 			return errors.New("expected_result must be valid non-null JSON")
 		}
@@ -138,6 +155,27 @@ func RunSmoke(ctx context.Context, client *Client, suite SmokeSuite, allowTools 
 	return report
 }
 func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture SmokeCase) bool {
+	code, _ := evalSmokeCase(ctx, client, catalog, fixture)
+	return code == ""
+}
+
+// Fixture failure codes (ADR-20261129075023): why a case failed, without
+// quoting what the server returned.
+const (
+	CaseToolNotFound    = "tool_not_found"
+	CaseToolNotReadOnly = "tool_not_read_only"
+	CaseToolError       = "tool_error"
+	CaseOperationFailed = "operation_failed"
+	CaseResultMismatch  = "result_mismatch"
+	CaseAuthNotRefused  = "auth_not_refused"
+	CaseNotRun          = "not_run"
+	CaseTimeout         = "timeout"
+)
+
+// evalSmokeCase runs one fixture and returns "" when it passed, else a
+// failure code and, for CaseResultMismatch, the JSON path of the first
+// difference.
+func evalSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture SmokeCase) (code, path string) {
 	var exchange Exchange
 	var err error
 	switch fixture.Kind {
@@ -151,7 +189,14 @@ func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture 
 			}
 		}
 		if !found {
-			return false
+			return CaseToolNotFound, ""
+		}
+		if err != nil && toolResultIsError(exchange.Result) {
+			// A tool error is a result: it passes only when expected.
+			if !toolResultIsError(fixture.ExpectedResult) {
+				return CaseToolError, ""
+			}
+			err = nil
 		}
 	case "resource":
 		exchange, err = client.ReadResource(ctx, fixture.Target)
@@ -160,20 +205,25 @@ func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture 
 	case "auth":
 		probe, e := NewClient(client.Endpoint, "", client.Version)
 		if e != nil {
-			return false
+			return CaseOperationFailed, ""
 		}
 		probe.HTTP = client.HTTP
 		if fixture.Credential == "malformed" {
 			probe.Token = "gregale-invalid-bearer-probe"
 		}
 		exchange, err = probe.request(ctx, "initialize", map[string]any{"protocolVersion": client.Version, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "gregale-smoke", "version": "1"}}, nil, false)
-		return err != nil && exchange.HTTPStatus == fixture.ExpectedStatus
+		if err != nil && exchange.HTTPStatus == fixture.ExpectedStatus {
+			return "", ""
+		}
+		return CaseAuthNotRefused, ""
 	}
 	if err != nil {
-		return false
+		return CaseOperationFailed, ""
 	}
-	if len(fixture.ExpectedResult) > 0 && !smokeJSONEqual(fixture.ExpectedResult, exchange.Result) {
-		return false
+	if len(fixture.ExpectedResult) > 0 {
+		if ok, at := smokeJSONMatch(fixture.ExpectedResult, exchange.Result, fixture.Match == MatchSubset); !ok {
+			return CaseResultMismatch, at
+		}
 	}
 	if fixture.Kind == "resource" {
 		var result struct {
@@ -185,11 +235,11 @@ func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture 
 			} `json:"contents"`
 		}
 		if json.Unmarshal(exchange.Result, &result) != nil || len(result.Contents) == 0 {
-			return false
+			return CaseOperationFailed, ""
 		}
-		for _, content := range result.Contents {
+		for i, content := range result.Contents {
 			if content.URI != fixture.Target || content.MIMEType != fixture.MIMEType || (content.Text == nil) == (content.Blob == nil) {
-				return false
+				return CaseResultMismatch, fmt.Sprintf("$.contents[%d]", i)
 			}
 		}
 	}
@@ -200,17 +250,29 @@ func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture 
 				Content map[string]any `json:"content"`
 			} `json:"messages"`
 		}
-		if json.Unmarshal(exchange.Result, &result) != nil || len(result.Messages) != len(fixture.MessageRoles) {
-			return false
+		if json.Unmarshal(exchange.Result, &result) != nil {
+			return CaseOperationFailed, ""
+		}
+		if len(result.Messages) != len(fixture.MessageRoles) {
+			return CaseResultMismatch, "$.messages"
 		}
 		for i, message := range result.Messages {
 			if message.Role != fixture.MessageRoles[i] || !validSmokeContent(message.Content) {
-				return false
+				return CaseResultMismatch, fmt.Sprintf("$.messages[%d]", i)
 			}
 		}
 	}
-	return true
+	return "", ""
 }
+
+// toolResultIsError reports a tools/call result with isError: true.
+func toolResultIsError(result json.RawMessage) bool {
+	var r struct {
+		IsError bool `json:"isError"`
+	}
+	return len(result) > 0 && json.Unmarshal(result, &r) == nil && r.IsError
+}
+
 func validSmokeContent(content map[string]any) bool {
 	switch content["type"] {
 	case "text":
@@ -230,6 +292,13 @@ func validSmokeContent(content map[string]any) bool {
 	return false
 }
 func smokeJSONEqual(expected, actual []byte) bool {
+	ok, _ := smokeJSONMatch(expected, actual, false)
+	return ok
+}
+
+// smokeJSONMatch compares a fixture's expected result with the actual one,
+// exactly or as a subset, and returns the JSON path of the first difference.
+func smokeJSONMatch(expected, actual []byte, subset bool) (bool, string) {
 	decode := func(body []byte) (any, error) {
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
@@ -239,5 +308,106 @@ func smokeJSONEqual(expected, actual []byte) bool {
 	}
 	a, errA := decode(expected)
 	b, errB := decode(actual)
-	return errA == nil && errB == nil && reflect.DeepEqual(a, b)
+	if errA != nil || errB != nil {
+		return false, "$"
+	}
+	if !subset {
+		// Exact keeps comparing number spellings, as it always has.
+		if reflect.DeepEqual(a, b) {
+			return true, ""
+		}
+		if at := firstDifference(a, b, "$", false); at != "" {
+			return false, at
+		}
+		return false, "$"
+	}
+	// A tool error never matches an expectation that does not ask for one.
+	if toolResultIsError(actual) && !toolResultIsError(expected) {
+		return false, "$.isError"
+	}
+	at := firstDifference(a, b, "$", true)
+	return at == "", at
+}
+
+// firstDifference is the path of the first place actual does not match
+// expected, "" when it matches. In subset mode an object may carry members
+// expected leaves out and numbers compare by value; arrays always match
+// element by element.
+func firstDifference(expected, actual any, path string, subset bool) string {
+	switch e := expected.(type) {
+	case map[string]any:
+		a, ok := actual.(map[string]any)
+		if !ok {
+			return path
+		}
+		keys := make([]string, 0, len(e))
+		for k := range e {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v, present := a[k]
+			if !present {
+				return jsonPath(path, k)
+			}
+			if at := firstDifference(e[k], v, jsonPath(path, k), subset); at != "" {
+				return at
+			}
+		}
+		if !subset && len(a) != len(e) {
+			extra := make([]string, 0, len(a))
+			for k := range a {
+				if _, ok := e[k]; !ok {
+					extra = append(extra, k)
+				}
+			}
+			sort.Strings(extra)
+			return jsonPath(path, extra[0])
+		}
+		return ""
+	case []any:
+		a, ok := actual.([]any)
+		if !ok || len(a) != len(e) {
+			return path
+		}
+		for i := range e {
+			if at := firstDifference(e[i], a[i], fmt.Sprintf("%s[%d]", path, i), subset); at != "" {
+				return at
+			}
+		}
+		return ""
+	case json.Number:
+		a, ok := actual.(json.Number)
+		if !ok {
+			return path
+		}
+		if e == a {
+			return ""
+		}
+		if subset {
+			x, okX := new(big.Rat).SetString(e.String())
+			y, okY := new(big.Rat).SetString(a.String())
+			if okX && okY && x.Cmp(y) == 0 {
+				return ""
+			}
+		}
+		return path
+	default:
+		if reflect.DeepEqual(expected, actual) {
+			return ""
+		}
+		return path
+	}
+}
+
+// jsonPath appends an object member to a JSONPath-like path.
+func jsonPath(path, key string) string {
+	plain := key != "" && strings.IndexFunc(key, func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}) < 0
+	if plain {
+		return path + "." + key
+	}
+	quoted, _ := json.Marshal(key)
+	return path + "[" + string(quoted) + "]"
 }

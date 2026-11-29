@@ -2027,6 +2027,11 @@ const (
 	// the listing was not published, or the candidate was not promoted
 	// (ADR-20261128135329). The problem or hosting receipt lists them.
 	CodeMCPToolScanBlocked = "mcp_tool_scan_blocked"
+	// CodeMCPBehaviorFailed means a sold MCP server's production candidate
+	// failed the behavior checks stored with its listing, so it was not
+	// promoted (ADR-20261129075023). The hosting receipt lists the failed
+	// checks.
+	CodeMCPBehaviorFailed = "mcp_behavior_failed"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2582,6 +2587,7 @@ func StatusForCode(code string) int {
 		CodeDeploymentVerificationContractFailed,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
+		CodeMCPBehaviorFailed,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
