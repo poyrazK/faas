@@ -49722,7 +49722,7 @@ components:
     EdgeWAFReviewGroup:
       description: One edge rule's detections by one CRS rule on one path.
       type: object
-      required: [rule_id, crs_rule_id, category, path, events, detected, warned, blocked, clients, top_client_percent, scanner_percent, first_seen, last_seen, request_ids, excluded, assessment, reason]
+      required: [rule_id, crs_rule_id, category, path, events, detected, warned, blocked, clients, top_client_percent, scanner_percent, networks, other_signature_clients, first_seen, last_seen, request_ids, excluded, assessment, reason]
       properties:
         rule_id: {type: string}
         rule_name: {type: string}
@@ -49737,6 +49737,8 @@ components:
         clients: {type: integer, minimum: 0, description: Distinct client IPs.}
         top_client_percent: {type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from its busiest client.}
         scanner_percent: {type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from clients flagged on 5 or more paths in the window.}
+        networks: {type: integer, minimum: 0, description: Distinct /24 (IPv6 /48) networks of the group's clients.}
+        other_signature_clients: {type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL)."}
         first_seen: {type: string, format: date-time}
         last_seen: {type: string, format: date-time}
         request_ids:
