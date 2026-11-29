@@ -19172,6 +19172,23 @@
     }
   },
   {
+    "table": "static_egress_addresses",
+    "columns": [
+      "account_id",
+      "created_at",
+      "ip",
+      "node_id",
+      "note",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "platform",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "provisioned_static_egress_ips",
     "columns": [
       "account_id",
