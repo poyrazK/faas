@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxpreview"
 )
 
 type fakeResumeClient struct {
@@ -19,6 +20,10 @@ type fakeResumeClient struct {
 
 func (f fakeResumeClient) ResumeSandboxForCall(context.Context, string) (string, string, error) {
 	return f.state, f.fresh, f.err
+}
+
+func (f fakeResumeClient) ResumeSandboxForPreview(context.Context, string) (string, string, string, error) {
+	return f.state, "node-b", "vm-2", f.err
 }
 
 // adr: 20261122132055 §1 — apid's codes for an implicit resume map to the
@@ -52,5 +57,27 @@ func TestSandboxResumerMapsApidCodes(t *testing.T) {
 	got, err := sandboxResumer{client: fakeResumeClient{state: "ready", fresh: "t2"}}.ResumeForCall(t.Context(), "t")
 	if err != nil || got.State != "ready" || got.Token != "t2" {
 		t.Fatalf("ResumeForCall = %+v, %v", got, err)
+	}
+}
+
+// adr: 20261122132055 — a private preview's resume maps apid's codes as a
+// call's does, and answers the session's placement.
+func TestSandboxPreviewResumerMapsApidCodes(t *testing.T) {
+	wrapped := func(c codes.Code) error {
+		return fmt.Errorf("apidgrpc: ResumeSandboxForPreview: %w", status.Error(c, "x"))
+	}
+	for c, want := range map[codes.Code]error{
+		codes.NotFound:           sandboxpreview.ErrResumeGone,
+		codes.PermissionDenied:   sandboxpreview.ErrResumePlan,
+		codes.FailedPrecondition: sandboxpreview.ErrResumeUnavailable,
+		codes.Unimplemented:      sandboxpreview.ErrResumeUnavailable,
+	} {
+		if _, err := (sandboxPreviewResumer{client: fakeResumeClient{err: wrapped(c)}}).ResumeForPreview(t.Context(), "p"); !errors.Is(err, want) {
+			t.Fatalf("%v: err = %v, want %v", c, err, want)
+		}
+	}
+	got, err := sandboxPreviewResumer{client: fakeResumeClient{state: "ready"}}.ResumeForPreview(t.Context(), "p")
+	if err != nil || got.State != "ready" || got.NodeID != "node-b" || got.InstanceID != "vm-2" {
+		t.Fatalf("ResumeForPreview = %+v, %v", got, err)
 	}
 }

@@ -33,10 +33,11 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	return mux
 }
 
-// sandboxResumeClient is apid's ResumeSandboxForCall; *apidgrpc.AuthClientImpl
-// implements it.
+// sandboxResumeClient is apid's ResumeSandboxForCall and
+// ResumeSandboxForPreview; *apidgrpc.AuthClientImpl implements it.
 type sandboxResumeClient interface {
 	ResumeSandboxForCall(ctx context.Context, token string) (state, fresh string, err error)
+	ResumeSandboxForPreview(ctx context.Context, previewToken string) (state, nodeID, instanceID string, err error)
 }
 
 // sandboxResumer resumes a data-plane call's session through apid
@@ -58,6 +59,26 @@ func (r sandboxResumer) ResumeForCall(ctx context.Context, token string) (sandbo
 		return sandboxdata.Resumed{}, sandboxdata.ErrResumeUnavailable
 	}
 	return sandboxdata.Resumed{}, err
+}
+
+// sandboxPreviewResumer resumes a private preview's paused session through
+// apid (ADR-20261122132055 amendment "implicit resume").
+type sandboxPreviewResumer struct{ client sandboxResumeClient }
+
+func (r sandboxPreviewResumer) ResumeForPreview(ctx context.Context, previewToken string) (sandboxpreview.Placement, error) {
+	st, node, instance, err := r.client.ResumeSandboxForPreview(ctx, previewToken)
+	if err == nil {
+		return sandboxpreview.Placement{State: st, NodeID: node, InstanceID: instance}, nil
+	}
+	switch status.Code(err) {
+	case codes.NotFound:
+		return sandboxpreview.Placement{}, sandboxpreview.ErrResumeGone
+	case codes.PermissionDenied:
+		return sandboxpreview.Placement{}, sandboxpreview.ErrResumePlan
+	case codes.FailedPrecondition, codes.Unimplemented:
+		return sandboxpreview.Placement{}, sandboxpreview.ErrResumeUnavailable
+	}
+	return sandboxpreview.Placement{}, err
 }
 
 // sandboxDataCarveOut routes sandbox data-plane paths to their handler ahead
@@ -83,8 +104,12 @@ func newSandboxPreviewHandler(deps runDeps, log *slog.Logger) *sandboxpreview.Ha
 		return nil
 	}
 	log.Info("gatewayd-internal: sandbox previews on", "domain", deps.sandboxPreviewDomain)
-	return &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: previewRoutes{store: agentstore.New(deps.pool)},
+	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: previewRoutes{store: agentstore.New(deps.pool)},
 		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Log: log}
+	if deps.sandboxResumes != nil {
+		h.Resumer = sandboxPreviewResumer{client: deps.sandboxResumes}
+	}
+	return h
 }
 
 // previewRoutes reads preview routes from the agents store; the handler

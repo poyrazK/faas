@@ -74,13 +74,17 @@ type Nodes interface {
 }
 
 // Handler serves preview hosts under Domain. Now is time.Now unless set.
+// Resumer, when set, resumes a paused session for a private port's request
+// that carries the port's preview token (resume.go); nil keeps such a
+// request's 503.
 type Handler struct {
-	Domain string
-	Routes Routes
-	Tokens Tokens
-	Nodes  Nodes
-	Log    *slog.Logger
-	Now    func() time.Time
+	Domain  string
+	Routes  Routes
+	Tokens  Tokens
+	Nodes   Nodes
+	Resumer Resumer
+	Log     *slog.Logger
+	Now     func() time.Time
 
 	once    sync.Once
 	proxy   *httputil.ReverseProxy
@@ -142,13 +146,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if visibility != api.SandboxPortPublic && !h.authorize(w, r, id, port, route) {
-		return
+	token := ""
+	if visibility != api.SandboxPortPublic {
+		var ok bool
+		if token, ok = h.authorize(w, r, id, port, route); !ok {
+			return
+		}
 	}
 	if route.NodeID == "" || route.InstanceID == "" {
-		w.Header().Set("Retry-After", "1")
-		writeUnavailable(w, "the sandbox session is still starting")
-		return
+		// A private port's request resumes a paused session; a public
+		// port's never does (anyone can reach it).
+		if token == "" || h.Resumer == nil {
+			w.Header().Set("Retry-After", "1")
+			writeUnavailable(w, "the sandbox session is still starting")
+			return
+		}
+		var ok bool
+		if route, ok = h.resume(w, r, id, token, route); !ok {
+			return
+		}
 	}
 	idx := route.Plan.PlanIndex()
 	if !h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
@@ -166,8 +182,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // authorize checks a private port's preview token: a bearer token, the
 // preview cookie, or the query parameter a browser opens the URL with once,
 // which is swapped for the cookie by a redirect. A token for another
-// session, port or account answers like an absent route.
-func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) bool {
+// session, port or account answers like an absent route. It returns the
+// valid token.
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) (string, bool) {
 	valid := func(token string) (sandboxtoken.PreviewClaims, bool) {
 		if h.Tokens == nil || token == "" {
 			return sandboxtoken.PreviewClaims{}, false
@@ -179,7 +196,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		c, ok := valid(token)
 		if !ok {
 			http.NotFound(w, r)
-			return false
+			return "", false
 		}
 		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
 			SameSite: http.SameSiteLaxMode, Expires: c.ExpiresAt, MaxAge: max(1, int(c.ExpiresAt.Sub(h.now()).Seconds()))})
@@ -192,21 +209,21 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, next.RequestURI(), http.StatusSeeOther)
-		return false
+		return "", false
 	}
 	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		if _, ok := valid(bearer); ok {
 			r.Header.Del("Authorization")
-			return true
+			return bearer, true
 		}
 	}
 	if cookie, err := r.Cookie(CookieName); err == nil {
 		if _, ok := valid(cookie.Value); ok {
-			return true
+			return cookie.Value, true
 		}
 	}
 	http.NotFound(w, r)
-	return false
+	return "", false
 }
 
 // stripPlatform removes what is the platform's from a request before the

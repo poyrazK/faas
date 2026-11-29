@@ -25,12 +25,14 @@ var (
 	ErrResumePlan = errors.New("sandboxes: the account's plan has no persistent sessions")
 )
 
-// CallState is where a session stands for a data-plane call. Token is set
-// once it runs on a VM.
+// CallState is where a session stands for a data-plane call. Token and the
+// placement are set once it runs on a VM.
 type CallState struct {
 	State          string
 	Token          string
 	TokenExpiresAt time.Time
+	NodeID         string
+	InstanceID     string
 }
 
 // ResumeForCall asks a paused (or pausing) session to resume for a
@@ -78,7 +80,7 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 		if v.Token == "" || v.TokenExpiresAt == nil {
 			return CallState{}, errors.New("sandboxes: sign a session token")
 		}
-		return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt}, nil
+		return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
 	}
 	return CallState{State: sb.State}, nil
 }

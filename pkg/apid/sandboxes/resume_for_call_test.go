@@ -57,7 +57,7 @@ func TestResumeForCallResumesAPausedSession(t *testing.T) {
 	// Once it runs again the answer carries a token naming its new VM.
 	s.State, s.ResumeRequestedAt, s.NodeID, s.InstanceID = agentstore.SandboxReady, nil, "node-b", "vm-2"
 	got, err = f.h.ResumeForCall(context.Background(), pro(), sb.ID)
-	if err != nil || got.Token == "" || got.TokenExpiresAt.IsZero() {
+	if err != nil || got.Token == "" || got.TokenExpiresAt.IsZero() || got.NodeID != "node-b" || got.InstanceID != "vm-2" {
 		t.Fatalf("ResumeForCall = %+v, %v", got, err)
 	}
 	c, err := f.signer.Verify(got.Token, f.now)

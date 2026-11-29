@@ -33,33 +33,56 @@ func (s *server) sandboxResumerForGateways() receivers.SandboxResumer {
 		tokens: sandboxtoken.NewVerifier(s.sandboxAPI.Tokens.PublicKey()), now: time.Now}
 }
 
-// ResumeForCall verifies the token and resumes its session for the call. A
-// suspended or deleting account's session is not resumed.
+// ResumeForCall verifies the session token and resumes its session for the
+// call.
 func (r sandboxResumerForGateways) ResumeForCall(ctx context.Context, token string) (receivers.SandboxCallState, error) {
 	c, err := r.tokens.Verify(token, r.now())
 	if err != nil {
 		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
 	}
-	acct, err := r.store.AccountByID(ctx, c.AccountID)
-	if errors.Is(err, state.ErrNotFound) {
-		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
-	}
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
 	if err != nil {
 		return receivers.SandboxCallState{}, err
 	}
-	if acct.Status == state.AccountSuspended || acct.Status == state.AccountDeletedPending {
-		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
+	return receivers.SandboxCallState{State: st.State, Token: st.Token, TokenExpiresAt: st.TokenExpiresAt}, nil
+}
+
+// ResumeForPreview verifies a preview token and resumes its session for a
+// private preview request. It answers the placement only: the preview
+// token's holder gets no session token.
+func (r sandboxResumerForGateways) ResumeForPreview(ctx context.Context, previewToken string) (receivers.SandboxPreviewPlacement, error) {
+	c, err := r.tokens.VerifyPreview(previewToken, r.now())
+	if err != nil {
+		return receivers.SandboxPreviewPlacement{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.h.ResumeForCall(ctx, acct, c.SandboxID)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
+	if err != nil {
+		return receivers.SandboxPreviewPlacement{}, err
+	}
+	return receivers.SandboxPreviewPlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
+}
+
+// resume resumes an account's session. A suspended or deleting account's
+// session is not resumed.
+func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string) (sandboxes.CallState, error) {
+	acct, err := r.store.AccountByID(ctx, accountID)
+	if errors.Is(err, state.ErrNotFound) {
+		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
+	}
+	if err != nil {
+		return sandboxes.CallState{}, err
+	}
+	if acct.Status == state.AccountSuspended || acct.Status == state.AccountDeletedPending {
+		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
+	}
+	st, err := r.h.ResumeForCall(ctx, acct, sandboxID)
 	switch {
 	case errors.Is(err, sandboxes.ErrCallGone):
-		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
+		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
 	case errors.Is(err, sandboxes.ErrResumeOff):
-		return receivers.SandboxCallState{}, receivers.ErrSandboxResumeOff
+		return sandboxes.CallState{}, receivers.ErrSandboxResumeOff
 	case errors.Is(err, sandboxes.ErrResumePlan):
-		return receivers.SandboxCallState{}, receivers.ErrSandboxResumePlan
-	case err != nil:
-		return receivers.SandboxCallState{}, err
+		return sandboxes.CallState{}, receivers.ErrSandboxResumePlan
 	}
-	return receivers.SandboxCallState{State: st.State, Token: st.Token, TokenExpiresAt: st.TokenExpiresAt}, nil
+	return st, err
 }

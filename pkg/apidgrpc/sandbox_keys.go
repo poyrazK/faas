@@ -85,3 +85,19 @@ func (c *AuthClientImpl) ResumeSandboxForCall(ctx context.Context, token string)
 	}
 	return resp.GetState(), resp.GetToken(), nil
 }
+
+// ResumeSandboxForPreview asks apid to resume the session a private preview
+// request's token names. It answers the session's state and, once it runs,
+// its placement. Errors keep apid's gRPC status.
+func (c *AuthClientImpl) ResumeSandboxForPreview(ctx context.Context, previewToken string) (state, nodeID, instanceID string, err error) {
+	if c == nil || c.cli == nil {
+		return "", "", "", errors.New("apidgrpc: no apid auth client for sandbox resumes")
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxResumeTimeout)
+	defer cancel()
+	resp, err := c.cli.ResumeSandboxForPreview(ctx, &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: previewToken})
+	if err != nil {
+		return "", "", "", fmt.Errorf("apidgrpc: ResumeSandboxForPreview: %w", err)
+	}
+	return resp.GetState(), resp.GetNodeId(), resp.GetInstanceId(), nil
+}

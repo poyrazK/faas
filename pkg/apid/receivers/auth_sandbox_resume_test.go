@@ -14,11 +14,16 @@ import (
 
 type fakeSandboxResumer struct {
 	st  SandboxCallState
+	pl  SandboxPreviewPlacement
 	err error
 }
 
 func (f fakeSandboxResumer) ResumeForCall(context.Context, string) (SandboxCallState, error) {
 	return f.st, f.err
+}
+
+func (f fakeSandboxResumer) ResumeForPreview(context.Context, string) (SandboxPreviewPlacement, error) {
+	return f.pl, f.err
 }
 
 // adr: 20261122132055 §1 — a gateway asks apid to resume a data-plane call's
@@ -57,5 +62,24 @@ func TestAuthReceiverResumeSandboxForCall(t *testing.T) {
 				t.Fatalf("resp = %+v, want %+v", resp, tc.want)
 			}
 		})
+	}
+}
+
+// adr: 20261122132055 — a private preview request resumes its session and
+// gets the session's placement, never a session token; refusals map as for
+// a call.
+func TestAuthReceiverResumeSandboxForPreview(t *testing.T) {
+	r := &authReceiver{}
+	WithSandboxResumer(fakeSandboxResumer{pl: SandboxPreviewPlacement{State: "ready", NodeID: "node-b", InstanceID: "vm-2"}})(r)
+	resp, err := r.ResumeSandboxForPreview(t.Context(), &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: "p1"})
+	if err != nil || resp.GetState() != "ready" || resp.GetNodeId() != "node-b" || resp.GetInstanceId() != "vm-2" {
+		t.Fatalf("resp = %+v, %v", resp, err)
+	}
+	if _, err := r.ResumeSandboxForPreview(t.Context(), &apidpb.ResumeSandboxForPreviewRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("no token: %v", err)
+	}
+	WithSandboxResumer(fakeSandboxResumer{err: ErrSandboxResumePlan})(r)
+	if _, err := r.ResumeSandboxForPreview(t.Context(), &apidpb.ResumeSandboxForPreviewRequest{PreviewToken: "p1"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("downgraded: %v", err)
 	}
 }

@@ -92,6 +92,14 @@ service Auth {
   // token key.
   rpc ResumeSandboxForCall(ResumeSandboxForCallRequest) returns (ResumeSandboxForCallResponse);
 
+  // ResumeSandboxForPreview serves a private preview request to a paused
+  // session (ADR-20261122132055 amendment "implicit resume"): apid verifies
+  // the preview token it signed and resumes the session as for a call. It
+  // answers the session's placement once it runs, never a session token: a
+  // preview token grants one port, not the data plane. Public ports do not
+  // resume. Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForPreview(ResumeSandboxForPreviewRequest) returns (ResumeSandboxForPreviewResponse);
+
   // DecideAgentRequest runs the agent approval gate for a gateway
   // (ADR-20261111150000): apid is the only writer of approval requests, so
   // a gateway serving a route that needs a person's approval (the
@@ -257,6 +265,19 @@ message ResumeSandboxForCallResponse {
   // naming its node and instance.
   string token = 2;
   int64 token_expires_at_unix_ms = 3;
+}
+
+message ResumeSandboxForPreviewRequest {
+  // preview_token is the request's preview token (bearer, cookie or query).
+  string preview_token = 1;
+}
+
+message ResumeSandboxForPreviewResponse {
+  // state is the session's state, as in ResumeSandboxForCallResponse.
+  string state = 1;
+  // node_id and instance_id are set once the session runs on a VM.
+  string node_id = 2;
+  string instance_id = 3;
 }
 
 message SandboxTokenKeysResponse {

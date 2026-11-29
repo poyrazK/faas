@@ -21,6 +21,18 @@ type SandboxResumer interface {
 	// is closing. ErrSandboxResumeOff: persistent sessions are off.
 	// ErrSandboxResumePlan: the account's plan has none.
 	ResumeForCall(ctx context.Context, token string) (SandboxCallState, error)
+	// ResumeForPreview is ResumeForCall for a private preview request: it
+	// verifies a preview token and answers the session's placement, never a
+	// session token.
+	ResumeForPreview(ctx context.Context, previewToken string) (SandboxPreviewPlacement, error)
+}
+
+// SandboxPreviewPlacement is where a session stands for a preview request:
+// its state and, once it runs, its node and instance.
+type SandboxPreviewPlacement struct {
+	State      string
+	NodeID     string
+	InstanceID string
 }
 
 // SandboxCallState is where a session stands for a call: its state and, once
@@ -57,19 +69,41 @@ func (r *authReceiver) ResumeSandboxForCall(ctx context.Context, req *apidpb.Res
 		return nil, status.Error(codes.InvalidArgument, "token is required")
 	}
 	st, err := r.sandboxResumer.ResumeForCall(ctx, req.GetToken())
-	switch {
-	case errors.Is(err, ErrSandboxCallGone):
-		return nil, status.Error(codes.NotFound, "no live sandbox session for the token")
-	case errors.Is(err, ErrSandboxResumeOff):
-		return nil, status.Error(codes.FailedPrecondition, "persistent sandbox sessions are off")
-	case errors.Is(err, ErrSandboxResumePlan):
-		return nil, status.Error(codes.PermissionDenied, "the account's plan has no persistent sandbox sessions")
-	case err != nil:
-		return nil, status.Error(codes.Unavailable, "could not resume the sandbox session")
+	if err != nil {
+		return nil, sandboxResumeStatus(err)
 	}
 	resp := &apidpb.ResumeSandboxForCallResponse{State: st.State, Token: st.Token}
 	if st.Token != "" {
 		resp.TokenExpiresAtUnixMs = st.TokenExpiresAt.UnixMilli()
 	}
 	return resp, nil
+}
+
+// ResumeSandboxForPreview serves a private preview request to a paused
+// session; it answers a placement, never a session token.
+func (r *authReceiver) ResumeSandboxForPreview(ctx context.Context, req *apidpb.ResumeSandboxForPreviewRequest) (*apidpb.ResumeSandboxForPreviewResponse, error) {
+	if r.sandboxResumer == nil {
+		return nil, status.Error(codes.Unavailable, "sandbox sessions are not configured")
+	}
+	if req.GetPreviewToken() == "" {
+		return nil, status.Error(codes.InvalidArgument, "preview_token is required")
+	}
+	p, err := r.sandboxResumer.ResumeForPreview(ctx, req.GetPreviewToken())
+	if err != nil {
+		return nil, sandboxResumeStatus(err)
+	}
+	return &apidpb.ResumeSandboxForPreviewResponse{State: p.State, NodeId: p.NodeID, InstanceId: p.InstanceID}, nil
+}
+
+// sandboxResumeStatus is a resume refusal's gRPC status.
+func sandboxResumeStatus(err error) error {
+	switch {
+	case errors.Is(err, ErrSandboxCallGone):
+		return status.Error(codes.NotFound, "no live sandbox session for the token")
+	case errors.Is(err, ErrSandboxResumeOff):
+		return status.Error(codes.FailedPrecondition, "persistent sandbox sessions are off")
+	case errors.Is(err, ErrSandboxResumePlan):
+		return status.Error(codes.PermissionDenied, "the account's plan has no persistent sandbox sessions")
+	}
+	return status.Error(codes.Unavailable, "could not resume the sandbox session")
 }
