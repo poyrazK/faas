@@ -178,7 +178,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Troubleshooting](troubleshooting.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
 
 ### `app_log_drain_invalid`
 
