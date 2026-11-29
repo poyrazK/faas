@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { AuthError, bearerToken, createClientCredentials, createVerifier, resource } from '../dist/server.js'
+import { AuthError, bearerToken, createClientCredentials, createTestSession, createVerifier, resource } from '../dist/server.js'
 
 const origin = 'https://shop-auth.gregale.app'
 const issuer = `${origin}/auth/v1`
@@ -217,4 +217,28 @@ test('client credentials are exchanged once and cached until shortly before expi
   await assert.rejects(machine.token(), err => err.status === 429 && err.code === 'slow_down')
   assert.throws(() => createClientCredentials({ url: origin, clientId: 'nope', clientSecret }), /clientId/)
   assert.throws(() => createClientCredentials({ url: origin, clientId, clientSecret: 'secret' }), /clientSecret/)
+})
+
+test('createTestSession asks the Auth app for a test session with the admin key', async () => {
+  const calls = []
+  const key = 'gaak_' + 'a'.repeat(43)
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt', expires_in: 600, token_type: 'bearer', user: { id: user } }), { status: 200 })
+  }
+  const session = await createTestSession({ url: origin, email: 'ci@shop.test', adminKey: key, fetch: fetchImpl })
+  assert.equal(session.access_token, 'at')
+  assert.equal(calls[0].url, `${origin}/admin/v1/test-sessions`)
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${key}`)
+  assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'ci@shop.test' })
+  // gregale auth dev on loopback takes no key.
+  await createTestSession({ url: 'http://localhost:9999', phone: '+15555550100', fetch: fetchImpl })
+  assert.equal(calls[1].init.headers.Authorization, undefined)
+  assert.deepEqual(JSON.parse(calls[1].init.body), { phone: '+15555550100' })
+  await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', fetch: fetchImpl }), /adminKey/)
+  // Plain HTTP only to loopback: a key never travels in clear text.
+  await assert.rejects(createTestSession({ url: 'http://shop-auth-staging.example', email: 'ci@shop.test', adminKey: key, fetch: fetchImpl }), /HTTPS/)
+  await assert.rejects(createTestSession({ url: origin, adminKey: key, fetch: fetchImpl }), /email or phone/)
+  const refused = async () => new Response(JSON.stringify({ status: 404, code: 'test_users_off' }), { status: 404 })
+  await assert.rejects(createTestSession({ url: origin, email: 'ci@shop.test', adminKey: key, fetch: refused }), err => err instanceof AuthError && err.status === 404 && err.code === 'test_users_off')
 })

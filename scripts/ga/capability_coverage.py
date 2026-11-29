@@ -190,7 +190,7 @@ RULES = [
     # app_memory_pressure is app health's memory-pressure rollup (ADR-20261102124306).
     (r"apphealth|^app-memory-pressure$", "App health assessment"),
     (r"appstandards", "Org application standards"),
-    (r"authsettings", "Application Auth"),
+    (r"authsettings|^authdev$", "Application Auth"),
     (r"^authz$", "Orgs:"),
     (r"oauthmetadata|oauthpkce", "Gregale management MCP server"),
     (r"^browser$|whycopy", "`gregale` CLI"),
