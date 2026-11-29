@@ -8,8 +8,17 @@
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE sandbox_storage_hours
   ADD COLUMN IF NOT EXISTS browser_profile_bytes bigint NOT NULL DEFAULT 0;
-ALTER TABLE sandbox_storage_hours
-  ADD CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check CHECK (browser_profile_bytes >= 0) NOT VALID;
+-- +goose StatementBegin
+DO $meter$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_storage_hours'::regclass
+                 AND conname = 'sandbox_storage_hours_browser_profile_bytes_check') THEN
+    ALTER TABLE sandbox_storage_hours
+      ADD CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check CHECK (browser_profile_bytes >= 0) NOT VALID;
+  END IF;
+END
+$meter$;
+-- +goose StatementEnd
 
 -- +goose Down
 ALTER TABLE sandbox_storage_hours DROP CONSTRAINT IF EXISTS sandbox_storage_hours_browser_profile_bytes_check;

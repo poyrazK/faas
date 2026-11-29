@@ -60,8 +60,16 @@ COMMENT ON TABLE sandbox_browser_profile_saves IS
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_id uuid;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS browser_profile_mode text;
 -- Validated by 20261129153006600_sandbox_browser_profiles_validate.
-ALTER TABLE sandbox_sessions ADD CONSTRAINT sandbox_sessions_browser_profile_mode_check
-    CHECK (browser_profile_mode IS NULL OR browser_profile_mode IN ('read_write', 'read_only')) NOT VALID;
+-- Guarded so a replay over an already-applied schema succeeds.
+DO $profiles$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_sessions'::regclass
+                 AND conname = 'sandbox_sessions_browser_profile_mode_check') THEN
+    ALTER TABLE sandbox_sessions ADD CONSTRAINT sandbox_sessions_browser_profile_mode_check
+      CHECK (browser_profile_mode IS NULL OR browser_profile_mode IN ('read_write', 'read_only')) NOT VALID;
+  END IF;
+END
+$profiles$;
 -- +goose StatementEnd
 
 -- +goose Down
