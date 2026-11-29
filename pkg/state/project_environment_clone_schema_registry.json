@@ -19559,6 +19559,8 @@
       "deployment_id",
       "deployment_pinned",
       "deployment_tag",
+      "execution_path",
+      "execution_wake_id",
       "flag_evidence",
       "guest_cpu_time_ms",
       "guest_duration_ms",
@@ -19585,7 +19587,8 @@
       "trace_id",
       "trace_inferred",
       "ua_family",
-      "wake_id"
+      "wake_id",
+      "wake_wait_ms"
     ],
     "kind": "operational"
   },
@@ -19820,6 +19823,7 @@
       "last_healthy_deployment",
       "next_check_at",
       "on_violation",
+      "regression_shadow",
       "revision",
       "routes",
       "updated_at"
@@ -19829,6 +19833,17 @@
     "clone": {
       "owner": "app"
     }
+  },
+  {
+    "table": "route_regression_evidence",
+    "columns": [
+      "account_id",
+      "app_id",
+      "body",
+      "id",
+      "saved_at"
+    ],
+    "kind": "operational"
   },
   {
     "table": "route_policy_receipts",

@@ -16210,6 +16210,9 @@ type RequestTelemetry struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 type RequestTelemetry202611 struct {
@@ -16252,6 +16255,9 @@ type RequestTelemetry202611 struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 type RequestTelemetry202612 struct {
@@ -16294,6 +16300,9 @@ type RequestTelemetry202612 struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 type RequestTelemetry202701 struct {
@@ -16336,6 +16345,9 @@ type RequestTelemetry202701 struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 type RequestTelemetryAppGap struct {
@@ -16405,6 +16417,9 @@ type RequestTelemetryDefault struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 type ReservedIpInventory struct {
@@ -16537,6 +16552,7 @@ type RouteMonitor struct {
 	CustomerRecoveryState []byte
 	LastHealthyDeployment []byte
 	OnViolation           string
+	RegressionShadow      []byte
 }
 
 type RouteMonitorIncident struct {
@@ -16578,6 +16594,14 @@ type RouteProbeRound struct {
 	AppID       pgtype.UUID
 	WindowStart pgtype.Timestamptz
 	ClaimedAt   pgtype.Timestamptz
+}
+
+type RouteRegressionEvidence struct {
+	ID        pgtype.UUID
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	SavedAt   pgtype.Timestamptz
+	Body      []byte
 }
 
 type RouteRemovalApproval struct {

@@ -92,8 +92,11 @@ type RequestTelemetryRow struct {
 	// only when this request admitted a new wake; InstanceID identifies the
 	// selected VM when the request reached a target. They are opaque strings
 	// and never contain customer payloads.
-	WakeID     string
-	InstanceID string
+	WakeID          string
+	ExecutionPath   string
+	ExecutionWakeID string
+	WakeWaitMS      int
+	InstanceID      string
 	// TraceInferred marks a TraceID that Gregale inferred for a service call
 	// whose caller sent no traceparent (ADR-1138), not propagated context.
 	TraceInferred bool

@@ -390,6 +390,11 @@ message IncrementRequestTelemetryRequest {
   // An apid that predates the field counts it, and its gateway's rollup
   // batches answer Unimplemented, so a request is counted once either way.
   bool analytics_counted = 42;
+  // Request-scoped execution evidence. Empty indicates unknown or legacy.
+  string execution_path = 43;
+  string execution_wake_id = 44;
+  // Per-request admission wait. Collapsed rows carry the bucket upper bound.
+  int32 wake_wait_ms = 45;
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway
@@ -423,6 +428,8 @@ message AddRequestAnalyticsRollupsRequest {
   string batch_id = 1;
   string node_id = 2;
   repeated RequestAnalyticsRollupRow rows = 3;
+  // Kept separate so an older apid can still store the ordinary rollups.
+  repeated RequestAnalyticsRollupRow execution_path_rows = 4;
 }
 
 message AddRequestAnalyticsRollupsResponse {

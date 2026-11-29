@@ -117,7 +117,7 @@ func TestRollupReadsGroupFoldAndSplitByHour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	series := analyticsrollup.Timeseries(groups, from, until)
+	series := analyticsrollup.Timeseries(groups, from, until, time.Hour)
 	got := ""
 	for _, p := range series {
 		got += fmt.Sprintf("%d,", p.Requests)

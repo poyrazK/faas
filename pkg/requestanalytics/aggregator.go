@@ -42,19 +42,20 @@ var FoldedKinds = [...]string{KindCountry, KindReferrerHost, KindUAFamily, KindC
 
 // Row is one request, or Count requests that share every field, to count.
 type Row struct {
-	AccountID    uuid.UUID
-	AppID        uuid.UUID
-	DeploymentID uuid.UUID
-	ReceivedAt   time.Time
-	Route        string
-	Method       string
-	Status       int
-	LatencyMS    int
-	Count        int
-	ColdBoot     bool
-	Country      string
-	ReferrerHost string
-	UAFamily     string
+	AccountID     uuid.UUID
+	AppID         uuid.UUID
+	DeploymentID  uuid.UUID
+	ReceivedAt    time.Time
+	Route         string
+	Method        string
+	Status        int
+	LatencyMS     int
+	Count         int
+	ColdBoot      bool
+	ExecutionPath string
+	Country       string
+	ReferrerHost  string
+	UAFamily      string
 	// ConsumerID is empty for an anonymous request.
 	ConsumerID string
 }
@@ -113,7 +114,9 @@ func NewAggregator(maxRows int) *Aggregator {
 func Minute(t time.Time) int64 { return t.UTC().Truncate(time.Minute).Unix() }
 
 // Add counts row into its minute: its route row, by method, status and
-// deployment, and one row per folded kind, by value alone. The buffer keeps
+// deployment, and one row per folded kind, by value alone. An optional
+// execution-path row uses spare capacity and keeps just the route and method.
+// The buffer keeps
 // up to RequestAnalyticsRollupDimensionsBufferMax values of a kind per app
 // minute and folds later ones into __other__ at once; Take keeps the
 // RequestAnalyticsRollupDimensionsMax busiest. A row that does not fit the
@@ -126,9 +129,20 @@ func (a *Aggregator) Add(row Row) Outcome {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	keys := a.keysLocked(row, minute)
+	needed := 0
 	for _, k := range keys {
-		if _, ok := a.pending[k]; !ok && len(a.pending) >= a.maxRows {
-			return Dropped
+		if _, ok := a.pending[k]; !ok {
+			needed++
+		}
+	}
+	if len(a.pending)+needed > a.maxRows {
+		return Dropped
+	}
+	if kind := state.RequestAnalyticsExecutionPathKind(row.ExecutionPath); kind != "" {
+		route := keys[0]
+		path := key{app: route.app, minute: minute, kind: kind, dimension: route.dimension, method: route.method}
+		if a.pending[path] != nil || len(a.pending)+needed < a.maxRows {
+			keys = append(keys, path)
 		}
 	}
 	bucket := LatencyBucket(row.LatencyMS)
@@ -159,7 +173,7 @@ func (a *Aggregator) Add(row Row) Outcome {
 }
 
 func (a *Aggregator) keysLocked(row Row, minute int64) []key {
-	keys := make([]key, 0, 1+len(FoldedKinds))
+	keys := make([]key, 0, 2+len(FoldedKinds))
 	keys = append(keys, key{
 		app: row.AppID, minute: minute, kind: KindRoute,
 		dimension: Dimension(row.Route, "__unknown__"), method: api.NormalizeRequestAnalyticsMethod(row.Method),
@@ -249,7 +263,7 @@ func (a *Aggregator) Restore(rows []state.RequestAnalyticsRollup) (lost []state.
 func fold(pending map[key]*state.RequestAnalyticsRollup) []state.RequestAnalyticsRollup {
 	totals := map[dimensionKey]map[string]int64{}
 	for k, r := range pending {
-		if k.kind == KindRoute {
+		if k.kind == KindRoute || state.RequestAnalyticsExecutionPath(k.kind) != "" {
 			continue
 		}
 		dk := dimensionKey{app: k.app, minute: k.minute, kind: k.kind}
