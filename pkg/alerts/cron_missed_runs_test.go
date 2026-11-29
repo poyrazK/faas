@@ -113,17 +113,17 @@ func TestEvaluatorCronMissedRuns(t *testing.T) {
 // A cron filter watches only its cron, and a filter whose cron is gone
 // degrades the rule.
 func TestEvaluatorCronMissedRunsFilter(t *testing.T) {
-	ctx := context.Background()
 	mem := state.NewMemStore()
 	var watched state.Cron
 	rule, ident := seedFailureRule(t, mem, state.AlertMetricCronMissedRuns, func(r *state.AlertRule) {
-		c, err := mem.CreateCron(ctx, r.AppID, "0 * * * *", "/watched", true)
+		c, err := mem.CreateCron(context.Background(), r.AppID, "0 * * * *", "/watched", true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		watched = c
 		r.Comparison, r.Threshold, r.CronID = state.AlertGte, 3, c.ID
 	})
+	ctx := context.Background()
 	watched.CreatedAt = at("06:30")
 	other := state.Cron{ID: "other", AppID: rule.AppID, Schedule: "* * * * *", Path: "/other", Enabled: true, CreatedAt: at("06:30")}
 	store := &cronMissedStore{MemStore: mem, crons: []state.Cron{other, watched}, successes: map[string]time.Time{watched.ID: at("11:00")}}
@@ -147,7 +147,6 @@ func TestEvaluatorCronMissedRunsFilter(t *testing.T) {
 // The MemStore mirrors alert_rules_cron_missed_runs_chk: production app
 // rules, gt or gte, webhook only.
 func TestMemStoreCronMissedRunsShape(t *testing.T) {
-	ctx := context.Background()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*state.AlertRule)
@@ -161,6 +160,7 @@ func TestMemStoreCronMissedRunsShape(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := state.NewMemStore()
 			rule, _ := seedFailureRule(t, mem, state.AlertMetricJobFailures, func(*state.AlertRule) {})
+			ctx := context.Background()
 			if err := mem.DeleteAlertRule(ctx, rule.ID); err != nil {
 				t.Fatal(err)
 			}
