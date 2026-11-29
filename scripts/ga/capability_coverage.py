@@ -205,7 +205,7 @@ RULES = [
     (r"serviceproxy", "Service bindings"),
     (r"publicstatus", "Public status page"),
     (r"securitytxt", "Docs site and trust pages"),
-    (r"reservedip", "Static egress IP"),
+    (r"staticegress", "Static egress IP"),
     # --- operator / internal systems
     (r"internal-?ci|ci-runner|ciruntime|^ci-|/ci/|faas-ci-|^ci$|ci-required|ci-general|github-checks", "Internal CI"),
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),

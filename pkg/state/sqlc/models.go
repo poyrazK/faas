@@ -5575,6 +5575,7 @@ type EgressFlowLog struct {
 	RemotePort int32
 	Blocked    bool
 	Protocol   string
+	SourceIp   *netip.Addr
 }
 
 type EgressPolicy struct {
