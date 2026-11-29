@@ -20,9 +20,11 @@ func exerciseEgressFlowLog(t *testing.T, s state.EgressFlowLogStore) {
 		return state.EgressFlowRecord{ObservedAt: base.Add(time.Duration(minute) * time.Minute), NodeName: "fsn-2",
 			AccountID: acct, AppID: "app-" + acct, InstanceID: "ins-" + acct, RemoteIP: netip.MustParseAddr(ip), RemotePort: port}
 	}
+	pinned := rec(5, "a2", "198.51.100.10", 22)
+	pinned.SourceIP = netip.MustParseAddr("192.0.2.42")
 	if err := s.InsertEgressFlows(ctx, []state.EgressFlowRecord{
 		rec(0, "a1", "198.51.100.10", 443),
-		rec(5, "a2", "198.51.100.10", 22),
+		pinned,
 		rec(10, "a1", "198.51.100.77", 443),
 		rec(90, "a1", "203.0.113.1", 443),
 	}); err != nil {
@@ -41,6 +43,14 @@ func exerciseEgressFlowLog(t *testing.T, s state.EgressFlowLogStore) {
 	byNet.AccountID = "a1"
 	if got, _ := s.ListEgressFlows(ctx, byNet); len(got) != 2 || got[0].RemoteIP.String() != "198.51.100.77" {
 		t.Fatalf("by /24 + account = %+v, want two a1 rows, newest first", got)
+	}
+	bySource := window
+	bySource.Source = netip.MustParseAddr("192.0.2.42")
+	if got, err := s.ListEgressFlows(ctx, bySource); err != nil || len(got) != 1 || got[0].AccountID != "a2" || got[0].SourceIP != bySource.Source {
+		t.Fatalf("by source = %+v, %v; want the one a2 flow that left from 192.0.2.42", got, err)
+	}
+	if got, _ := s.ListEgressFlows(ctx, byHost); got[1].SourceIP.IsValid() {
+		t.Fatalf("a shared-egress flow reads back with source %s", got[1].SourceIP)
 	}
 	limited := window
 	limited.Limit = 1

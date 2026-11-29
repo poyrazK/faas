@@ -26,9 +26,10 @@ it on one app before pinning it on another.
   partner allowlist for production's address never accepts stage traffic.
 - The address is routed to one Gregale compute node, and a pinned app runs on
   that node. If that node is unavailable, the app cannot start until it
-  returns; it never runs elsewhere from a different address. An instance that
-  was already running on another node when you pinned cannot send until it
-  moves: run `gregale app APP_ID restart` after pinning.
+  returns or Gregale support moves the address to another node, where the app
+  then restarts; it never runs elsewhere from a different address. An instance
+  that was already running on another node when you pinned cannot send until
+  it moves: run `gregale app APP_ID restart` after pinning.
 - Pinned apps cannot be split across routes (`route split` refuses them).
 
 ## Changing or removing a pin

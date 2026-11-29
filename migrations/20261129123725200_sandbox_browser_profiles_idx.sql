@@ -1,4 +1,4 @@
--- filename: 20261129073924200_sandbox_browser_profiles_idx.sql
+-- filename: 20261129123725200_sandbox_browser_profiles_idx.sql
 -- migration-compat: expand
 -- ADR-20261128180713 §2: the sessions holding a browser profile, which a
 -- profile's delete and writer checks read. Built concurrently so
