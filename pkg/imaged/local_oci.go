@@ -947,6 +947,16 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
+	// schedd boots the runner base as drive0, so it must be staged before the
+	// deployment is recorded against it. Staging depends only on the runtime,
+	// not on the app layer, so it runs while the layer is built and is
+	// joined before the stamp below (0.5–18 s of each deploy on prod,
+	// 2026-11-29, which used to follow the layer build).
+	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
+		selected := app
+		selected.Runtime = runtime
+		return h.ensureDeploymentRuntimeBase(ctx, selected)
+	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
 	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
@@ -961,12 +971,10 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// schedd boots the runner base as drive0, so stage it before the
-		// deployment is recorded against it. The caller's own staging pass
-		// reads the deployment from before this stamp and stages minimal.
-		selected := app
-		selected.Runtime = runtime
-		if err := h.ensureDeploymentRuntimeBase(ctx, selected); err != nil {
+		// The caller's own staging pass reads the deployment from before
+		// this stamp and stages minimal. runtime_base_ms is now only the
+		// wait left after the layer build.
+		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
 		markLayerPhase(ctx, "runtime_base")
@@ -1008,4 +1016,28 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// stageRuntimeBaseAsync starts staging the runner base an app layer boots on
+// (empty runtime: nothing to stage) and returns a wait for its result, which
+// may be called more than once. The staging is detached from ctx's
+// cancellation: the base is node-wide and other deploys boot on it, staging
+// waits on runtimeBaseMu without watching ctx, and stopping it between its
+// pull, publish and digest steps would only leave work for the next deploy.
+// A deploy whose layer build fails returns at once and leaves it to finish.
+func stageRuntimeBaseAsync(ctx context.Context, runtime string, stage func(context.Context) error) (wait func() error) {
+	if runtime == "" {
+		return func() error { return nil }
+	}
+	ctx = context.WithoutCancel(ctx)
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = stage(ctx)
+	}()
+	return func() error {
+		<-done
+		return err
+	}
 }
