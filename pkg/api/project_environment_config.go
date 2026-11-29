@@ -87,6 +87,12 @@ func NormalizeProjectEnvironmentConfig(raw []byte) (json.RawMessage, string, err
 // become environment variables.
 var projectConfigEnvKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
+// ProjectEnvironmentConfigEnvKey reports whether a configuration document
+// key becomes an environment variable (ADR-1136).
+func ProjectEnvironmentConfigEnvKey(key string) bool {
+	return len(key) <= MaxSecretKeyLen && projectConfigEnvKeyRe.MatchString(key)
+}
+
 func ProjectEnvironmentConfigEnv(values json.RawMessage) (map[string]string, error) {
 	env := map[string]string{}
 	if len(bytes.TrimSpace(values)) == 0 {
