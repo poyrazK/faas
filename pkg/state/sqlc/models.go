@@ -861,6 +861,7 @@ type ApiConsumer struct {
 	PlatformTenantID      pgtype.UUID
 	PlatformTenantManaged bool
 	EnvironmentID         pgtype.UUID
+	SourceConsumerID      pgtype.UUID
 }
 
 // Per-app rule blocking API consumers whose exported invoice is unpaid that many days after its due date (ADR-1315).
@@ -3745,6 +3746,7 @@ type ConsumerKey struct {
 	UpdatedAt     pgtype.Timestamptz
 	ConsumerID    pgtype.UUID
 	EnvironmentID pgtype.UUID
+	SourceKeyID   pgtype.UUID
 }
 
 type ContainerHostPortLease struct {
