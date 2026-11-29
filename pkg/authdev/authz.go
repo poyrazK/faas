@@ -282,7 +282,8 @@ func (s *Server) invite(req *request) (int, any) {
 	}
 	ttl := invitationTTL
 	if v, ok := req.body["expires_in"].(float64); ok {
-		if v != float64(int64(v)) || v <= 0 {
+		// gregale_auth.invite accepts 300 s to the maximum lifetime.
+		if v != float64(int64(v)) || v < api.AuthMinInvitationTTLSeconds || v > api.AuthMaxInvitationTTLSeconds {
 			return 400, problem(400, "invalid_expires_in")
 		}
 		ttl = time.Duration(v) * time.Second

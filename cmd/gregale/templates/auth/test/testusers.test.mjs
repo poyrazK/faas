@@ -176,6 +176,12 @@ test('wrong codes for test addresses spend a per-network budget', async t => {
   // Codes for real addresses are GoTrue's to count.
   await post({ type: 'email', email: 'ann@shop.com', token: '111111' })
   assert.deepEqual(failed, [1])
+  // GoTrue reads field names without regard to case, and so does the budget.
+  await post({ type: 'sms', Phone: '15555550100', token: '111111' })
+  assert.deepEqual(failed, [1, 1])
+  // The right code is never a guess, even when GoTrue refuses it.
+  await post({ type: 'sms', phone: '15555550100', token: '424242' })
+  assert.deepEqual(failed, [1, 1])
   wait = 60
   const held = await post({ type: 'email', email: 'ann@shop.test', token: '424242' })
   assert.equal(held.status, 429)
@@ -192,4 +198,23 @@ test('no path mails a test address while test users are on', async () => {
   await wrapped.send({ to: 'ann@shop.com' }, 'k2')
   assert.deepEqual(sent, ['ann@shop.com'])
   assert.equal(wrapped.other, 1)
+})
+
+test('a test number never becomes a phone second step or an existing user\'s number', async t => {
+  let forwarded = 0
+  const upstream = http.createServer((req, res) => { req.resume(); req.on('end', () => { forwarded++; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}') }) })
+  const upstreamPort = await listen(upstream)
+  const sends = { recipients: async () => [], take: async () => ({ taken: [] }), release: async () => {} }
+  const front = createServer({ upstreamPort, testUsers: on, goTrue: fakeGoTrue({}).admin, sends })
+  const port = await listen(front)
+  t.after(() => { front.close(); upstream.close() })
+  const call = (method, path, body) => fetch(`http://127.0.0.1:${port}/auth/v1${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  for (const [method, path, body] of [['POST', '/factors', { factor_type: 'phone', phone: '+1 555 555 0100' }], ['PUT', '/user', { Phone: '15555550142' }]]) {
+    const refused = await call(method, path, body)
+    assert.equal(refused.status, 422, path)
+    assert.equal((await refused.json()).code, 'test_number_refused')
+  }
+  assert.equal(forwarded, 0)
+  assert.equal((await call('POST', '/factors', { factor_type: 'phone', phone: '+12025550142' })).status, 200)
+  assert.equal(forwarded, 1)
 })

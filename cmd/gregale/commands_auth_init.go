@@ -197,9 +197,12 @@ func localAuthInit(opts authInitOptions, project authProject) int {
 	if opts.port != authDevDefaultPort {
 		dev += fmt.Sprintf(" --port %d", opts.port)
 	}
-	if opts.siteURL != project.DevURL {
-		dev += " --site-url " + opts.siteURL
+	// auth dev detects the project again without --framework, so the site
+	// URL and directory init used are always named.
+	if opts.dir != "" && opts.dir != "." {
+		dev += " --dir " + authDevArg(opts.dir)
 	}
+	dev += " --site-url " + opts.siteURL
 	result := authInitResult{
 		App: authInitResource{Name: "gregale auth dev", Action: "local"}, Database: authInitResource{Action: "none"},
 		URL: origin, Issuer: origin + "/auth/v1", Framework: project.Framework, SiteURL: opts.siteURL, DryRun: opts.dryRun, local: true, devCommand: dev,
@@ -893,3 +896,11 @@ func printAuthInit(result authInitResult) int {
 }
 
 var authFrameworkNames = map[string]string{"next": "Next.js", "react": "React (Vite)", "html": "HTML", "node": "Node.js", "python": "Python"}
+
+// authDevArg quotes a path for a command line when it needs it.
+func authDevArg(arg string) string {
+	if strings.ContainsAny(arg, " \t'\"$`\\") {
+		return strconv.Quote(arg)
+	}
+	return arg
+}

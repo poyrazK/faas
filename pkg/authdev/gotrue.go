@@ -159,7 +159,7 @@ func (s *Server) signIn(req *request, u *user, method string) (int, any) {
 }
 
 func (s *Server) signup(req *request) (int, any) {
-	email, password := strings.ToLower(str(req.body, "email")), str(req.body, "password")
+	email, password := strings.ToLower(str(req.body, "email")), secret(req.body, "password")
 	if !emailPattern.MatchString(email) {
 		return 400, gotrueError(400, "validation_failed", "Unable to validate email address: invalid format")
 	}
@@ -199,7 +199,7 @@ func (s *Server) passwordGrant(req *request) (int, any) {
 	if u == nil && str(req.body, "phone") != "" {
 		u = s.userByPhone(str(req.body, "phone"))
 	}
-	if u == nil || u.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(str(req.body, "password"))) != nil {
+	if u == nil || u.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(secret(req.body, "password"))) != nil {
 		return 400, gotrueError(400, "invalid_credentials", "Invalid login credentials")
 	}
 	return s.signIn(req, u, "password")
@@ -423,7 +423,7 @@ func (s *Server) updateUser(req *request) (int, any) {
 	if changeEmail && s.userByEmail(email) != nil {
 		return 422, gotrueError(422, "email_exists", "A user with this email address has already been registered")
 	}
-	if password := str(req.body, "password"); password != "" {
+	if password := secret(req.body, "password"); password != "" {
 		if status, body := s.setPassword(req, password); status != 0 {
 			return status, body
 		}
@@ -438,7 +438,9 @@ func (s *Server) updateUser(req *request) (int, any) {
 	}
 	if changeEmail {
 		u.PendingEmail = email
-		_, link := s.newCode(u, "email_change", email, req.now, testEmail(email))
+		// A real Auth app does not take the test code for an email change,
+		// so neither does the emulator: the link confirms it.
+		_, link := s.newCode(u, "email_change", email, req.now, false)
 		s.send(email, "Confirm your new email address", "open "+s.linkURL(link, "email_change", ""))
 	}
 	u.UpdatedAt = req.now
@@ -454,7 +456,7 @@ func (s *Server) setPassword(req *request, password string) (int, any) {
 	}
 	recovery := len(sess.AMR) > 0 && sess.AMR[len(sess.AMR)-1].Method == "recovery"
 	if u.PasswordHash != "" && !recovery && req.now.Sub(sess.SignedInAt) > recentSignIn {
-		current := str(req.body, "current_password")
+		current := secret(req.body, "current_password")
 		if current == "" {
 			return 400, gotrueError(400, "current_password_required", "Current password required when setting new password.")
 		}

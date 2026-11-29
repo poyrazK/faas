@@ -22,7 +22,7 @@ import { signupRefusal } from './signups.mjs'
 import { impersonated, impersonationBlocked } from './impersonation.mjs'
 import { setDomainJoin } from './orgsso.mjs'
 import { goMemoryLimit, gotrue, limits, pagePolicy, runtimeConfig } from './config.mjs'
-import { matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody, withoutTestRecipients } from './testusers.mjs'
+import { bodyField, matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody, withoutTestRecipients } from './testusers.mjs'
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
 
@@ -253,6 +253,10 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // Password sign-ins and second-step codes spend failed-attempt budgets
     // the instances share (attempts.mjs).
     // A test address's test code is exchanged for a real one (testusers.mjs).
+    // Nor a phone second step: the shared code would answer its challenges.
+    if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/factors') {
+      return readBody(req, res, bodyBytes, body => testPhoneBody(body) ? problem(res, 422, 'test_number_refused') : upstreamRequest(req, res, path, upstreamPort, { ...forwardHeaders(req.headers), 'content-length': String(body.length) }, { oauth, signedIn }).end(body))
+    }
     if (testUsers && req.method === 'POST' && path.split('?')[0].replace(/\/+$/, '') === '/verify') {
       return readBody(req, res, bodyBytes, body => verifyTestCode({ req, res, path, upstreamPort, body, oauth, signedIn, testUsers, goTrue, signIns, securityLog, attempts }))
     }
@@ -390,13 +394,17 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
 // testPhoneBody reports whether a request is for a test number, which is
 // never texted, so the SMS country allowlist does not apply to it.
 function testPhoneBody(body) {
-  try { return testPhone(JSON.parse(body.toString('utf8'))?.phone) } catch { return false }
+  try { return testPhone(bodyField(JSON.parse(body.toString('utf8')), 'phone')) } catch { return false }
 }
 
 // forwardSend checks a request that may send a message: a texted number
 // against the country allowlist, then the message budgets. A budget GoTrue's
 // refusal shows was not spent is given back.
 async function forwardSend({ req, res, path, upstreamPort, body, oauth, signedIn, send, sends, smsCountries, bearer, securityLog, testUsers = null }) {
+  // GoTrue answers a test number with the test code for any text, so one
+  // never becomes an existing user's number (PUT /user), whose account the
+  // shared code would then open.
+  if (testUsers && req.method === 'PUT' && testPhoneBody(body)) return problem(res, 422, 'test_number_refused')
   if (smsCountries && !bodyAllowed(body, smsCountries) && !(testUsers && testPhoneBody(body))) return problem(res, 422, 'sms_country_not_allowed')
   let taken = [], passes = []
   if (send) {
@@ -466,6 +474,8 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
     return problem(res, 503, 'auth_unavailable')
   }
   const test = exchanged !== null || (request?.type === 'sms' && testPhone(request?.phone) && matchesTestCode(testUsers, request?.token))
+  // The right code is never a guess, even when its exchange failed.
+  const rightCode = guarded.length > 0 && matchesTestCode(testUsers, bodyField(request, 'token'))
   const sent = exchanged ?? body
   const headers = forwardHeaders(req.headers)
   delete headers['content-length']
@@ -473,7 +483,7 @@ async function verifyTestCode({ req, res, path, upstreamPort, body, oauth, signe
     if (status !== 200) {
       // Only a wrong code is a guess; a right one GoTrue refused (rate limit,
       // expired link) spends nothing.
-      if (guarded.length && !test && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
+      if (guarded.length && !test && !rightCode && status < 500) await attempts.fail(guarded).catch(logFailure('attempt_budget_failed'))
       return
     }
     const session = sessionFromAnswer(answer)

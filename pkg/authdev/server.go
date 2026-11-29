@@ -137,6 +137,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMisdirectedRequest, problem(http.StatusMisdirectedRequest, "host_not_allowed"))
 		return
 	}
+	// A page on another site can still send a simple request (text/plain,
+	// no preflight) to localhost; it carries its Origin, which is refused.
+	if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) {
+		writeJSON(w, http.StatusForbidden, problem(http.StatusForbidden, "origin_not_allowed"))
+		return
+	}
 	s.cors(w, r)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -320,4 +326,10 @@ func testPhone(phone string) bool {
 func str(body map[string]any, key string) string {
 	v, _ := body[key].(string)
 	return strings.TrimSpace(v)
+}
+
+// secret reads a password as given: GoTrue does not trim them.
+func secret(body map[string]any, key string) string {
+	v, _ := body[key].(string)
+	return v
 }

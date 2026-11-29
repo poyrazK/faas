@@ -63,7 +63,11 @@ production; both fixed codes and a session API.
    (`--test-code`, six to ten digits), so UI tests type a known code through
    the real pages. In the emulator a test user's test code also completes the
    authenticator-app step, so tests need not compute TOTP; real Auth apps do
-   not extend it to second steps.
+   not extend it to second steps: since GoTrue answers a test number with the
+   test code for any text, a real app refuses a test number as a phone factor
+   or as a new number for an existing user (`test_number_refused`). Neither
+   takes the test code for an email change. Mail only to test addresses needs
+   no email provider.
 8. A test session is minted for a test address without any message: `POST
    /admin/v1/test-sessions {"email"|"phone"}` with an admin key holding
    `users:write` on a real Auth app, without one on the emulator. It creates

@@ -67,7 +67,18 @@ export function matchesTestCode(testUsers, token) {
 
 // testAddressRequest reports a /verify request for a test address.
 export function testAddressRequest(request) {
-  return testEmail(request?.email) || testPhone(request?.phone)
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false
+  // GoTrue matches JSON field names without regard to case (sends.mjs), so
+  // {"Phone": ...} names a phone as much as {"phone": ...} does.
+  return Object.entries(request).some(([key, value]) => (key.toLowerCase() === 'email' && testEmail(value)) || (key.toLowerCase() === 'phone' && testPhone(value)))
+}
+
+// bodyField reads a field as GoTrue does, matching its name without regard
+// to case; a name given more than once reads as absent.
+export function bodyField(request, name) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return undefined
+  const values = Object.entries(request).filter(([key]) => key.toLowerCase() === name).map(([, value]) => value)
+  return values.length === 1 ? values[0] : undefined
 }
 
 // testOTPEnv makes GoTrue answer the test phone numbers with the test code

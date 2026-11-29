@@ -121,7 +121,10 @@ gregale auth config shop-auth --env staging --test-users on --test-code 424242
 The CLI refuses this in the `default` and `production` scopes, and the Auth
 app checks again at start, unless the app never serves real users and you mark
 it with `--test-app on`. The code is never shown in `/settings/v1`; `gregale
-auth config` shows `test users: on` (and `(test app)`).
+auth config` shows `test users: on` (and `(test app)`). Test emails need no
+email provider. A test number cannot be enrolled as a phone second step or
+given to an existing user (`test_number_refused`), and the test code does not
+confirm an email change.
 
 There, a test session needs an admin key with `users:write` (`gregale auth
 admin-key create shop-auth --scopes users:write`):

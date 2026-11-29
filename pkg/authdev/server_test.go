@@ -383,10 +383,45 @@ func TestARefreshTokenMayBeReusedBriefly(t *testing.T) {
 func TestAnEmailChangeTakenMeanwhileIsRefused(t *testing.T) {
 	e := newEmu(t)
 	token := e.signUp("ann@example.com")["access_token"].(string)
+	e.out.Reset()
 	e.must(200, "PUT", "/auth/v1/user", token, map[string]any{"email": "x@app.test"})
+	link, err := url.Parse(linkPattern.FindStringSubmatch(e.out.String())[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A real Auth app does not take the test code for an email change.
+	e.must(403, "POST", "/auth/v1/verify", "", map[string]string{"type": "email_change", "email": "x@app.test", "token": "424242"})
 	e.signUp("x@app.test")
-	e.must(422, "POST", "/auth/v1/verify", "", map[string]string{"type": "email_change", "email": "x@app.test", "token": "424242"})
+	e.must(422, "POST", "/auth/v1/verify", "", map[string]string{"type": "email_change", "token_hash": link.Query().Get("token")})
 	if email := e.must(200, "GET", "/auth/v1/user", token, nil)["email"]; email != "ann@example.com" {
 		t.Fatalf("the change went through to a taken address: %v", email)
+	}
+}
+
+func TestCrossSiteRequestsAreRefused(t *testing.T) {
+	e := newEmu(t)
+	for origin, want := range map[string]int{"https://evil.example": http.StatusForbidden, "http://localhost:5173": http.StatusOK} {
+		req := httptest.NewRequest("POST", "http://localhost:9999/admin/v1/test-sessions", strings.NewReader(`{"email":"x@a.test"}`))
+		req.Header.Set("Content-Type", "text/plain")
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		e.srv.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Origin %s: status %d, want %d", origin, rec.Code, want)
+		}
+	}
+}
+
+func TestPasswordsAreNotTrimmedAndInvitationLifetimesAreBounded(t *testing.T) {
+	e := newEmu(t)
+	// Eight characters with the trailing space, as GoTrue counts them.
+	e.must(200, "POST", "/auth/v1/signup", "", map[string]string{"email": "sp@example.com", "password": "1234567 "})
+	e.must(400, "POST", "/auth/v1/token?grant_type=password", "", map[string]string{"email": "sp@example.com", "password": "1234567"})
+	token := e.must(200, "POST", "/auth/v1/token?grant_type=password", "", map[string]string{"email": "sp@example.com", "password": "1234567 "})["access_token"].(string)
+	org := e.must(201, "POST", "/authz/v1/orgs", token, map[string]string{"slug": "acme", "name": "Acme"})
+	path := "/authz/v1/orgs/" + org["id"].(string) + "/invitations"
+	e.must(201, "POST", path, token, map[string]any{"email": "a@example.com", "role": "member", "expires_in": 3600})
+	for _, ttl := range []float64{1e10, 299} {
+		e.must(400, "POST", path, token, map[string]any{"email": "b@example.com", "role": "member", "expires_in": ttl})
 	}
 }

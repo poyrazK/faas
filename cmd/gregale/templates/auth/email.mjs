@@ -220,7 +220,6 @@ export function createHookServer({ secret, mailer, api, app, accessToken = null,
       if (tokenHook) return answerTokenHook(res, accessToken, body)
       if (signupHook) return answerSignupHook(res, beforeUserCreated, body)
       try {
-        if (!mailer) throw new EmailError(503, 'email_provider_unconfigured')
         // The defaults stand in when the owner's templates cannot be read.
         const owned = await templates().catch(() => {
           console.error(JSON.stringify({ level: 'warning', event: 'auth_email_templates_unavailable' }))
@@ -229,6 +228,9 @@ export function createHookServer({ secret, mailer, api, app, accessToken = null,
         // Mail to test addresses is never sent (testusers.mjs): they sign
         // in with the app's test code.
         const messages = messagesFor(JSON.parse(body.toString('utf8')), { api, app, templates: owned }).filter(m => !dropRecipient?.(m.to))
+        // Only real mail needs a provider: a test address signs in on an app
+        // with none.
+        if (messages.length && !mailer) throw new EmailError(503, 'email_provider_unconfigured')
         // One idempotency key per message lets GoTrue's retries reuse it.
         for (const [i, m] of messages.entries()) await mailer.send(m, `${req.headers['webhook-id']}-${i}`)
         hookReply(res)
