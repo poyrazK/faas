@@ -195,7 +195,7 @@ func phase(in Inputs, approval *api.ReleaseApprovalStatus, watchUntil time.Time,
 		return api.ReleasePhaseSuperseded, "Replaced by a newer release"
 	}
 	if inFlight(d) {
-		where := fmt.Sprintf("step %s, %d%% of traffic", stepOf(d.CanaryStep, d.CanaryTotalSteps), d.TrafficPercent)
+		where := fmt.Sprintf("step %s, %d%% of traffic", api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps), d.TrafficPercent)
 		if d.RolloutHold != nil {
 			return api.ReleasePhaseHeld, fmt.Sprintf("Held at %s: %s", where, decisionText(d.RolloutHold))
 		}
@@ -284,15 +284,6 @@ func decisionText(d *api.RolloutDecision) string {
 		return s
 	}
 	return strings.ReplaceAll(d.Rule, "_", " ")
-}
-
-// stepOf renders a zero-based canary step as "2 of 4".
-func stepOf(step, total int) string {
-	n := step + 1
-	if n > total {
-		n = total
-	}
-	return fmt.Sprintf("%d of %d", n, total)
 }
 
 func revisionName(revision int, id string) string {
