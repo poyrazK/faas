@@ -2157,7 +2157,8 @@
         "app.egress_ports"
       ],
       "routes": [
-        "/v1/account/egress_allowlist_extra"
+        "/v1/account/egress_allowlist_extra",
+        "=/v1/apps/{}/egress/blocked"
       ],
       "cli": [
         "app egress-allowlist",
