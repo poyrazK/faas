@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -128,7 +129,7 @@ func (s *Server) listOrgs(req *request) (int, any) {
 
 func (s *Server) createOrg(req *request) (int, any) {
 	slug, name := str(req.body, "slug"), str(req.body, "name")
-	if !slugPattern.MatchString(slug) || name == "" || len(name) > 200 {
+	if !slugPattern.MatchString(slug) || name == "" || utf8.RuneCountInString(name) > api.AuthOrgNameMaxChars {
 		return 400, problem(400, "invalid_organization")
 	}
 	for _, o := range s.st.Orgs {
@@ -442,16 +443,22 @@ func (s *Server) testSession(req *request) (int, any) {
 	email, phone := strings.ToLower(str(req.body, "email")), str(req.body, "phone")
 	var u *user
 	switch {
-	case email != "" && testEmail(email) && emailPattern.MatchString(email):
+	case (email == "") == (phone == ""):
+		return 400, problem(400, "email_or_phone_required")
+	case email != "":
+		if !testEmail(email) || !emailPattern.MatchString(email) {
+			return 400, problem(400, "not_a_test_address")
+		}
 		if u = s.userByEmail(email); u == nil {
 			u = s.newUser(email, "", req.now)
 		}
-	case phone != "" && testPhone(phone):
+	default:
+		if !testPhone(phone) {
+			return 400, problem(400, "not_a_test_address")
+		}
 		if u = s.userByPhone(phone); u == nil {
 			u = s.newUser("", phone, req.now)
 		}
-	default:
-		return 400, problem(400, "not_a_test_address")
 	}
 	return s.signIn(req, u, "otp")
 }

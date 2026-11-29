@@ -84,13 +84,16 @@ func (s *Server) verifyFactor(req *request) (int, any) {
 	}
 	code := str(req.body, "code")
 	test := (testEmail(req.user.Email) || testPhone(req.user.Phone)) && code == s.opts.TestCode
-	if !test && !totp.Validate(code, f.Secret) {
+	if !test && !validTOTP(code, f.Secret, req.now) {
 		return 422, gotrueError(422, "mfa_verification_failed", "Invalid TOTP code entered")
 	}
 	delete(s.st.Challenges, id)
 	f.Status, f.UpdatedAt = "verified", req.now
 	req.sess.AAL = "aal2"
 	req.sess.AMR = append(req.sess.AMR, amr{Method: "totp", Timestamp: req.now.Unix()})
+	// Rotate as a refresh does, so another tab holding the old token keeps
+	// working for the reuse interval.
+	req.sess.PrevRefresh, req.sess.PrevUntil = req.sess.Refresh, req.now.Add(refreshReuse)
 	req.sess.Refresh = randomHex(16)
 	body, err := s.tokenResponse(req.user, req.sess, req.now)
 	if err != nil {
@@ -116,4 +119,11 @@ func (s *Server) deleteFactor(req *request) (int, any) {
 	}
 	req.user.Factors = kept
 	return 200, map[string]any{"id": f.ID}
+}
+
+// validTOTP checks a code at the emulator's clock (Options.Now), with GoTrue's
+// parameters: 30 s period, one step of skew, six digits, SHA-1.
+func validTOTP(code, secret string, now time.Time) bool {
+	ok, err := totp.ValidateCustom(code, secret, now, totp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	return err == nil && ok
 }

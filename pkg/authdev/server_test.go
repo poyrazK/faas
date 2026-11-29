@@ -203,7 +203,8 @@ func TestPhoneCodes(t *testing.T) {
 
 func TestAuthenticatorAppRaisesTheSessionToAAL2(t *testing.T) {
 	e := newEmu(t)
-	token := e.signUp("ann@example.com")["access_token"].(string)
+	signedUp := e.signUp("ann@example.com")
+	token := signedUp["access_token"].(string)
 	enrolled := e.must(200, "POST", "/auth/v1/factors", token, map[string]string{"factor_type": "totp"})
 	secret := enrolled["totp"].(map[string]any)["secret"].(string)
 	if !strings.HasPrefix(enrolled["totp"].(map[string]any)["qr_code"].(string), "data:image/png;base64,") {
@@ -212,11 +213,14 @@ func TestAuthenticatorAppRaisesTheSessionToAAL2(t *testing.T) {
 	id := enrolled["id"].(string)
 	challenge := e.must(200, "POST", "/auth/v1/factors/"+id+"/challenge", token, map[string]any{})
 	e.must(422, "POST", "/auth/v1/factors/"+id+"/verify", token, map[string]string{"challenge_id": challenge["id"].(string), "code": "000000"})
-	code, _ := totp.GenerateCode(secret, time.Now())
+	// Codes are checked at the emulator's clock, not the wall clock.
+	code, _ := totp.GenerateCode(secret, e.now)
 	verified := e.must(200, "POST", "/auth/v1/factors/"+id+"/verify", token, map[string]string{"challenge_id": challenge["id"].(string), "code": code})
 	if e.claimsOf(verified["access_token"].(string))["aal"] != "aal2" {
 		t.Fatal("verify did not raise the session to aal2")
 	}
+	// Another tab holding the pre-MFA refresh token keeps working briefly.
+	e.must(200, "POST", "/auth/v1/token?grant_type=refresh_token", "", map[string]string{"refresh_token": signedUp["refresh_token"].(string)})
 	factors := e.must(200, "GET", "/auth/v1/user", token, nil)["factors"].([]any)
 	if len(factors) != 1 || factors[0].(map[string]any)["status"] != "verified" {
 		t.Fatalf("factors %v", factors)
@@ -276,6 +280,9 @@ func TestTestSessionsOnlyForTestAddresses(t *testing.T) {
 	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{"email": "ann@example.com"})
 	e.must(200, "POST", "/admin/v1/test-sessions", "", map[string]string{"phone": "+15555550199"})
 	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{"phone": "+15555550200"})
+	// Exactly one address, as on a real Auth app.
+	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{"email": "ann@example.com", "phone": "+15555550100"})
+	e.must(400, "POST", "/admin/v1/test-sessions", "", map[string]string{})
 }
 
 func TestStateSurvivesARestart(t *testing.T) {

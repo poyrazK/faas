@@ -136,7 +136,8 @@ func TestAuthConfigTestUsersRefusedInAProtectedEnvironment(t *testing.T) {
 	t.Setenv("FAAS_TOKEN", "fp_live_x")
 	captureAuthStdout(t)
 	// "live" is not named production, but the project protects it.
-	if code := main.CmdAuth([]string{"config", "shop-auth", "--scope", "live", "--test-users", "on", "--test-code", "424242"}); code == 0 || writes != 0 {
+	// --env is the spelling the refusal hints give.
+	if code := main.Run([]string{"auth", "config", "shop-auth", "--env", "live", "--test-users", "on", "--test-code", "424242"}); code == 0 || writes != 0 {
 		t.Fatalf("protected environment accepted: exit %d, %d writes", code, writes)
 	}
 	// An environment the project does not register is not production.

@@ -40,7 +40,11 @@ const passthroughPrefixes = ['GOTRUE_EXTERNAL_', 'GOTRUE_MFA_', 'GOTRUE_PASSWORD
 // anything else would stop GoTrue at start, so it is refused here first.
 // Fixed SMS codes come only from the test-user setting, for test numbers
 // outside production (testusers.mjs), never by hand for any number.
-const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT', 'GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL'])
+const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT'])
+// Test OTPs are managed by test users (ADR-20261129091127). They used to pass
+// through, so an owner-set value is dropped with a warning rather than
+// refused: an app that set one keeps starting (expand before contract).
+const replacedTestOTPKeys = new Set(['GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL'])
 const rateLimitValue = /^([0-9]{1,9}(\.[0-9]{1,6})?|[0-9]{1,9}\/[0-9]{1,6}(ms|s|m|h))$/
 
 // SMS services GoTrue v2.197.0 sends phone sign-in codes through, with the
@@ -250,7 +254,7 @@ export function passwordPolicyEnv(passthrough) {
   return { GOTRUE_PASSWORD_MIN_LENGTH: String(limits.passwordMinLength) }
 }
 
-export function runtimeConfig(env) {
+export function runtimeConfig(env, { log = console.error } = {}) {
   const external = httpsOrigin(env.AUTH_EXTERNAL_URL, 'AUTH_EXTERNAL_URL')
   const site = redirectURL(env.AUTH_SITE_URL, 'AUTH_SITE_URL')
   const redirects = (env.AUTH_REDIRECT_URLS ?? '').split(',').filter(Boolean)
@@ -263,6 +267,10 @@ export function runtimeConfig(env) {
   const passthrough = {}
   for (const [key, value] of Object.entries(env)) {
     if (!key.startsWith('GOTRUE_')) continue
+    if (replacedTestOTPKeys.has(key)) {
+      log(JSON.stringify({ level: 'warning', event: 'managed_secret_ignored', key, hint: 'test OTPs come from gregale auth config --test-users; remove the app secret' }))
+      continue
+    }
     if (!passthroughPrefixes.some(prefix => key.startsWith(prefix)) || managedRateLimitKeys.has(key)) throw new Error(`${key} is managed by Gregale; remove the app secret`)
     if (key.startsWith('GOTRUE_RATE_LIMIT_') && !rateLimitValue.test(value)) throw new Error(`${key} must be events per hour such as 30, or events over a duration such as 10/5m`)
     passthrough[key] = value
@@ -328,7 +336,7 @@ export function runtimeConfig(env) {
   const email = emailConfig(env)
   const branding = brandingConfig(env, site)
   const sessions = sessionPolicy(env)
-  const testUsers = testUsersConfig(env)
+  const testUsers = testUsersConfig(env, log)
   Object.assign(gotrueEnv, smsEnv(passthrough, branding.name), samlEnv(env), phoneMFAEnv(passthrough, branding.name), oauthEnv(env), sessions.gotrueEnv, testOTPEnv(testUsers))
   const captcha = captchaConfig(env)
   const retention = env.AUTH_AUDIT_RETENTION_DAYS ?? ''

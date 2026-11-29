@@ -297,8 +297,13 @@ test('owners may tune GoTrue rate limits but not the client address header or te
 })
 
 test('test users set GoTrue test codes only through the setting, outside production', () => {
+  // An owner-set test OTP from before test users is dropped, with a
+  // warning, so the app keeps starting.
   for (const managed of ['GOTRUE_SMS_TEST_OTP', 'GOTRUE_SMS_TEST_OTP_VALID_UNTIL']) {
-    assert.throws(() => runtimeConfig(env({ [managed]: '12025550142:123456' })), /managed by Gregale/, managed)
+    const logged = []
+    const config = runtimeConfig(env({ [managed]: '12025550142:123456' }), { log: line => logged.push(JSON.parse(line)) })
+    assert.equal(config.gotrueEnv[managed], undefined, managed)
+    assert.deepEqual(logged.map(l => [l.event, l.key]), [['managed_secret_ignored', managed]])
   }
   const off = runtimeConfig(env())
   assert.equal(off.testUsers, null)
