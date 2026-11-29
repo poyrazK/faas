@@ -61268,10 +61268,12 @@ CREATE TABLE public.request_analytics_hours (
     CONSTRAINT request_analytics_hours_check1 CHECK (((error_requests >= 0) AND (error_requests <= requests))),
     CONSTRAINT request_analytics_hours_check2 CHECK (((cold_boots >= 0) AND (cold_boots <= requests))),
     CONSTRAINT request_analytics_hours_dimension_check CHECK (((octet_length(dimension) >= 1) AND (octet_length(dimension) <= 512))),
+    CONSTRAINT request_analytics_hours_dimension_kind_chk CHECK ((dimension_kind = ANY (ARRAY['route'::text, 'country'::text, 'referrer_host'::text, 'ua_family'::text, 'consumer_id'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text]))),
     CONSTRAINT request_analytics_hours_latency_hist_check CHECK (((cardinality(latency_hist) = 45) AND (array_ndims(latency_hist) = 1) AND (array_position(latency_hist, NULL::bigint) IS NULL))),
     CONSTRAINT request_analytics_hours_latency_hist_int4_chk CHECK (((latency_hist_int4 IS NULL) OR ((cardinality(latency_hist_int4) = 45) AND (array_ndims(latency_hist_int4) = 1) AND (array_position(latency_hist_int4, NULL::integer) IS NULL)))),
     CONSTRAINT request_analytics_hours_latency_hist_present_chk CHECK (((latency_hist IS NOT NULL) OR (latency_hist_int4 IS NOT NULL))),
     CONSTRAINT request_analytics_hours_latency_max_ms_check CHECK ((latency_max_ms >= 0)),
+    CONSTRAINT request_analytics_hours_method_kind_chk CHECK (((octet_length(method) <= 16) AND ((dimension_kind = ANY (ARRAY['route'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text])) OR (method = ''::text)))),
     CONSTRAINT request_analytics_hours_request_time_ms_check CHECK ((request_time_ms >= 0)),
     CONSTRAINT request_analytics_hours_requests_check CHECK ((requests >= 1)),
     CONSTRAINT request_analytics_hours_status_kind_chk CHECK ((((status >= 100) AND (status <= 599)) OR ((status = 0) AND (dimension_kind <> 'route'::text))))
@@ -62144,7 +62146,7 @@ CREATE TABLE public.route_monitors (
     CONSTRAINT route_monitors_last_healthy_deployment_check CHECK (((jsonb_typeof(last_healthy_deployment) = 'object'::text) AND (octet_length((last_healthy_deployment)::text) <= 2048))),
     CONSTRAINT route_monitors_next_check_at_check CHECK (isfinite(next_check_at)),
     CONSTRAINT route_monitors_on_violation_check CHECK ((on_violation = ANY (ARRAY['report'::text, 'rollback'::text]))),
-    CONSTRAINT route_monitors_regression_shadow_check CHECK (((jsonb_typeof(regression_shadow) = 'object'::text) AND (octet_length((regression_shadow)::text) <= 32768))),
+    CONSTRAINT route_monitors_regression_shadow_chk CHECK (((jsonb_typeof(regression_shadow) = 'object'::text) AND (octet_length((regression_shadow)::text) <= 32768))),
     CONSTRAINT route_monitors_revision_check CHECK (((revision >= 1) AND (revision <= '9007199254740991'::bigint))),
     CONSTRAINT route_monitors_routes_check CHECK (((jsonb_typeof(routes) = 'array'::text) AND (jsonb_array_length(routes) <= 20) AND (octet_length((routes)::text) <= 16384))),
     CONSTRAINT route_monitors_updated_at_check CHECK (isfinite(updated_at))
@@ -80103,22 +80105,6 @@ ALTER TABLE ONLY public.request_analytics_coverage_intervals
 
 ALTER TABLE ONLY public.request_analytics_coverage_watermarks
     ADD CONSTRAINT request_analytics_coverage_watermarks_pkey PRIMARY KEY (node_name, source_kind);
-
-
---
--- Name: request_analytics_hours request_analytics_hours_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.request_analytics_hours
-    ADD CONSTRAINT request_analytics_hours_check CHECK (((octet_length(method) <= 16) AND ((dimension_kind = ANY (ARRAY['route'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text])) OR (method = ''::text)))) NOT VALID;
-
-
---
--- Name: request_analytics_hours request_analytics_hours_dimension_kind_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.request_analytics_hours
-    ADD CONSTRAINT request_analytics_hours_dimension_kind_check CHECK ((dimension_kind = ANY (ARRAY['route'::text, 'country'::text, 'referrer_host'::text, 'ua_family'::text, 'consumer_id'::text, 'route_path_warm'::text, 'route_path_snapshot_restore'::text, 'route_path_fresh_boot'::text, 'route_path_unknown'::text]))) NOT VALID;
 
 
 --
