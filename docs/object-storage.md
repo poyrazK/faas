@@ -235,11 +235,6 @@ object's composite checksum against the saved part manifest after completion
 or recovery. The upload keeps its checksum mode when resumed. If a part cannot
 be verified, check or cancel the unfinished session.
 
-Enable `multipart_checksum_sha256` on a backend after applying the signed URL
-checksum migration and upgrading apid and the S3 gateway. The SHA256/COMPOSITE
-case in `TestLiveProviderQualification` checks upload, part listing, and
-completion for that placement.
-
 Buckets advertising `signed_put_checksum_sha256` also verify dashboard uploads
 that fit in one PUT. To opt in through the API, pass the full file's base64
 `checksum_sha256` when signing. The gateway verifies the request body before
@@ -247,12 +242,6 @@ contacting the provider. A completed write receipt includes the provider-verifie
 checksum for that exact upload ID, even after the key is overwritten. When a
 provider acknowledgment is lost, recovery checks the receipt against provider
 evidence before settling it.
-
-Apply the signed PUT checksum migration and upgrade apid and the gateway before
-enabling `signed_put_checksum_sha256` on a backend. Run
-`TestLiveSignedPutChecksumQualification` with the same isolated provider
-configuration used for multipart qualification. This checks native SHA-256
-validation, acknowledgment and recovery independently of the multipart flag.
 
 For buckets advertising `verified_download_sha256`, the dashboard offers
 **Verify download** for current files with a strong ETag and for immutable
@@ -276,19 +265,6 @@ the ordered part sizes, and verify each part and the recomputed composite
 before saving. This uses one data GET. The signing API meters each provider
 metadata page. Inherited branch files can still use the full-object flow.
 
-Apply the verified-download migration and upgrade apid and the gateway before
-setting `verified_download_sha256` on a backend. Run the isolated signed PUT and
-multipart qualification tests for the selected placement. The
-`verified_download` subtest of `TestLiveSignedPutChecksumQualification` checks
-the checksum returned by a native GET for the checksummed object.
-
-For composite verification, also apply the multipart verified-download
-migration and qualify the placement with the `verified_download` subtest
-under the SHA256/COMPOSITE case of `TestLiveProviderQualification`. It
-checks paginated part attributes and a checksum-enabled full GET for the
-same multipart object. Enable `verified_multipart_download_sha256` after
-that qualification passes.
-
 Backends advertising `resumable_verified_downloads` support same-tab retries
 for verified multipart downloads using the browser file save picker. On a
 disconnected or truncated transfer, the dashboard keeps the verified prefix
@@ -302,14 +278,6 @@ The offset is the start of the next part, and the size is the total object
 size. Send the signed `Range` header and require a matching HTTP 206 and
 `Content-Range`. Compare the returned part manifest with the original one,
 and use it to verify the remaining bytes and final composite SHA-256.
-
-Apply the resume migration and upgrade apid and the gateway before enrolling a
-backend. The `resume_range` subtest of the multipart download qualification
-checks the exact ranged response and verifies the suffix against the original
-bytes. Before rolling out resume, require the **S3 signed downloads and resume**
-CI check and matching live qualification for each enabled backend. See the
-[operator rollout steps](ops/object-storage-operator-notes.md#verified-download-rollout)
-for recording and checking the evidence.
 
 In Files, **Keep progress on this device** saves completed SHA-256 multipart
 parts in browser-private storage on browsers with a file save picker and Web

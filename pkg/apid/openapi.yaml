@@ -13018,8 +13018,8 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
-      - { name: slug, in: path, required: true, schema: { type: string } }
-      - { name: bucket, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slug, description: Slug of the application that owns the bucket., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket to check for available capacity., in: path, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: getObjectBucketUploadCapacity
       summary: Read the available upload capacity for a bucket
@@ -13765,8 +13765,8 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/lifecycle/preview:
     parameters:
-      - { name: slug, in: path, required: true, schema: { type: string } }
-      - { name: bucket, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slug, description: Slug of the application whose bucket rules are being previewed., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket used to evaluate the draft rules., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: previewObjectBucketLifecycle
       summary: Preview expiration and incomplete multipart cleanup for draft bucket rules
@@ -13799,7 +13799,7 @@ paths:
       description: Requires storage manage scope and the bucket write grant. Returns retained history newest first without contacting the storage provider. Discovery progress, object deletion outcomes, and verified multipart aborts update independently. Available while ingress is disabled.
       tags: [storage]
       parameters:
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
+        - { name: limit, description: Maximum number of scan summaries in a page., in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
         - { name: cursor, in: query, description: Use next_cursor from this bucket's previous page., schema: { type: string, format: uuid } }
       responses:
         '200':
@@ -13853,9 +13853,9 @@ paths:
 
   /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions:
     parameters:
-      - { name: slug, in: path, required: true, schema: { type: string } }
-      - { name: bucket, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: scan, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: slug, description: Slug of the application that owns the recorded lifecycle scan., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the bucket whose deletion receipts are requested., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: scan, description: Identifier of the scan that recorded the deletion receipts., in: path, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: listObjectLifecycleDeletions
       summary: List recorded object and version deletions for a lifecycle scan
@@ -13863,8 +13863,8 @@ paths:
       tags: [storage]
       parameters:
         - { name: prefix, in: query, description: Literal key prefix of at most 1024 UTF-8 bytes., schema: { type: string, maxLength: 1024 } }
-        - { name: outcome, in: query, schema: { type: string, enum: [pending, deferred, completed, failed] } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
+        - { name: outcome, description: Return only deletion receipts in the specified state., in: query, schema: { type: string, enum: [pending, deferred, completed, failed] } }
+        - { name: limit, description: Maximum number of deletion receipts in a page., in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 10 } }
         - { name: cursor, in: query, description: Use next_cursor from the previous page with the same scan and filters., schema: { type: string, format: uuid } }
       responses:
         '200':
@@ -78374,22 +78374,22 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
-      - { name: organization, in: path, required: true, schema: { type: string } }
-      - { name: slug, in: path, required: true, schema: { type: string } }
-      - { name: bucket, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: Slug of the organization application that owns the bucket., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Identifier of the organization bucket whose upload capacity is requested., in: path, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: getOrgObjectBucketUploadCapacity
-      summary: Read the available upload capacity for a bucket
-      description: Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+      summary: Read the upload capacity of an organization bucket
+      description: Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
       tags: [storage]
       responses:
         '200':
-          description: Upload capacity snapshot with Cache-Control no-store
+          description: Organization bucket capacity snapshot with Cache-Control no-store
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ObjectBucketUploadCapacity' }
         default:
-          description: Bucket unavailable or access denied
+          description: Organization bucket unavailable or caller lacks access
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -102613,6 +102613,7 @@ components:
         total_millicents: { type: integer, format: int64, minimum: 0 }
     ObjectBucketUploadCapacity:
       type: object
+      description: Upload admission and inventory snapshot for a bucket and its billing scope.
       required: [fresh, billing_scope, unfinished_uploads]
       properties:
         fresh: { type: boolean }
@@ -102771,6 +102772,7 @@ components:
 
     ObjectMultipartDownloadPart:
       type: object
+      description: Part number, length and SHA-256 checksum for one part of a verified multipart download.
       required: [part_number, size_bytes, checksum_sha256]
       properties:
         part_number: { type: integer, minimum: 1, maximum: 10000 }
@@ -102915,6 +102917,7 @@ components:
         newer_noncurrent_versions: { type: integer, format: int32, minimum: 1, maximum: 100 }
     ObjectLifecyclePreview:
       type: object
+      description: Bounded evaluation of draft lifecycle rules against stored objects, versions and active multipart uploads.
       additionalProperties: false
       required: [evaluated_at, scanned_objects, partial, matches]
       properties:
@@ -102942,6 +102945,7 @@ components:
           items: { $ref: '#/components/schemas/ObjectLifecycleMultipartUploadPreview' }
     ObjectLifecycleMultipartUploadPreview:
       type: object
+      description: An active multipart upload evaluated against a draft abort rule.
       additionalProperties: false
       required: [upload_id, key, created_at, rule_id, status, reserved_part_bytes]
       properties:
@@ -102953,6 +102957,7 @@ components:
         reserved_part_bytes: { type: integer, format: int64, minimum: 0, description: Tracked part reservations reclaimed after verified abort cleanup. }
     ObjectLifecycleDeleteMarkerPreview:
       type: object
+      description: A current delete marker evaluated for expiration using observed version history.
       additionalProperties: false
       required: [key, last_modified, status]
       properties:
@@ -102963,6 +102968,7 @@ components:
         reason: { type: string, enum: [history_unavailable, protection_unavailable, deletion_unavailable] }
     ObjectLifecyclePreviewMatch:
       type: object
+      description: A current data object and the expected effect of its matching expiration rule.
       additionalProperties: false
       required: [key, rule_id, action]
       properties:
@@ -102974,6 +102980,7 @@ components:
           description: Effect of current expiration under the observed versioning state. A null delete marker replaces any existing null version.
     ObjectLifecycleVersionPreview:
       type: object
+      description: A noncurrent data version evaluated for expiration and observed protection.
       additionalProperties: false
       required: [key, last_modified, size_bytes, status]
       properties:
@@ -103032,6 +103039,7 @@ components:
         retain_until: { type: string, format: date-time, description: Observed retain-until deadline for fixed retention. }
     ObjectLifecycleDeletionList:
       type: object
+      description: One page of retained object and version deletion receipts for a lifecycle scan.
       additionalProperties: false
       required: [items]
       properties:
@@ -103080,6 +103088,7 @@ components:
         deferred_by_object_lock: { type: integer, format: int64, minimum: 0, description: Deletion receipts deferred by Object Lock during this scan. }
     ObjectLifecycleScanList:
       type: object
+      description: One page of retained lifecycle scan summaries ordered newest first.
       additionalProperties: false
       required: [items]
       properties:

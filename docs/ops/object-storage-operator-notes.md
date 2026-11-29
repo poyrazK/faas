@@ -553,6 +553,38 @@ metadata, tagging, checksum, and conditional headers. Subsequent requests requir
 normal SigV4 authentication. Existing provider buckets still need CORS updates
 when provider CORS configuration changes.
 
+#### Checksum capabilities and resume prerequisites
+
+Enable `multipart_checksum_sha256` on a backend after applying the signed URL
+checksum migration and upgrading apid and the S3 gateway. The SHA256/COMPOSITE
+case in `TestLiveProviderQualification` checks upload, part listing, and
+completion for that placement.
+
+Apply the signed PUT checksum migration and upgrade apid and the gateway before
+enabling `signed_put_checksum_sha256` on a backend. Run
+`TestLiveSignedPutChecksumQualification` with the same isolated provider
+configuration used for multipart qualification. This checks native SHA-256
+validation, acknowledgment and recovery independently of the multipart flag.
+
+Apply the verified-download migration and upgrade apid and the gateway before
+setting `verified_download_sha256` on a backend. Run the isolated signed PUT and
+multipart qualification tests for the selected placement. The
+`verified_download` subtest of `TestLiveSignedPutChecksumQualification` checks
+the checksum returned by a native GET for the checksummed object.
+
+For composite verification, also apply the multipart verified-download
+migration and qualify the placement with the `verified_download` subtest
+under the SHA256/COMPOSITE case of `TestLiveProviderQualification`. It
+checks paginated part attributes and a checksum-enabled full GET for the
+same multipart object. Enable `verified_multipart_download_sha256` after
+that qualification passes.
+
+Apply the resume migration and upgrade apid and the gateway before enrolling a
+backend. The `resume_range` subtest of the multipart download qualification
+checks the exact ranged response and verifies the suffix against the original
+bytes. Before rolling out resume, require the **S3 signed downloads and resume**
+CI check and matching live qualification for each enabled backend.
+
 #### Verified download rollout
 
 The **S3 signed downloads and resume** CI job requires individual passes for
