@@ -207,6 +207,17 @@ DELETE FROM app_secret_versions
  WHERE account_id=sqlc.arg(account_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
    AND scope=sqlc.arg(scope)::text AND key=sqlc.arg(key)::text;
 
+-- name: PurgeEnvironmentAppSecretVersions :exec
+-- An environment's teardown takes its apps' retained sealed values with it
+-- (ADR-20261128195037 §2.5): removal must not keep leaked values.
+DELETE FROM app_secret_versions v USING apps a
+ WHERE v.app_id = a.id AND a.project_id = sqlc.arg(project_id)::uuid
+   AND v.scope = sqlc.arg(environment)::text;
+
+-- name: PurgeProjectEnvironmentSecretVersions :exec
+DELETE FROM project_environment_secret_versions
+ WHERE project_id = sqlc.arg(project_id)::uuid AND environment_slug = sqlc.arg(environment)::text;
+
 -- name: SweepAppSecretVersions :execrows
 DELETE FROM app_secret_versions WHERE id IN (
   SELECT id FROM app_secret_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);

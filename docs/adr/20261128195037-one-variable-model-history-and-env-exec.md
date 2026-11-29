@@ -247,3 +247,12 @@ gregale env exec --app api --env staging -- python manage.py shell
 - History limits (`SecretVersionRetentionDays`, `SecretVersionsPerKey`) and
   `EnvExecOpensPerHour` live in `pkg/api/limits.go`; a test pins the SQL
   literals to them.
+- Project deploy secrets refuse a key held as a plain variable in the scope
+  (409 `env_key_kind_conflict`); project env import already skips keys set
+  in either kind.
+- A rollback that removes a sealed value (the revision held the key plain)
+  removes its PR preview copies and Data API access like any removal, and
+  reports the key under `secrets_removed`.
+- Deleting a project environment, or cleaning up a cloned environment's
+  configuration, purges that environment's retained sealed values in the
+  same transaction.

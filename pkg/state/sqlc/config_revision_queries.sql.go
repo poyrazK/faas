@@ -742,6 +742,39 @@ func (q *Queries) PurgeAppSecretVersions(ctx context.Context, db DBTX, arg Purge
 	return result.RowsAffected(), nil
 }
 
+const purgeEnvironmentAppSecretVersions = `-- name: PurgeEnvironmentAppSecretVersions :exec
+DELETE FROM app_secret_versions v USING apps a
+ WHERE v.app_id = a.id AND a.project_id = $1::uuid
+   AND v.scope = $2::text
+`
+
+type PurgeEnvironmentAppSecretVersionsParams struct {
+	ProjectID   pgtype.UUID
+	Environment string
+}
+
+// An environment's teardown takes its apps' retained sealed values with it
+// (ADR-20261128195037 §2.5): removal must not keep leaked values.
+func (q *Queries) PurgeEnvironmentAppSecretVersions(ctx context.Context, db DBTX, arg PurgeEnvironmentAppSecretVersionsParams) error {
+	_, err := db.Exec(ctx, purgeEnvironmentAppSecretVersions, arg.ProjectID, arg.Environment)
+	return err
+}
+
+const purgeProjectEnvironmentSecretVersions = `-- name: PurgeProjectEnvironmentSecretVersions :exec
+DELETE FROM project_environment_secret_versions
+ WHERE project_id = $1::uuid AND environment_slug = $2::text
+`
+
+type PurgeProjectEnvironmentSecretVersionsParams struct {
+	ProjectID   pgtype.UUID
+	Environment string
+}
+
+func (q *Queries) PurgeProjectEnvironmentSecretVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretVersionsParams) error {
+	_, err := db.Exec(ctx, purgeProjectEnvironmentSecretVersions, arg.ProjectID, arg.Environment)
+	return err
+}
+
 const readAppConfigSecretFingerprints = `-- name: ReadAppConfigSecretFingerprints :many
 SELECT key, COALESCE(secret_version, 0)::bigint AS secret_version, COALESCE(value_hash, '')::text AS value_hash
 FROM app_secrets

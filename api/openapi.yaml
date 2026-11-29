@@ -134764,6 +134764,7 @@ components:
         deleted: { type: array, items: { type: string } }
         secrets_not_restored: { type: array, items: { $ref: '#/components/schemas/ConfigSecretDifference' } }
         secrets_restored: { type: array, items: { type: string } }
+        secrets_removed: { type: array, items: { type: string }, description: "Sealed values removed because the revision held the key as a plain variable (one kind per key)." }
     AppEnvResponse:
       description: "An env var envelope: key name + scope + timestamps. The plaintext value appears only on a `?values=true` listing."
       type: object

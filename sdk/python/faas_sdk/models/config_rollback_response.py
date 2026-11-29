@@ -30,6 +30,8 @@ class ConfigRollbackResponse:
     secrets_restored: list[str]
     change: ConfigChangeReceipt | Unset = UNSET
     """The config revision an env or secret write recorded and the guard watching it."""
+    secrets_removed: list[str] | Unset = UNSET
+    """Sealed values removed because the revision held the key as a plain variable (one kind per key)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +52,10 @@ class ConfigRollbackResponse:
         if not isinstance(self.change, Unset):
             change = self.change.to_dict()
 
+        secrets_removed: list[str] | Unset = UNSET
+        if not isinstance(self.secrets_removed, Unset):
+            secrets_removed = self.secrets_removed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,6 +69,8 @@ class ConfigRollbackResponse:
         )
         if change is not UNSET:
             field_dict["change"] = change
+        if secrets_removed is not UNSET:
+            field_dict["secrets_removed"] = secrets_removed
 
         return field_dict
 
@@ -94,6 +102,8 @@ class ConfigRollbackResponse:
         else:
             change = ConfigChangeReceipt.from_dict(_change)
 
+        secrets_removed = cast(list[str], d.pop("secrets_removed", UNSET))
+
         config_rollback_response = cls(
             restored_revision=restored_revision,
             set_=set_,
@@ -101,6 +111,7 @@ class ConfigRollbackResponse:
             secrets_not_restored=secrets_not_restored,
             secrets_restored=secrets_restored,
             change=change,
+            secrets_removed=secrets_removed,
         )
 
         config_rollback_response.additional_properties = d

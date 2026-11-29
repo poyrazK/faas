@@ -14,5 +14,9 @@ export type ConfigRollbackResponse = {
   deleted: Array<string>;
   secrets_not_restored: Array<ConfigSecretDifference>;
   secrets_restored: Array<string>;
+  /**
+   * Sealed values removed because the revision held the key as a plain variable (one kind per key).
+   */
+  secrets_removed?: Array<string>;
 };
 

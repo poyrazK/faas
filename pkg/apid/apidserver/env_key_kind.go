@@ -71,6 +71,9 @@ func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app stat
 		change := s.beginConfigChange(r, acct, app, scope, "")
 		if err := s.store.DeleteAppEnvInScope(ctx, app.AccountID, app.ID, scope, key); err != nil {
 			s.abandonConfigChange(ctx, change)
+			if errors.Is(err, state.ErrNotFound) {
+				return nil // removed concurrently: the key is already one kind
+			}
 			return err
 		}
 		s.finishConfigChange(ctx, change, state.ConfigSourceEnvDelete, key, false)
@@ -81,6 +84,9 @@ func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app stat
 	revocation, err := s.store.DeleteAppSecretInScopeWithRevocation(ctx, app.AccountID, app.ID, scope, key)
 	if err != nil {
 		s.abandonConfigChange(ctx, change)
+		if errors.Is(err, state.ErrNotFound) {
+			return nil // removed concurrently: the key is already one kind
+		}
 		return err
 	}
 	s.finishConfigChange(ctx, change, state.ConfigSourceSecretDelete, key, true)

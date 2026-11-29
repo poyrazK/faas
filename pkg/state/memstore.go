@@ -4639,6 +4639,12 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			m.deleteRuntimeAppSecretLocked(key)
 		}
 	}
+	// Teardown takes retained sealed values too (ADR-20261128195037 §2.5).
+	for key := range m.secretVersions {
+		if app, ok := m.apps[key.AppID]; ok && key.Scope == slug && app.ProjectID == projectID {
+			delete(m.secretVersions, key)
+		}
+	}
 	for domain, customDomain := range m.domains {
 		if customDomain.EnvironmentID == environmentID {
 			delete(m.domains, domain)
@@ -23538,7 +23544,9 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
-	m.recordSecretVersionLocked(existing, "set")
+	if secretUpdateIsVersion(existing, ciphertext, existing.Kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.SecretVersion++
 	existing.DeliveryVersion++
@@ -23591,7 +23599,9 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
-	m.recordSecretVersionLocked(existing, "set")
+	if secretUpdateIsVersion(existing, ciphertext, kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
 	existing.SecretVersion++

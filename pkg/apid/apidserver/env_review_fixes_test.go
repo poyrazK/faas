@@ -45,6 +45,11 @@ func TestConfigRollbackKeepsOneKindPerKey(t *testing.T) {
 			if got := f.plainExists("LOG_LEVEL"); got == tt.wantSecret {
 				t.Fatalf("plain row exists = %v, want %v", got, !tt.wantSecret)
 			}
+			// A removed sealed value is reported as removed, not "not restored".
+			out := decodeRollback(t, rec.Body.Bytes())
+			if !tt.wantSecret && (len(out.SecretsRemoved) != 1 || out.SecretsRemoved[0] != "LOG_LEVEL" || len(out.SecretsNotRestored) != 0) {
+				t.Fatalf("rollback report = %+v, want LOG_LEVEL removed only", out)
+			}
 		})
 	}
 }

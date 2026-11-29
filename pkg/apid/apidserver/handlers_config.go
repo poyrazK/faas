@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/configguard"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -188,10 +190,51 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 	if len(restore.Secrets) > 0 && !s.allowSecretWrite(w, r, acct, app) {
 		return
 	}
+	removed := s.pendingSealedRemovals(r.Context(), app, scope, restore, secrets, &out)
 	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
 		return
 	}
+	s.afterRestoreRemovedSecrets(r.Context(), acct, app, removed)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// sealedRemoval is a sealed value a rollback removes, with the PR preview
+// copies to remove after it.
+type sealedRemoval struct {
+	key       string
+	previews  previewconfig.Removal
+	hasCopies bool
+}
+
+// pendingSealedRemovals lists the sealed values the restore removes and
+// reports them as removed rather than not restored.
+func (s *server) pendingSealedRemovals(ctx context.Context, app state.App, scope string, restore state.ConfigRestore, current map[string]state.ConfigSecretFingerprint, out *api.ConfigRollbackResponse) []sealedRemoval {
+	var removed []sealedRemoval
+	for _, sec := range restore.Secrets {
+		if _, exists := current[sec.Key]; sec.Existed || !exists {
+			continue
+		}
+		previews, hasCopies := s.pendingPRPreviewRemoval(ctx, app, scope, sec.Key, true)
+		removed = append(removed, sealedRemoval{key: sec.Key, previews: previews, hasCopies: hasCopies})
+		out.SecretsRemoved = append(out.SecretsRemoved, sec.Key)
+		out.SecretsNotRestored = slices.DeleteFunc(out.SecretsNotRestored, func(d api.ConfigSecretDifference) bool { return d.Key == sec.Key })
+	}
+	return removed
+}
+
+// afterRestoreRemovedSecrets runs, for sealed values a rollback removed,
+// what every other removal runs: PR preview copies go and Data API access is
+// forgotten with its URL. The restore itself recorded the revocation and
+// invalidated snapshots.
+func (s *server) afterRestoreRemovedSecrets(ctx context.Context, acct state.Account, app state.App, removed []sealedRemoval) {
+	for _, rm := range removed {
+		if rm.hasCopies {
+			s.removeFromPRPreviews(ctx, acct, app, rm.previews)
+		}
+		if rm.key == "DATA_API_USAGE_URL" {
+			s.forgetDataAPIAccess(ctx, acct.ID, app.ID)
+		}
+	}
 }
 
 // configRollbackRecorded refuses a reviewed rollback whose request id already
