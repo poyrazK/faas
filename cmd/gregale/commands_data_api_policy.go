@@ -128,20 +128,38 @@ func renderDataAPIPolicy(s dataAPIPolicySpec) string {
 		fmt.Fprintf(&b, "CREATE POLICY %s ON %s FOR SELECT USING (true);\n", name, rel)
 		return b.String()
 	}
-	var conditions []string
+	// A claim is text; the column may be uuid, bigint or text. The block
+	// reads each column's type when the migration runs and casts the claim
+	// to it, so the comparison stays typed (and indexable) and a missing
+	// column fails the migration with its name.
+	type columnClaim struct{ column, claim string }
+	var pairs []columnClaim
 	var nameParts []string
 	if s.ownerColumn != "" {
-		conditions = append(conditions, fmt.Sprintf("%s = %s ->> 'sub'", quoteDataAPIIdent(s.ownerColumn), claims))
+		pairs = append(pairs, columnClaim{s.ownerColumn, "sub"})
 		nameParts = append(nameParts, "owner")
 	}
 	if s.tenantColumn != "" {
-		conditions = append(conditions, fmt.Sprintf("%s = %s ->> %s", quoteDataAPIIdent(s.tenantColumn), claims, quoteDataAPILiteral(s.tenantClaim)))
+		pairs = append(pairs, columnClaim{s.tenantColumn, s.tenantClaim})
 		nameParts = append(nameParts, "tenant")
 	}
-	name := quoteDataAPIIdent(s.table + "_" + strings.Join(nameParts, "_"))
-	condition := strings.Join(conditions, "\n    AND ")
-	fmt.Fprintf(&b, "DROP POLICY IF EXISTS %s ON %s;\n", name, rel)
-	fmt.Fprintf(&b, "CREATE POLICY %s ON %s\n  USING (%s)\n  WITH CHECK (%s);\n", name, rel, condition, condition)
+	name := s.table + "_" + strings.Join(nameParts, "_")
+	b.WriteString("DO $gregale_policy$\nDECLARE\n")
+	fmt.Fprintf(&b, "  rel regclass := %s::regclass;\n", quoteDataAPILiteral(rel))
+	fmt.Fprintf(&b, "  claims text := %s;\n", quoteDataAPILiteral(claims))
+	b.WriteString("  column_type text;\n  condition text := '';\nBEGIN\n")
+	for i, p := range pairs {
+		fmt.Fprintf(&b, "  SELECT format_type(atttypid, atttypmod) INTO column_type FROM pg_attribute\n    WHERE attrelid = rel AND attname = %s AND attnum > 0 AND NOT attisdropped;\n", quoteDataAPILiteral(p.column))
+		fmt.Fprintf(&b, "  IF column_type IS NULL THEN RAISE EXCEPTION '%%.%% has no column %%', %s, %s, %s; END IF;\n", quoteDataAPILiteral(s.schema), quoteDataAPILiteral(s.table), quoteDataAPILiteral(p.column))
+		sep := ""
+		if i > 0 {
+			sep = "condition || ' AND ' || "
+		}
+		fmt.Fprintf(&b, "  condition := %sformat('%%I = (%%s ->> %%L)::%%s', %s, claims, %s, column_type);\n", sep, quoteDataAPILiteral(p.column), quoteDataAPILiteral(p.claim))
+	}
+	fmt.Fprintf(&b, "  EXECUTE format('DROP POLICY IF EXISTS %%I ON %%s', %s, rel);\n", quoteDataAPILiteral(name))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s USING (%%s) WITH CHECK (%%s)', %s, rel, condition, condition);\n", quoteDataAPILiteral(name))
+	b.WriteString("END\n$gregale_policy$;\n")
 	return b.String()
 }
 

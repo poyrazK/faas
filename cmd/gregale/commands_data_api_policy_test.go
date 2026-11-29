@@ -8,19 +8,27 @@ import (
 )
 
 func TestDataAPIPolicyRendersIdempotentOwnerTenantAndPublicPolicies(t *testing.T) {
+	// Owner and tenant policies cast the claim to the column's type, read
+	// when the migration runs (uuid and bigint columns; verified on
+	// PostgreSQL 16 with two subjects, a tenant switch and anonymous reads).
 	owner := renderDataAPIPolicy(dataAPIPolicySpec{schema: "api", table: "notes", ownerColumn: "subject", tenantClaim: "tenant"})
 	for _, want := range []string{
 		`ALTER TABLE "api"."notes" ENABLE ROW LEVEL SECURITY;`,
-		`DROP POLICY IF EXISTS "notes_owner" ON "api"."notes";`,
-		`USING ("subject" = NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')`,
-		`WITH CHECK ("subject" = NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')`,
+		`rel regclass := '"api"."notes"'::regclass;`,
+		`claims text := 'NULLIF(current_setting(''request.jwt.claims'', true), '''')::jsonb';`,
+		`WHERE attrelid = rel AND attname = 'subject' AND attnum > 0 AND NOT attisdropped;`,
+		`RAISE EXCEPTION '%.% has no column %', 'api', 'notes', 'subject';`,
+		`condition := format('%I = (%s ->> %L)::%s', 'subject', claims, 'sub', column_type);`,
+		`EXECUTE format('DROP POLICY IF EXISTS %I ON %s', 'notes_owner', rel);`,
+		`EXECUTE format('CREATE POLICY %I ON %s USING (%s) WITH CHECK (%s)', 'notes_owner', rel, condition, condition);`,
+		"$gregale_policy$;\n",
 	} {
 		if !strings.Contains(owner, want) {
 			t.Fatalf("owner policy lacks %q:\n%s", want, owner)
 		}
 	}
 	both := renderDataAPIPolicy(dataAPIPolicySpec{schema: "api", table: "orders", ownerColumn: "buyer", tenantColumn: "org_id", tenantClaim: "org's"})
-	if !strings.Contains(both, `"orders_owner_tenant"`) || !strings.Contains(both, `->> 'org''s'`) || strings.Count(both, "AND") != 2 {
+	if !strings.Contains(both, `'orders_owner_tenant'`) || !strings.Contains(both, `'org_id', claims, 'org''s', column_type`) || !strings.Contains(both, `condition := condition || ' AND ' || format(`) {
 		t.Fatalf("combined policy wrong:\n%s", both)
 	}
 	public := renderDataAPIPolicy(dataAPIPolicySpec{schema: "api", table: "countries", publicRead: true})
