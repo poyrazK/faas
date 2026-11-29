@@ -3036,7 +3036,7 @@ Change an app&#39;s settings
 | `--no-require-authn` | disable the per-deployment token requirement |  |
 | `--platform-tenant-required` | require verified customer identity on app traffic (Hobby and above) |  |
 | `--no-platform-tenant-required` | allow app traffic without verified customer identity |  |
-| `--maintenance` | put every request into 503 maintenance mode |  |
+| `--maintenance` | put every request into 503 maintenance mode; queued, async and cron deliveries wait until it is off |  |
 | `--no-maintenance` | resume normal request handling |  |
 | `--streaming-enabled` | enable streamed responses (plan eligibility is checked by the API) |  |
 | `--no-streaming-enabled` | use buffered responses |  |
@@ -8643,7 +8643,11 @@ Send a marked test notification
 
 Delete a channel
 
-`gregale alert channel delete <channel-id>`
+`gregale alert channel delete [--yes] <channel-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete without prompting on a terminal |  |
 
 ### alert list
 
@@ -8660,7 +8664,7 @@ List alert rules
 
 Add an alert rule
 
-`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
+`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8675,6 +8679,8 @@ Add an alert rule
 | `--edge-rule-id <ID>` | edge rule for edge_rule_hits / edge_rule_log_hits (empty = all rules) |  |
 | `--mcp-readiness-scope <SCOPE>` | readiness environment; omitted means all environments (immutable) |  |
 | `--failure-source <SOURCE>` | any\|cron\|queue\|delayed_task\|async_invoke\|inbound_webhook |  |
+| `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
+| `--cron <CRON_ID>` | with --failure-source cron: count only this cron&#39;s invocations (see gregale cron list) |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
@@ -8730,7 +8736,7 @@ gregale alert deliveries --app my-api --interactive
 
 Update one alert rule
 
-`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [<alert-id>]`
+`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [<alert-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8748,6 +8754,8 @@ Update one alert rule
 | `--post-deploy-rollback-window <duration>` | completed-release rollback window (0 off; up to 1h) |  |
 | `--webhook-secret-stdin` | read the replacement webhook secret from stdin |  |
 | `--notify-resolved` | send the webhook alert.resolved events (=false turns them off) |  |
+| `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
+| `--cron <CRON_ID>` | cron failure rule: count only this cron&#39;s invocations (--cron= clears) |  |
 
 Examples:
 

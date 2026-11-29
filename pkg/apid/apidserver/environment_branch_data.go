@@ -43,6 +43,37 @@ const (
 	environmentBranchDataInProgressBudget = 10 * time.Minute
 )
 
+// environmentBranchPointLag is how far before its creation a branch reads
+// its parent's data: as old as a latest restore's, so the provider can
+// restore it at once (owner decision 2026-11-28). A point at the moment of
+// creation could not be restored for another 2 s, and every branch with a
+// database copy waited for it. The store takes it off its own clock, the one
+// the branch's and the databases' creation times come from.
+const environmentBranchPointLag = managedpostgres.LatestRestoreLag
+
+// environmentBranchCopyPoint is the point a branch copies source as of, and
+// false for a source made after the branch, which has nothing to copy. A
+// source made between the branch point and the branch's creation is copied
+// as of its own creation, the earliest point it can be restored to
+// (Database.RestoreRange); any other as of the branch point. A branch made
+// before 2026-11-28 has its point at its creation, so nothing falls between.
+func environmentBranchCopyPoint(branch state.ProjectEnvironmentBranch, source managedpostgres.Database) (time.Time, bool) {
+	// Restore points are microseconds; round the creation up, because a
+	// point before it is refused.
+	created := source.CreatedAt.UTC()
+	if t := created.Truncate(time.Microsecond); t.Before(created) {
+		created = t.Add(time.Microsecond)
+	}
+	switch {
+	case !branch.CreatedAt.IsZero() && source.CreatedAt.After(branch.CreatedAt):
+		return time.Time{}, false
+	case created.After(branch.BranchPoint):
+		return created, true
+	default:
+		return branch.BranchPoint, true
+	}
+}
+
 // errEnvironmentBranchDataInProgress marks a copy or binding that is still
 // being made, which is not a failed attempt.
 var errEnvironmentBranchDataInProgress = errors.New("environment branch data is still being copied")
@@ -403,10 +434,21 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 	}
 	sort.Strings(ids)
 	var copies, empties []string
+	points := map[string]time.Time{}
 	for _, id := range ids {
 		switch environmentBranchDatabaseMode(branch, sources[id]) {
 		case managedpostgres.PreviewsCopy:
-			copies = append(copies, id)
+			point, ok := environmentBranchCopyPoint(branch, sources[id])
+			if !ok {
+				// Bound to the parent after the branch was made: nothing to
+				// copy, and a restore before its creation would fail the
+				// branch's data for good.
+				if s.log != nil {
+					s.log.Info("environment branch skips a database made after it", "environment_id", branch.EnvironmentID, "database_id", id)
+				}
+				continue
+			}
+			copies, points[id] = append(copies, id), point
 		case managedpostgres.PreviewsEmpty:
 			empties = append(empties, id)
 		}
@@ -414,17 +456,19 @@ func (s *server) copyEnvironmentBranchDatabases(ctx context.Context, store state
 	// The provider cannot restore to an instant it has not yet archived: a
 	// point a few hundred milliseconds old is refused as invalid, which fails
 	// the branch's data for good. Branch create wakes the reconciler at once,
-	// so wait until the point is as old as a latest restore's (prod
+	// so wait until each copy's point is as old as a latest restore's (prod
 	// 2026-11-24: a copy 112 ms after the point was refused). Waiting is not
 	// a failed attempt.
-	if wait := branch.BranchPoint.Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 && len(copies) > 0 {
-		return fmt.Errorf("the branch point is %s too recent to restore: %w", wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+	for _, id := range copies {
+		if wait := points[id].Add(managedpostgres.LatestRestoreLag).Sub(now); wait > 0 {
+			return fmt.Errorf("the copy point of database %s is %s too recent to restore: %w", id, wait.Round(time.Millisecond), errEnvironmentBranchDataInProgress)
+		}
 	}
 	for _, id := range copies {
 		source := sources[id]
 		row, err := store.RecordProjectEnvironmentBranchDatabase(ctx, state.ProjectEnvironmentBranchDatabase{
 			AccountID: acct.ID, ProjectID: branch.ProjectID, EnvironmentID: branch.EnvironmentID, EnvironmentSlug: branch.Slug,
-			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: branch.BranchPoint,
+			SourceDatabaseID: id, CopyName: environmentBranchDatabaseName(branch, id), PointInTime: points[id],
 		})
 		if err != nil {
 			return err

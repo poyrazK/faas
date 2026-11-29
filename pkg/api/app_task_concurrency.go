@@ -22,6 +22,10 @@ const CodePlanLimitAppTasks = "plan_limit_app_tasks"
 // AppTaskConcurrencyBound is the largest value an operator override may set.
 const AppTaskConcurrencyBound = 1000
 
+// AppTaskFanOutMax is the most tasks one `app exec --count N` submits. The
+// account's concurrency cap still applies to each task.
+const AppTaskFanOutMax = 100
+
 // AppTaskConcurrencyDefault is a plan's cap before any operator override,
 // from the plan's Limits.AppTaskConcurrency. An unknown plan gets the Free
 // cap.
