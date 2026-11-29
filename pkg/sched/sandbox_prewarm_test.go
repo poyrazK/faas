@@ -101,6 +101,26 @@ func TestSandboxPrewarm(t *testing.T) {
 	}
 }
 
+// A capture runs only while the node's admitted RAM, the capture included,
+// stays within SandboxPrewarmMaxResidencyPct of its ceiling.
+func TestSandboxPrewarmHeadroom(t *testing.T) {
+	ceiling := 10_000
+	limit := ceiling * api.SandboxPrewarmMaxResidencyPct / 100
+	for _, tc := range []struct {
+		resident, ceiling, ram int
+		want                   bool
+	}{
+		{0, ceiling, 1024, true},
+		{limit - api.BillableRAMMB(1024), ceiling, 1024, true},
+		{limit - api.BillableRAMMB(1024) + 1, ceiling, 1024, false},
+		{0, 0, 512, false},
+	} {
+		if got := sched.PrewarmHasHeadroom(tc.resident, tc.ceiling, tc.ram); got != tc.want {
+			t.Errorf("headroom(%d resident, %d ceiling, %d MB) = %v", tc.resident, tc.ceiling, tc.ram, got)
+		}
+	}
+}
+
 func TestSandboxPrewarmOffWithoutSnapshots(t *testing.T) {
 	runner, router, _ := prewarmFixture(t, false, []sched.SandboxPrewarmShape{{RAMMB: 1024, VCPU: 1, Network: api.SandboxNetworkNone}})
 	if n := runner.PrewarmSandboxesOnce(context.Background()); n != 0 || len(router.captures()) != 0 {

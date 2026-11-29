@@ -190,7 +190,7 @@ test "$(id -un)" = app
 test "$(getent passwd app | cut -d: -f6)" = /home/app
 test "$(sudo -n id -u)" = 0
 touch /workspace/.validate && rm /workspace/.validate
-! ls /usr/lib/python3*/EXTERNALLY-MANAGED 2>/dev/null
+if ls /usr/lib/python3*/EXTERNALLY-MANAGED >/dev/null 2>&1; then echo "the PEP 668 marker is present" >&2; exit 1; fi
 python3 -c "import platform; assert platform.libc_ver()[0] == \"glibc\""
 node --version >/dev/null && npm --version >/dev/null
 '

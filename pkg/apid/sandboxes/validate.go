@@ -237,6 +237,8 @@ func validShape(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.Sa
 // VCPUMax once enabled. 0 takes the plan's default.
 func validEphemeralShape(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.SandboxAdmission, in api.CreateSandboxRequest) *api.Problem {
 	switch {
+	case in.VolumeGB != 0 && shape.Enabled:
+		return api.ErrValidation("volume_gb sizes persistent sessions only")
 	case in.VolumeGB != 0:
 		return api.ErrValidation("vcpu and volume_gb size persistent sessions only")
 	case in.VCPU == 0:

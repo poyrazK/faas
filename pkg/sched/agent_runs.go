@@ -168,6 +168,8 @@ type AgentRunner struct {
 	largePool map[string]bool
 	// basePool is the nodes that stage the platform sandbox bases.
 	basePool map[string]bool
+	// prewarmSalt is this process's part of a prewarm capture's instance ID.
+	prewarmSalt string
 
 	// snapshots and capturing are per schedd process: a restart captures
 	// again, overwriting the same keys, and a stale snapshot is dropped
@@ -206,7 +208,8 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 		}
 	}
 	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
-		snapshots: map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
+		prewarmSalt: uuid.NewString(),
+		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
 		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
 }
 

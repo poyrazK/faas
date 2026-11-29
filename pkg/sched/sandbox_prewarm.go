@@ -8,7 +8,11 @@ package sched
 // keeping warm; schedd captures each on each active agent-pool node whose
 // slot is empty, at start and every SandboxPrewarmEverySec. A capture is
 // admitted like a session pinned to its node, so a node without room is
-// skipped and a capture never displaces a session.
+// skipped and a capture never displaces a session; it runs only while the
+// node's admitted RAM stays within SandboxPrewarmMaxResidencyPct, since it
+// holds its reservation until the capture ends. schedds do not elect a
+// leader, so the operator sets the prewarm list on one agent-run schedd; the
+// salt in each capture's instance ID keeps a second one from clashing.
 
 import (
 	"context"
@@ -79,7 +83,9 @@ func (r *AgentRunner) prewarmSpec(shape SandboxPrewarmShape) (SandboxSpec, bool)
 	if err != nil {
 		return SandboxSpec{}, false
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s", shape.Base, shape.RAMMB, shape.VCPU, shape.Network)))
+	// The process's salt keeps two schedds' captures of one shape on one
+	// node from booting the same instance (amendment 2 §5).
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network)))
 	h := fmt.Sprintf("%x", sum[:16])
 	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 	return SandboxSpec{Instance: SandboxInstanceID(id), SandboxID: id, AccountID: sandboxPrewarmAccount, Plan: api.PlanScale,
@@ -124,7 +130,8 @@ func (r *AgentRunner) PrewarmSandboxesOnce(ctx context.Context) int {
 // capture of it runs.
 func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, spec SandboxSpec) bool {
 	slot := r.sandboxShape(node.ID, spec)
-	if r.sandboxSnapshotFor(slot, spec) != nil || !r.claimSandboxCapture(slot, spec) {
+	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(r.engine.Ledger().ResidentRAMForNode(node.ID), node.AdmissionCeilingMB, spec.MemSizeMiB) ||
+		!r.claimSandboxCapture(slot, spec) {
 		return false
 	}
 	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,
@@ -142,6 +149,14 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 	}
 	r.captureSandbox(ctx, placement, spec, slot, release)
 	return r.sandboxSnapshotFor(slot, spec) != nil
+}
+
+// prewarmHasHeadroom reports whether a capture of ramMB keeps the node's
+// admitted RAM within SandboxPrewarmMaxResidencyPct of its ceiling: a capture
+// holds its reservation for up to sandboxSnapshotCaptureTimeout, so it runs
+// only where sessions arriving meanwhile still find room.
+func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
+	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct
 }
 
 // RunSandboxPrewarm keeps the listed shapes warm until ctx ends.
