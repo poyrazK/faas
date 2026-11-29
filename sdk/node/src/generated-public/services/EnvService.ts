@@ -600,7 +600,7 @@ export class EnvService {
         400: `400 on PUT /v1/apps/{slug}/env/{key}?scope=... — any of {env_var_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         403: `code: plan_limit_env_vars`,
-        409: `env_key_kind_conflict: the key exists as the other kind (sealed vs plain) in this scope; repeat with ?replace_kind=true to change its kind.`,
+        409: `env_key_kind_conflict: the key is a sealed secret in this scope; repeat with ?replace_kind=true to replace it with a plain value (takes the secret-write gate).`,
         413: `code: env_value_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
