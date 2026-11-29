@@ -73,14 +73,14 @@ gregale app health my-app --errors
 gregale logs my-app
 ```
 
-## Environment variables
+## Configuration and secrets
 
 ```bash
 gregale env set --app my-app API_KEY="$API_KEY"
 ```
 
-Values arrive as environment variables when the server starts. Read them
-with SvelteKit's runtime (dynamic) private environment: in SvelteKit 3,
+Values reach the server when it starts. Read them with SvelteKit's runtime
+(dynamic) private module: in SvelteKit 3,
 declare them in `src/env.ts` with `defineEnvVars` and import them from
 `$app/env/private`; before SvelteKit 3, import from `$env/dynamic/private`.
 Static imports (`$env/static/private`) are fixed at build time, and Gregale
