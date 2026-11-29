@@ -8216,6 +8216,38 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/DeployFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/deployments/{id}/efficiency:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [deployments]
+      operationId: getReleaseEfficiency
+      summary: Compare measured compute and request outcomes around a production rollout.
+      description: |
+        Compares a settled 15-minute window before the rollout started with
+        a 15-minute window after the release took full production traffic.
+        Requires observed traffic from one release per window, similar HTTP
+        traffic and complete request and metering coverage. The comparison
+        is advisory and returns an explicit status when evidence is unavailable.
+      x-since: 2026-11
+      responses:
+        '200':
+          description: Window boundaries and the status of the comparison.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseEfficiencyResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/deployments/{id}/summary:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -54168,6 +54200,47 @@ components:
           $ref: '#/components/schemas/ExecutionPathHistoryWindow'
         current:
           $ref: '#/components/schemas/ExecutionPathHistoryWindow'
+    ReleaseEfficiencyResponse:
+      type: object
+      required: [status, deployment_id, minimum_successes]
+      properties:
+        status:
+          type: string
+          enum: [available, sole_production_required, rollout_window_unavailable, no_previous_release, outside_retention, settling, incomplete_telemetry, sample_limited, mixed_traffic, insufficient_traffic, traffic_changed, mixed_workload, metering_incomplete]
+        deployment_id: {type: string, format: uuid}
+        minimum_successes: {type: integer, format: int64, minimum: 1}
+        baseline: {$ref: '#/components/schemas/ReleaseEfficiencyWindow'}
+        current: {$ref: '#/components/schemas/ReleaseEfficiencyWindow'}
+        compute_change_percent:
+          type: number
+          format: double
+          description: Relative change in metered compute per 1,000 successful HTTP origin requests.
+    ReleaseEfficiencyWindow:
+      type: object
+      required: [from, until, requests, successful_requests]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        requests: {type: integer, format: int64, minimum: 0}
+        successful_requests: {type: integer, format: int64, minimum: 0, description: Responses with HTTP status 2xx.}
+        measurements: {$ref: '#/components/schemas/ReleaseEfficiencyMeasurements'}
+    ReleaseEfficiencyMeasurements:
+      type: object
+      required: [compute_gb_seconds_per_1000_successes, p95_ms, server_error_rate_percent]
+      properties:
+        compute_gb_seconds_per_1000_successes:
+          type: number
+          format: double
+          minimum: 0
+          description: Metered MB-seconds divided by 1024 and normalized to 1,000 successes.
+        wakes_per_1000_requests:
+          type: number
+          format: double
+          minimum: 0
+          description: Distinct request-triggered cold boots and snapshot restores per 1,000 requests. Omitted if request execution labels are incomplete.
+        p95_ms: {type: integer, minimum: 0}
+        server_error_rate_percent: {type: number, format: double, minimum: 0, maximum: 100}
     RequestExecutionPathsResponse:
       type: object
       required: [from, until, window_clamped, budget_ms, truncated, cohorts]
