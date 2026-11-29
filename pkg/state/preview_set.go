@@ -26,6 +26,10 @@ type PRPreviewSet struct {
 	// SetupError says why githubd could not reserve or start the recorded
 	// head. A new head clears it.
 	SetupError string
+	// BranchFallback says why a pull request of a project on branch
+	// previews got this app preview instead of an environment branch
+	// (ADR-20261113121342 amendment 2026-11-29). A new head replaces it.
+	BranchFallback string
 	// MemberCommitSHAs maps a member the head's push did not rebuild to the
 	// commit its live deployment was built from (ADR-20261108150000). A
 	// member absent here is expected at CommitSHA. Reads return only pins
@@ -94,6 +98,15 @@ func validatePRPreviewSet(set PRPreviewSet) error {
 		return fmt.Errorf("state: PR preview root absent from members: %w", ErrConflict)
 	}
 	return nil
+}
+
+// clampBranchFallback keeps a fallback reason within its column's limit.
+func clampBranchFallback(reason string) string {
+	const limit = 1000
+	if runes := []rune(reason); len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return reason
 }
 
 func previewSetKey(installationID int64, repo string, prNumber int) string {
@@ -223,7 +236,7 @@ func (s *PgStore) ClosePRPreviewSet(ctx context.Context, installationID int64, r
 
 func (s *PgStore) GetPRPreviewSet(ctx context.Context, installationID int64, repo string, prNumber int) (PRPreviewSet, error) {
 	rows, err := s.pool.Query(ctx, `select commit_sha,root_app_id::text,member_app_ids,closed_at is not null,coalesce(setup_error,''),
- case when member_pins_head = commit_sha then member_pins end from pr_preview_sets
+ case when member_pins_head = commit_sha then member_pins end, coalesce(branch_fallback,'') from pr_preview_sets
  where installation_id=$1 and repo_full_name=$2 and pr_number=$3 and ($4='' or account_id::text=$4) limit 2`, installationID, repo, prNumber, githubscope.Account(ctx))
 	if err != nil {
 		return PRPreviewSet{}, err
@@ -234,7 +247,7 @@ func (s *PgStore) GetPRPreviewSet(ctx context.Context, installationID int64, rep
 	for rows.Next() {
 		n++
 		var pins []byte
-		if err := rows.Scan(&set.CommitSHA, &set.RootAppID, &set.MemberAppIDs, &set.Closed, &set.SetupError, &pins); err != nil {
+		if err := rows.Scan(&set.CommitSHA, &set.RootAppID, &set.MemberAppIDs, &set.Closed, &set.SetupError, &pins, &set.BranchFallback); err != nil {
 			return PRPreviewSet{}, err
 		}
 		if set.MemberCommitSHAs, err = decodePRPreviewPins(pins); err != nil {
