@@ -1,9 +1,9 @@
--- filename: 20261129184123200_stored_workflow_identity_indexes.sql
+-- filename: 20261129203029200_stored_workflow_identity_indexes.sql
 -- migration-compat: expand
 -- ADR-20261104120000 amendment 2026-11-29: the unique keys a stored
 -- workflow and its revisions take next, (app_id, name, environment_key) and
 -- (app_id, name, environment_key, version). Built concurrently so workflow
--- writes never wait; 20261129184123400 makes them the primary keys.
+-- writes never wait; 20261129203029400 makes them the primary keys.
 -- +goose NO TRANSACTION
 
 -- +goose Up
