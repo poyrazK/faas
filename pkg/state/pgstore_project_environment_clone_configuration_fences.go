@@ -142,7 +142,7 @@ func validateGuardedCloneConfigurationTx(ctx context.Context, tx pgx.Tx, op Proj
 	if err != nil {
 		return err
 	}
-	liveRecords, err := captureCloneConfigurationWorkloadsForScopesTx(ctx, tx, op, scopes, false)
+	liveRecords, err := captureCloneConfigurationWorkloadsForScopesTx(ctx, tx, op, scopes, false, frozenCloneStoredWorkflowCopy(records))
 	if err != nil {
 		return err
 	}
