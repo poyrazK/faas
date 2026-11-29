@@ -7249,6 +7249,36 @@ END $$;
 
 
 --
+-- Name: cascade_api_consumer_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.cascade_api_consumer_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  UPDATE api_consumers c SET status = 'revoked', revoked_at = GREATEST(NEW.revoked_at, c.created_at), updated_at = now()
+   WHERE c.source_consumer_id = NEW.id AND c.revoked_at IS NULL;
+  RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: cascade_consumer_key_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.cascade_consumer_key_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  UPDATE consumer_keys k SET revoked_at = GREATEST(NEW.revoked_at, k.created_at)
+   WHERE k.source_key_id = NEW.id AND k.revoked_at IS NULL;
+  RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: check_managed_postgres_resize_receipt(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30986,8 +31016,12 @@ CREATE FUNCTION public.stored_workflow_revision_environment() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  SELECT w.environment_id INTO NEW.environment_id FROM stored_workflows w
-  WHERE w.app_id = NEW.app_id AND w.name = NEW.name;
+  IF NEW.environment_id IS NULL THEN
+    SELECT w.environment_id INTO NEW.environment_id FROM stored_workflows w
+    WHERE w.app_id = NEW.app_id AND w.name = NEW.name
+    ORDER BY (w.environment_id IS NULL) DESC
+    LIMIT 1;
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -34228,6 +34262,7 @@ CREATE TABLE public.api_consumers (
     platform_tenant_id uuid,
     platform_tenant_managed boolean DEFAULT false NOT NULL,
     environment_id uuid,
+    source_consumer_id uuid,
     CONSTRAINT api_consumers_external_ref_len_chk CHECK (((char_length(external_ref) >= 1) AND (char_length(external_ref) <= 256))),
     CONSTRAINT api_consumers_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 128))),
     CONSTRAINT api_consumers_revoked_state_chk CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at))),
@@ -38600,6 +38635,7 @@ CREATE TABLE public.consumer_keys (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     consumer_id uuid,
     environment_id uuid,
+    source_key_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
@@ -61535,6 +61571,8 @@ CREATE TABLE public.request_telemetry (
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -61547,7 +61585,8 @@ CREATE TABLE public.request_telemetry (
     CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text)))
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 )
 PARTITION BY RANGE (received_at);
 
@@ -61603,6 +61642,8 @@ CREATE TABLE public.request_telemetry_202611 (
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -61615,7 +61656,8 @@ CREATE TABLE public.request_telemetry_202611 (
     CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text)))
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -61670,6 +61712,8 @@ CREATE TABLE public.request_telemetry_202612 (
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -61682,7 +61726,8 @@ CREATE TABLE public.request_telemetry_202612 (
     CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text)))
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -61737,6 +61782,8 @@ CREATE TABLE public.request_telemetry_202701 (
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -61749,7 +61796,8 @@ CREATE TABLE public.request_telemetry_202701 (
     CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text)))
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -61856,6 +61904,8 @@ CREATE TABLE public.request_telemetry_default (
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
     CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
     CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
     CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
@@ -61868,7 +61918,8 @@ CREATE TABLE public.request_telemetry_default (
     CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
     CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
     CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text)))
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 );
 
 
@@ -83098,13 +83149,6 @@ CREATE UNIQUE INDEX alert_rules_app_environment_name_uniq ON public.alert_rules 
 
 
 --
--- Name: alert_rules_app_name_uniq; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX alert_rules_app_name_uniq ON public.alert_rules USING btree (app_id, name) WHERE (app_id IS NOT NULL);
-
-
---
 -- Name: alert_rules_edge_rule_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -83378,13 +83422,6 @@ CREATE UNIQUE INDEX api_consumers_app_environment_external_ref_uniq ON public.ap
 
 
 --
--- Name: api_consumers_app_external_ref_uniq; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX api_consumers_app_external_ref_uniq ON public.api_consumers USING btree (app_id, external_ref);
-
-
---
 -- Name: api_consumers_environment_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -83396,6 +83433,13 @@ CREATE INDEX api_consumers_environment_idx ON public.api_consumers USING btree (
 --
 
 CREATE INDEX api_consumers_platform_tenant_idx ON public.api_consumers USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
+-- Name: api_consumers_source_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumers_source_consumer_idx ON public.api_consumers USING btree (source_consumer_id) WHERE (source_consumer_id IS NOT NULL);
 
 
 --
@@ -85104,13 +85148,6 @@ CREATE INDEX consumer_keys_app_idx ON public.consumer_keys USING btree (app_id);
 
 
 --
--- Name: consumer_keys_app_prefix_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX consumer_keys_app_prefix_idx ON public.consumer_keys USING btree (app_id, prefix);
-
-
---
 -- Name: consumer_keys_consumer_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -85118,10 +85155,10 @@ CREATE INDEX consumer_keys_consumer_id_idx ON public.consumer_keys USING btree (
 
 
 --
--- Name: consumer_keys_unique_name; Type: INDEX; Schema: public; Owner: -
+-- Name: consumer_keys_source_key_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX consumer_keys_unique_name ON public.consumer_keys USING btree (account_id, app_id, name);
+CREATE INDEX consumer_keys_source_key_idx ON public.consumer_keys USING btree (source_key_id) WHERE (source_key_id IS NOT NULL);
 
 
 --
@@ -95657,6 +95694,13 @@ CREATE TRIGGER api_consumer_environment_guard BEFORE INSERT OR UPDATE ON public.
 
 
 --
+-- Name: api_consumers api_consumer_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER api_consumer_revocation_cascade AFTER UPDATE OF revoked_at ON public.api_consumers FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_api_consumer_revocation();
+
+
+--
 -- Name: api_consumers api_consumers_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -97813,6 +97857,13 @@ CREATE TRIGGER compute_nodes_release_activation_update AFTER UPDATE OF release_i
 --
 
 CREATE TRIGGER consumer_key_environment BEFORE INSERT OR UPDATE OF consumer_id, environment_id ON public.consumer_keys FOR EACH ROW EXECUTE FUNCTION public.assign_consumer_key_environment();
+
+
+--
+-- Name: consumer_keys consumer_key_revocation_cascade; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER consumer_key_revocation_cascade AFTER UPDATE OF revoked_at ON public.consumer_keys FOR EACH ROW WHEN (((old.revoked_at IS NULL) AND (new.revoked_at IS NOT NULL))) EXECUTE FUNCTION public.cascade_consumer_key_revocation();
 
 
 --
@@ -104411,6 +104462,14 @@ ALTER TABLE ONLY public.api_consumers
 
 
 --
+-- Name: api_consumers api_consumers_source_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumers
+    ADD CONSTRAINT api_consumers_source_consumer_id_fkey FOREIGN KEY (source_consumer_id) REFERENCES public.api_consumers(id) ON DELETE SET NULL;
+
+
+--
 -- Name: api_key_agent_clients api_key_agent_clients_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107032,6 +107091,14 @@ ALTER TABLE ONLY public.consumer_keys
 
 ALTER TABLE ONLY public.consumer_keys
     ADD CONSTRAINT consumer_keys_environment_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE NOT VALID;
+
+
+--
+-- Name: consumer_keys consumer_keys_source_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_keys
+    ADD CONSTRAINT consumer_keys_source_key_id_fkey FOREIGN KEY (source_key_id) REFERENCES public.consumer_keys(id) ON DELETE SET NULL;
 
 
 --
