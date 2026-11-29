@@ -17,7 +17,8 @@ const (
 )
 
 // listEgressFlows is GET /v1/admin/egress-flows (ADR-371): the egress flow
-// log filtered by remote address or CIDR (remote), account (account_id),
+// log filtered by remote address or CIDR (remote), static egress source
+// address (source, ADR-20261128090000), account (account_id),
 // verdict (allowed or blocked) and a [from, to) window, newest first. It
 // answers "which tenant connected to <ip> at <time>" when a provider reports
 // traffic from the platform's egress address, and "what did this tenant try
@@ -40,11 +41,15 @@ func (s *server) listEgressFlows(w http.ResponseWriter, r *http.Request, _ state
 	}
 	resp := api.EgressFlowLogResponse{Flows: make([]api.EgressFlowLogEntry, 0, len(rows)), Truncated: len(rows) >= filter.Limit}
 	for _, row := range rows {
-		resp.Flows = append(resp.Flows, api.EgressFlowLogEntry{
+		entry := api.EgressFlowLogEntry{
 			ObservedAt: row.ObservedAt, Node: row.NodeName, AccountID: row.AccountID, AppID: row.AppID,
 			InstanceID: row.InstanceID, RemoteIP: row.RemoteIP.String(), RemotePort: int(row.RemotePort),
 			Protocol: row.Protocol, Blocked: row.Blocked,
-		})
+		}
+		if row.SourceIP.IsValid() {
+			entry.SourceIP = row.SourceIP.String()
+		}
+		resp.Flows = append(resp.Flows, entry)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -79,6 +84,13 @@ func parseEgressFlowFilter(r *http.Request, now time.Time) (state.EgressFlowFilt
 			}
 			f.Remote = netip.PrefixFrom(a, a.BitLen())
 		}
+	}
+	if source := strings.TrimSpace(q.Get("source")); source != "" {
+		a, err := netip.ParseAddr(source)
+		if err != nil || !a.Is4() {
+			return f, bad("source must be an IPv4 address")
+		}
+		f.Source = a
 	}
 	for _, p := range []struct {
 		name string
