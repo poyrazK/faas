@@ -84,6 +84,13 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 	if err != nil || claimed.ID != initial.ID || claimed.State != "refreshing" {
 		t.Fatalf("claim = %+v, %v", claimed, err)
 	}
+	gatewayRules, err := store.OwnedEdgeRulesForHost(ctx, claimed.Host, accountID, appID)
+	if err != nil || len(gatewayRules) != 1 {
+		t.Fatalf("load gateway rules = %+v, %v", gatewayRules, err)
+	}
+	if claimed.RuleID != gatewayRules[0].ID {
+		t.Fatalf("claimed rule ID = %q, gateway rule ID = %q", claimed.RuleID, gatewayRules[0].ID)
+	}
 	if _, err := store.ClaimResponseCachePublication(ctx); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("duplicate worker claim = %v", err)
 	}

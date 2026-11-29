@@ -67,7 +67,7 @@ func stateCachePublication(row publishdb.ResponseCachePublication, err error) (R
 	return ResponseCachePublication{
 		AdditionalRoutes: additional, FailedPath: row.FailedPath,
 		ExpectedReleaseID: row.ExpectedReleaseID, ObservedReleaseID: row.ObservedReleaseID,
-		ID: uuidString(row.ID), AppID: uuidString(row.AppID), RuleID: strings.ReplaceAll(uuidString(row.RuleID), "-", ""),
+		ID: uuidString(row.ID), AppID: uuidString(row.AppID), RuleID: uuidString(row.RuleID),
 		Host: row.Host, Path: row.RequestPath, AllowWake: row.AllowWake, WokeApp: row.WokeApp, State: status, Reason: row.Reason,
 		Revision: row.Revision.Int64, BaselineRevision: row.BaselineRevision, CreatedAt: row.CreatedAt.Time,
 		RuleUpdatedAt: row.RuleUpdatedAt.Time, FreshUntil: row.FreshUntil.Time, RetainUntil: row.RetainUntil.Time,

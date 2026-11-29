@@ -21,7 +21,7 @@ import (
 )
 
 func TestCachePublicationKeepsOldResponseUntilApplied(t *testing.T) {
-	const host, path, ruleID = "shop.apps.dom", "/api/pricing", "pricing"
+	const host, path, ruleID = "shop.apps.dom", "/api/pricing", "2cb07271-ee06-4d89-94f7-76aa6ce286ef"
 	var price atomic.Value
 	price.Store("19")
 	var private atomic.Bool
