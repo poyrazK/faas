@@ -141,7 +141,7 @@ func cmdPostgresAttach(args []string) int {
 	args = normalizePostgresAttachArgs(args)
 	fs := newFlagSet("postgres attach", flag.ContinueOnError)
 	scope := fs.String("scope", "", "environment scope (defaults to linked project environment, otherwise default)")
-	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name")
+	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name (MIGRATION_DATABASE_URL with --access migration)")
 	fs.Var(newStringAlias(environmentKey), "environment-key", "environment variable name")
 	access := fs.String("access", "read_write", "backend-supported credential access")
 	if err := fs.Parse(args); err != nil {
@@ -157,6 +157,12 @@ func cmdPostgresAttach(args []string) int {
 	*scope = resolvedScope
 	if invalidPostgresChoice("postgres attach", "access", *access) {
 		return 1
+	}
+	// Prod hunt r95: migration credentials reach only the release task, so
+	// defaulting them to DATABASE_URL left that key pending forever for the
+	// running app. A migration binding gets its own key unless --env names one.
+	if *access == "migration" && !flagWasSet(fs, "env") && !flagWasSet(fs, "environment-key") {
+		*environmentKey = postgresMigrationEnvKey
 	}
 	if fs.NArg() != 2 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" ||
 		api.ValidateScope(*scope) != nil || api.ValidateEnvKey(*environmentKey) != nil || !postgresAccessOK(*access) {

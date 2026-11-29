@@ -20,17 +20,18 @@ import (
 
 // fakeFunctionSetClient records the reconcile calls the fan-out makes.
 type fakeFunctionSetClient struct {
-	apps          map[string]api.AppResponse
-	listApps      []api.AppResponse
-	crons         map[string][]api.CronResponse
-	buckets       map[string][]api.ObjectBucket
-	notifications map[string][]api.ObjectNotificationRule // key: owner/bucket
-	endpoints     map[string][]api.InboundWebhookEndpointResponse
-	puts          []string
-	created       []api.CreateInboundWebhookEndpointRequest
-	updatedPaths  []string
-	idleUpdates   map[string]int
-	nextID        int
+	apps           map[string]api.AppResponse
+	listApps       []api.AppResponse
+	crons          map[string][]api.CronResponse
+	buckets        map[string][]api.ObjectBucket
+	notifications  map[string][]api.ObjectNotificationRule // key: owner/bucket
+	endpoints      map[string][]api.InboundWebhookEndpointResponse
+	puts           []string
+	created        []api.CreateInboundWebhookEndpointRequest
+	updatedPaths   []string
+	updatedSecrets []string
+	idleUpdates    map[string]int
+	nextID         int
 	// ADR-1342 settings and routes.
 	updates  map[string][]api.UpdateAppRequest
 	env      map[string]map[string]string
@@ -222,7 +223,12 @@ func (f *fakeFunctionSetClient) CreateInboundWebhookEndpoint(_ context.Context, 
 	return endpoint, nil
 }
 func (f *fakeFunctionSetClient) UpdateInboundWebhookEndpoint(_ context.Context, slug, id string, req api.UpdateInboundWebhookEndpointRequest) (api.InboundWebhookEndpointResponse, error) {
-	f.updatedPaths = append(f.updatedPaths, slug+":"+id+":"+*req.DeliveryPath)
+	if req.DeliveryPath != nil {
+		f.updatedPaths = append(f.updatedPaths, slug+":"+id+":"+*req.DeliveryPath)
+	}
+	if req.SigningSecret != nil {
+		f.updatedSecrets = append(f.updatedSecrets, slug+":"+id+":"+*req.SigningSecret)
+	}
 	return api.InboundWebhookEndpointResponse{ID: id}, nil
 }
 
@@ -533,6 +539,20 @@ func TestReconcileFunctionWebhooks(t *testing.T) {
 	missing := []gregalemanifest.FunctionWebhook{{Name: "new", Provider: "generic", SigningSecretEnv: "NEW_SECRET"}}
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", missing, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "set NEW_SECRET") {
 		t.Fatalf("missing secret error = %v", err)
+	}
+	// Prod hunt r91: a redeploy with a new signing secret applies it.
+	rotated := []gregalemanifest.FunctionWebhook{{Name: "stripe", Provider: "stripe", SigningSecretEnv: "STRIPE_SECRET", DeliveryPath: "/old"}}
+	out.Reset()
+	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", rotated, func(k string) string {
+		return map[string]string{"STRIPE_SECRET": "whsec_new"}[k]
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"shop-pay:e1:whsec_new"}; !reflect.DeepEqual(client.updatedSecrets, want) {
+		t.Fatalf("secret updates = %v, want %v", client.updatedSecrets, want)
+	}
+	if !strings.Contains(out.String(), "signing secret set from STRIPE_SECRET") || strings.Contains(out.String(), "whsec_new") {
+		t.Fatalf("rotation output:\n%s", out.String())
 	}
 	changed := []gregalemanifest.FunctionWebhook{{Name: "legacy", Provider: "stripe", SigningSecretEnv: "S"}}
 	if err := reconcileFunctionWebhooks(context.Background(), client, &out, "shop-pay", changed, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "cannot change") {

@@ -407,7 +407,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		for _, raw := range *req.EgressAllowlist {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return api.ErrInvalidEgressAllowlist(raw, err)
+				// Prod hunt r93: a hostname answered with Go's
+				// netip.ParsePrefix error text.
+				return api.ErrInvalidEgressAllowlist(raw, egressAllowlistParseError(raw))
 			}
 			if prefix.Bits() == 0 {
 				// "parse failed" for a valid CIDR read as a typo (prod
@@ -8780,4 +8782,16 @@ func writeFutureUsageMonth(w http.ResponseWriter, month time.Time, monthStr stri
 	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 		"Bad month", fmt.Sprintf("month %s has not started; the latest month with usage is %s", monthStr, current)))
 	return true
+}
+
+// egressAllowlistParseError explains an entry that is not a CIDR prefix.
+func egressAllowlistParseError(raw string) error {
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		bits := 32
+		if !addr.Is4() {
+			bits = 128
+		}
+		return fmt.Errorf("entries are CIDR prefixes; write %s/%d for one address", addr, bits)
+	}
+	return errors.New("entries are CIDR prefixes such as 203.0.113.0/24, not hostnames; names your app resolves are already reachable on the allowed ports")
 }

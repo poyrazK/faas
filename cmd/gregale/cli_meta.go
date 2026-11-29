@@ -2492,7 +2492,7 @@ var cliCommands = []cliCommand{
 				{Name: "clear-schedule-policy", Short: "remove the schedule policy", Bool: true},
 				{Name: "clear-failure-rules", Short: "remove the failure rules", Bool: true},
 			}},
-			{Name: "rm", Short: "Delete one cron rule", Positionals: []string{"<id>"}, Flags: []cliFlag{{Name: "yes", Short: "accepted for scripts; crons rm does not prompt", Bool: true}}},
+			{Name: "rm", Short: "Delete one cron rule", Positionals: []string{"<id>"}, Flags: []cliFlag{{Name: "yes", Short: "accepted for scripts; cron delete does not prompt", Bool: true}}},
 			{Name: "run", Short: "Fire one cron immediately or choose and follow a manual request", Positionals: []string{"[<cron-id>]"}, Examples: []string{"gregale cron run --app my-api --interactive", "gregale cron run <cron-id>", "gregale cron run <cron-id> --wait"}, Flags: []cliFlag{
 				{Name: "interactive", Short: "choose a task, review and confirm one manual run, then follow its request", Bool: true},
 				{Name: "wait", Short: "follow the run; exit 0 only if it succeeds (1 failed or cancelled, 3 timeout)", Bool: true},
@@ -2712,7 +2712,7 @@ var cliCommands = []cliCommand{
 				{Name: "timeout", Value: "DURATION", Short: "maximum wait duration (default 10m)"},
 				{Name: "poll-interval", Value: "DURATION", Short: "polling interval (default 2s)"},
 			}, Examples: []string{"gregale job wait", "gregale job wait nightly-report", "gregale job wait nightly-report latest --timeout 10m", "gregale job wait --interactive", "gregale job wait my-job RUN_ID --timeout 10m --json"}},
-			{Name: "cancel", Short: "Cancel a run", Positionals: []string{"[<name>]", "[<run-id>]"}, Flags: []cliFlag{{Name: "dry-run", Bool: true, Short: "inspect target status, task counts, and cancellation effects without cancelling"}, {Name: "interactive", Bool: true, Short: "choose an unfinished run, review progress, and confirm cancellation"}}, Examples: []string{"gregale job cancel nightly-report RUN_ID --dry-run", "gregale job cancel --interactive"}},
+			{Name: "cancel", Short: "Cancel a run", Positionals: []string{"[<name>]", "[<run-id>]"}, Flags: []cliFlag{{Name: "dry-run", Bool: true, Short: "inspect target status, task counts, and cancellation effects without cancelling"}, {Name: "interactive", Bool: true, Short: "choose an unfinished run, review progress, and confirm cancellation"}, {Name: "yes", Bool: true, Short: "accepted for consistency; cancel does not prompt"}}, Examples: []string{"gregale job cancel nightly-report RUN_ID --dry-run", "gregale job cancel --interactive"}},
 			{Name: "defaults", Short: "Show or manage non-secret project-local Job defaults", Examples: []string{"gregale job defaults", "gregale job defaults show", "gregale job defaults --help"}, Subcommands: []cliSub{
 				{Name: "set", Short: "Replace saved Job defaults", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "dry-run", Bool: true, Short: "preview current/proposed settings without saving or submitting"}, {Name: "tasks", Value: "N", Short: "default positive task count"}, {Name: "results", Bool: true, Short: "collect results by default"}, {Name: "wait-ready", Bool: true, Short: "wait for image preparation before submitting by default"}, {Name: "include", Value: "GLOB", Short: "repeatable saved artifact-name glob; quote patterns"}, {Name: "exclude", Value: "GLOB", Short: "repeatable saved artifact-name glob to omit"}}},
 				{Name: "update", Short: "Change saved Job defaults while preserving omitted settings", Positionals: []string{"[<name>]"}, Examples: []string{"gregale job defaults update --tasks 3 --dry-run", "gregale job defaults update --clear-tasks --dry-run", "gregale job defaults update --results=false", "gregale job defaults update --all-artifacts"}, Flags: []cliFlag{
@@ -3903,7 +3903,7 @@ var cliCommands = []cliCommand{
 			{Name: "percent", Short: "Roll a flag out to a percentage of customers (0 removes it)", Positionals: []string{"<key>", "<percent>"}, Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}}},
 			{Name: "rule-add", Short: "Add a targeting rule before the percentage rollout", Positionals: []string{"<key>"}, Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}, {Name: "id", Short: "rule ID", Value: "ID", Req: true}, {Name: "customer", Short: "platform customer UUID (repeatable)", Value: "UUID"}, {Name: "group", Short: "customer group", Value: "NAME"}, {Name: "attr", Short: "attribute condition: NAME=V1,V2 (in), NAME!=V1,V2 (not in), NAME$=SUFFIX (ends with); NAME is country, ua_family, cohort or an app attribute (repeatable)", Value: "COND"}, {Name: "percent", Short: "percentage of matching customers", Value: "number"}, {Name: "value", Short: "value served (default true, or weighted variants)", Value: "value"}}},
 			{Name: "rule-rm", Short: "Remove a targeting rule", Positionals: []string{"<key>"}, Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}, {Name: "id", Short: "rule ID", Value: "ID", Req: true}}},
-			{Name: "rm", Short: "Remove a flag", Positionals: []string{"<key>"}, Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}}},
+			{Name: "rm", Short: "Remove a flag", Positionals: []string{"<key>"}, Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}, {Name: "yes", Bool: true, Short: "accepted for consistency; rm does not prompt"}}},
 			{Name: "get", Short: "Read current flag configuration", Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}}},
 			{Name: "apply", Short: "Publish a versioned configuration", Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}, {Name: "file", Short: "JSON update bundle", Value: "path", Req: true}}},
 			{Name: "history", Short: "List immutable configuration versions", Flags: []cliFlag{{Name: "project", Short: "project slug", Value: "slug", Req: true}, {Name: "environment", Short: "named environment (default production)", Value: "slug"}, {Name: "before-version", Short: "page before this version", Value: "number"}}},
@@ -8011,6 +8011,14 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Short: "read the replacement secret from stdin"},
 			}},
 			accountWebhookCLISubcommand(),
+			{Name: "inbound", Short: "List, re-key or delete a function's inbound webhook endpoints", Positionals: []string{"<list|set-secret|rm>", "[<endpoint-id-or-name>]"},
+				Notes: []string{"set-secret reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy also applies a changed signing_secret_env value."},
+				Flags: []cliFlag{
+					{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"},
+					{Name: "from-stdin", Short: "set-secret: read the new signing secret from stdin", Bool: true},
+					{Name: "secret-env", Short: "set-secret: read the new signing secret from this variable", Value: "NAME"},
+					{Name: "yes", Short: "rm: accepted for consistency; rm does not prompt", Bool: true},
+				}},
 		},
 	},
 	{

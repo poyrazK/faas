@@ -255,7 +255,8 @@ may not be `PORT` or start with `GREGALE_` or `FAAS_`, which the platform sets.
 
 Run migrations as a release task, with a Procfile `release: npm run migrate` or
 `release.command` in `gregale.yaml`, and point the migration tool at a
-`migration` binding:
+`migration` binding (its key defaults to `MIGRATION_DATABASE_URL`, so it never
+takes the running app's `DATABASE_URL`):
 
 ```sh
 gregale postgres attach orders my-api --access migration --env MIGRATION_DATABASE_URL

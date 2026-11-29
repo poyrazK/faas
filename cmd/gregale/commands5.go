@@ -390,7 +390,7 @@ func envPush(args []string) int {
 	in := fs.String("f", ".env", "input file (default .env)")
 	fromStdin := fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait for application acknowledgements for uploaded keys")
-	timeout := fs.Duration("timeout", 2*time.Minute, "maximum restart and acknowledgement wait after uploading")
+	timeout := fs.Duration("timeout", 2*time.Minute, "with --wait-for-ack: maximum restart and acknowledgement wait after uploading")
 	restart := fs.Bool("restart", false, "restart app after applying changes (otherwise changes apply on next cold wake)")
 	// --secret-scan mirrors the deploy-side flag. Default ON because the
 	// failure mode (a Stripe key pasted into a `gregale env push`
@@ -413,7 +413,7 @@ func envPush(args []string) int {
 		}
 	})
 	if *timeout <= 0 || (timeoutSpecified && !*waitForAck) {
-		return printErr("Invalid env wait options", errors.New("--timeout must be positive and requires --wait-for-ack when supplied"))
+		return printErr("Invalid env wait options", errors.New("--timeout applies only with --wait-for-ack (add it to wait for the restart and acknowledgements); --restart alone does not wait"))
 	}
 	secretScanMode, secretScanErr := parseSecretScanFlag(*secretScan)
 	if secretScanErr != nil {

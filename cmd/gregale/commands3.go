@@ -549,7 +549,7 @@ func secretsSet(args []string) int {
 	scope := fs.String(secretsCmdScopeFlag, "", "env scope to write into (defaults to linked project environment)")
 	secretClass := fs.String("class", "", "snapshot retention (persistent or ephemeral; omitted updates preserve the class)")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait for application acknowledgements for every updated key")
-	timeout := fs.Duration("timeout", 2*time.Minute, "maximum restart and acknowledgement wait after saving values")
+	timeout := fs.Duration("timeout", 2*time.Minute, "with --wait-for-ack: maximum restart and acknowledgement wait after saving values")
 	restart := fs.Bool("restart", false, "restart app with the updated secrets")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for this change (ADR-1451)")
 	plain := fs.Bool("plain", false, "store KEY=VALUE as a readable, non-secret variable instead of a sealed secret")
@@ -581,7 +581,7 @@ func secretsSet(args []string) int {
 		}
 	})
 	if *timeout <= 0 || (timeoutSpecified && !*waitForAck) {
-		return printErr("Invalid secret wait options", errors.New("--timeout must be positive and requires --wait-for-ack when supplied"))
+		return printErr("Invalid secret wait options", errors.New("--timeout applies only with --wait-for-ack (add it to wait for the restart and acknowledgements); --restart alone does not wait"))
 	}
 	if fileSpecified && (strings.TrimSpace(*file) == "" || *fromStdin || *interactive || len(positionals) != 0) {
 		return printErr("Invalid secret input", errors.New("--file requires a non-empty path and cannot be combined with --from-stdin, --interactive, or positional KEY=VALUE pairs"))

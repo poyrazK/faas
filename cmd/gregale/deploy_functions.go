@@ -908,10 +908,25 @@ func reconcileFunctionWebhooks(ctx context.Context, client functionSetClient, ou
 			if current.Provider != hook.Provider {
 				return fmt.Errorf("endpoint %q uses provider %q, manifest says %q; a provider cannot change, so delete the endpoint first", hook.Name, current.Provider, hook.Provider)
 			}
+			var update api.UpdateInboundWebhookEndpointRequest
 			if hook.DeliveryPath != "" && current.DeliveryPath != hook.DeliveryPath {
 				deliveryPath := hook.DeliveryPath
-				if _, err := client.UpdateInboundWebhookEndpoint(ctx, slug, current.ID, api.UpdateInboundWebhookEndpointRequest{DeliveryPath: &deliveryPath}); err != nil {
+				update.DeliveryPath = &deliveryPath
+			}
+			// Prod hunt r91: the signing secret was read only when the
+			// endpoint was created, so a rotated secret exported for a
+			// redeploy was silently ignored and signatures kept failing.
+			// The stored secret is never returned, so a set variable is
+			// always applied.
+			if secret := strings.TrimSpace(getenv(hook.SigningSecretEnv)); hook.SigningSecretEnv != "" && secret != "" {
+				update.SigningSecret = &secret
+			}
+			if update.DeliveryPath != nil || update.SigningSecret != nil {
+				if _, err := client.UpdateInboundWebhookEndpoint(ctx, slug, current.ID, update); err != nil {
 					return fmt.Errorf("update endpoint %q: %w", hook.Name, err)
+				}
+				if update.SigningSecret != nil {
+					_, _ = fmt.Fprintf(out, "Webhook %s for %s: signing secret set from %s.\n", hook.Name, slug, hook.SigningSecretEnv)
 				}
 			}
 			continue
