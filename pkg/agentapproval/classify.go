@@ -81,6 +81,12 @@ var destructivePosts = map[string]bool{
 	"POST /v1/preview/{}/destroy":                 true,
 	"POST /v1/apps/{}/deployments/clear-obsolete": true,
 	"POST /v1/triggers/{}/records/{}/drop":        true,
+	// An object deletion batch and a purge destroy data (prod hunt r84,
+	// r86); a registry cleanup or retirement removes entities.
+	"POST /v1/apps/{}/buckets/{}/objects/deletions":    true,
+	"POST /v1/deleted-apps/{}/purge":                   true,
+	"POST /v1/apps/{}/entities/registry/cleanup/start": true,
+	"POST /v1/apps/{}/entities/retirement/start":       true,
 }
 
 // production routes deploy, roll back, restart or move traffic. Edge-rule
@@ -392,7 +398,10 @@ func classify(pattern string) (Rule, bool) {
 	if target, ok := productionRouteOnly[key]; ok {
 		return Rule{Category: api.AgentApprovalProduction, Target: target}, true
 	}
-	return Rule{}, false
+	if Safe(key) {
+		return Rule{}, false
+	}
+	return Rule{Category: api.AgentApprovalProduction, Target: defaultTarget(path)}, true
 }
 
 // Effective is the set of categories a key must have approved: its own set
