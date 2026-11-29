@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/middleware"
 )
 
 const (
@@ -38,6 +40,7 @@ var ErrSecretTooShort = errors.New("webproxy: secret must be at least 32 bytes")
 // still removes SecretHeader.
 type Trust struct {
 	secret []byte
+	limits bool
 }
 
 // New returns the trust for secret. An empty secret returns nil (off).
@@ -52,11 +55,26 @@ func New(secret string) (*Trust, error) {
 	return &Trust{secret: []byte(secret)}, nil
 }
 
+// WithLimits makes the vouched visitor address also key per-address rate
+// limits (middleware.RateLimitClientIP): the signup caps, the auth failure
+// limiter and the failed-password budget (ADR-20261129074240 amendment 1).
+// Turn it on only once production shows the web tier replaces a visitor's
+// own X-Real-IP. Nil stays nil.
+func (t *Trust) WithLimits() *Trust {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	c.limits = true
+	return &c
+}
+
 type visitorKey struct{}
 
 // Middleware removes SecretHeader from every request. When the secret
 // matches and VisitorIPHeader holds one public address, that address is
-// stored in the request context for VisitorIP.
+// stored in the request context for VisitorIP and, WithLimits, for
+// middleware.RateLimitClientIP.
 func (t *Trust) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		presented := r.Header.Values(SecretHeader)
@@ -67,6 +85,9 @@ func (t *Trust) Middleware(next http.Handler) http.Handler {
 		r.Header.Del(SecretHeader)
 		if addr, ok := t.visitor(presented, r.Header.Values(VisitorIPHeader)); ok {
 			r = r.WithContext(context.WithValue(r.Context(), visitorKey{}, addr))
+			if t.limits {
+				r = middleware.WithRateLimitClientIP(r, addr)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
