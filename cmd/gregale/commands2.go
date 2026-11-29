@@ -2230,6 +2230,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}()
 	fs := newFlagSet("deploy", flag.ContinueOnError)
 	image := fs.String("image", "", "digest-pinned image reference")
+	localImageName := fs.String("local-image", "", "deploy a linux/amd64 image from this machine's Docker without a registry")
+	bootLocalImage := fs.Bool("boot", false, "with --local-image, first run the image with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
+	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
+	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
+	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
 	tarball := fs.String("tarball", "", "path to source archive (tar.gz)")
 	sourcePath := fs.String("path", "", "deploy this source directory (relative to the current directory)")
 	sourceMode := fs.String("source", "auto", "local source to deploy: auto, head, or worktree")
@@ -2513,6 +2518,24 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// from a customer-supplied value before authentication or source I/O.
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	// A local image follows the --image path until submission, where it is
+	// uploaded instead of pulled (ADR-20261127120000).
+	localImage, localImageCode := planLocalImageDeploy(*localImageName, *imageArchivePath, explicit)
+	if localImageCode != 0 {
+		return localImageCode
+	}
+	if err := deployBootFlagProblem(*localImageName, *bootLocalImage, *createOnly, explicit); err != nil {
+		return printErr("Invalid flags", err)
+	}
+	if localImage != nil {
+		*image = localImage.displayName
+	}
+	// Read the registry credential before any network call, so a missing
+	// `docker login` fails before the deploy changes anything.
+	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, *dockerConfigPath, *image, runDockerCredentialHelper)
+	if credentialErr != nil {
+		return printErr("Could not read registry credentials", credentialErr)
+	}
 	if explicit["resume-upload-id"] {
 		if *resumeUploadID == "" || *idempotencyKey == "" || *sourcePath == "" || *createOnly ||
 			*image != "" || *repo != "" || *simplePlan || *dryRun || *diff || *serverDiff || *explainFiles {
@@ -2879,7 +2902,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if err := validateDeploySourceSelection(*sourcePath, *worktree, *image, *tarball, *repo, *templateName, *githubSnippet, *ref, *sourceBranch); err != nil {
 		return printErr("Invalid flags", err)
 	}
-	if *image != "" && !api.ValidDeploymentImage(*image) {
+	if *image != "" && localImage == nil && !api.ValidDeploymentImage(*image) {
 		return printErr("Invalid --image", &api.APIError{Problem: *imageDigestRequiredProblem(*image)})
 	}
 	// Resolve template shape into immutable command intent before any source
@@ -4085,6 +4108,31 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// the default logical retry key follows the exact archive being shipped.
 	// Deploys with an explicit key can skip this extra read unless source-map
 	// publication needs to verify the accepted deployment's source identity.
+	if localImage != nil {
+		// Save and convert only now, after every check that could refuse
+		// the deploy: the image can be gigabytes. --boot runs first, so a
+		// broken image is neither saved nor uploaded.
+		if *bootLocalImage {
+			// A local image has no source dir, so read gregale.yaml's mode
+			// from the working directory here (the source path reads it at
+			// manifestDeployExecutionMode above).
+			bootMode := strings.TrimSpace(*executionMode)
+			if bootMode == "" && cwd != "" {
+				bootMode = manifestDeployExecutionMode(cwd)
+			}
+			if err := deployBootModeProblem(bootMode, healthcheck); err != nil {
+				return printErr("Invalid flags", err)
+			}
+			if code := runDeployBootCheck(ctx, deployBootFlags{image: localImage.sourceName, app: slug, healthPath: *healthcheckPath, envFile: *bootEnvFile, ramMB: deployBootRAMMB(*profile), mode: bootMode, grpc: deployBootGRPC(healthcheck)}); code != 0 {
+				return code
+			}
+		}
+		localImageCleanup, code := localImage.prepare(ctx)
+		defer localImageCleanup()
+		if code != 0 {
+			return code
+		}
+	}
 	sourceSHA256 := ""
 	// Previews also need the digest even with an explicit idempotency key.
 	if *tarball != "" && (strings.TrimSpace(*idempotencyKey) == "" || *diff || preparedIssueSourceMaps != nil) {
@@ -4103,7 +4151,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	deployIntent := deployIdempotencyIntent{
 		OverrideEnv: execution.overrideEnv,
 		Slug:        slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
-		Image: *image, SourceSHA256: sourceSHA256, SourceRoot: sourceRoot,
+		Image: localImageIntent(*image, localImage), SourceSHA256: sourceSHA256, SourceRoot: sourceRoot,
 		Profile: *profile, Dockerfile: *dockerfile, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
 		AppProtocol: appProtocolIntent, ExecutionMode: *executionMode, RestartPolicy: *restartPolicy,
 		StartupDeadlineS: *startupDeadlineS, MaxRetries: *maxRetries, Reason: *reason, Tag: *tag,
@@ -4378,7 +4426,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			apply, projectWaitTimeouts = waitForProjectApplyTimeouts(withProjectWaitProgress(ctx, osStderr, jsonOutput), client, apply,
 				time.Duration(*waitTimeoutSeconds)*time.Second)
 		}
-		code := renderProjectDeployReceiptAfterWait(plan, apply, projectSession, projectWaitTimeouts)
+		code := renderProjectDeployReceiptAfterWait(plan, apply, projectSession, projectWaitTimeouts, time.Duration(*waitTimeoutSeconds)*time.Second)
 		if !jsonOutput {
 			renderProjectEndpointsFor(ctx, osStdout, client, apply, *projectSlug, *environment)
 		}
@@ -4905,7 +4953,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		return &v
 	}
 	deployCtx := api.ContextWithIdempotencyKey(ctx, deployOperationIdempotencyKey(deployKey, "json"))
-	dep, err := client.Deploy(deployCtx, slug, api.CreateDeploymentRequest{
+	imageReq := api.CreateDeploymentRequest{
 		Image:                    *image,
 		Scope:                    manifestScope,
 		Environment:              *environment,
@@ -4924,7 +4972,18 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		DeployedBy:               annPtr(resolveDeployedBy(*deployedBy)),
 		PRNumber:                 annIntPtr(*prNumber),
 		Canary:                   canarySpec,
-	})
+	}
+	var dep api.DeploymentResponse
+	if localImage != nil {
+		uploadCtx := api.ContextWithIdempotencyKey(ctx, deployOperationIdempotencyKey(deployKey, "local-image"))
+		dep, err = submitLocalImage(uploadCtx, client, slug, localImage,
+			localImageUploadOptions(localImage, imageReq, healthcheck, *noTriggers), execution.onUploadSession)
+	} else {
+		if err := registryCredential.save(ctx, client, slug); err != nil {
+			return printErr("Could not save registry credentials", err)
+		}
+		dep, err = client.Deploy(deployCtx, slug, imageReq)
+	}
 	if err != nil {
 		return submissionFailed("Deploy submission failed", dep, err, deployKey)
 	}
@@ -5923,6 +5982,9 @@ func cmdDomains(args []string) int {
 			PrintUsage(os.Stderr, "usage: gregale domain create <domain> --app <slug> [--env <environment>]", "domains")
 			return 1
 		}
+		if err := domainNotURL(*domain); err != nil {
+			return printErr("Invalid domain", err)
+		}
 		client, err := authedClient()
 		if err != nil {
 			return printErr("Not logged in", err)
@@ -6561,6 +6623,11 @@ func cmdKeys(args []string) int {
 			PrintUsage(os.Stderr, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none]", "keys")
 			return 1
 		}
+		if strings.TrimSpace(positional[0]) == "" {
+			// `key create ""` minted a key `key list` shows as "-", which
+			// nobody can tell apart later (prod hunt r64).
+			return printErr("Invalid label", errors.New("the key label cannot be blank; name what the key is for, e.g. gregale key create ci-deploy"))
+		}
 		projects := splitList(*projectsCSV)
 		if flagWasSet(fs, "projects") && len(projects) == 0 {
 			return printErr("Invalid projects", errors.New("--projects must name at least one project"))
@@ -6791,8 +6858,10 @@ func cmdUsage(args []string) int {
 	case "object-storage":
 		return cmdUsageObjectStorage(args[1:])
 	}
-	PrintUsage(os.Stderr, "usage: gregale billing usage [--month YYYY-MM] | gregale billing usage summary [--month YYYY-MM] | gregale billing usage daily [--day YYYY-MM-DD] | gregale billing usage storage [--day YYYY-MM-DD]", "usage")
-	printCommandValidation(os.Stderr, "unknown usage subcommand %q\n", args[0])
+	// `usage basic-hello` printed the usage line and then the unknown
+	// subcommand, the usage twice over (prod hunt r76). Name the word once,
+	// say the rows are per app already, and list the subcommands.
+	printCommandValidation(os.Stderr, "unknown usage subcommand %q: `gregale billing usage` lists every app's usage for the month.\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "usage", parent, args[0])
 }
 
@@ -7644,7 +7713,7 @@ func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) 
 	if *explain && jsonOutput {
 		if err := validateJSONLogExplanation(fs, *deployment, *follow); err != nil {
 			PrintUsage(osStderr, err.Error(), "logs")
-			return 2
+			return 1
 		}
 	}
 	if fs.NArg() > 1 {
@@ -7653,73 +7722,73 @@ func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) 
 	}
 	if logsFlagWasSet(fs, "deployment") && logsFlagWasSet(fs, "release") {
 		PrintUsage(os.Stderr, "--release and --deployment are aliases; use only one", "logs")
-		return 2
+		return 1
 	}
 	httpQueryRequested := logsFlagWasSet(fs, "status") || logsFlagWasSet(fs, "route") ||
 		logsFlagWasSet(fs, "request") || logsFlagWasSet(fs, "trace") || logsFlagWasSet(fs, "limit") || logsFlagWasSet(fs, "all")
 	logSource, sourceErr := normalizeLogsSource(*source, httpQueryRequested)
 	if sourceErr != nil {
 		PrintUsage(os.Stderr, sourceErr.Error(), "logs")
-		return 2
+		return 1
 	}
 	if logSource == logsSourceRuntime && httpQueryRequested {
 		PrintUsage(os.Stderr, "--status, --route, --request, --trace, --limit, and --all require --source http", "logs")
-		return 2
+		return 1
 	}
 	if logSource == logsSourceHTTP && !*dryRun && capabilityHiddenForRun(httpLogsCapability, false) {
 		return printHTTPLogsUnavailable()
 	}
 	if logsFlagWasSet(fs, "status") && (*status < 100 || *status > 599) {
 		PrintUsage(os.Stderr, "--status must be between 100 and 599", "logs")
-		return 2
+		return 1
 	}
 	if logSource == logsSourceHTTP && (*limit < 1 || *limit > 200) {
 		PrintUsage(os.Stderr, "--limit must be between 1 and 200", "logs")
-		return 2
+		return 1
 	}
 	if logsFlagWasSet(fs, "request") && strings.TrimSpace(*requestID) == "" {
 		PrintUsage(os.Stderr, "--request requires a non-empty request id", "logs")
-		return 2
+		return 1
 	}
 	if logsFlagWasSet(fs, "trace") && !validTraceID(strings.TrimSpace(*traceID)) {
 		PrintUsage(os.Stderr, "--trace must be a 32-character lowercase W3C trace id", "logs")
-		return 2
+		return 1
 	}
 	if err := validateHTTPLogRoute(*route); err != nil {
 		PrintUsage(os.Stderr, err.Error(), "logs")
-		return 2
+		return 1
 	}
 	if strings.TrimSpace(*requestID) != "" && strings.TrimSpace(*traceID) != "" {
 		PrintUsage(os.Stderr, "--request and --trace are mutually exclusive", "logs")
-		return 2
+		return 1
 	}
 	if strings.TrimSpace(*requestID) != "" && (*all || logsFlagWasSet(fs, "limit")) {
 		PrintUsage(os.Stderr, "--request cannot be combined with --all or --limit", "logs")
-		return 2
+		return 1
 	}
 	if strings.TrimSpace(*traceID) != "" && *all {
 		PrintUsage(os.Stderr, "--trace cannot be combined with --all; trace results are already bounded", "logs")
-		return 2
+		return 1
 	}
 	archiveRequested := *archive || *archiveInstance != "" || *archiveDate != ""
 	var archiveSelector *api.ArchiveLogSelector
 	if archiveRequested {
 		if !*archive || *archiveInstance == "" || *archiveDate == "" {
 			PrintUsage(os.Stderr, "--archive, --instance ID, and --date today|yesterday|YYYY-MM-DD must be used together", "logs")
-			return 2
+			return 1
 		}
 		if logSource == logsSourceHTTP || *follow || *deployment != "" || *grep != "" || *since != "" || *level != "" || httpQueryRequested {
 			PrintUsage(os.Stderr, "--archive cannot be combined with HTTP queries, --follow, --release, --deployment, --grep, --since, or --level", "logs")
-			return 2
+			return 1
 		}
 		if !archiveLogInstancePattern.MatchString(*archiveInstance) {
 			PrintUsage(os.Stderr, "--instance must be 1..128 ASCII letters, numbers, dots, underscores, or hyphens (for example, instance-123); spaces and slashes are not allowed", "logs")
-			return 2
+			return 1
 		}
 		resolvedDate, err := resolveArchiveLogDate(*archiveDate, time.Now())
 		if err != nil {
 			PrintUsage(os.Stderr, err.Error(), "logs")
-			return 2
+			return 1
 		}
 		*archiveDate = resolvedDate
 		archiveSelector = &api.ArchiveLogSelector{InstanceID: *archiveInstance, Date: *archiveDate}
@@ -7734,16 +7803,16 @@ func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) 
 			}
 			PrintUsage(os.Stderr, fmt.Sprintf("%s %s only to HTTP request logs, which cannot be combined with --grep, --level, --explain, or --archive; drop %s to read runtime logs",
 				flags, verb, flags), "logs")
-			return 2
+			return 1
 		}
 		PrintUsage(os.Stderr, "HTTP log queries cannot be combined with --grep, --level, --explain, or --archive", "logs")
-		return 2
+		return 1
 	}
 	if logSource == logsSourceHTTP && *follow && (strings.TrimSpace(*requestID) != "" || strings.TrimSpace(*traceID) != "" || *all || logsFlagWasSet(fs, "limit")) {
 		// --follow polls new request rows; a single-request lookup or a
 		// full-window read has nothing to follow.
 		PrintUsage(os.Stderr, "--follow prints new HTTP requests as they are recorded; drop --request, --trace, --limit, or --all (filter with --route, --status, or --release)", "logs")
-		return 2
+		return 1
 	}
 	// Validate --level early so a typo costs the customer a network
 	// round-trip; --since is validated next so the SDK never sees a
@@ -7754,13 +7823,13 @@ func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) 
 	// `event: error` SSE frame.
 	if *level != "" && !api.IsValidLogLevel(*level) {
 		PrintUsage(os.Stderr, "--level must be one of: info, warn, error", "logs")
-		return 2
+		return 1
 	}
 	now := time.Now()
 	normalizedSince, sinceErr := normalizeLogsSince(*since, logSource, now)
 	if sinceErr != nil {
 		PrintUsage(os.Stderr, sinceErr.Error(), "logs")
-		return 2
+		return 1
 	}
 	slug := ""
 	if pos, mergeErr := mergeAppFlag(fs.Args(), *app, 1); mergeErr != nil {
@@ -7799,7 +7868,7 @@ func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) 
 		}
 		deploymentRef = resolved
 		if logSource != logsSourceHTTP && !archiveRequested {
-			if code, handled := buildLogsForUnrunDeployment(context.Background(), logsClient, deploymentRef, *follow); handled {
+			if code, handled := buildLogsForUnrunDeployment(context.Background(), logsClient, slug, deploymentRef, *follow); handled {
 				return code
 			}
 		}
@@ -7854,16 +7923,16 @@ func cmdLogsTail(args []string) int {
 	}
 	if *follow {
 		PrintFail(os.Stderr, "--follow is redundant with `logs tail` (alias always follows); drop the flag")
-		return 2
+		return 1
 	}
 	if *level != "" && !api.IsValidLogLevel(*level) {
 		PrintUsage(os.Stderr, "--level must be one of: info, warn, error", "logs")
-		return 2
+		return 1
 	}
 	normalizedSince, sinceErr := normalizeLogsSince(*since, logsSourceRuntime, time.Now())
 	if sinceErr != nil {
 		PrintUsage(os.Stderr, sinceErr.Error(), "logs")
-		return 2
+		return 1
 	}
 	slug := ""
 	if fs.NArg() == 1 {
@@ -8193,7 +8262,7 @@ func streamDeployLogsContextWithOptions(ctx context.Context, c *Client, dep api.
 		finishWaiting()
 		if !jsonOutput {
 			if session := sessionFromContext(ctx); session != nil {
-				PrintWarn(osStderr, "deployment wait timed out after %s; server continues processing; resume with: %s", waitTimeout, session.resumeCommand())
+				PrintWarn(osStderr, "deployment wait timed out after %s; server continues processing; resume with: %s", waitTimeout, session.resumeCommandWithTimeout(waitTimeout))
 			} else {
 				warnDeploymentTimeoutForMode(appSlug, dep.ID, waitTimeout, opts.waitForRollout)
 			}

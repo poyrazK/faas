@@ -124,6 +124,7 @@ type ManagedPostgresDatabase struct {
 	RestoreWindowSeconds    int64                  `json:"restore_window_seconds"`
 	RestoreSourceDatabaseID string                 `json:"restore_source_database_id,omitempty"`
 	RestorePointInTime      string                 `json:"restore_point_in_time,omitempty"`
+	MaskedBranch            bool                   `json:"masked_branch,omitempty"`
 	State                   string                 `json:"state"`
 	LastErrorCode           string                 `json:"last_error_code,omitempty"`
 	CreatedAt               string                 `json:"created_at"`
@@ -164,15 +165,15 @@ type ManagedPostgresDatabase struct {
 	// LatestRestoreVerification is produced by the single-database metadata read.
 	LatestRestoreVerification *ManagedPostgresRestoreVerification `json:"latest_restore_verification,omitempty"`
 	// LatestRestoreDrill describes the latest successful SQL check for this source.
-	LatestRestoreDrill *ManagedPostgresRestoreDrill `json:"latest_restore_drill,omitempty"`
+	LatestRestoreDrill *ManagedPostgresRestoreDrillRun `json:"latest_restore_drill,omitempty"`
 	// LatestRestoreDrillAttempt includes running or failed checks for the current source.
-	LatestRestoreDrillAttempt *ManagedPostgresRestoreDrill `json:"latest_restore_drill_attempt,omitempty"`
+	LatestRestoreDrillAttempt *ManagedPostgresRestoreDrillRun `json:"latest_restore_drill_attempt,omitempty"`
 	// Labels are the database's key/value labels (ADR-20261031100025), on its
 	// list and read while the resource-labels capability is on for the
 	// caller. Labels are not secret.
 	Labels map[string]string `json:"labels,omitempty"`
 	// Previews is what this database gives PR preview environments
-	// (ADR-20261102123523): "empty" or "copy"; omitted when off.
+	// (ADR-20261102123523): "empty", "copy" or "masked"; omitted when off.
 	Previews string `json:"previews,omitempty"`
 	// Preview is set on a database a PR preview environment owns: it is
 	// purged with the environment.
@@ -187,9 +188,14 @@ type ManagedPostgresPreviewOwner struct {
 }
 
 // SetManagedPostgresPreviewsRequest sets what a database gives PR preview
-// environments: "off", "empty" or "copy" (ADR-20261102123523).
+// environments (ADR-20261102123523).
 type SetManagedPostgresPreviewsRequest struct {
-	Previews string `json:"previews"`
+	Previews      string                               `json:"previews"`
+	MaskingPolicy *ManagedPostgresPreviewMaskingPolicy `json:"masking_policy,omitempty"`
+}
+
+type ManagedPostgresPreviewMaskingPolicy struct {
+	Tables []ManagedPostgresMaskedTable `json:"tables"`
 }
 
 // ManagedPostgresRestoreRange bounds a restore's point_in_time: from
@@ -444,7 +450,9 @@ type CreateManagedPostgresDatabaseRequest struct {
 }
 
 type RestoreManagedPostgresDatabaseRequest struct {
-	Name string `json:"name"`
+	// Region restores from the database's configured recovery region.
+	Region string `json:"region,omitempty"`
+	Name   string `json:"name"`
 	// PointInTime is an RFC3339 time inside the source's restore range.
 	// Empty restores from the latest point (ADR-20261106103654): apid's
 	// clock minus a couple of seconds.

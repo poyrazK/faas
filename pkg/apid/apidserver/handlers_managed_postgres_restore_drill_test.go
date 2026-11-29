@@ -84,8 +84,9 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	clock = now
 	(*e.S()).WithManagedPostgres(service, nil, nil, nil, nil, nil)
 	dbPath := "/v1/postgres/databases/" + source.ID
-	collection := dbPath + "/restore-drills"
-	planPath := collection + "/plan"
+	restoreDrills := dbPath + "/restore-drill-runs"
+	collection := restoreDrills
+	planPath := restoreDrills + "/plan"
 	planDrill := func(query, status, code string) api.ManagedPostgresRestoreDrillPlan {
 		t.Helper()
 		rec := e.Do(t, http.MethodGet, planPath+query, nil, nil)
@@ -103,7 +104,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	}
 	explicitPoint := now.Add(-30 * time.Second).Format(time.RFC3339Nano)
 	explicit := planDrill("?expect_table=public.orders&point_in_time="+explicitPoint, "ready", "restore_drill_ready")
-	if want := []string{"gregale", "postgres", "restore-drill", source.ID, "--point-in-time", explicitPoint, "--expect-table", "public.orders"}; len(explicit.CommandArgs) != 12 || !slices.Equal(explicit.CommandArgs[:8], want) {
+	if want := []string{"gregale", "postgres", "restore-drill-run", source.ID, "--point-in-time", explicitPoint, "--expect-table", "public.orders"}; len(explicit.CommandArgs) != 12 || !slices.Equal(explicit.CommandArgs[:8], want) {
 		t.Fatalf("command arguments: %v", explicit.CommandArgs)
 	}
 	planDrill("?point_in_time="+now.Add(-2*time.Hour).Format(time.RFC3339Nano), "blocked", "restore_drill_point_outside_window")
@@ -116,7 +117,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		ready.NextAction != "start_restore_drill" || len(ready.CommandArgs) != 10 || ready.CommandArgs[6] != "--run-id" {
 		t.Fatalf("suggested drill plan omitted inputs: %+v", ready)
 	}
-	checkPath := collection + "/check"
+	checkPath := restoreDrills + "/check"
 	if rec := e.Do(t, http.MethodGet, checkPath, nil, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing max age = %d %s", rec.Code, rec.Body)
 	}
@@ -163,7 +164,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := e.Do(t, http.MethodGet, path, nil, nil)
-	var result api.ManagedPostgresRestoreDrill
+	var result api.ManagedPostgresRestoreDrillRun
 	if err := json.Unmarshal(run.Body.Bytes(), &result); err != nil || run.Code != http.StatusOK || run.Header().Get("Cache-Control") != "no-store" ||
 		result.RunID != request.RunID || result.Status != "passed" || result.Step != "complete" || result.CleanedAt == nil {
 		t.Fatalf("status = %d %s (%v)", run.Code, run.Body, err)

@@ -47,6 +47,17 @@ func (s *server) routeSplitService() (*routesplit.Service, bool) {
 	return &routesplit.Service{Store: store, Host: routeSplitHost{s: s}, Log: s.log}, true
 }
 
+// routeSplitRuleProblem refuses an edge-rule change that would undo a live
+// route split (ADR-20261121170000 amendment 5). It runs whether or not the
+// account still has the feature: a split made earlier still shapes traffic.
+func (s *server) routeSplitRuleProblem(ctx context.Context, before, after *state.EdgeRule) *api.Problem {
+	svc, ok := s.routeSplitService()
+	if !ok {
+		return nil
+	}
+	return svc.RuleChangeProblem(ctx, before, after)
+}
+
 func (s *server) routeSplitHandler(serve func(routesplit.Handlers, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h, ok := s.routeSplitHandlers()
@@ -142,8 +153,23 @@ func (h routeSplitHost) AppHosts(ctx context.Context, app state.App) []string {
 	return hosts
 }
 
+// DirectHosts is the route's app's platform host and its port-selector hosts
+// (<slug>--<port>.<domain>). It has no custom domain: a split never adds one.
+func (h routeSplitHost) DirectHosts(_ context.Context, app state.App) []string {
+	platform := api.AppHostname(app.Slug, h.s.domain)
+	hosts := []string{platform}
+	if selector := api.SelectorHostname(platform, "*"); selector != "" {
+		hosts = append(hosts, selector)
+	}
+	return hosts
+}
+
+func (h routeSplitHost) RuleKindProblem(acct state.Account, kind string) *api.Problem {
+	return h.s.edgeRules.KindProblem(acct, kind)
+}
+
 func (h routeSplitHost) CreateRule(ctx context.Context, acct state.Account, app state.App, req api.CreateEdgeRuleRequest) (string, *api.Problem) {
-	rule, prob := h.s.edgeRules.CreateRule(ctx, acct, app, req)
+	rule, prob := h.s.edgeRules.CreateRule(routesplit.Acting(ctx), acct, app, req)
 	if prob != nil {
 		return "", prob
 	}
@@ -151,7 +177,7 @@ func (h routeSplitHost) CreateRule(ctx context.Context, acct state.Account, app 
 }
 
 func (h routeSplitHost) DeleteRule(ctx context.Context, acct state.Account, app state.App, ruleID string) *api.Problem {
-	rec := h.serve(appaccess.WithBindingGrant(ctx, app, acct), http.MethodDelete, "/v1/edge-rules/"+ruleID, nil, map[string]string{"id": ruleID},
+	rec := h.serve(routesplit.Acting(appaccess.WithBindingGrant(ctx, app, acct)), http.MethodDelete, "/v1/edge-rules/"+ruleID, nil, map[string]string{"id": ruleID},
 		func(w http.ResponseWriter, r *http.Request) { h.s.edgeRules.DeleteEdgeRule(w, r, acct) })
 	return recordedProblem(rec, http.StatusNoContent)
 }

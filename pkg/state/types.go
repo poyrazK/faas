@@ -1471,8 +1471,14 @@ type DeployToken struct {
 // runner-scaffold payload (env, healthz path, entrypoint) the guest-init
 // consumes inside the microVM (spec §4.6, §4.9).
 type App struct {
-	ID        string
-	AccountID string
+	// The sandbox configuration is a create-only input persisted on its provisioning row.
+	APISandboxSmokePath         string
+	APISandboxPartnerLabel      string
+	APISandboxRunID             string
+	APISandboxRunPartnerWebhook bool
+	APISandboxScenario          *api.APISandboxScenario
+	ID                          string
+	AccountID                   string
 	// AccountID is an immutable storage namespace, not a human ownership FK.
 	// OrgID owns shared authorization, runtime policy, billing and lifecycle.
 	OrgID string
@@ -1836,6 +1842,10 @@ type App struct {
 	// job), counts against SandboxTemplatesMax instead of DeployedApps and
 	// stays out of ListApps and ListAppsByOrg. Set only at create.
 	SandboxTemplate bool
+	// RouteOfAppID names the source app when this app is a route split's
+	// route app: it serves only through that app's route rule
+	// (ADR-20261121170000 amendment 6). "" for every other app.
+	RouteOfAppID string
 	// PublicAuthBasicSealed (issue #477 / ADR-079) is the
 	// secretbox-sealed APP_BASIC_AUTH blob carrying the
 	// {username, password} pair the basic-auth path verifies
@@ -2138,6 +2148,11 @@ type WorkerScaling struct {
 // as jsonb in Postgres; lifecycle fields are overlaid onto each deployment's
 // image manifest before it is written into the snapshot for guest-init.
 type AppManifest struct {
+	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
+	// It is set only during sandbox provisioning.
+	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
 	// DeclaredAccess is the public-URL access the app's project service
 	// declares in gregale.yaml or Compose ("public" or "key",
 	// ADR-20261124090000). A deploy that finds it set but no declaration
@@ -2159,6 +2174,12 @@ type AppManifest struct {
 	// Dockerfile build (ADR-20261019142544); project-managed like
 	// BuildDockerfile and captured per deployment at enqueue.
 	DockerfileBuild *api.DockerfileBuildOptions `json:"dockerfile_build,omitempty"`
+	// BuildComposeContext says the app is a Compose service that builds
+	// from source: its RootDir is the service's build context, which a
+	// project deploy stages as the archive root. A GitHub build, which
+	// stages the whole repository, narrows to it the same way when the
+	// Dockerfile is there. Project-managed like BuildDockerfile.
+	BuildComposeContext bool `json:"build_compose_context,omitempty"`
 	// BuildGoCommand selects the `cmd/<name>` main package a Railpack build
 	// of a multi-command Go module compiles (ADR-20261025134512);
 	// project-managed like BuildDockerfile.
@@ -2306,8 +2327,8 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2328,6 +2349,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectSourceSHA256 = desired.ProjectSourceSHA256
 	existing.BuildDockerfile = desired.BuildDockerfile
 	existing.DockerfileBuild = desired.DockerfileBuild.Clone()
+	existing.BuildComposeContext = desired.BuildComposeContext
 	existing.BuildGoCommand = desired.BuildGoCommand
 	existing.ProjectImage = desired.ProjectImage
 	existing.ProjectImageCommand = desired.ProjectImageCommand
@@ -4003,6 +4025,15 @@ const (
 	// running out of memory within the window (Observe audit 2026-11-21,
 	// finding 18).
 	AlertMetricOOMKills AlertMetric = "oom_kills"
+	// AlertMetricBootFailures counts the app's failed boots (wake.boot_failed
+	// events) within the window: an app that crashes on start and scales to
+	// zero between wakes.
+	AlertMetricBootFailures AlertMetric = "boot_failures"
+	// AlertMetricJobFailures counts the account's job runs that finished
+	// failed or dead-lettered within the window. Jobs belong to the account,
+	// not an app, so a rule on any app counts every job, like
+	// account_spend_eur.
+	AlertMetricJobFailures AlertMetric = "job_failures"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.
@@ -4184,10 +4215,13 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
+	PromotionChannelIDs             *[]string // bound atomically when switching an observation to notifications
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
 	Enabled                         *bool
+	ObserveOnly                     *bool
+	EnvironmentScope                *string
 	Metric                          *AlertMetric
 	Comparison                      *AlertComparison
 	Threshold                       *float64
@@ -4197,11 +4231,15 @@ type UpdateAlertRuleParams struct {
 	// Validated against pkg/api.AllowedAlertRuleActions at the
 	// handler boundary (cmd/apid/handlers_alerts.go). Storage shape
 	// is a plain string in migrations/00481.
-	Action              *string
-	WebhookURL          *string
-	WebhookSecretSealed *[]byte // nil = don't reseal; non-nil replaces
-	CooldownMinutes     *int
-	NotifyResolved      *bool
+	Action                     *string
+	WebhookURL                 *string
+	WebhookSecretSealed        *[]byte // nil = don't reseal; non-nil replaces
+	CooldownMinutes            *int
+	RecoveryConfirmationChecks *int
+	NotifyResolved             *bool
+	// JobName and CronID change a failure rule's filter (ADR-045 amendment
+	// 1); nil leaves it, "" clears it.
+	JobName, CronID *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4222,12 +4260,19 @@ type AlertRule struct {
 	ID                              string
 	AccountID                       string
 	AppID                           string // empty = account-wide
+	// EnvironmentID is the project environment the rule belongs to; empty is
+	// production (ADR-20261104120000 amendment 2026-11-22). A stage rule
+	// reads only signals counted per environment and is enabled only for
+	// them (StageAlertRuleRunnable).
+	EnvironmentID string
 	// CreatedByAccountID is the member who created the rule
 	// (ADR-20261026151103); empty for a rule older than the column, which
 	// only the app's creator could create.
 	CreatedByAccountID string
 	Name               string
 	Enabled            bool
+	ObserveOnly        bool
+	EnvironmentScope   string
 	Metric             AlertMetric
 	Comparison         AlertComparison
 	Threshold          float64
@@ -4236,8 +4281,13 @@ type AlertRule struct {
 	CustomMetricName   string             // empty unless Metric == custom_metric (ADR-745)
 	// CustomMetricLabels selects one labelled series of the custom metric
 	// instead of its aggregate (ADR-20261108160000 slice C2); nil for none.
-	CustomMetricLabels  map[string]string
-	LogQuery            string      // canonical log search filters; set only for log_search_matches
+	CustomMetricLabels map[string]string
+	LogQuery           string // canonical log search filters; set only for log_search_matches
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure source
+	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
+	// counts every job or cron.
+	JobName, CronID     string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B
@@ -4245,13 +4295,17 @@ type AlertRule struct {
 	WebhookSecretSealed []byte // age/X25519 ciphertext; never logged
 	// NotifyResolved also sends the webhook a signed resolve event when the
 	// rule recovers (ADR-20261029203000); channels always get one.
-	NotifyResolved  bool
-	CooldownMinutes int
-	State           AlertState
-	LastFiredAt     time.Time // zero until first fire
-	LastEvaluatedAt time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	NotifyResolved             bool
+	CooldownMinutes            int
+	RecoveryConfirmationChecks int
+	State                      AlertState
+	LastFiredAt                time.Time // zero until first fire
+	LastEvaluatedAt            time.Time
+	AnomalyEvaluation          api.AlertAnomalyEvaluation
+	ObservedIncidents          []api.AlertObservedIncident
+	observationChecks          []alertObservationCheck
+	CreatedAt                  time.Time
+	UpdatedAt                  time.Time
 }
 
 // AlertDelivery is one delivery attempt record. IdempotencyKey is

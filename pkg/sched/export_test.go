@@ -100,6 +100,7 @@ const WorkReaper = workReaper
 var ErrBoom = &errBoom
 var ErrNoThawTicket = &errNoThawTicket
 var RouterCloseGrace = &routerCloseGrace
+var SandboxDrainCheckEvery = &sandboxDrainCheckEvery
 
 // Package-level funcs
 var AppTaskFailureStage = appTaskFailureStage
@@ -158,6 +159,14 @@ var MakeEngine = makeEngine
 var MakeLoopForDLQ = makeLoopForDLQ
 var MarshalJSON = marshalJSON
 var MaxPlanRAMMB = maxPlanRAMMB
+var MaxPlanAppLayerMB = maxPlanAppLayerMB
+var CaptureBudgetExpired = captureBudgetExpired
+
+// NewSnapshotCaptureTimeoutError is a capture that ran out of budget.
+func NewSnapshotCaptureTimeoutError(budget time.Duration, err error) error {
+	return &snapshotCaptureTimeoutError{budget: budget, err: err}
+}
+
 var NewAppAndCron = newAppAndCron
 var NewAppTaskCoordinatorFixture = newAppTaskCoordinatorFixture
 var NewBrokerEgressObserver = newBrokerEgressObserver
@@ -780,6 +789,14 @@ func (r *fakeVMM) Mu() *sync.Mutex                  { return &r.mu }
 func (r *fakeVMM) Restores() *int                   { return &r.restores }
 func (r *fakeVMM) SleepFor() *time.Duration         { return &r.sleepFor }
 func (r *fakeVMM) SnapErr() *error                  { return &r.snapErr }
+func (r *fakeVMM) SnapErrSequence() *[]error        { return &r.snapErrSequence }
+
+// SnapDeadline is the deadline the last PauseAndSnapshot call carried.
+func (r *fakeVMM) SnapDeadline() (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapDeadline, r.snapHasDeadline
+}
 
 // SetColdBootHook runs h at the start of every CreateColdBoot.
 func (r *fakeVMM) SetColdBootHook(h func()) { r.coldBootHook = h }
@@ -1475,4 +1492,10 @@ var InvocationErrorText = invocationErrorText
 
 func (e *Engine) XWithWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
 	return e.withWorkloadS3Env(app, env)
+}
+
+// StaticEgressNodesForTest exposes the static egress placement lookup
+// (ADR-20261128090000).
+func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID, ip string) (bool, []string, error) {
+	return staticEgressNodes(ctx, store, accountID, ip)
 }

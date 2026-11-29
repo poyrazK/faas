@@ -34,7 +34,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	if _, err := catalog.Exec(ctx, "CREATE TABLE apps (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
-	applyRehearsalTestMigration(t, catalog, "20261127000200000_managed_postgres_rehearsal_pull_requests.sql")
+	applyRehearsalTestMigration(t, catalog, "20261129125255200_managed_postgres_rehearsal_pull_requests.sql")
 	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders"}
 	binding := state.GitHubBinding{AppID: app.ID, AccountID: app.AccountID, BindingID: uuid.NewString(), InstallID: 17,
 		RepoID: 39, RepoFullName: "acme/orders", ProductionBranch: "main"}

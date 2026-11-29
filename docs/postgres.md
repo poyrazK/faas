@@ -89,12 +89,14 @@ Operators: see the [operator guide](managed-postgres.md).
 ## Create a database
 
 ```sh
-gregale postgres create orders --region eu-central-1
+gregale postgres create orders
 gregale postgres get orders
 ```
 
 The database starts in `provisioning` and moves to `ready`. Options:
 
+- `--region REGION`: optional. New databases go to the platform default
+  region; `gregale postgres capabilities` shows it.
 - `--class development|burstable|production`: the compute class your plan
   allows. The default is `development`.
 - `--postgres-major N`: the PostgreSQL major version, 15 to 18. The default is
@@ -106,14 +108,14 @@ The database starts in `provisioning` and moves to `ready`. Options:
 To create a database and attach it to an app in one step:
 
 ```sh
-gregale add postgres --app my-api --region eu-central-1
+gregale add postgres --app my-api
 gregale add postgres --database orders --app my-api --env production
 ```
 
 `add postgres` reuses a matching database when there is one. Otherwise it
 creates one named `<app>-postgres`, waits until it is ready, and binds it to
 the app as `DATABASE_URL`. `--database` attaches an existing database by name
-or ID. `--region` is needed only when a database is created.
+or ID. New databases are placed in the platform default region.
 
 Add `--with-migrations` to prepare both `DATABASE_URL` for the app and
 `MIGRATION_DATABASE_URL` for its release task. Preview the setup first with
@@ -482,7 +484,7 @@ two-hour expiry.
 ### Run a restore drill
 
 ```sh
-gregale postgres restore-drill orders --point-in-time "$RECOVERY_POINT" \
+gregale postgres restore-drill-run orders --point-in-time "$RECOVERY_POINT" \
   --expect-table public.orders --wait --json
 gregale postgres restore-drill-status orders "$RUN_ID" --json
 gregale postgres restore-drill-list orders --json
@@ -767,6 +769,10 @@ gregale postgres activity orders-db --since 7d
 
 `activity` lists the database's compute starts with a likely cause for each,
 the time it stayed awake per cause, and what to do about the largest ones.
+When a setting is the fix, the hint prints it ready to run (`fix:`), for
+example `gregale postgres suspend-timeout set orders-db 1m` or
+`gregale postgres app-wake set orders-db off`; `--json` and the API return
+them as `fix_commands`.
 The cause is the first of these that matches the start's timing:
 
 | Cause | Meaning |

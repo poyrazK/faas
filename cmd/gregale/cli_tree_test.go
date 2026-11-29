@@ -36,6 +36,9 @@ var cliTreeVerbs = []string{
 	"sign",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
+	// `sandbox session fork` starts copies of a paused or running persistent
+	// session (ADR-20261122132055).
+	"fork",
 	// branch: a lazy copy of a project environment (ADR-20261031193635 and the
 	// ADR-20261026145832 glossary); a --branch flag still names a Git branch.
 	"branch",
@@ -43,6 +46,8 @@ var cliTreeVerbs = []string{
 	"undo",
 	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
 	"deny",
+	// `mcp client group submit` sends the planned calls in a recoverable Task group.
+	"submit",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
@@ -53,7 +58,7 @@ var cliTreeReadNouns = []string{
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
 	"controls", "costs", "coverage", "credits", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "incidents", "insights", "keys", "links", "me", "metrics",
+	"guardrails", "impact", "inbox", "incidents", "insights", "keys", "links", "me", "metrics",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
@@ -308,7 +313,7 @@ func TestCliTreeHelpForTodaysCommands(t *testing.T) {
 		{[]string{"env", "--help"}, []string{"set", "unset", "pull", "rollback"}, []string{"create", "clone-status"}},
 		{[]string{"help", "env"}, []string{"set", "push"}, nil},
 		{[]string{"mcp", "--help"}, []string{"serve", "connection", "server", "client"}, []string{"call", "task-get"}},
-		{[]string{"mcp", "client"}, []string{"tools", "call", "status"}, []string{"task-get"}},
+		{[]string{"mcp", "client"}, []string{"tools", "call", "status", "inbox"}, []string{"task-get"}},
 		{[]string{"release", "attempt", "--help"}, []string{"get", "cancel", "retry"}, nil},
 		{[]string{"app", "--help"}, []string{"list", "get", "update", "scale", "health", "listener"}, []string{"tcp", "udp"}},
 		{[]string{"bucket", "--help"}, []string{"multipart", "version", "inventory"}, []string{"uploads", "versions", "reconcile"}},

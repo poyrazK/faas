@@ -36,7 +36,7 @@ func TestPostgresRestoreDrillsRequireCurrentBindingConsent(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(api.AppResourceInventoryResponse{SchemaVersion: 1, AppID: appID, Scope: api.DefaultEnvScope, Kind: "databases", Limit: 100,
 				Total: int64(len(items)), GeneratedAt: time.Now(), Items: items})
-		case "/v1/postgres/databases/" + databaseID + "/restore-drills":
+		case "/v1/postgres/databases/" + databaseID + "/restore-drill-runs":
 			reads.Add(1)
 			if r.URL.Query().Get("limit") != "1" {
 				t.Errorf("history page size missing: %s", r.URL.RawQuery)
@@ -44,10 +44,10 @@ func TestPostgresRestoreDrillsRequireCurrentBindingConsent(t *testing.T) {
 			if removeAfterRead.Load() {
 				bindingRemoved.Store(true)
 			}
-			_ = json.NewEncoder(w).Encode(api.ManagedPostgresRestoreDrillList{SourceDatabaseID: databaseID, Items: []api.ManagedPostgresRestoreDrill{{
+			_ = json.NewEncoder(w).Encode(api.ManagedPostgresRestoreDrillList{SourceDatabaseID: databaseID, Items: []api.ManagedPostgresRestoreDrillRun{{
 				RunID: runID, SourceDatabaseID: databaseID, Status: "failed", Step: "cleanup", Code: "restore_drill_sql_check_failed",
 			}}})
-		case "/v1/postgres/databases/" + databaseID + "/restore-drills/check":
+		case "/v1/postgres/databases/" + databaseID + "/restore-drill-runs/check":
 			checks.Add(1)
 			if r.URL.Query().Get("max_age") != "168h0m0s" {
 				t.Errorf("check age limit missing: %s", r.URL.RawQuery)
@@ -59,11 +59,11 @@ func TestPostgresRestoreDrillsRequireCurrentBindingConsent(t *testing.T) {
 			checkedAt, age := at.Add(-1250*time.Millisecond), 1.25
 			_ = json.NewEncoder(w).Encode(api.ManagedPostgresRestoreDrillCheck{SourceDatabaseID: databaseID, EvaluatedAt: at,
 				MaxAgeSeconds: 7 * 24 * 3600, Status: "failed", Code: "restore_drill_failed",
-				LatestAttempt:         &api.ManagedPostgresRestoreDrill{RunID: runID, SourceDatabaseID: databaseID, Status: "failed", Step: "cleanup"},
-				LastSuccess:           &api.ManagedPostgresRestoreDrill{RunID: successID, SourceDatabaseID: databaseID, Status: "passed", Step: "complete", CheckedAt: &checkedAt},
+				LatestAttempt:         &api.ManagedPostgresRestoreDrillRun{RunID: runID, SourceDatabaseID: databaseID, Status: "failed", Step: "cleanup"},
+				LastSuccess:           &api.ManagedPostgresRestoreDrillRun{RunID: successID, SourceDatabaseID: databaseID, Status: "passed", Step: "complete", CheckedAt: &checkedAt},
 				LastSuccessAgeSeconds: &age,
 			})
-		case "/v1/postgres/databases/" + databaseID + "/restore-drills/plan":
+		case "/v1/postgres/databases/" + databaseID + "/restore-drill-runs/plan":
 			plans.Add(1)
 			if r.URL.Query().Get("expect_table") != "public.orders" {
 				t.Errorf("plan table missing: %s", r.URL.RawQuery)
@@ -86,7 +86,7 @@ func TestPostgresRestoreDrillsRequireCurrentBindingConsent(t *testing.T) {
 	client, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 	args := postgresRestoreDrillsArgs{App: "alpha", Database: "orders", Limit: 1}
 	out := callTool(t, ctx, client, postgresRestoreDrillsTool, args, false)
-	var rows []api.ManagedPostgresRestoreDrill
+	var rows []api.ManagedPostgresRestoreDrillRun
 	if err := json.Unmarshal(out["items"], &rows); err != nil || len(rows) != 1 || rows[0].RunID != runID || rows[0].Step != "cleanup" {
 		t.Fatalf("unexpected drill history: %v (%v)", out, err)
 	}

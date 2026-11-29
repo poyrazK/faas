@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +35,7 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 	switch dep.Status {
 	case DeployLive:
 		m.enqueueRoutePolicyChecksLocked(dep.AppID)
+		m.acceptMCPContractCheckLocked(dep)
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
@@ -308,6 +310,10 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	w, ok := m.appWebhooks[id]
 	if !ok {
 		return AppWebhook{}, ErrNotFound
+	}
+	if strings.HasPrefix(w.TargetURL, api.APISandboxWebhookReceiverPrefix) ||
+		(p.TargetURL != nil && strings.HasPrefix(*p.TargetURL, api.APISandboxWebhookReceiverPrefix)) {
+		return AppWebhook{}, ErrConflict
 	}
 	urlChanged := p.TargetURL != nil && w.TargetURL != *p.TargetURL
 	if p.TargetURL != nil {

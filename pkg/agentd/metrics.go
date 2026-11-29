@@ -33,7 +33,51 @@ type Metrics struct {
 	// deadlineCredit is approval-wait credit sent to vmmd
 	// (ADR-20261027090016 amendment 3).
 	deadlineCredit prometheus.Counter
+	// Persistent session pauses and resumes (ADR-20261122132055, Metrics).
+	sandboxPause       prometheus.Histogram
+	sandboxResume      *prometheus.HistogramVec
+	sandboxResumedCold *prometheus.CounterVec
+	// Workspace volume backups taken while sessions run
+	// (ADR-20261122132055 §4, Metrics).
+	volumeBackupSeconds prometheus.Histogram
+	volumeBackupBytes   prometheus.Histogram
+	// Forks (ADR-20261122132055 §3, Metrics).
+	forkSeconds *prometheus.HistogramVec
+	forks       *prometheus.CounterVec
 }
+
+// Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
+// on another from the shared store, or cold-booted; refused on the
+// capture's node (it then waits for the upload); or failed because its
+// source ended before the capture.
+const (
+	forkNode     = "node"
+	forkRemote   = "remote"
+	forkCold     = "cold"
+	forkRefused  = "refused_node"
+	forkOrphaned = "orphaned"
+)
+
+// forkCountBucket bounds sandbox_fork_seconds' label: how many forks one
+// capture serves.
+func forkCountBucket(n int) string {
+	switch {
+	case n <= 1:
+		return "1"
+	case n <= 4:
+		return "2-4"
+	default:
+		return "5+"
+	}
+}
+
+// Sources of sandbox_session_resume_seconds: the capture restored on its
+// own node or another, or the session cold-booted without it.
+const (
+	resumeNode   = "node"
+	resumeRemote = "remote"
+	resumeCold   = "cold"
+)
 
 // Measures of agent_run_memory_gb_seconds_total (ADR-20261027090011).
 const (
@@ -117,12 +161,56 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "agent_run_deadline_credit_seconds_total",
 			Help: "Seconds agent run deadlines grew by while a person decided an approval (ADR-20261027090016 amendment 3).",
 		}),
+		sandboxPause: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "sandbox_session_pause_seconds",
+			Help:    "Time vmmd took to capture a persistent sandbox session and end its VM (ADR-20261122132055 §2).",
+			Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60, 120},
+		}),
+		sandboxResume: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "sandbox_session_resume_seconds",
+			Help:    "Time from a paused sandbox session's claim to its VM up, by source: node (its capture on its own node), remote (another node) or cold (no capture restored).",
+			Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60, 120},
+		}, []string{"source"}),
+		volumeBackupSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "sandbox_volume_backup_seconds",
+			Help:    "Time vmmd took to back up a running persistent sandbox session's workspace volume (ADR-20261122132055 §4).",
+			Buckets: []float64{.1, .25, .5, 1, 2, 5, 10, 30, 60, 120, 300},
+		}),
+		volumeBackupBytes: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "sandbox_volume_backup_bytes",
+			Help:    "Compressed bytes one workspace volume backup added to the store: the chunks it had not held (ADR-20261122132055 §4).",
+			Buckets: prometheus.ExponentialBuckets(4096, 4, 12),
+		}),
+		sandboxResumedCold: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "sandbox_resumed_cold_total",
+			Help: "Paused sandbox sessions that resumed by cold boot, losing their memory state, by reason: no_capture or restore_failed (ADR-20261122132055 §2).",
+		}, []string{"reason"}),
+	}
+	m.forkSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sandbox_fork_seconds",
+		Help:    "Time from agentd asking for a running sandbox session's fork capture to vmmd recording it, by how many forks it serves (1, 2-4, 5+) (ADR-20261122132055 §3).",
+		Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60},
+	}, []string{"count_bucket"})
+	m.forks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_forks_total",
+		Help: "Sandbox fork starts by outcome: node (restored on its capture's node), remote (from the shared store), cold (cold-booted), refused_node (refused on the capture's node, waits for the upload) or orphaned (its source ended before the capture) (ADR-20261122132055 §3).",
+	}, []string{"outcome"})
+	for _, b := range []string{"1", "2-4", "5+"} {
+		m.forkSeconds.WithLabelValues(b)
+	}
+	for _, o := range []string{forkNode, forkRemote, forkCold, forkRefused, forkOrphaned} {
+		m.forks.WithLabelValues(o)
+	}
+	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
+		m.sandboxResume.WithLabelValues(source)
 	}
 	for _, measure := range []string{measurePrivate, measureUnpausedPrivate, measureBillable, measureConfigured} {
 		m.memory.WithLabelValues(measure)
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
-		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit} {
+		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
+		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
+		m.forkSeconds, m.forks} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -239,6 +327,52 @@ func (m *Metrics) sandboxUsed(prev, next agentstore.SandboxUsage) {
 	if d := next.PausedMillis - prev.PausedMillis; d > 0 {
 		m.sandboxPaused.Add(float64(d) / 1000)
 	}
+}
+
+// sandboxPausedIn records one pause's capture time.
+func (m *Metrics) sandboxPausedIn(took time.Duration) {
+	if m == nil || took < 0 {
+		return
+	}
+	m.sandboxPause.Observe(took.Seconds())
+}
+
+// volumeBackedUp records one backup of a running session's volume.
+func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
+	if m == nil {
+		return
+	}
+	m.volumeBackupSeconds.Observe(took.Seconds())
+	m.volumeBackupBytes.Observe(float64(uploaded))
+}
+
+// sandboxResumed records one resume by its source, and why a cold one was.
+func (m *Metrics) sandboxResumed(source, coldReason string, took time.Duration) {
+	if m == nil {
+		return
+	}
+	if took >= 0 {
+		m.sandboxResume.WithLabelValues(source).Observe(took.Seconds())
+	}
+	if source == resumeCold {
+		m.sandboxResumedCold.WithLabelValues(coldReason).Inc()
+	}
+}
+
+// sandboxForked records one fork capture serving forks.
+func (m *Metrics) sandboxForked(forks int, took time.Duration) {
+	if m == nil || took < 0 {
+		return
+	}
+	m.forkSeconds.WithLabelValues(forkCountBucket(forks)).Observe(took.Seconds())
+}
+
+// forkOutcome counts n fork starts with outcome.
+func (m *Metrics) forkOutcome(outcome string, n int) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.forks.WithLabelValues(outcome).Add(float64(n))
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

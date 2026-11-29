@@ -21,7 +21,7 @@ func (s *Service) CheckRestoreDrill(ctx context.Context, accountID, sourceID str
 	return assessRestoreDrillCheck(source.ID, s.now().UTC(), maxAge, attempt, success, err), nil
 }
 
-func assessRestoreDrillCheck(sourceID string, at time.Time, maxAge time.Duration, attempt, success *api.ManagedPostgresRestoreDrill, err error) api.ManagedPostgresRestoreDrillCheck {
+func assessRestoreDrillCheck(sourceID string, at time.Time, maxAge time.Duration, attempt, success *api.ManagedPostgresRestoreDrillRun, err error) api.ManagedPostgresRestoreDrillCheck {
 	out := api.ManagedPostgresRestoreDrillCheck{SourceDatabaseID: sourceID, EvaluatedAt: at, MaxAgeSeconds: maxAge.Seconds()}
 	out.Status, out.Code, out.Detail = "unavailable", "restore_drill_evidence_unavailable", "Gregale could not confirm restore drill evidence for the current source data."
 	if err != nil {
@@ -62,7 +62,7 @@ func assessRestoreDrillCheck(sourceID string, at time.Time, maxAge time.Duration
 	return out
 }
 
-func restoreDrillCheckAge(run api.ManagedPostgresRestoreDrill, at time.Time) (time.Duration, bool) {
+func restoreDrillCheckAge(run api.ManagedPostgresRestoreDrillRun, at time.Time) (time.Duration, bool) {
 	if run.Status != "passed" || run.CheckedAt == nil || run.CheckedAt.IsZero() || run.CheckedAt.After(at) {
 		return 0, false
 	}

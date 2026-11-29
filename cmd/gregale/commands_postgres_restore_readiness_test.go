@@ -28,8 +28,8 @@ func TestPostgresRestoreReadinessGetAndDoctor(t *testing.T) {
 		PointInTime: bounds.Earliest, VerifiedAt: bounds.Latest, TargetDatabaseID: "restored-copy", TargetState: "deleted",
 	}
 	at := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	attempt := api.ManagedPostgresRestoreDrill{RunID: "later-attempt", Status: "failed", Step: "cleanup", Code: "restore_drill_sql_check_failed"}
-	success := api.ManagedPostgresRestoreDrill{RunID: "earlier-success", Status: "passed", Step: "complete", CheckedAt: &at}
+	attempt := api.ManagedPostgresRestoreDrillRun{RunID: "later-attempt", Status: "failed", Step: "cleanup", Code: "restore_drill_sql_check_failed"}
+	success := api.ManagedPostgresRestoreDrillRun{RunID: "earlier-success", Status: "passed", Step: "complete", CheckedAt: &at}
 	for _, tc := range []struct {
 		name             string
 		readiness        *api.ManagedPostgresRestoreReadiness

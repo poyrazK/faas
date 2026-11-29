@@ -15,22 +15,22 @@ func TestRestoreDrillCheckVerdicts(t *testing.T) {
 	older := cutoff.Add(-time.Nanosecond)
 	recent := at.Add(-time.Hour)
 	future := at.Add(time.Second)
-	latest := &api.ManagedPostgresRestoreDrill{RunID: "latest", Status: "passed", Step: "cleanup", CheckedAt: &cutoff}
-	lastSuccess := &api.ManagedPostgresRestoreDrill{RunID: "older-attempt-completed-later", Status: "passed", Step: "complete", CheckedAt: &recent}
+	latest := &api.ManagedPostgresRestoreDrillRun{RunID: "latest", Status: "passed", Step: "cleanup", CheckedAt: &cutoff}
+	lastSuccess := &api.ManagedPostgresRestoreDrillRun{RunID: "older-attempt-completed-later", Status: "passed", Step: "complete", CheckedAt: &recent}
 
 	for _, tc := range []struct {
 		name, status, code string
-		attempt, success   *api.ManagedPostgresRestoreDrill
+		attempt, success   *api.ManagedPostgresRestoreDrillRun
 		err                error
 	}{
 		{"no evidence", "missing", "restore_drill_evidence_missing", nil, nil, nil},
 		{"read failed", "unavailable", "restore_drill_evidence_unavailable", latest, lastSuccess, errors.New("private catalog failure")},
-		{"newer pending", "pending", "restore_drill_pending", &api.ManagedPostgresRestoreDrill{RunID: "running", Status: "running", Step: "check"}, lastSuccess, nil},
-		{"newer failed", "failed", "restore_drill_failed", &api.ManagedPostgresRestoreDrill{RunID: "failed", Status: "failed", Step: "cleanup"}, lastSuccess, nil},
+		{"newer pending", "pending", "restore_drill_pending", &api.ManagedPostgresRestoreDrillRun{RunID: "running", Status: "running", Step: "check"}, lastSuccess, nil},
+		{"newer failed", "failed", "restore_drill_failed", &api.ManagedPostgresRestoreDrillRun{RunID: "failed", Status: "failed", Step: "cleanup"}, lastSuccess, nil},
 		{"at cutoff with cleanup pending", "passed", "restore_drill_fresh", latest, lastSuccess, nil},
-		{"latest stale despite fresh older attempt", "stale", "restore_drill_evidence_stale", &api.ManagedPostgresRestoreDrill{Status: "passed", CheckedAt: &older}, lastSuccess, nil},
-		{"future timestamp", "unavailable", "restore_drill_evidence_unavailable", &api.ManagedPostgresRestoreDrill{Status: "passed", CheckedAt: &future}, lastSuccess, nil},
-		{"absent SQL check time", "unavailable", "restore_drill_evidence_unavailable", &api.ManagedPostgresRestoreDrill{Status: "passed"}, lastSuccess, nil},
+		{"latest stale despite fresh older attempt", "stale", "restore_drill_evidence_stale", &api.ManagedPostgresRestoreDrillRun{Status: "passed", CheckedAt: &older}, lastSuccess, nil},
+		{"future timestamp", "unavailable", "restore_drill_evidence_unavailable", &api.ManagedPostgresRestoreDrillRun{Status: "passed", CheckedAt: &future}, lastSuccess, nil},
+		{"absent SQL check time", "unavailable", "restore_drill_evidence_unavailable", &api.ManagedPostgresRestoreDrillRun{Status: "passed"}, lastSuccess, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := assessRestoreDrillCheck("source", at, maxAge, tc.attempt, tc.success, tc.err)

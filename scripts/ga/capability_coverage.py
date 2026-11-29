@@ -205,13 +205,13 @@ RULES = [
     (r"serviceproxy", "Service bindings"),
     (r"publicstatus", "Public status page"),
     (r"securitytxt", "Docs site and trust pages"),
-    (r"reservedip", "Static egress IP"),
+    (r"staticegress", "Static egress IP"),
     # --- operator / internal systems
     (r"internal-?ci|ci-runner|ciruntime|^ci-|/ci/|faas-ci-|^ci$|ci-required|ci-general|github-checks", "Internal CI"),
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^agent|agents", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -274,7 +274,7 @@ RULES = [
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Managed Redis"),
     (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
-    (r"postgres|database|^pg-|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
+    (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
     (r"inbound-webhook", "Durable inbound webhooks"),
@@ -464,6 +464,9 @@ INFRA_RULES = [
     r"^edge-overload$",
     # ADR-20261103163954 §4: Cloudflare's ranges skip those connection limits.
     r"^edge-proxy-cidrs$",
+    # ADR-20261127170000: vmmd closes port 80 on the entry addresses when the
+    # edge runs no HTTP redirect listener.
+    r"^public-entry-http$",
 ]
 
 

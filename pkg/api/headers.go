@@ -96,6 +96,11 @@ const (
 	// InvocationSourceHeader identifies the platform-authored source of a
 	// synthetic invocation; it must not be forwarded from customer requests.
 	InvocationSourceHeader = "X-Faas-Invocation-Source"
+	// InvocationCompletionHeader marks a send() completion delivery and names
+	// the invocation it reports on (ADR-20261112160000). Only the platform
+	// sets it: the public gateway drops a caller's copy, so a handler can
+	// trust it.
+	InvocationCompletionHeader = "X-Gregale-Invocation-Completion"
 	// Invocation attempt metadata is scheduler-authored and transient.
 	InvocationAttemptHeader          = "X-Faas-Invocation-Attempt"
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
@@ -142,7 +147,8 @@ const (
 	// RevisionHeader is an app-scoped, exact deployment pin for public API
 	// clients. It is only honored on apps with a revision pin window enabled.
 	// The edge also returns the selected immutable deployment ID under this
-	// name so clients can store and replay it across deploys.
+	// name so clients can store and replay it across deploys. API sandbox
+	// responses use it as evidence of which deployment served the request.
 	RevisionHeader = "X-Gregale-Revision"
 	// ReleaseHeader identifies an immutable project deployment graph.
 	ReleaseHeader = "X-Gregale-Release"

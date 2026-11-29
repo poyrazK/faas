@@ -3,7 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManagedPostgresHealth } from './ManagedPostgresHealth.js';
+import type { ManagedPostgresRestoreDrillRun } from './ManagedPostgresRestoreDrillRun.js';
 import type { ManagedPostgresRestoreRange } from './ManagedPostgresRestoreRange.js';
+import type { ManagedPostgresRestoreReadiness } from './ManagedPostgresRestoreReadiness.js';
+import type { ManagedPostgresRestoreVerification } from './ManagedPostgresRestoreVerification.js';
 /**
  * Managed PostgreSQL metadata. Provider IDs and credentials are never returned.
  */
@@ -29,6 +32,9 @@ export type ManagedPostgresDatabase = {
    */
   wake_with_app?: boolean;
   storage_limit_bytes: number;
+  /**
+   * Configured point-in-time restore window in seconds.
+   */
   restore_window_seconds: number;
   restore_source_database_id?: string | null;
   restore_point_in_time?: string | null;
@@ -57,6 +63,19 @@ export type ManagedPostgresDatabase = {
    * Set while the platform stops this database's compute and refuses its connections although its state is ready: compute_ceiling once the account used its monthly compute ceiling; egress once this database sent its own monthly egress allowance (500 GB); inactive while the account is suspended; plan_excess (see plan_excess); preview for a PR preview database once the account used 80% of its compute. Its data is kept. Omitted while nothing holds it; the platform applies a change within a few minutes.
    */
   hold?: 'compute_ceiling' | 'egress' | 'inactive' | 'plan_excess' | 'preview';
+  /**
+   * Single-database reads report observed retention bounds here when available. Other responses can project the configured window.
+   */
   restore_range?: ManagedPostgresRestoreRange;
+  restore_readiness?: ManagedPostgresRestoreReadiness;
+  latest_restore_verification?: ManagedPostgresRestoreVerification;
+  /**
+   * Latest successful drill of the current source data identity, when available on a single-database read.
+   */
+  latest_restore_drill?: ManagedPostgresRestoreDrillRun;
+  /**
+   * Most recently recorded drill attempt for the current source data identity, including pending or failed attempts.
+   */
+  latest_restore_drill_attempt?: ManagedPostgresRestoreDrillRun;
 };
 

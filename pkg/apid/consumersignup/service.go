@@ -52,6 +52,9 @@ type Host interface {
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
 	// PublicOrigin is the https origin the sign-up page is served from.
 	PublicOrigin() string
+	// AppHosts are the hosts app answers on now: its platform URL and its
+	// default custom domain (ADR-20261126175800).
+	AppHosts(ctx context.Context, app state.App) []string
 	// ClientIP is the request's client address behind the trusted proxy.
 	ClientIP(r *http.Request) string
 }
@@ -219,6 +222,16 @@ func (s *Service) settingsFromRequest(ctx context.Context, acct state.Account, a
 	}
 	if problem := s.freePlanProblem(ctx, app, set); problem != nil {
 		return set, problem
+	}
+	if problem := s.oauthGatewayProblem(ctx, app, set); problem != nil {
+		return set, problem
+	}
+	if offersOnlyFreePlan(set) {
+		// Every offered plan is the card-less free plan: no sign-up ever
+		// reaches Stripe Checkout, so a seller can start selling an MCP server
+		// to signed-in callers before connecting Stripe. Offering a paid plan
+		// later runs this check again.
+		return set, nil
 	}
 	connections, ok := s.Host.Store().(state.StatementInvoiceExportStore)
 	if !ok {

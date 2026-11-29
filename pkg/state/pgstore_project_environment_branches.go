@@ -108,9 +108,9 @@ func insertProjectEnvironmentBranchTx(ctx context.Context, tx pgx.Tx, req Projec
 	err = tx.QueryRow(ctx, `
 		insert into project_environment_branches
 		    (environment_id, account_id, project_id, parent_environment_id, branch_point, expires_at, egress_mode, private_networks, depth, data_state, slot_id, pull_request_number)
-		values ($1, $2, $3, $4, coalesce($5::timestamptz, now()), $6, $7, $8, $9, $10, $11, nullif($12::integer, 0))
+		values ($1, $2, $3, $4, coalesce($5::timestamptz, now() - make_interval(secs => $13::double precision)), $6, $7, $8, $9, $10, $11, nullif($12::integer, 0))
 		returning branch_point, expires_at, created_at
-	`, created.ID, req.AccountID, req.ProjectID, parentID, point, req.ExpiresAt.UTC(), req.EgressMode, branch.PrivateNetworks, branch.Depth, dataState, branch.SlotID, req.PullRequestNumber).Scan(
+	`, created.ID, req.AccountID, req.ProjectID, parentID, point, req.ExpiresAt.UTC(), req.EgressMode, branch.PrivateNetworks, branch.Depth, dataState, branch.SlotID, req.PullRequestNumber, req.BranchPointLag.Seconds()).Scan(
 		&branch.BranchPoint, &branch.ExpiresAt, &branch.CreatedAt)
 	if err != nil {
 		return ProjectEnvironmentBranch{}, mapErr(err)
@@ -272,6 +272,9 @@ func prepareBranchDeploymentTx(ctx context.Context, tx pgx.Tx, d Deployment) (De
 	if input.Seed != nil {
 		return prepareSeedDeploymentTx(ctx, tx, d)
 	}
+	if input.SandboxSourceID != "" {
+		return prepareAPISandboxDeploymentTx(ctx, tx, d)
+	}
 	var environmentID, parentSlug string
 	err := tx.QueryRow(ctx, `
 		select b.environment_id::text, p.slug
@@ -329,6 +332,9 @@ func attachBranchDeploymentTx(ctx context.Context, tx pgx.Tx, input projectEnvir
 	}
 	if err := copyBranchDeploymentArtifactTx(ctx, tx, sourceID, d, created); err != nil {
 		return err
+	}
+	if input.SandboxSourceID != "" {
+		return stageBranchDeploymentTx(ctx, tx, created)
 	}
 	tag, err := tx.Exec(ctx, `
 		insert into project_environment_branch_deployments (deployment_id, environment_id, app_id, source_deployment_id)

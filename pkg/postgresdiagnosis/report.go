@@ -34,8 +34,8 @@ type Report struct {
 	ConnectivityProbes        []Probe                                 `json:"connectivity_probes,omitempty"`
 	RestoreReadiness          *api.ManagedPostgresRestoreReadiness    `json:"restore_readiness,omitempty"`
 	LatestRestoreVerification *api.ManagedPostgresRestoreVerification `json:"latest_restore_verification,omitempty"`
-	LatestRestoreDrill        *api.ManagedPostgresRestoreDrill        `json:"latest_restore_drill,omitempty"`
-	LatestRestoreDrillAttempt *api.ManagedPostgresRestoreDrill        `json:"latest_restore_drill_attempt,omitempty"`
+	LatestRestoreDrill        *api.ManagedPostgresRestoreDrillRun     `json:"latest_restore_drill,omitempty"`
+	LatestRestoreDrillAttempt *api.ManagedPostgresRestoreDrillRun     `json:"latest_restore_drill_attempt,omitempty"`
 	Checks                    []Check                                 `json:"checks"`
 }
 

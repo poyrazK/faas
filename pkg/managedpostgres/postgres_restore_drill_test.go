@@ -87,7 +87,7 @@ func TestPostgresRestoreDrillIsResumableAndCleansUp(t *testing.T) {
 	}
 	workerCtx := WithOwnership(ctx, claim.org, claim.policySubject)
 	if deferred, err := service.advanceRestoreDrill(workerCtx, &claim); err != nil || deferred || claim.Step != "check" {
-		t.Fatalf("restore: %+v deferred=%v err=%v", claim.ManagedPostgresRestoreDrill, deferred, err)
+		t.Fatalf("restore: %+v deferred=%v err=%v", claim.ManagedPostgresRestoreDrillRun, deferred, err)
 	}
 	if err := store.saveRestoreDrill(ctx, claim, false); err != nil {
 		t.Fatal(err)

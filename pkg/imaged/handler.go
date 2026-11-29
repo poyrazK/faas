@@ -25,6 +25,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/abusescan"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/buildcache"
@@ -110,6 +111,9 @@ type Handler struct {
 	// verifiedBases remembers the base artifacts this process verified
 	// from its node cache (ADR-595 amendment 2026-11-17).
 	verifiedBases *verifiedBaseFiles
+	// runtimeBaseRetries defers a preparation whose runtime-base staging
+	// lost to another node's base to the recovery loop; nil defers nothing.
+	runtimeBaseRetries *runtimeBaseRetries
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -387,6 +391,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
+		runtimeBaseRetries: newRuntimeBaseRetries(),
 	}
 }
 
@@ -2244,6 +2249,13 @@ func (h *Handler) handoffSnapshotPrime(ctx context.Context, app state.App, dep s
 		// command, queue consumer or serving deployment to execute.
 		return nil
 	}
+	// A pull request's build into its environment branch waits for the
+	// branch's data: its release command and workloads read the branch's
+	// binding URLs. The release approval sweep resumes one with a release
+	// command, and the branch data reconciler primes one without.
+	if held, err := h.holdForEnvironmentBranchData(ctx, dep); err != nil || held {
+		return err
+	}
 	if len(dep.ReleaseCommand) > 0 {
 		if !h.releasePhaseEnabled {
 			return h.failReleasePhaseUnavailable(ctx, dep)
@@ -2269,7 +2281,8 @@ func (h *Handler) handoffSnapshotPrime(ctx context.Context, app state.App, dep s
 			return err
 		}
 		task, err := h.ensureReleaseTask(ctx, app, dep)
-		if errors.Is(err, errReleaseDeploymentClosed) {
+		if errors.Is(err, errReleaseDeploymentClosed) || errors.Is(err, errReleaseApprovalWait) ||
+			errors.Is(err, state.ErrPassingSandboxSuiteRequired) || errors.Is(err, state.ErrReleaseApprovalPolicyChanged) {
 			return nil
 		}
 		if err != nil {
@@ -2303,10 +2316,24 @@ func (h *Handler) ensureReleaseTask(ctx context.Context, app state.App, dep stat
 	if !errors.Is(err, state.ErrNotFound) {
 		return state.AppTask{}, fmt.Errorf("imaged: load deployment release task: %w", err)
 	}
+	current, err := h.store.DeploymentByID(ctx, dep.ID)
+	if err != nil {
+		return state.AppTask{}, fmt.Errorf("imaged: read release before admission: %w", err)
+	}
+	wait, err := approval.LoadReleaseCommandWait(ctx, h.store, app, current, time.Now())
+	if err != nil {
+		return state.AppTask{}, err
+	}
+	if wait.Waits && wait.Status.State != api.ReleaseApprovalStateApproved {
+		return state.AppTask{}, errReleaseApprovalWait
+	}
 	params := state.CreateAppTaskParams{
 		AccountID: app.AccountID, AppID: app.ID, DeploymentID: dep.ID,
 		Kind: state.AppTaskKindRelease, Command: append([]string(nil), dep.ReleaseCommand...),
 		CommandShell: dep.ReleaseCommandShell,
+	}
+	if wait.Waits {
+		params.ReleaseApprovalPolicyUpdatedAt = &wait.Policy.UpdatedAt
 	}
 	contained, err := h.prepareContainedRelease(ctx, app, dep, &params)
 	if err != nil {
@@ -2332,6 +2359,8 @@ func (h *Handler) ensureReleaseTask(ctx context.Context, app state.App, dep stat
 // errReleaseDeploymentClosed reports that release admission already failed the
 // deployment durably; there is nothing left to wait for or prime.
 var errReleaseDeploymentClosed = errors.New("imaged: release admission closed the deployment")
+
+var errReleaseApprovalWait = errors.New("imaged: release approval is still required")
 
 // prepareContainedRelease pins the release of an app enrolled in a contained
 // rehearsal as that run's contained command (ADR-20261020150000): it executes
@@ -3878,6 +3907,14 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 			if err := h.validateEnvironmentBranchActivation(ctx, dep, *ready, mode); err != nil {
 				return err
 			}
+		case state.DeveloperPrimeActivationReason:
+			if dep.Status == state.DeployLive {
+				return nil
+			}
+			ctx, err = h.developerPrimeActivation(ctx, app, dep, *ready, mode)
+			if err != nil {
+				return err
+			}
 		default:
 			switch mode {
 			case api.ExecutionModeWorker:
@@ -4736,14 +4773,23 @@ func (h *Handler) ensureDeploymentRuntimeBase(ctx context.Context, app state.App
 	}
 	if app.Runtime == "" {
 		if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
-			return fmt.Errorf("imaged: ensure minimal base: %w", err)
+			return fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
 		}
 		return nil
 	}
 	if _, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv); err != nil {
-		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, err)
+		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
 	}
 	return nil
+}
+
+// runtimeBaseStagingError marks a staging failure that another node's base
+// publication caused with errRuntimeBaseStale.
+func runtimeBaseStagingError(err error) error {
+	if errors.Is(err, state.ErrApplicationStandardRuntimeStale) {
+		return fmt.Errorf("%w: %w", errRuntimeBaseStale, err)
+	}
+	return err
 }
 
 // transition is the only place imaged writes to deployments.status. Keeps
@@ -5612,16 +5658,15 @@ func (h *Handler) emitWarmSnapshotStale(ctx context.Context, fcVersion string, b
 //
 // Tri-state resolution:
 //   - dep.FullRootfsOverride=&false → today-equivalent failure (force-off).
-//   - dep.FullRootfsOverride=&true  → full-rootfs (force-on, even on Free).
+//   - dep.FullRootfsOverride=&true  → full-rootfs (force-on).
 //   - dep.FullRootfsOverride=nil:
-//   - dep.FullRootfsAllowAuto && paid plan → full-rootfs (auto).
-//   - else                              → today-equivalent failure.
+//   - dep.FullRootfsAllowAuto && api.PlanMeetsFullRootfs → full-rootfs (auto).
+//   - else                                             → today-equivalent failure.
 //
-// "Paid plan" means PlanHobby / PlanPro / PlanScale per
-// api.PlanMeetsMinimumPlan(_, PlanHobby). Free plan auto-fallback
-// is rejected; the customer MUST opt in via FullRootfsOverride=&true.
-// The two-drive path's behavior is unchanged for any image whose
-// layers prefix one of our runner-* bases.
+// Every plan, Free included, meets api.PlanMeetsFullRootfs since the
+// ADR-147 amendment of 2026-11-28; the layer stays within the plan's
+// app-layer cap. The two-drive path's behavior is unchanged for any
+// image whose layers prefix one of our runner-* bases.
 func (h *Handler) dispatchFullRootfs(
 	ctx context.Context,
 	app state.App,
@@ -5641,15 +5686,14 @@ func (h *Handler) dispatchFullRootfs(
 		return h.buildFullRootfsLayer(ctx, app, dep, acct, manifest, appAuth, prepared)
 	}
 	if dep.FullRootfsAllowAuto && api.PlanMeetsFullRootfs(acct.Plan) {
-		// Auto-dispatch: paid plans opt-in by default. Free plans
-		// must explicitly opt in via FullRootfsOverride=&true.
+		// Auto-dispatch: every plan opts in by default.
 		return h.buildFullRootfsLayer(ctx, app, dep, acct, manifest, appAuth, prepared)
 	}
-	// Default: today-equivalent failure on Free without override
-	// (and on any future plan whose AllowAuto=false without
-	// override).
-	return fmt.Errorf("%w: plan %s does not auto-dispatch to full-rootfs; pass FullRootfsOverride=&true to opt in",
-		oci.ErrLayersNotAboveBase, acct.Plan)
+	// Default: today-equivalent failure when the deployment turned
+	// auto-fallback off (full_rootfs_allow_auto=false), or on a plan
+	// outside api.FullRootfsAllowedPlans. The message is customer-facing.
+	return fmt.Errorf("%w: this image is not built on a Gregale runtime base and self-contained deploys are off for this deployment; set full_rootfs_override to true, or deploy from a Dockerfile",
+		oci.ErrLayersNotAboveBase)
 }
 
 // buildFullRootfsLayer pulls ALL of the app image's layers

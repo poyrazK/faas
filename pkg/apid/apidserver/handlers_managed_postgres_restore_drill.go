@@ -1,163 +1,39 @@
 package apidserver
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
-	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-var errRestoreDrillAdmissionAnswered = errors.New("restore drill admission response already written")
-
-func restoreDrillWithinPlan(plan api.Plan, source managedpostgres.Database) bool {
-	limits, ok := api.ManagedPostgresLimitsFor(plan)
-	return ok && limits.DatabasesMax > 0 && managedPostgresSpecWithinPlan(limits, source.Spec)
-}
-
-func (s *server) startManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.Request, acct state.Account) {
+func (s *server) managedPostgresRestoreDrill(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if s.managedPostgres == nil {
 		managedPostgresNotConfiguredProblem(w)
 		return
 	}
-	var req api.StartManagedPostgresRestoreDrillRequest
-	if err := decodeJSON(r, &req); err != nil {
-		managedPostgresProblem(w, managedpostgres.ErrInvalid)
-		return
-	}
-	var commitBudget func()
-	run, created, err := s.managedPostgres.StartRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), req, func(source managedpostgres.Database) error {
-		if !restoreDrillWithinPlan(acct.Plan, source) {
-			managedPostgresPlanDenied(w, acct.Plan, "the source database exceeds the current plan allowance")
-			return errRestoreDrillAdmissionAnswered
-		}
-		commit, answered := s.chargeAgentBudget(w, r, acct.Plan, 0, postgresStanding(source.Spec))
-		if answered {
-			return errRestoreDrillAdmissionAnswered
-		}
-		commitBudget = commit
-		return nil
-	})
-	if created && commitBudget != nil {
-		commitBudget()
-	}
-	if errors.Is(err, errRestoreDrillAdmissionAnswered) {
-		return
-	}
-	if err != nil {
-		managedPostgresProblem(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Location", r.URL.EscapedPath()+"/"+run.RunID)
-	if created {
-		s.audit.Emit(r.Context(), "managed_postgres.restore_drill.started", &acct.ID, map[string]any{
-			"run_id": run.RunID, "source_database_id": run.SourceDatabaseID, "point_in_time": run.PointInTime,
-		})
-		writeJSON(w, http.StatusAccepted, run)
-		return
-	}
-	writeJSON(w, http.StatusOK, run)
-}
-
-func (s *server) getManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if s.managedPostgres == nil {
-		managedPostgresNotConfiguredProblem(w)
-		return
-	}
-	run, err := s.managedPostgres.GetRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), r.PathValue("run_id"))
-	if err != nil {
-		managedPostgresProblem(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, run)
-}
-
-func (s *server) listManagedPostgresRestoreDrills(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if s.managedPostgres == nil {
-		managedPostgresNotConfiguredProblem(w)
-		return
-	}
-	params := r.URL.Query()
-	limit := 0
-	if params.Has("limit") {
-		var err error
-		limit, err = strconv.Atoi(params.Get("limit"))
-		if err != nil || limit < 1 || limit > api.ManagedPostgresRestoreDrillMaxLimit {
-			managedPostgresProblem(w, managedpostgres.ErrInvalid)
+	start := r.Method == http.MethodPost
+	key, result := r.PathValue("drill_id"), http.StatusOK
+	if start {
+		var body api.RequestManagedPostgresRestoreDrill
+		if err := decodeJSONSized(r, &body, 4<<10); err != nil {
+			api.WriteProblem(w, api.ErrValidation("request_id must be a UUID"))
 			return
 		}
+		key, result = body.RequestID, http.StatusAccepted
 	}
-	page, err := s.managedPostgres.ListRestoreDrills(r.Context(), acct.ID, r.PathValue("id"), limit, params.Get("cursor"))
+	id, err := uuid.Parse(key)
+	if err != nil || id == uuid.Nil {
+		api.WriteProblem(w, api.ErrValidation("a nonzero UUID is required"))
+		return
+	}
+	out, err := s.managedPostgres.RestoreDrill(r.Context(), acct.ID, r.PathValue("id"), id.String(), start)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, page)
-}
-
-func (s *server) checkManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if s.managedPostgres == nil {
-		managedPostgresNotConfiguredProblem(w)
-		return
-	}
-	maxAge, err := api.ParseManagedPostgresRestoreDrillMaxAge(r.URL.Query().Get("max_age"))
-	if err != nil {
-		managedPostgresProblem(w, fmt.Errorf("%w: %v", managedpostgres.ErrInvalid, err))
-		return
-	}
-	check, err := s.managedPostgres.CheckRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), maxAge)
-	if err != nil {
-		managedPostgresProblem(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, check)
-}
-
-func (s *server) planManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if s.managedPostgres == nil {
-		managedPostgresNotConfiguredProblem(w)
-		return
-	}
-	params := r.URL.Query()
-	req, err := api.ParseManagedPostgresRestoreDrillPlanRequest(params.Get("point_in_time"), params.Get("expect_table"))
-	if err != nil {
-		managedPostgresProblem(w, fmt.Errorf("%w: %v", managedpostgres.ErrInvalid, err))
-		return
-	}
-	plan, err := s.managedPostgres.PlanRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), req, func(source managedpostgres.Database) bool {
-		return restoreDrillWithinPlan(acct.Plan, source)
-	})
-	if err != nil {
-		managedPostgresProblem(w, err)
-		return
-	}
-	grant, company := postgresaccess.From(r.Context())
-	// Before billing adoption a company database uses its creator's
-	// personal quota. Other members can see whether admission is blocked.
-	if company && !grant.Org.ResourceOwnershipEnabled && grant.Owner.ID != grant.Actor.ID {
-		plan.BranchCapacity = nil
-	}
-	if plan.Status == "ready" {
-		args := []string{"gregale"}
-		if company {
-			args = append(args, "--org", grant.Org.Slug)
-		}
-		args = append(args, "postgres", "restore-drill", plan.SourceDatabaseID, "--point-in-time", plan.PointInTime.Format(time.RFC3339Nano))
-		if plan.ExpectTable != "" {
-			args = append(args, "--expect-table", plan.ExpectTable)
-		}
-		plan.CommandArgs = append(args, "--run-id", uuid.NewString(), "--wait", "--json")
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, plan)
+	writeJSON(w, result, out)
 }

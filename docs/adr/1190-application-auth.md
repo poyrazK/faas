@@ -122,17 +122,121 @@ failed service-account secrets per client address
 account from the sign-in body as GoTrue does, refuses a body it cannot
 parse or that names the account twice, counts GoTrue's `invalid_credentials`
 and `mfa_verification_failed` answers before relaying them, clears the
-account's budgets on success and answers `429 too_many_attempts` while one
-is spent, without asking GoTrue. If the budgets cannot be read it answers
-503 rather than passing the attempt on. Spending an account's budget from
-many addresses pauses its password sign-in only; other sign-in methods
-keep working. Owners tune GoTrue's own limits with `GOTRUE_RATE_LIMIT_*`
+address's budget (not the account's) on success and answers `429
+too_many_attempts` while one is spent, without asking GoTrue; a held
+attempt gives back what it counted. If the budgets cannot be read it
+answers 503 rather than passing the attempt on.
+
+Amendment (2026-11-28, sign-in hardening): a spent account-wide budget no
+longer locks the owner out. After each sign-in (every token grant's answer,
+`POST /verify`, and redirects that hand over a session in the fragment) the
+front records the network (`addressBucket`) and the device kind (user agent
+without digits) per user in `gregale_auth.sign_in_seen` (sql/0025), as
+digests, refreshed at most hourly (`AuthSignInSeenRefreshSeconds`) and
+pruned after `AuthNewDeviceDays`. Past the account budget, a password
+sign-in goes ahead from a network the account used within
+`AuthTrustedNetworkDays`, or anywhere when CAPTCHA is on, since GoTrue
+verifies it on every password sign-in. A network grants trust only after a
+token grant there (a session redirect alone, which a mail scanner may
+follow, records it untrusted), and never while more than
+`AuthTrustedNetworkMaxAccounts` accounts signed in from it in that window
+(an SSR app's server); the row keeps the network's own digest for that
+count. A refresh trusts only a network the account is trusted on, or one
+where a redirect handed the same device kind a session, and otherwise
+writes nothing (a stolen refresh token gains nothing) but may alert;
+sign-ins from server user agents (HTTP libraries, none) are not recorded;
+a success gives back its account-budget count; user-keyed message budgets
+(re-authentication, phone challenges, email/phone change) are checked
+counted on arrival and given back when GoTrue refuses; email budgets key
+on the inbox (no +tag, Gmail without dots); records are written before the
+alert, one alert per device kind per `AuthNewDeviceDays`, and a failed send
+gives its marker back and rolls back only the device record; a redirect-only
+sign-in neither alerts nor counts as seen; impersonated tokens (`act`) are
+not recorded; one alert per device kind and day is claimed in
+`attempt_budgets`. The CAPTCHA exception, and a trusted network's pass of
+a spent recipient budget, stop at `AuthTrustedBudgetMultiplier` times the
+budget. Budgets are given back when GoTrue never answers. Without CAPTCHA,
+an owner on an unused network still waits out the window. A sign-in from both a network and a
+device kind unseen for `AuthNewDeviceDays`, by a user with other records,
+sends the `new_device` email when a provider is set and
+`AUTH_NEW_DEVICE_ALERTS` is not `0` (refreshes never alert; one email per
+device kind and day). Requests that may send a message (`/otp`,
+`/magiclink`, `/signup`, `/recover`, `/resend`, `PUT /user`, `GET
+/reauthenticate`, a phone factor's challenge) spend per-recipient and
+per-network budgets in `attempt_budgets` (`AuthMessagesPerRecipientDefault`,
+owner-tunable up to the `*Max` limits with
+`AUTH_MESSAGES_PER_RECIPIENT` and `AUTH_MESSAGES_PER_NETWORK`; the network
+budget is off unless set, since an SSR app asks from one network for all
+its users), refused with `429 too_many_messages` before GoTrue sends and
+given back when GoTrue refuses; a network the recipient's account trusts
+passes a spent recipient budget. A weekly workflow (`gotrue-release-watch.yml`) opens an issue when
+upstream supabase/auth releases past the pinned version; the pin moves only
+by hand. Other sign-in methods keep working while a password budget is
+spent. Owners tune GoTrue's own limits with `GOTRUE_RATE_LIMIT_*`
 secrets, validated at start, except the address header and texts sent. GoTrue v2.197.0
 logs requests and audit events at info, with user email addresses, even when
 its log level is set to `warn`, so the front reads GoTrue's output and drops
 info and debug lines, and replaces personal fields (`actor_username`, `email`,
 `phone`) in the warnings and errors it keeps. `--autoconfirm` (development)
 and `--disable-signup` map to GoTrue's own settings.
+
+Amendment (2026-11-28, security events): GoTrue's audit log records
+sign-ins but none of the front's protection, so the owner could not tell a
+guessing attack from a forgotten password. The front now records, in
+`gregale_auth.security_events` (sql/0026, the owner's database), wrong
+passwords and second-step codes, holds (`429 too_many_attempts`), passes past
+a spent account or recipient budget (CAPTCHA, trusted network), message
+limits (`429 too_many_messages`) and new-device alerts sent. A row stands
+for alike events and counts them: failures and passes per account, network
+and minute; refusals per spent budget, account and network until the budget's
+window ends (the dedupe key is derived in SQL from the budget's
+`window_ends_at`, or the minute when that row is already gone); a CAPTCHA
+pass is recorded only when GoTrue went on to judge the password, and a
+trusted network's pass of a message budget only once GoTrue took the
+request. It names the network
+(IPv4 /24, IPv6 /48) and a 16-byte HMAC of the address keyed from the JWT
+secret, never the address (owner's choice: enough to group one source,
+less personal data); the account comes from the sign-in subject or token,
+and an unknown account leaves it empty. Rows go `AUTH_SECURITY_LOG_DAYS`
+(`AuthSecurityLogDaysDefault` 30, up to `AuthSecurityLogMaxDays`) after their
+last event, on the request-driven prune schedule, and with their user.
+Writes are fire-and-forget: a failed write is logged
+(`security_event_failed`), never fails the request: one writer per instance
+drains an in-memory queue where alike events merge into one row's count,
+so recording takes at most one of the front's two pool connections and never
+waits on its own row locks; past `AuthSecurityEventsQueued` waiting rows
+events are dropped and counted (`security_events_dropped`, at most once a
+minute). Shutdown waits up to two seconds for the queue. A row keeps the
+first address's digest; network filters take an address, IPv4 /24 or IPv6
+/48 in any spelling and compare the compressed label (other prefixes are
+refused). Owners read
+them with `GET /admin/v1/security-events` (`users:read`; filters user, kind,
+network), `gregale auth activity --security` and the dashboard's Security
+tab; `GET /admin/v1/users/<id>` adds `holds`, the user's spent budgets whose
+window is still open.
+
+Amendment (2026-11-28, releasing holds and security lifecycle events):
+`POST /admin/v1/users/<id>/release-holds` (`users:write`; CLI `gregale auth
+users release`, dashboard **Release holds**) deletes every attempt budget
+that may hold the user (owner's choice: all at once, not one by one): the
+account-wide password budgets for their email and phone, second-step,
+message budgets for their inbox, phone and `user:<id>`, every budget with
+their `owner` (sql/0027 adds `attempt_budgets.owner`, a digest of the
+sign-in subject that password budgets now carry, so per-address budgets are
+found without events), and the budgets their `held` and recipient
+`message_limited` events name (never a network budget); in one statement
+it ends those events' `until` and records a `released` event with the admin
+key ID. The user ID is lower-cased first, as the front keys budgets. sql/0027 adds an AFTER INSERT trigger on `security_events` writing
+the lifecycle outbox while lifecycle events are on: `auth.user.locked`
+(`budget`, `until`) for the first `held` row of an account-wide password or
+second-step budget with no other row of that budget still holding (owner's
+choice: per-address holds raise none), and `auth.user.new_device`
+(`device` label only, owner's choice: no network). New devices are now
+noted whether or not the email goes out (alerts off or no provider), with
+a marker of its own (`new-device-noted`), so turning alerts on later still
+emails; the event's `emailed` says which. Because these come from security events, an event the
+security log drops (its queue full) raises no lifecycle event; the security
+log pokes the publisher after a drain that wrote a hold or a new device.
 
 ### Database credential mode `auth`
 
@@ -383,8 +487,17 @@ unless created with `--no-expiry`, and may be narrowed to `users:read`,
 `emails`. Each `/admin/v1` route needs one scope and a route no scope names
 needs every scope, so a route added later is closed to narrow keys until it
 is mapped. A bare digest, as keys made before scopes were, holds every scope
-and never expires. Secrets are write-only, so `/settings/v1` reports each
-key's ID, scopes and expiry (never its digest) for `admin-key list`. The dashboard page `/dashboard/apps/{slug}/auth` is served by apid but
+and never expires. Secrets are write-only, so `/settings/v1/admin-keys/<ID>`
+reports one key's ID, scopes and expiry (never its digest) for
+`admin-key list`. That route sends no CORS header, refuses anything but an
+ID before touching the database, and answers
+`AuthAdminKeyLookupsPerAddress` lookups an hour per address, so the 32-bit
+IDs cannot be enumerated. The public `/settings/v1` no longer lists the
+keys, so only someone who holds an ID from the owner's secret list can ask.
+A CLI from before this change reads the list from `/settings/v1` and so
+shows such an app's keys' scopes as unknown until it is upgraded; the keys
+themselves keep working (an accepted break of the N-1 rule, for a
+display-only field). The dashboard page `/dashboard/apps/{slug}/auth` is served by apid but
 its script calls the Auth app directly from the owner's browser: apid adds the
 Auth app's exact origin to that page's `connect-src`, and the Auth app answers
 CORS only for the Gregale API origin sealed at creation. apid never receives
@@ -450,8 +563,16 @@ token's signature, so reading the unverified payload there is safe. Nor may
 such a token leave access that outlives the capped session in the person's
 organizations: issuing service-account secrets or invitations, changing
 roles, or changing the organization's second-factor rule, identity
-providers or domains is refused the same way; the operator does those with
-the admin key. Admin keys now carry their IDs so the record names the key
+providers or domains, is refused the same way; the operator does those with
+the admin key. Team actions are refused by the team route, which reads the
+body: an impersonated session (its verified token's `act` claim) may remove
+members and revoke invitations but not invite or set roles. Those, like any
+organization change from such a session, record `impersonated_by` (the
+operator's admin key) in the team action's result and, through
+`record_org_event` (sql/0025), in the organization audit log. The check reads the path as the
+routers do (repeated and trailing slashes collapse), and the `/authz/v1`
+router refuses a path with an empty segment, so no spelling of a refused
+path reaches its handler. Admin keys now carry their IDs so the record names the key
 that acted.
 
 ### Lifecycle events and activity
@@ -718,9 +839,11 @@ Existing Auth apps keep running. The CLI shows the `auth` command, the
 template only with `FAAS_APPLICATION_AUTH_ENABLED` set in the shell; without it
 they are absent from help, completions, man pages, the generated reference
 and suggestions, and dispatch treats them as unknown. The customer docs omit
-the Auth page (`docs/application-auth.md`, unlisted) and the public OpenAPI
-omits the mode. Launch reverses these: add the page to
-`docs/customer-pages.json`, the mode to the OpenAPI enums and the managed
+the Auth page (`docs/application-auth.md`, unlisted; `docs/customer-pages.json`
+registers it as unpublished so the Auth app's error `docs_url` links pass the
+docs link check) and the public OpenAPI omits the mode. Launch reverses
+these: drop the page's `unpublished` reason in `docs/customer-pages.json`,
+add the mode to the OpenAPI enums and the managed
 Postgres page, drop the `Unreleased` markers and the `unlisted` entry, and set
 the apid flag.
 
@@ -734,7 +857,24 @@ and MCP clients can act for an application's users with their consent;
 MCP clients do. Owners register clients with an admin key through
 `/admin/v1/oauth/clients` (`gregale auth oauth-clients`); one app holds at
 most `AuthOAuthMaxClients`, and the front refuses self-registration beyond
-that.
+that. Each client address (an IPv4 address or IPv6 /64, as for every
+failed-attempt budget) may self-register `AuthOAuthRegistrationsPerAddress`
+clients per `AuthOAuthRegistrationWindowSeconds` (an `attempt_budgets` row,
+`429 too_many_registrations`), and self-registration pauses while
+`AuthOAuthUnusedClients` self-registered clients nobody has used (no
+consent, session or approved authorization) exist
+(`429 too_many_unused_clients`). Clients people use and those the owner
+made therefore always keep `AuthOAuthMaxClients` minus
+`AuthOAuthUnusedClients` places, however registration is flooded. A
+self-registered client unused, and with no authorization at all in the last
+`AuthOAuthUnusedClientHours`, is soft-deleted that long after it registered,
+as GoTrue deletes clients, by the same request-driven pruning as activity
+retention; owner-made clients are never pruned. Refusals carry the limit,
+the count and the docs URL. What open registration cannot prevent: callers
+in enough networks can keep the unused places full and so pause new
+self-registrations until pruning frees them. Owners then register clients
+with the admin key, which these limits do not touch, or turn
+self-registration off.
 
 GoTrue sends people to `SITE_URL` plus a configured path to approve a
 client. The front redirects that to the hosted consent page on the Auth
@@ -882,6 +1022,69 @@ customer's own `pg_dump`.
 The auth app is an ordinary deployed app for quota and RAM billing, as the
 Data API is. This ADR adds no plan quota or meter. Auth-specific bounds live
 in `pkg/api/limits.go`.
+
+### Quickstart (amendment, 2026-11-28)
+
+`gregale auth init [NAME]` sets Auth up for the project in the current
+directory, so a developer goes from no Auth to a working sign-in in one
+command.
+
+- **Detection.** package.json with `next` is Next.js (App Router). `vite` with
+  `react` is React, and React without Vite is refused. pyproject.toml,
+  requirements.txt or setup.py is a Python backend, even beside a
+  package.json for frontend assets. Other package.json projects are a Node
+  backend.
+  `index.html` is plain HTML. `--framework` overrides. tsconfig.json selects
+  TypeScript; `--typescript`, `--src`, `--next-major`, `--fastapi` and
+  `--esm` override the checks, for a directory that does not hold the project
+  (the MCP tool's, which passes them from its arguments).
+- **Resources.** NAME defaults to the folder's slug plus `-auth`. A running
+  Auth app of that name is reused; the check is that its `/settings/v1`
+  answers with a signing key, and any other app of the name is refused.
+  Otherwise `--database` or `NAME-db` is reused, or `NAME-db` is created: a
+  development database that scales to zero. Its idempotency key is new for
+  each run, so a database deleted since an earlier run is never replayed. If
+  the deploy then fails, the CLI says the database was kept. The
+  creation is refused up front when the plan includes no managed PostgreSQL
+  or its databases are all used. Creating asks first and shows the plan's
+  allowance and the compute overage price from `pkg/api/limits.go`. `--yes`
+  skips the question, and non-interactive or JSON use requires it. The app is
+  then made exactly as `auth create` makes it (shared `deployAuthApp`). Its
+  site URL is `--site-url`, or else the framework's loopback dev URL, which
+  `authRedirectURL` accepts.
+- **Wiring.** Files are added and never overwritten. A path is taken when a
+  file exists there under any script extension (ts, tsx, js, jsx, mjs), and
+  for Next.js when either edge file (middleware or proxy) exists, because
+  Next.js refuses duplicates. A taken path is reported as `exists` with the
+  file that holds it, and a taken edge file becomes a next step to add the
+  cookie check by hand. The Auth URL goes in `.env.local` (Next.js, Vite) or
+  `.env` (backends). A different existing value is reported, not replaced.
+  Plain HTML gets the URL in its script, which is public anyway.
+  `@gregale/auth` is inserted into package.json `dependencies` in place,
+  keeping the file's formatting; if the result does not parse, the user gets
+  an install command instead. `gregale-sdk[auth]` is appended to
+  requirements.txt.
+- **Next.js sessions.** The SDK keeps the session in localStorage. The
+  generated client copies the access token to a `gregale-auth-token` cookie
+  (Path=/, SameSite=Lax, Secure on HTTPS, Max-Age = the token's lifetime) on
+  every auth event. Server components then verify it with
+  `createVerifier`, and middleware (`proxy.ts` from Next.js 16) does too. An
+  expired cookie sends the visitor to `/sign-in`. That page refreshes the
+  stored session, or signs in on the hosted pages, and then returns to the
+  page that was asked for (kept in sessionStorage, same-origin paths only).
+  The middleware answers 503 when verification fails with the SDK's 503 (the
+  keys cannot be fetched), and `/sign-in` sends a session back at most once
+  in ten seconds, so the two pages cannot redirect each other in a loop.
+  The cookie carries only the access token, which the browser already holds;
+  the refresh token never leaves localStorage.
+- **MCP.** `gregale_auth_setup` runs `auth init --no-write` through the
+  connection's CLI runner (`--dry-run` when `confirm` is false). It returns
+  the files for the agent to write, because a hosted runner cannot reach the
+  user's project. It is registered only with write consent that is not
+  limited to some apps, and on a hosted grant only with `postgres:manage`
+  consent. `gregale_auth_status` and `gregale_get_auth_config` read the Auth
+  app's public `/healthz` and `/settings/v1` natively. All three are gated
+  on the `application-auth` capability.
 
 ## Phases
 

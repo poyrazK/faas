@@ -13,7 +13,7 @@ var _ restoreDrillStore = (*PostgresStore)(nil)
 
 func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) restoreDrillRun {
 	out := restoreDrillRun{
-		ManagedPostgresRestoreDrill: api.ManagedPostgresRestoreDrill{
+		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{
 			RunID: databaseUUID(row.RunID), SourceDatabaseID: databaseUUID(row.SourceDatabaseID),
 			PointInTime: row.PointInTime.Time.UTC(), ExpectTable: row.ExpectTable,
 			Status: row.Status, Step: row.Step, Code: row.Code,
@@ -86,7 +86,7 @@ func (s *PostgresStore) saveRestoreDrill(ctx context.Context, r restoreDrillRun,
 }
 
 func (s *PostgresStore) listRestoreDrills(ctx context.Context, source Database, limit int, cursor string) (api.ManagedPostgresRestoreDrillList, error) {
-	page := api.ManagedPostgresRestoreDrillList{SourceDatabaseID: source.ID, Items: make([]api.ManagedPostgresRestoreDrill, 0, limit)}
+	page := api.ManagedPostgresRestoreDrillList{SourceDatabaseID: source.ID, Items: make([]api.ManagedPostgresRestoreDrillRun, 0, limit)}
 	args := sqlc.ListManagedPostgresRestoreDrillsParams{
 		SourceDatabaseID: databaseNullableUUID(source.ID), AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
 		RowLimit: int32(limit + 1),
@@ -103,7 +103,7 @@ func (s *PostgresStore) listRestoreDrills(ctx context.Context, source Database, 
 		return page, mapPostgresError(err)
 	}
 	for _, row := range rows[:min(len(rows), limit)] {
-		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrill
+		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrillRun
 		current := row.MatchesCurrentSource
 		run.MatchesCurrentSource = &current
 		page.Items = append(page.Items, run)
@@ -114,7 +114,7 @@ func (s *PostgresStore) listRestoreDrills(ctx context.Context, source Database, 
 	return page, nil
 }
 
-func (s *PostgresStore) restoreDrillSummary(ctx context.Context, source Database) (attempt, success *api.ManagedPostgresRestoreDrill, err error) {
+func (s *PostgresStore) restoreDrillSummary(ctx context.Context, source Database) (attempt, success *api.ManagedPostgresRestoreDrillRun, err error) {
 	rows, err := sqlc.New().ReadManagedPostgresRestoreDrillSummary(ctx, s.catalog, sqlc.ReadManagedPostgresRestoreDrillSummaryParams{
 		SourceDatabaseID: databaseNullableUUID(source.ID), AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
 	})
@@ -122,7 +122,7 @@ func (s *PostgresStore) restoreDrillSummary(ctx context.Context, source Database
 		return nil, nil, mapPostgresError(err)
 	}
 	for _, row := range rows {
-		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrill
+		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrillRun
 		if row.Kind == "attempt" {
 			attempt = &run
 		} else {
