@@ -1195,9 +1195,10 @@ func secretsUnset(args []string) int {
 	// does; `secrets rm h14-py H14_SWEEP` answered only "no linked Gregale
 	// project context" on production-us rc.297 (Hunt 14 H14-86). Keys may be
 	// lower-case since ADR-20261128195037, so a leading all-lower-case slug
-	// followed by more words is the app.
+	// followed by more words is the app, unless --app or a linked checkout
+	// already names a different one (then it is a key).
 	positionals := fs.Args()
-	if len(positionals) > 1 && leadingWordIsSlug(positionals[0]) && (!explicitAppFlag(fs) || positionals[0] == *app) {
+	if len(positionals) > 1 && leadingWordNamesApp(fs, *app, positionals[0]) {
 		if err := mergeLeadingSlug(app, positionals[0]); err != nil {
 			return printErr("Invalid arguments", err)
 		}

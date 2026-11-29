@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -56,5 +57,34 @@ func TestConfigRollbackPrefersSealedWhenRevisionHeldBothKinds(t *testing.T) {
 	}
 	if f.plainExists("LOG_LEVEL") || !f.secretExists("LOG_LEVEL") || f.secretHash("LOG_LEVEL") != sealed {
 		t.Fatal("the rollback did not keep the sealed LOG_LEVEL alone")
+	}
+}
+
+// A revision that held a key in both kinds restores the plain value when the
+// sealed one can no longer be restored (its history was purged), and reports
+// the sealed value as not restored.
+func TestConfigRollbackRestoresPlainWhenSealedIsGone(t *testing.T) {
+	f := newConfigGuardFixture(t, "kind-both-gone", true)
+	ctx := context.Background()
+	store := *f.e.Store()
+	f.write(http.MethodPut, "/secrets/LOG_LEVEL?guard=false", api.PutAppSecretRequest{Value: "info"}, http.StatusOK)
+	if err := store.UpsertAppEnvInScope(ctx, f.app.AccountID, f.app.ID, "default", "LOG_LEVEL", "debug"); err != nil {
+		t.Fatal(err)
+	}
+	target := f.write(http.MethodPut, "/env/OTHER?guard=false", api.PutAppEnvRequest{Value: "x"}, http.StatusOK)
+	if err := store.DeleteAppEnvInScope(ctx, f.app.AccountID, f.app.ID, "default", "LOG_LEVEL"); err != nil {
+		t.Fatal(err)
+	}
+	f.write(http.MethodDelete, "/secrets/LOG_LEVEL?guard=false&purge_history=true", nil, http.StatusNoContent)
+
+	rec := f.e.Do(t, http.MethodPost, "/v1/apps/"+f.app.Slug+"/config/rollback", api.ConfigRollbackRequest{Revision: target.Revision}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rollback = %d %s", rec.Code, rec.Body.String())
+	}
+	if !f.plainExists("LOG_LEVEL") || f.secretExists("LOG_LEVEL") {
+		t.Fatal("the rollback did not restore the plain LOG_LEVEL")
+	}
+	if out := decodeRollback(t, rec.Body.Bytes()); !slices.ContainsFunc(out.SecretsNotRestored, func(d api.ConfigSecretDifference) bool { return d.Key == "LOG_LEVEL" }) {
+		t.Fatalf("rollback report = %+v, want LOG_LEVEL not restored", out)
 	}
 }

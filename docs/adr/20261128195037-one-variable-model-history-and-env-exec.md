@@ -72,8 +72,9 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    plain` on stderr. Keys bound to managed resources (Postgres, object
    storage) are not a conflict here; they keep their own rules. A migration
    resolves existing duplicates by keeping the sealed row (today's effective
-   value) and deleting the shadowed plain one; no revision is written because
-   no instance's environment changes. `env unset --plain` removes plain keys.
+   value) and deleting the shadowed plain one. No instance's environment
+   changes, but each changed scope gets a config revision without the deleted
+   keys (amendment, review round 5). `env unset --plain` removes plain keys.
    Since keys may be lower-case, `env unset` reads a leading all-lower-case
    slug followed by more words as the app.
 4. **`--plain` refuses credentials.** With `--plain`, a value the secret
@@ -256,3 +257,19 @@ gregale env exec --app api --env staging -- python manage.py shell
 - Deleting a project environment, or cleaning up a cloned environment's
   configuration, purges that environment's retained sealed values in the
   same transaction.
+
+## Amendment (2026-11-29, review round 5)
+
+- Release N-1 runtime units refuse an envelope whose key has lower-case
+  letters, so apid refuses lower-case letters in new sealed keys until an
+  operator turns on the hot runtime flag `mixed_case_secret_keys_enabled`,
+  once every compute node runs this release. Plain variables are not gated.
+- The duplicate-key migration writes a config revision (source `env.batch`,
+  actor `migration:one-kind-per-key`) for each scope it changes, so the
+  latest revision matches the live configuration and guarded writes keep
+  working.
+- A rollback to a revision that held a key in both kinds keeps the sealed
+  value only when it is restored or already current; otherwise it restores
+  the plain value and reports the sealed one as not restored.
+- `env unset <word> KEY...` without `--app` in a checkout linked to an app
+  reads the leading word as the app only when it names the linked app.

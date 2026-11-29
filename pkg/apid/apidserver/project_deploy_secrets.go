@@ -117,7 +117,8 @@ func (s *server) applyProjectDeploySecrets(r *http.Request, acct state.Account, 
 				return api.ErrCapacity("could not read project configuration")
 			}
 			if plain {
-				return api.ErrEnvKeyKindConflict(key, false)
+				return api.ErrEnvKeyKindConflict(key, false).
+					WithHint("Remove the plain variable with `gregale env unset --plain " + key + "`, then deploy again.")
 			}
 			if !exists {
 				added++

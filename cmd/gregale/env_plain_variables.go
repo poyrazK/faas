@@ -143,6 +143,24 @@ func refusePlainCredentials(values [][2]string) error {
 // (ADR-20261128195037), so `env unset myapp FOO` names the app; pass --app
 // to remove a lower-case key that is also a valid slug: with --app, a
 // leading word is the app only when it repeats the --app slug.
+//
+// leadingWordNamesApp applies it to `env unset`: with --app, or in a checkout
+// linked to an app, the leading word is the app only when it repeats that
+// app, so `env unset debug LOG_LEVEL` in a linked checkout removes two keys
+// rather than acting on an app named debug.
+func leadingWordNamesApp(fs *flag.FlagSet, app, word string) bool {
+	if !leadingWordIsSlug(word) {
+		return false
+	}
+	if explicitAppFlag(fs) {
+		return word == app
+	}
+	if linked, err := resolveAppFlagOrContext(""); err == nil && linked != "" {
+		return word == linked
+	}
+	return true
+}
+
 func leadingWordIsSlug(word string) bool {
 	if !api.ValidAppSlug(word) {
 		return false

@@ -104,9 +104,20 @@ func (s *server) envKeyKindReplace(r *http.Request, acct state.Account, app stat
 // kinds; the sealed value is what ran then, so its plain value is not
 // restored and the sealed value is kept.
 func (s *server) restoreOneKindPerKey(ctx context.Context, app state.App, scope string, restore *state.ConfigRestore, variables map[string]string, secrets, target map[string]state.ConfigSecretFingerprint) error {
+	restoring := map[string]bool{}
+	for _, sec := range restore.Secrets {
+		if sec.Existed {
+			restoring[sec.Key] = true
+		}
+	}
 	kept := restore.Variables[:0]
 	for _, v := range restore.Variables {
-		if _, sealed := target[v.Key]; sealed && !v.Delete {
+		// The sealed value replaces the plain one only when it is actually
+		// restored or already current; otherwise the plain value is restored
+		// and the unrestorable sealed one is reported as not restored.
+		held, sealed := target[v.Key]
+		current := sealed && held.ValueHash != "" && secrets[v.Key].ValueHash == held.ValueHash
+		if sealed && !v.Delete && (restoring[v.Key] || current) {
 			continue
 		}
 		kept = append(kept, v)
@@ -203,4 +214,29 @@ func (s *server) envBatchKindCheck(r *http.Request, app state.App, scope string,
 		}
 	}
 	return nil
+}
+
+// plainWriteKindPlan answers whether a plain write must replace the key's
+// sealed value, refusing the write (409, or the secret-write gate, since
+// replacing a sealed value revokes it) when it may not.
+func (s *server) plainWriteKindPlan(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) (replace, ok bool) {
+	replace, prob := s.envKeyKindCheck(r, app, scope, key, true)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return false, false
+	}
+	if replace && !s.allowSecretWrite(w, r, acct, app) {
+		return false, false
+	}
+	return replace, true
+}
+
+// replaceSealedAfterPlainWrite removes the key's sealed value once the plain
+// one is saved, answering 503 when it cannot.
+func (s *server) replaceSealedAfterPlainWrite(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) bool {
+	if err := s.envKeyKindReplace(r, acct, app, scope, key, true); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
+		return false
+	}
+	return true
 }

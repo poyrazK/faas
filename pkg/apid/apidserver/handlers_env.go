@@ -332,13 +332,8 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
-	replaceKind, prob := s.envKeyKindCheck(r, app, scope, key, true)
-	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	// Replacing a sealed value revokes it, so it takes the secret-write gate.
-	if replaceKind && !s.allowSecretWrite(w, r, acct, app) {
+	replaceKind, ok := s.plainWriteKindPlan(w, r, acct, app, scope, key)
+	if !ok {
 		return
 	}
 	limits := api.MustLimitsFor(acct.Plan)
@@ -502,11 +497,8 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 	s.notifyRuntimeConfigChange(r.Context(), db.NotifyAppEnvChanged, acct, app, "set", scope, key)
 	// The other kind goes last, so a failure here never skips the plain
 	// value's snapshot invalidation, classification or audit above.
-	if replaceKind {
-		if err := s.envKeyKindReplace(r, acct, app, scope, key, true); err != nil {
-			api.WriteProblem(w, api.ErrCapacity("the plain value was saved, but the sealed value of the key could not be removed; remove it with `gregale env unset`"))
-			return
-		}
+	if replaceKind && !s.replaceSealedAfterPlainWrite(w, r, acct, app, scope, key) {
+		return
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`
