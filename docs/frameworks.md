@@ -13,6 +13,14 @@ is what every framework has in common. The guides cover each one:
 - [Flask](deploy-flask.md) (Python)
 - [Go](deploy-go.md) (`net/http`, Gin)
 - [Rust](deploy-rust.md) (Axum, Actix Web; from a `Dockerfile`)
+- [SvelteKit](deploy-sveltekit.md) (Node)
+- [Laravel](deploy-laravel.md) (PHP; from a `Dockerfile`)
+- [Spring Boot](deploy-spring-boot.md) (Java; from a `Dockerfile`)
+- [An AI agent behind an HTTP API](deploy-ai-agent.md) (Python)
+
+[Guides by stack](stacks.md) lists every guide and example repository by
+language, framework and kind of app: bots, MCP servers, workers, cron jobs
+and more.
 
 Moving an existing app? See [Migrate from Heroku](migrate-from-heroku.md),
 [Migrate from Render](migrate-from-render.md),
