@@ -173,6 +173,9 @@ from .app_binding_inventory_item import AppBindingInventoryItem
 from .app_binding_inventory_item_type import AppBindingInventoryItemType
 from .app_binding_inventory_service_binding_source import AppBindingInventoryServiceBindingSource
 from .app_binding_inventory_service_targets import AppBindingInventoryServiceTargets
+from .app_blocked_egress_destination import AppBlockedEgressDestination
+from .app_blocked_egress_destination_reason import AppBlockedEgressDestinationReason
+from .app_blocked_egress_response import AppBlockedEgressResponse
 from .app_configured_resources import AppConfiguredResources
 from .app_configured_resources_cpu_millicores import AppConfiguredResourcesCpuMillicores
 from .app_cost_coverage import AppCostCoverage
@@ -3497,6 +3500,9 @@ __all__ = (
     "AppBindingInventoryItemType",
     "AppBindingInventoryServiceBindingSource",
     "AppBindingInventoryServiceTargets",
+    "AppBlockedEgressDestination",
+    "AppBlockedEgressDestinationReason",
+    "AppBlockedEgressResponse",
     "AppConfiguredResources",
     "AppConfiguredResourcesCpuMillicores",
     "AppCostCoverage",

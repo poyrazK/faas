@@ -329,6 +329,9 @@ from .app_binding_inventory_item import AppBindingInventoryItem
 from .app_binding_inventory_item_type import AppBindingInventoryItemType
 from .app_binding_inventory_service_binding_source import AppBindingInventoryServiceBindingSource
 from .app_binding_inventory_service_targets import AppBindingInventoryServiceTargets
+from .app_blocked_egress_destination import AppBlockedEgressDestination
+from .app_blocked_egress_destination_reason import AppBlockedEgressDestinationReason
+from .app_blocked_egress_response import AppBlockedEgressResponse
 from .app_change_event import AppChangeEvent
 from .app_change_event_source import AppChangeEventSource
 from .app_change_timeline_response import AppChangeTimelineResponse
@@ -7980,6 +7983,9 @@ __all__ = (
     "AppBindingInventoryItemType",
     "AppBindingInventoryServiceBindingSource",
     "AppBindingInventoryServiceTargets",
+    "AppBlockedEgressDestination",
+    "AppBlockedEgressDestinationReason",
+    "AppBlockedEgressResponse",
     "AppChangeEvent",
     "AppChangeEventSource",
     "AppChangeTimelineResponse",

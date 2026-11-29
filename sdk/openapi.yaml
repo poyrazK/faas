@@ -10651,6 +10651,52 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/egress/blocked:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [networking]
+      operationId: getAppBlockedEgress
+      summary: List outbound connections the egress policy blocked.
+      description: |
+        Returns the destinations the app's instances tried to reach and the
+        egress policy blocked, grouped by address, port and protocol, most
+        recently blocked first. Each destination carries a `reason`, a
+        plain-language `detail`, a `fix`, and when a setting would allow it
+        the CLI command that changes that setting (`fix_command`).
+
+        The platform records the destination of a blocked attempt, not the
+        rule that blocked it; the reason is inferred from the destination
+        and the app's current egress settings. Repeats from one instance
+        within 10 minutes are logged once. ICMP is not recorded.
+
+        A `since` beyond 7 days or a `limit` above 200 is refused with the
+        limit and the value sent.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: How far back to look, such as `1h`, `24h` or `7d`. Default `24h`, at most `7d`.
+          schema: {type: string}
+        - name: limit
+          in: query
+          required: false
+          description: Most destinations to return. Default 50, at most 200.
+          schema: {type: integer, minimum: 1, maximum: 200}
+      responses:
+        '200':
+          description: Blocked destinations in the window.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppBlockedEgressResponse'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503':
+          description: Blocked connection history is temporarily unavailable.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   # ADR-117 PR-C: env-diff matrix endpoint. The response is
   # a (rows × scopes) matrix of env vars + secrets; each cell
   # carries {present, value_hash (secret only) | value (env
@@ -55840,6 +55886,54 @@ components:
       description: Empty success body; MFA state is cleared.
       type: object
       additionalProperties: false
+    AppBlockedEgressResponse:
+      description: Destinations an app tried to reach and the egress policy blocked.
+      type: object
+      required: [app, since, until, destinations, total, truncated]
+      properties:
+        app: {type: string, description: Slug of the app whose blocked connections are listed.}
+        since: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        destinations:
+          type: array
+          items: {$ref: '#/components/schemas/AppBlockedEgressDestination'}
+        total:
+          type: integer
+          description: Number of blocked destinations in the window.
+        truncated:
+          type: boolean
+          description: More destinations were blocked than `destinations` holds; raise `limit` to see the rest.
+    AppBlockedEgressDestination:
+      description: One blocked destination with why it was blocked and how to allow it.
+      type: object
+      required: [remote_ip, remote_port, protocol, attempts, first_seen, last_seen, reason, detail, fix]
+      properties:
+        remote_ip: {type: string}
+        remote_port: {type: integer}
+        protocol: {type: string, description: 'Transport protocol, such as `tcp` or `udp`.'}
+        attempts:
+          type: integer
+          description: Logged attempts in the window. Repeats from one instance within 10 minutes count once.
+        first_seen: {type: string, format: date-time}
+        last_seen: {type: string, format: date-time}
+        reason:
+          type: string
+          enum: [metadata_address, internal_address, non_tcp, mail_port, forbidden_port, port_not_open, outside_allowlist, unresolved_address, other]
+          description: |
+            Why the attempt was blocked: `metadata_address` (link-local or
+            cloud metadata), `internal_address` (private or other internal
+            range), `non_tcp` (only TCP may leave an app), `mail_port` (SMTP
+            25, or 465/587 to a destination outside the allowlist),
+            `forbidden_port` (a port closed on every plan), `port_not_open`
+            (outside 80, 443 and the app's extra ports), `outside_allowlist`,
+            `unresolved_address` (an address the app never looked up through
+            the platform resolver), or `other` (allowed by the current
+            settings).
+        detail: {type: string}
+        fix: {type: string}
+        fix_command:
+          type: string
+          description: CLI command that changes the setting which would allow the destination, when one exists.
     # ─── Organizations (issue #190 / IAM-6 / ADR-061, PR 5) ───────────────
     # DTOs for the /v1/orgs/{slug}/... customer surface (org CRUD,
     # member management, invitations, ownership transfer). The
@@ -65453,6 +65547,11 @@ components:
       headers:
         WWW-Authenticate:
           $ref: '#/components/headers/WWWAuthenticate'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    AppNotFound:
+      description: 'code: app_not_found — slug does not exist for the authenticated account.'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

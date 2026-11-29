@@ -3313,6 +3313,17 @@ Check observed network health without sending probe traffic
 
 `gregale app network doctor [<app>]`
 
+#### app network blocked
+
+List outbound connections the egress policy blocked, with why and how to allow each
+
+`gregale app network blocked [--since <DURATION>] [--limit <N>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | how far back to look (1h, 24h, 7d; at most 7d) |  |
+| `--limit <N>` | most destinations to list (1..200) |  |
+
 ### app traffic-status
 
 Show policy convergence and fresh gateway traffic wiring
