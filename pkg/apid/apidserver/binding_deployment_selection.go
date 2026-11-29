@@ -53,7 +53,14 @@ func (s *server) selectAppTaskDeployment(ctx context.Context, app state.App, res
 	if resolved.VerificationDeploymentID != "" {
 		return s.selectBindingVerificationDeployment(ctx, app, resolved.VerificationDeploymentID)
 	}
-	deployment, err := s.store.LiveDeployment(ctx, app.ID)
+	// Prod hunt r89: the newest live deployment of a project app could be
+	// its staging stage, so `app exec` ran there instead of in production.
+	// A task runs where production traffic is served; an app with no
+	// serving production lane keeps the newest live deployment.
+	deployment, err := state.ResolveProductionDeployment(ctx, s.store, app.ID)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		deployment, err = s.store.LiveDeployment(ctx, app.ID)
+	}
 	if errors.Is(err, state.ErrNotFound) {
 		return state.Deployment{}, appTaskDeploymentUnavailableProblem()
 	}
