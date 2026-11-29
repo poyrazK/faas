@@ -38,6 +38,19 @@ checkout and upgrades (need a connected Stripe test account), the URL
 elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
 the management MCP tool for seller stats.
 
+Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
+flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
+skips unless the account is on Scale, has the flag and has an address an
+operator assigned with `gregalectl static-egress-ips set`. It deploys the probe,
+checks the unpinned app does not already leave from the address
+(`shared_egress_first`), pins it (`pin`: `show` reads it back active), restarts
+the app onto the address's node (`restart_onto_the_address_node`), checks the
+probe's `/source-ip` reports the address (`leaves_from_the_pinned_address`), and
+clears the pin (`clear`: outbound traffic stops leaving from it). Not covered:
+the inactive pin after a downgrade, a wake refused while the address's node is
+down (`static_egress_node`), and operator inventory changes (both need an
+operator session).
+
 Flags, experiments and product analytics are not GA rows either: no
 capability registry entry lists them. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
