@@ -268,8 +268,10 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 	t.Run("nuxt-pro-full-app", func(t *testing.T) {
 		dep := nuxtPro.deploy(t, journeyFixture(t, "nuxt-output"), "cccccccc-0000-4000-8000-000000000007", sharedBaseStallWindow, sharedBaseCeiling)
 		t.Logf("nuxt pro: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
-		if dep.RootfsBytes <= freeCap {
-			t.Fatalf("app layer = %d bytes, want all of /app (over %d)", dep.RootfsBytes, freeCap)
+		// All of /app is about 250 MB of files; its image, with the
+		// small-file overhead imaged counts, is over the Free cap but fits Pro.
+		if limit := guestInit.Size() + 128<<20; dep.RootfsBytes <= limit {
+			t.Fatalf("app layer = %d bytes, want all of /app with node_modules (over %d)", dep.RootfsBytes, limit)
 		}
 		nuxtRuntime(t, nuxtPro, false)
 		nuxtPro.park(t)
