@@ -1,0 +1,17 @@
+{
+  "id": "msg_01Settle",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-settle-5",
+  "content": [{"type": "text", "text": "Paris is the capital of France."}],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 20,
+    "cache_creation_input_tokens": 1500,
+    "cache_read_input_tokens": 3000,
+    "cache_creation": {"ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 500},
+    "output_tokens": 400,
+    "service_tier": "standard"
+  }
+}

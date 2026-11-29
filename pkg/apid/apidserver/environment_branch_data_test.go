@@ -109,6 +109,11 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if response.Branch == nil || response.Branch.Data != state.EnvironmentBranchDataPending || len(response.Branch.Workloads) != 1 {
 		t.Fatalf("branch response = %s", rec.Body.String())
 	}
+	// The branch point is a latest restore's age at creation (2026-11-28).
+	if point, err := time.Parse(time.RFC3339Nano, response.Branch.BranchPoint); err != nil ||
+		time.Since(point) < managedpostgres.LatestRestoreLag || time.Since(point) > managedpostgres.LatestRestoreLag+time.Minute {
+		t.Fatalf("branch point = %q (%v); want %s before the branch's creation", response.Branch.BranchPoint, err, managedpostgres.LatestRestoreLag)
+	}
 	branchDeployment := response.Branch.Workloads[0].DeploymentID
 	if primedDeployment(notifier, branchDeployment) {
 		t.Fatal("a branch with pending data primed its workload")
@@ -120,14 +125,26 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 		t.Fatalf("the parent's credential was copied into the branch: %+v", secret)
 	}
 
-	// A pass right after create waits for the provider to archive the branch
-	// point instead of asking for a point it refuses (prod 2026-11-24).
-	if err := srv.reconcileEnvironmentBranchData(ctx, store, time.Now().UTC()); err != nil {
+	// The copy's point is the branch point, or the source's creation when the
+	// source was made inside the 2 s before the branch (on a fast run it is).
+	// A pass before that point is archived waits instead of asking for a point
+	// the provider refuses (prod 2026-11-24).
+	created, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if waiting, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9"); err != nil ||
-		waiting.DataState != state.EnvironmentBranchDataPending || waiting.DataAttempts != 0 || waiting.DataError != "" || len(provider.restores) != 0 {
-		t.Fatalf("branch inside the restore lag = %+v, restores=%d, %v", waiting, len(provider.restores), err)
+	copyPoint, inBranch := environmentBranchCopyPoint(created, source)
+	if !inBranch {
+		t.Fatalf("source made at %v is not copied into a branch made at %v", source.CreatedAt, created.CreatedAt)
+	}
+	if early := time.Now().UTC(); copyPoint.Add(managedpostgres.LatestRestoreLag).After(early) {
+		if err := srv.reconcileEnvironmentBranchData(ctx, store, early); err != nil {
+			t.Fatal(err)
+		}
+		if waiting, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-9"); err != nil ||
+			waiting.DataState != state.EnvironmentBranchDataPending || waiting.DataAttempts != 0 || waiting.DataError != "" || len(provider.restores) != 0 {
+			t.Fatalf("branch inside the restore lag = %+v, restores=%d, %v", waiting, len(provider.restores), err)
+		}
 	}
 	if err := srv.reconcileEnvironmentBranchData(ctx, store, pastRestoreLag()); err != nil {
 		t.Fatal(err)
@@ -136,8 +153,8 @@ func TestEnvironmentBranchCopiesParentDatabases(t *testing.T) {
 	if err != nil || branch.DataState != state.EnvironmentBranchDataReady {
 		t.Fatalf("branch after reconcile = %+v, %v", branch, err)
 	}
-	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(branch.BranchPoint) {
-		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, branch.BranchPoint)
+	if len(provider.restores) != 1 || provider.restores[0].SourceResourceID != source.DataResourceID || !provider.restores[0].PointInTime.Equal(copyPoint) {
+		t.Fatalf("restores = %+v; want one copy of %s at %s", provider.restores, source.DataResourceID, copyPoint)
 	}
 	secret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "pr-9", "DATABASE_URL")
 	if err != nil {

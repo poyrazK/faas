@@ -46,7 +46,7 @@ func (w resourceSlotWire) valid() bool {
 		w.CPUUsec >= 0 && w.CPUUsec <= 2*slotMS*1000*resourceSlotMaxMillicores/1000 &&
 		w.CPUPeakMillicores >= 0 && w.CPUPeakMillicores <= resourceSlotMaxMillicores &&
 		w.CPULimitMillis >= 0 && w.CPULimitMillis <= resourceSlotMaxMillicores &&
-		w.PeakAgeMS >= 0 && w.PeakAgeMS <= 2*slotMS
+		w.PeakAgeMS >= 0 && w.PeakAgeMS <= api.RouteResourceSlotPeakAgeMax.Milliseconds()
 }
 
 // resourceIdentity is the host-owned identity of a serving instance.

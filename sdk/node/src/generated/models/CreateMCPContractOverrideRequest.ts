@@ -15,5 +15,9 @@ export type CreateMCPContractOverrideRequest = {
    * Bind the override to one of the app's deployments; without it the app's next breaking production candidate uses it, or an unverified one late in its recovery window.
    */
   deployment_id?: string;
+  /**
+   * contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings.
+   */
+  kind?: 'contract' | 'tool_scan';
 };
 

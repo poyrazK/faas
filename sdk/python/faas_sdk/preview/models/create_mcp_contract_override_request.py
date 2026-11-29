@@ -7,6 +7,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.create_mcp_contract_override_request_kind import (
+    CreateMCPContractOverrideRequestKind,
+    check_create_mcp_contract_override_request_kind,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="CreateMCPContractOverrideRequest")
@@ -22,6 +26,9 @@ class CreateMCPContractOverrideRequest:
     deployment_id: UUID | Unset = UNSET
     """Bind the override to one of the app's deployments; without it the app's next breaking production candidate
     uses it, or an unverified one late in its recovery window."""
+    kind: CreateMCPContractOverrideRequestKind | Unset = UNSET
+    """contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool
+    safety scan findings."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +39,10 @@ class CreateMCPContractOverrideRequest:
         deployment_id: str | Unset = UNSET
         if not isinstance(self.deployment_id, Unset):
             deployment_id = str(self.deployment_id)
+
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -44,6 +55,8 @@ class CreateMCPContractOverrideRequest:
             field_dict["expires_in_seconds"] = expires_in_seconds
         if deployment_id is not UNSET:
             field_dict["deployment_id"] = deployment_id
+        if kind is not UNSET:
+            field_dict["kind"] = kind
 
         return field_dict
 
@@ -61,10 +74,18 @@ class CreateMCPContractOverrideRequest:
         else:
             deployment_id = UUID(_deployment_id)
 
+        _kind = d.pop("kind", UNSET)
+        kind: CreateMCPContractOverrideRequestKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = check_create_mcp_contract_override_request_kind(_kind)
+
         create_mcp_contract_override_request = cls(
             reason=reason,
             expires_in_seconds=expires_in_seconds,
             deployment_id=deployment_id,
+            kind=kind,
         )
 
         create_mcp_contract_override_request.additional_properties = d
