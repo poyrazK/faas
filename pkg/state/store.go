@@ -398,7 +398,11 @@ type CanaryAdvanceParams struct {
 	// Decision is the validated api.RolloutDecision behind this advance
 	// (ADR-1447). It is written to deployments.rollout_decision in the same
 	// UPDATE as the traffic change; nil clears the column.
-	Decision json.RawMessage
+	// An explicit manual advance may retry a failed final-step preparation.
+	RetryCachePreparation bool
+	CacheRecovery         *api.CanaryCacheRecovery
+	CacheCutover          *api.CanaryCachePreparation
+	Decision              json.RawMessage
 }
 
 // CanaryAdvancer is intentionally separate from Store so existing narrow test

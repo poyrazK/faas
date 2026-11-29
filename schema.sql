@@ -8533,6 +8533,21 @@ $$;
 
 
 --
+-- Name: discard_unused_scheduled_cache(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.discard_unused_scheduled_cache() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM response_cache_preparations
+    WHERE scheduled_release_id = NEW.id AND publication_id IS NULL;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: edge_rule_match_host_scope(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -9235,6 +9250,35 @@ BEGIN
         request_id = gen_random_uuid(), queued_at = now(), next_attempt_at = now(),
         attempts = 0, last_error_code = '', lease_token = NULL, lease_until = NULL, claimed_request_id = NULL
     WHERE p_force OR automatic_route_checks.completed_request_id = automatic_route_checks.request_id OR automatic_route_checks.last_error_code <> '';
+END;
+$$;
+
+
+--
+-- Name: enqueue_canary_cache_hold_notice(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_canary_cache_hold_notice() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO release_approval_events (
+        id, account_id, app_id, deployment_id, event, channel_ids, payload, next_attempt_at, state
+    )
+    SELECT gen_random_uuid(), a.account_id, a.id, d.id,
+           'canary_cache_held:' || c.id::text, ARRAY[c.id],
+           jsonb_build_object('event', 'canary_cache_held', 'app', a.slug, 'deployment_id', d.id::text,
+               'revision', d.revision, 'traffic_percent', d.traffic_percent, 'detail', left(NEW.detail, 640)),
+           now(), 'cache_pending'
+    FROM deployments d
+    JOIN apps a ON a.id = d.app_id
+    JOIN response_cache_deploy_plans plan ON plan.app_id = a.id AND plan.updated_at = NEW.plan_updated_at
+    JOIN notification_channels c ON c.account_id = a.account_id AND c.id = ANY(plan.notification_channel_ids)
+    WHERE d.id = NEW.deployment_id AND d.app_id = NEW.app_id AND d.deleted_at IS NULL AND d.status = 'live'
+        AND d.rollout_state IN ('pending', 'rolling_out') AND d.canary_step = NEW.step
+        AND d.traffic_percent BETWEEN 1 AND 99 AND c.kind IN ('slack', 'email')
+    ON CONFLICT (deployment_id, event) DO NOTHING;
+    RETURN NULL;
 END;
 $$;
 
@@ -10064,6 +10108,38 @@ BEGIN
  'heartbeat_id',NEW.id,'worker',NEW.worker,'ready',NEW.ready,'status_code',NEW.status_code,'last_seen_at',NEW.last_seen_at,'occurred_at',clock_timestamp()),recipients);
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: enqueue_response_cache_deploy_failure(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_response_cache_deploy_failure() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO release_approval_events (
+        id, account_id, app_id, deployment_id, event, channel_ids, payload, next_attempt_at, state
+    )
+    SELECT gen_random_uuid(), a.account_id, a.id, NEW.target_deployment_id,
+           'cache_refresh_failed:' || NEW.id::text || ':' || c.id::text,
+           ARRAY[c.id], jsonb_build_object(
+               'event', 'cache_refresh_failed', 'app', a.slug, 'deployment_id', NEW.target_deployment_id::text,
+               'reason', NEW.reason, 'failed_path', nullif(left(NEW.failed_path, 320), ''),
+               'cache_paths', ARRAY[left(NEW.request_path, 128)] || ARRAY(
+                   SELECT left(route->>'path', 128) FROM jsonb_array_elements(NEW.additional_routes) AS route
+               )
+           ), now(), 'cache_pending'
+    FROM response_cache_deploy_targets t
+    JOIN response_cache_deploy_plans plan ON plan.app_id = t.app_id
+    JOIN apps a ON a.id = t.app_id
+    JOIN notification_channels c ON c.account_id = a.account_id AND c.id = ANY(plan.notification_channel_ids)
+    WHERE t.app_id = NEW.app_id AND t.deployment_id = NEW.target_deployment_id
+        AND t.updated_at = NEW.deploy_plan_updated_at AND c.kind IN ('slack', 'email')
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -37554,6 +37630,56 @@ CREATE TABLE public.builds (
 
 
 --
+-- Name: canary_cache_preflights; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_cache_preflights (
+    deployment_id uuid NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    attempt_id uuid NOT NULL,
+    attempts integer DEFAULT 1 NOT NULL,
+    started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    lease_until timestamp with time zone,
+    retry_at timestamp with time zone,
+    result jsonb,
+    CONSTRAINT canary_cache_preflights_attempts_check CHECK ((attempts > 0))
+);
+
+
+--
+-- Name: canary_cache_preparations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_cache_preparations (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    step integer NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    policy text NOT NULL,
+    state text NOT NULL,
+    attempt_id uuid,
+    lease_until timestamp with time zone,
+    stage_id uuid,
+    fresh_until timestamp with time zone,
+    requested_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    ready_at timestamp with time zone,
+    cutover_at timestamp with time zone,
+    detail text DEFAULT ''::text NOT NULL,
+    held_at timestamp with time zone,
+    recovery_action text DEFAULT ''::text NOT NULL,
+    recovery_at timestamp with time zone,
+    recovery_actor text DEFAULT ''::text NOT NULL,
+    first_held_at timestamp with time zone,
+    checks_passed_at timestamp with time zone,
+    prestaged boolean DEFAULT false NOT NULL,
+    CONSTRAINT canary_cache_preparations_policy_check CHECK ((policy = ANY (ARRAY['hold'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_recovery_action_check CHECK ((recovery_action = ANY (ARRAY[''::text, 'retry'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'preparing'::text, 'ready'::text, 'failed'::text, 'prepared'::text, 'regular_refresh'::text]))),
+    CONSTRAINT canary_cache_preparations_step_check CHECK ((step >= 0))
+);
+
+
+--
 -- Name: canary_route_gates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45810,6 +45936,9 @@ CREATE TABLE public.gateway_traffic_runtime_observations (
     managed_http boolean DEFAULT false NOT NULL,
     managed_circuit boolean DEFAULT false NOT NULL,
     edge_header_secrets_boot uuid,
+    response_cache_publication_boot uuid,
+    response_cache_group_publication_boot uuid,
+    response_cache_prepared_publication_boot uuid,
     CONSTRAINT gateway_traffic_runtime_observations_check CHECK (((NOT managed_circuit) OR managed_http)),
     CONSTRAINT gateway_traffic_runtime_observations_check1 CHECK ((((retry_counter_mode = ANY (ARRAY['shared'::text, 'redis'::text])) AND (retry_backend_id <> ''::text)) OR ((retry_counter_mode = ANY (ARRAY['local'::text, 'unwired'::text])) AND (retry_backend_id = ''::text)))),
     CONSTRAINT gateway_traffic_runtime_observations_generation_check CHECK ((generation > 0)),
@@ -60944,10 +61073,10 @@ CREATE TABLE public.release_approval_events (
     delivered_at timestamp with time zone,
     CONSTRAINT release_approval_events_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
     CONSTRAINT release_approval_events_channel_ids_check CHECK (((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5))),
-    CONSTRAINT release_approval_events_event_check CHECK ((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text]))),
+    CONSTRAINT release_approval_events_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
     CONSTRAINT release_approval_events_last_error_check CHECK ((length(last_error) <= 512)),
     CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192))),
-    CONSTRAINT release_approval_events_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'delivered'::text, 'failed'::text])))
+    CONSTRAINT release_approval_events_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text])))
 );
 
 
@@ -61911,6 +62040,146 @@ CREATE TABLE public.resource_namespaces (
 
 
 --
+-- Name: response_cache_deploy_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_deploy_plans (
+    app_id uuid NOT NULL,
+    host text NOT NULL,
+    routes jsonb NOT NULL,
+    allow_wake boolean NOT NULL,
+    retain_previous boolean NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    notification_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    canary_preparation_policy text DEFAULT ''::text NOT NULL,
+    refill_after_wake boolean DEFAULT false NOT NULL,
+    wake_refill_controls jsonb DEFAULT '{}'::jsonb NOT NULL,
+    wake_refill_enabled_at timestamp with time zone,
+    CONSTRAINT response_cache_canary_preparation_policy CHECK ((canary_preparation_policy = ANY (ARRAY[''::text, 'hold'::text, 'regular_refresh'::text]))),
+    CONSTRAINT response_cache_deploy_plans_host_check CHECK (((octet_length(host) >= 1) AND (octet_length(host) <= 253))),
+    CONSTRAINT response_cache_deploy_plans_notification_channel_ids_check CHECK ((cardinality(notification_channel_ids) <= 5)),
+    CONSTRAINT response_cache_deploy_plans_routes_check CHECK (((jsonb_typeof(routes) = 'array'::text) AND ((jsonb_array_length(routes) >= 1) AND (jsonb_array_length(routes) <= 5))))
+);
+
+
+--
+-- Name: response_cache_deploy_targets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_deploy_targets AS
+ SELECT p.app_id,
+    p.updated_at,
+    d.id AS deployment_id,
+    GREATEST(d.rollout_completed_at, d.promoted_at) AS activated_at
+   FROM (((((public.response_cache_deploy_plans p
+     JOIN public.apps a ON ((a.id = p.app_id)))
+     JOIN public.accounts ac ON ((ac.id = a.account_id)))
+     LEFT JOIN public.project_release_sets rs ON (((rs.project_id = a.project_id) AND (rs.account_id = a.account_id) AND (rs.environment_slug = 'production'::text) AND rs.active)))
+     LEFT JOIN public.project_release_members rm ON (((rm.release_id = rs.id) AND (rm.app_id = a.id))))
+     JOIN public.deployments d ON (((d.app_id = a.id) AND (d.status = 'live'::text) AND (d.deleted_at IS NULL) AND (d.traffic_percent = 100) AND (d.rollout_state = 'complete'::text))))
+  WHERE ((a.status <> 'deleted'::text) AND (a.visibility <> 'internal'::text) AND (ac.plan = ANY (ARRAY['hobby'::text, 'pro'::text, 'scale'::text])) AND
+        CASE
+            WHEN (rs.id IS NOT NULL) THEN ((d.id = rm.deployment_id) AND (d.scope = 'production'::text))
+            ELSE ((COALESCE(NULLIF(d.scope, ''::text), 'default'::text) = ANY (ARRAY['default'::text, 'production'::text])) AND (NOT (EXISTS ( SELECT 1
+               FROM public.deployments n
+              WHERE ((n.app_id = a.id) AND (n.id <> d.id) AND (n.status = 'live'::text) AND (n.deleted_at IS NULL) AND (n.traffic_percent > 0) AND ((COALESCE(NULLIF(n.scope, ''::text), 'default'::text) = COALESCE(NULLIF(d.scope, ''::text), 'default'::text)) OR ((COALESCE(NULLIF(d.scope, ''::text), 'default'::text) = 'default'::text) AND (n.scope = 'production'::text))))))))
+        END);
+
+
+--
+-- Name: response_cache_preparations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_preparations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    plan_updated_at timestamp with time zone NOT NULL,
+    baseline_revision bigint NOT NULL,
+    prepared_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    payload bytea,
+    publication_id uuid,
+    cutover_at timestamp with time zone,
+    promotion_only boolean DEFAULT false NOT NULL,
+    edge_stage_id uuid,
+    edge_attempt_id uuid,
+    scheduled_release_id uuid,
+    CONSTRAINT response_cache_preparations_check CHECK (((publication_id IS NULL) = (payload IS NOT NULL))),
+    CONSTRAINT response_cache_preparations_check1 CHECK (((publication_id IS NULL) = (cutover_at IS NULL))),
+    CONSTRAINT response_cache_preparations_payload_check CHECK (((octet_length(payload) >= 1) AND (octet_length(payload) <= 991232)))
+);
+
+
+--
+-- Name: response_cache_publications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    rule_id uuid NOT NULL,
+    rule_updated_at timestamp with time zone NOT NULL,
+    host text NOT NULL,
+    request_path text NOT NULL,
+    allow_wake boolean DEFAULT false NOT NULL,
+    woke_app boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    baseline_revision bigint NOT NULL,
+    revision bigint,
+    payload bytea,
+    fresh_until timestamp with time zone,
+    retain_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    confirmed_at timestamp with time zone,
+    additional_routes jsonb DEFAULT '[]'::jsonb NOT NULL,
+    failed_path text DEFAULT ''::text NOT NULL,
+    expected_release_id text DEFAULT ''::text NOT NULL,
+    observed_release_id text DEFAULT ''::text NOT NULL,
+    undo_of uuid,
+    restored_from uuid,
+    target_deployment_id uuid,
+    deploy_plan_updated_at timestamp with time zone,
+    retry_of uuid,
+    cutover_at timestamp with time zone,
+    rollback_operation_id uuid,
+    CONSTRAINT response_cache_publication_deploy_plan_check CHECK (((target_deployment_id IS NULL) = (deploy_plan_updated_at IS NULL))),
+    CONSTRAINT response_cache_publication_retry_check CHECK (((retry_of IS NULL) OR (target_deployment_id IS NOT NULL))),
+    CONSTRAINT response_cache_publications_additional_routes_check CHECK (((jsonb_typeof(additional_routes) = 'array'::text) AND (jsonb_array_length(additional_routes) <= 4))),
+    CONSTRAINT response_cache_publications_expected_release_id_check CHECK ((octet_length(expected_release_id) <= 128)),
+    CONSTRAINT response_cache_publications_failed_path_check CHECK ((octet_length(failed_path) <= 1024)),
+    CONSTRAINT response_cache_publications_host_check CHECK (((octet_length(host) >= 1) AND (octet_length(host) <= 253))),
+    CONSTRAINT response_cache_publications_observed_release_id_check CHECK ((octet_length(observed_release_id) <= 128)),
+    CONSTRAINT response_cache_publications_payload_check CHECK ((octet_length(payload) <= 991232)),
+    CONSTRAINT response_cache_publications_request_path_check CHECK (((octet_length(request_path) >= 1) AND (octet_length(request_path) <= 1024))),
+    CONSTRAINT response_cache_publications_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text, 'refreshing'::text, 'publishing'::text, 'active'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: response_cache_publication_members; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_members AS
+ SELECT p.id AS publication_id,
+    p.rule_id,
+    p.rule_updated_at,
+    p.request_path
+   FROM public.response_cache_publications p
+UNION ALL
+ SELECT p.id AS publication_id,
+    r.rule_id,
+    r.rule_updated_at,
+    r.path AS request_path
+   FROM (public.response_cache_publications p
+     CROSS JOIN LATERAL jsonb_to_recordset(p.additional_routes) r(rule_id uuid, rule_updated_at timestamp with time zone, path text));
+
+
+--
 -- Name: response_cache_purge_change_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -61927,6 +62196,97 @@ CREATE TABLE public.response_cache_purge_change_log (
 
 
 --
+-- Name: response_cache_publication_current_members; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_current_members AS
+ SELECT p.id AS publication_id,
+    m.rule_id,
+    m.request_path
+   FROM (((public.response_cache_publications p
+     JOIN public.response_cache_publication_members m ON ((m.publication_id = p.id)))
+     JOIN public.edge_rules r ON (((r.id = m.rule_id) AND (r.app_id = p.app_id) AND (r.updated_at = m.rule_updated_at))))
+     LEFT JOIN public.response_cache_publications anchor ON ((anchor.id = p.undo_of)))
+  WHERE ((p.state = ANY (ARRAY['publishing'::text, 'active'::text])) AND ((p.state = 'active'::text) OR (COALESCE(p.target_deployment_id, anchor.target_deployment_id) IS NULL) OR (EXISTS ( SELECT 1
+           FROM public.response_cache_deploy_targets t
+          WHERE ((t.app_id = p.app_id) AND (t.deployment_id = COALESCE(p.target_deployment_id, anchor.target_deployment_id)) AND (t.updated_at = COALESCE(p.deploy_plan_updated_at, anchor.deploy_plan_updated_at)))))) AND (p.payload IS NOT NULL) AND (p.retain_until > now()) AND r.enabled AND (r.mode = 'enforce'::text) AND (r.kind = 'cache'::text) AND ((r.expires_at IS NULL) OR (r.expires_at > now())) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_purge_change_log c
+             LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND ((newer.id IS NULL) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+                   FROM public.response_cache_publication_members n
+                  WHERE ((n.publication_id = newer.id) AND (n.request_path = m.request_path)))))))))));
+
+
+--
+-- Name: response_cache_committed_edge_stages; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_committed_edge_stages AS
+ SELECT p.app_id,
+    p.target_deployment_id AS deployment_id,
+    prep.edge_stage_id,
+    p.revision,
+    p.fresh_until
+   FROM (public.response_cache_preparations prep
+     JOIN public.response_cache_publications p ON ((p.id = prep.publication_id)))
+  WHERE ((prep.edge_stage_id IS NOT NULL) AND (p.state = ANY (ARRAY['publishing'::text, 'active'::text])) AND (p.payload IS NOT NULL) AND (p.fresh_until > now()) AND (NOT (EXISTS ( SELECT 1
+           FROM public.response_cache_publication_members m
+          WHERE ((m.publication_id = p.id) AND (NOT (EXISTS ( SELECT 1
+                   FROM public.response_cache_publication_current_members c
+                  WHERE ((c.publication_id = p.id) AND (c.rule_id = m.rule_id))))))))));
+
+
+--
+-- Name: response_cache_preparation_gateways; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_preparation_gateways (
+    preparation_id uuid NOT NULL,
+    node_name text NOT NULL,
+    stage_id uuid NOT NULL,
+    boot_id uuid NOT NULL,
+    generation bigint NOT NULL
+);
+
+
+--
+-- Name: response_cache_publication_undo; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publication_undo (
+    publication_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    payload bytea NOT NULL,
+    CONSTRAINT response_cache_publication_undo_payload_check CHECK ((octet_length(payload) <= 991232))
+);
+
+
+--
+-- Name: response_cache_publication_available_undo; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_publication_available_undo AS
+ SELECT p.id AS publication_id,
+    s.id AS source_id,
+    s.expected_release_id,
+    s.published_at,
+    LEAST((p.confirmed_at + '00:05:00'::interval), (s.published_at + '00:15:00'::interval)) AS expires_at
+   FROM ((public.response_cache_publication_undo u
+     JOIN public.response_cache_publications p ON ((p.id = u.publication_id)))
+     JOIN public.response_cache_publications s ON ((s.id = u.source_id)))
+  WHERE ((p.state = 'active'::text) AND (p.confirmed_at IS NOT NULL) AND (p.confirmed_at > (now() - '00:05:00'::interval)) AND (s.published_at > (now() - '00:15:00'::interval)) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_publication_members m
+             LEFT JOIN public.edge_rules r ON (((r.id = m.rule_id) AND (r.app_id = p.app_id))))
+          WHERE ((m.publication_id = p.id) AND ((r.id IS NULL) OR (r.updated_at <> m.rule_updated_at) OR (NOT r.enabled) OR (r.mode <> 'enforce'::text) OR (r.kind <> 'cache'::text) OR (r.expires_at <= now())))))) AND (NOT (EXISTS ( SELECT 1
+           FROM (public.response_cache_purge_change_log c
+             LEFT JOIN public.response_cache_publications newer ON ((newer.revision = c.id)))
+          WHERE ((c.app_id = p.app_id) AND (c.id > p.revision) AND ((newer.id IS NULL) OR ((newer.host = p.host) AND (EXISTS ( SELECT 1
+                   FROM (public.response_cache_publication_members m
+                     JOIN public.response_cache_publication_members n ON ((n.request_path = m.request_path)))
+                  WHERE ((m.publication_id = p.id) AND (n.publication_id = newer.id)))))))))));
+
+
+--
 -- Name: response_cache_purge_change_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -61937,6 +62297,57 @@ ALTER TABLE public.response_cache_purge_change_log ALTER COLUMN id ADD GENERATED
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: response_cache_rollback_targets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.response_cache_rollback_targets AS
+ SELECT t.app_id,
+    t.deployment_id,
+    t.updated_at,
+    t.activated_at,
+    operation.id AS rollback_operation_id
+   FROM ((public.response_cache_deploy_targets t
+     JOIN public.deployments d ON ((d.id = t.deployment_id)))
+     JOIN LATERAL ( SELECT r.id,
+            r.requested_at
+           FROM public.deployment_rollbacks r
+          WHERE ((r.app_id = t.app_id) AND (r.target_deployment_id = t.deployment_id) AND (r.from_deployment_id IS NOT NULL) AND (r.status = ANY (ARRAY['preparing'::text, 'complete'::text])) AND (r.requested_at <= t.activated_at) AND ((r.finished_at IS NULL) OR (r.finished_at = t.activated_at)))
+        UNION ALL
+         SELECT r.id,
+            ((r.receipt ->> 'created_at'::text))::timestamp with time zone AS timestamptz
+           FROM public.deployment_rollback_operations r
+          WHERE ((r.app_id = t.app_id) AND (r.target_deployment_id = t.deployment_id) AND (r.status = ANY (ARRAY['routing'::text, 'complete'::text])) AND (((r.receipt ->> 'created_at'::text))::timestamp with time zone <= t.activated_at) AND ((r.status = 'routing'::text) OR (t.activated_at <= (((r.receipt ->> 'completed_at'::text))::timestamp with time zone + '00:00:01'::interval))))
+  ORDER BY 2 DESC, 1
+ LIMIT 1) operation ON (true))
+  WHERE ((t.activated_at = d.rollout_completed_at) AND (t.activated_at > t.updated_at));
+
+
+--
+-- Name: response_cache_wake_refill_observations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_wake_refill_observations (
+    rule_id uuid NOT NULL,
+    wake_id uuid NOT NULL,
+    outcome text NOT NULL,
+    observed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    fresh_until timestamp with time zone,
+    CONSTRAINT response_cache_wake_refill_observations_freshness_check CHECK ((((outcome = 'refilled'::text) AND (fresh_until IS NOT NULL) AND (fresh_until > observed_at)) OR ((outcome <> 'refilled'::text) AND (fresh_until IS NULL)))),
+    CONSTRAINT response_cache_wake_refill_observations_outcome_check CHECK ((outcome = ANY (ARRAY['demand'::text, 'used'::text, 'refilled'::text])))
+);
+
+
+--
+-- Name: response_cache_wake_refills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_wake_refills (
+    instance_id uuid NOT NULL,
+    wake_id uuid NOT NULL
 );
 
 
@@ -64230,6 +64641,23 @@ CREATE TABLE public.scheduled_releases (
     started_at timestamp with time zone,
     scheduled_by_account_id uuid,
     scheduled_by_key_id uuid,
+    cache_plan_version text DEFAULT ''::text NOT NULL,
+    cache_failure_policy text DEFAULT ''::text NOT NULL,
+    cache_outcome text DEFAULT ''::text NOT NULL,
+    cache_detail text DEFAULT ''::text NOT NULL,
+    cache_claim_id uuid,
+    cache_claim_until timestamp with time zone,
+    cache_start_candidate boolean DEFAULT false NOT NULL,
+    cache_candidate_start text DEFAULT ''::text NOT NULL,
+    cache_candidate_start_detail text DEFAULT ''::text NOT NULL,
+    cache_prestage_attempt_id uuid,
+    cache_used_prestage boolean DEFAULT false NOT NULL,
+    cache_cutover_delay_reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT scheduled_cache_candidate_start_plan CHECK (((NOT cache_start_candidate) OR (cache_plan_version <> ''::text))),
+    CONSTRAINT scheduled_cache_candidate_start_state CHECK ((cache_candidate_start = ANY (ARRAY[''::text, 'starting'::text, 'already_running'::text, 'started'::text, 'failed'::text]))),
+    CONSTRAINT scheduled_cache_cutover_delay_reason CHECK ((cache_cutover_delay_reason = ANY (ARRAY[''::text, 'candidate'::text, 'cache_preparation'::text, 'release_gate'::text]))),
+    CONSTRAINT scheduled_release_cache_outcome CHECK ((cache_outcome = ANY (ARRAY[''::text, 'prepared'::text, 'regular_refresh'::text]))),
+    CONSTRAINT scheduled_release_cache_policy CHECK ((((cache_plan_version = ''::text) AND (cache_failure_policy = ''::text)) OR ((cache_plan_version <> ''::text) AND (cache_failure_policy = ANY (ARRAY['hold'::text, 'regular_refresh'::text]))))),
     CONSTRAINT scheduled_releases_canary_check CHECK (((canary IS NULL) OR ((jsonb_typeof(canary) = 'object'::text) AND (octet_length((canary)::text) <= 4096)))),
     CONSTRAINT scheduled_releases_check CHECK (((state = 'started'::text) = (started_at IS NOT NULL))),
     CONSTRAINT scheduled_releases_notify_channel_ids_check CHECK ((cardinality(notify_channel_ids) <= 5)),
@@ -69466,6 +69894,22 @@ ALTER TABLE ONLY public.builds
 
 ALTER TABLE public.builds
     ADD CONSTRAINT builds_preemptions_check CHECK ((preemptions >= 0)) NOT VALID;
+
+
+--
+-- Name: canary_cache_preflights canary_cache_preflights_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preflights
+    ADD CONSTRAINT canary_cache_preflights_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -80253,11 +80697,91 @@ ALTER TABLE ONLY public.resource_namespaces
 
 
 --
+-- Name: response_cache_deploy_plans response_cache_deploy_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_deploy_plans
+    ADD CONSTRAINT response_cache_deploy_plans_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: response_cache_preparation_gateways response_cache_preparation_gateways_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparation_gateways
+    ADD CONSTRAINT response_cache_preparation_gateways_pkey PRIMARY KEY (preparation_id, node_name);
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_publication_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_publication_id_key UNIQUE (publication_id);
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_pkey PRIMARY KEY (publication_id);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_retry_of_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_retry_of_key UNIQUE (retry_of);
+
+
+--
+-- Name: response_cache_publications response_cache_publications_undo_of_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_undo_of_key UNIQUE (undo_of);
+
+
+--
 -- Name: response_cache_purge_change_log response_cache_purge_change_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.response_cache_purge_change_log
     ADD CONSTRAINT response_cache_purge_change_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: response_cache_wake_refill_observations response_cache_wake_refill_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refill_observations
+    ADD CONSTRAINT response_cache_wake_refill_observations_pkey PRIMARY KEY (rule_id, wake_id, outcome);
+
+
+--
+-- Name: response_cache_wake_refills response_cache_wake_refills_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refills
+    ADD CONSTRAINT response_cache_wake_refills_pkey PRIMARY KEY (instance_id);
 
 
 --
@@ -84726,6 +85250,20 @@ CREATE INDEX builds_queued_count_idx ON public.builds USING btree (id) WHERE (st
 --
 
 CREATE INDEX builds_running_started_idx ON public.builds USING btree (started_at) WHERE (status = 'running'::text);
+
+
+--
+-- Name: canary_cache_preparations_checks_passed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_cache_preparations_checks_passed_idx ON public.canary_cache_preparations USING btree (checks_passed_at) WHERE (checks_passed_at IS NOT NULL);
+
+
+--
+-- Name: canary_cache_preparations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_cache_preparations_due_idx ON public.canary_cache_preparations USING btree (requested_at, deployment_id) WHERE (state = ANY (ARRAY['queued'::text, 'preparing'::text]));
 
 
 --
@@ -92870,6 +93408,20 @@ CREATE UNIQUE INDEX referral_links_share_code_unique ON public.referral_links US
 
 
 --
+-- Name: release_approval_events_cache_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_approval_events_cache_created_idx ON public.release_approval_events USING btree (created_at) WHERE (event ~~ 'cache_refresh_failed:%'::text);
+
+
+--
+-- Name: release_approval_events_cache_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_approval_events_cache_due_idx ON public.release_approval_events USING btree (next_attempt_at) WHERE (state = 'cache_pending'::text);
+
+
+--
 -- Name: release_approval_events_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93325,6 +93877,90 @@ CREATE UNIQUE INDEX reserved_ip_leases_app_key ON public.reserved_ip_leases USIN
 
 
 --
+-- Name: response_cache_preparation_edge_stage_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_edge_stage_idx ON public.response_cache_preparations USING btree (app_id, edge_stage_id) WHERE (edge_stage_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_preparation_pending_edge_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_pending_edge_idx ON public.response_cache_preparations USING btree (prepared_at, id) WHERE ((edge_stage_id IS NOT NULL) AND (publication_id IS NULL));
+
+
+--
+-- Name: response_cache_preparation_schedule_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparation_schedule_idx ON public.response_cache_preparations USING btree (scheduled_release_id) WHERE (scheduled_release_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_preparations_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_preparations_expiry_idx ON public.response_cache_preparations USING btree (expires_at) WHERE (publication_id IS NULL);
+
+
+--
+-- Name: response_cache_preparations_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_preparations_pending_idx ON public.response_cache_preparations USING btree (app_id) WHERE (publication_id IS NULL);
+
+
+--
+-- Name: response_cache_publication_deployment_attempts_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publication_deployment_attempts_idx ON public.response_cache_publications USING btree (app_id, target_deployment_id, created_at DESC, id DESC) WHERE (target_deployment_id IS NOT NULL);
+
+
+--
+-- Name: response_cache_publication_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publication_deployment_idx ON public.response_cache_publications USING btree (app_id, target_deployment_id) WHERE ((target_deployment_id IS NOT NULL) AND (retry_of IS NULL) AND (rollback_operation_id IS NULL));
+
+
+--
+-- Name: response_cache_publication_rollback_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publication_rollback_idx ON public.response_cache_publications USING btree (rollback_operation_id) WHERE ((rollback_operation_id IS NOT NULL) AND (retry_of IS NULL));
+
+
+--
+-- Name: response_cache_publications_inflight_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publications_inflight_idx ON public.response_cache_publications USING btree (app_id, rule_id) WHERE (state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text, 'refreshing'::text]));
+
+
+--
+-- Name: response_cache_publications_ready_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publications_ready_idx ON public.response_cache_publications USING btree (next_attempt_at) WHERE (state = ANY (ARRAY['queued'::text, 'waiting_for_app'::text, 'group_queued'::text, 'group_waiting_for_app'::text, 'verified_queued'::text, 'verified_waiting_for_app'::text, 'deploy_queued'::text, 'deploy_waiting_for_app'::text]));
+
+
+--
+-- Name: response_cache_publications_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_publications_recent_idx ON public.response_cache_publications USING btree (app_id, rule_id, created_at DESC);
+
+
+--
+-- Name: response_cache_publications_revision_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX response_cache_publications_revision_idx ON public.response_cache_publications USING btree (revision) WHERE (revision IS NOT NULL);
+
+
+--
 -- Name: response_cache_purge_change_log_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93336,6 +93972,27 @@ CREATE INDEX response_cache_purge_change_log_app_idx ON public.response_cache_pu
 --
 
 CREATE INDEX response_cache_purge_change_log_created_idx ON public.response_cache_purge_change_log USING btree (created_at, id);
+
+
+--
+-- Name: response_cache_wake_refill_observations_age_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_age_idx ON public.response_cache_wake_refill_observations USING btree (observed_at);
+
+
+--
+-- Name: response_cache_wake_refill_observations_completed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_completed_idx ON public.response_cache_wake_refill_observations USING btree (rule_id, fresh_until) WHERE (outcome = 'refilled'::text);
+
+
+--
+-- Name: response_cache_wake_refill_observations_demand_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX response_cache_wake_refill_observations_demand_idx ON public.response_cache_wake_refill_observations USING btree (rule_id, observed_at) WHERE (outcome = 'demand'::text);
 
 
 --
@@ -93882,6 +94539,20 @@ CREATE INDEX schedule_occurrences_pending ON public.schedule_occurrences USING b
 --
 
 CREATE INDEX schedule_occurrences_succeeded_job_release_proof ON public.schedule_occurrences USING btree (job_id, schedule_revision, finished_at, id) WHERE ((job_id IS NOT NULL) AND (job_run_id IS NOT NULL) AND (status = 'succeeded'::text));
+
+
+--
+-- Name: scheduled_cache_candidate_start_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX scheduled_cache_candidate_start_due_idx ON public.scheduled_releases USING btree (release_at, id) WHERE ((state = 'scheduled'::text) AND cache_start_candidate AND (cache_candidate_start = ''::text));
+
+
+--
+-- Name: scheduled_cache_prestage_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX scheduled_cache_prestage_due_idx ON public.scheduled_releases USING btree (release_at, id) WHERE ((state = 'scheduled'::text) AND (cache_plan_version <> ''::text) AND (cache_prestage_attempt_id IS NULL));
 
 
 --
@@ -97151,6 +97822,13 @@ CREATE TRIGGER builds_builder_node_scope BEFORE INSERT OR UPDATE ON public.build
 
 
 --
+-- Name: canary_cache_preparations canary_cache_hold_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER canary_cache_hold_notice AFTER UPDATE OF state ON public.canary_cache_preparations FOR EACH ROW WHEN (((new.state = 'failed'::text) AND (old.state <> 'failed'::text) AND (new.policy = 'hold'::text) AND (new.checks_passed_at IS NOT NULL) AND (NOT new.prestaged))) EXECUTE FUNCTION public.enqueue_canary_cache_hold_notice();
+
+
+--
 -- Name: instances capture_environment_qualification_execution; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -98222,6 +98900,13 @@ CREATE TRIGGER deployments_service_readiness_clock BEFORE UPDATE OF status ON pu
 --
 
 CREATE TRIGGER deployments_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE OF parked_reason ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.deployment_traffic_security_epoch_trigger();
+
+
+--
+-- Name: scheduled_releases discard_unused_scheduled_cache; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER discard_unused_scheduled_cache AFTER UPDATE OF state ON public.scheduled_releases FOR EACH ROW WHEN (((old.state = 'scheduled'::text) AND (new.state <> 'scheduled'::text) AND ((new.state <> 'started'::text) OR (new.cache_outcome = 'regular_refresh'::text)) AND (old.cache_plan_version <> ''::text))) EXECUTE FUNCTION public.discard_unused_scheduled_cache();
 
 
 --
@@ -101876,6 +102561,13 @@ CREATE TRIGGER reserved_ip_inventory_set_updated_at_trg BEFORE UPDATE ON public.
 --
 
 CREATE TRIGGER reserved_ip_leases_set_updated_at_trg BEFORE UPDATE ON public.reserved_ip_leases FOR EACH ROW EXECUTE FUNCTION public.reserved_ip_leases_set_updated_at();
+
+
+--
+-- Name: response_cache_publications response_cache_deploy_failure_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER response_cache_deploy_failure_notice AFTER UPDATE OF state ON public.response_cache_publications FOR EACH ROW WHEN (((new.state = 'failed'::text) AND (old.state <> 'failed'::text) AND (new.target_deployment_id IS NOT NULL) AND (new.reason <> ALL (ARRAY[''::text, 'deployment_superseded'::text, 'preparation_expired'::text])))) EXECUTE FUNCTION public.enqueue_response_cache_deploy_failure();
 
 
 --
@@ -106498,6 +107190,30 @@ ALTER TABLE ONLY public.builder_vm_cleanup
 
 ALTER TABLE ONLY public.builds
     ADD CONSTRAINT builds_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id);
+
+
+--
+-- Name: canary_cache_preflights canary_cache_preflights_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preflights
+    ADD CONSTRAINT canary_cache_preflights_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_cache_preparations canary_cache_preparations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_cache_preparations
+    ADD CONSTRAINT canary_cache_preparations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -118965,11 +119681,99 @@ ALTER TABLE ONLY public.reserved_ip_leases
 
 
 --
+-- Name: response_cache_deploy_plans response_cache_deploy_plans_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_deploy_plans
+    ADD CONSTRAINT response_cache_deploy_plans_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparation_gateways response_cache_preparation_gateways_preparation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparation_gateways
+    ADD CONSTRAINT response_cache_preparation_gateways_preparation_id_fkey FOREIGN KEY (preparation_id) REFERENCES public.response_cache_preparations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_preparations response_cache_preparations_scheduled_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_preparations
+    ADD CONSTRAINT response_cache_preparations_scheduled_release_id_fkey FOREIGN KEY (scheduled_release_id) REFERENCES public.scheduled_releases(id) ON DELETE SET NULL;
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_publication_undo response_cache_publication_undo_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_undo
+    ADD CONSTRAINT response_cache_publication_undo_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_publications response_cache_publications_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publications
+    ADD CONSTRAINT response_cache_publications_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: response_cache_purge_change_log response_cache_purge_change_log_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.response_cache_purge_change_log
     ADD CONSTRAINT response_cache_purge_change_log_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_wake_refill_observations response_cache_wake_refill_observations_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refill_observations
+    ADD CONSTRAINT response_cache_wake_refill_observations_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.edge_rules(id) ON DELETE CASCADE;
+
+
+--
+-- Name: response_cache_wake_refills response_cache_wake_refills_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_wake_refills
+    ADD CONSTRAINT response_cache_wake_refills_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.instances(id) ON DELETE CASCADE;
 
 
 --

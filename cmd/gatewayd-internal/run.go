@@ -3052,6 +3052,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// sides intentionally share deps.responseCache so a deploy or rule update
 	// invalidates the exact cache serving customer traffic.
 	handler.WithResponseCache(deps.responseCache)
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheWakeRefill(ctx, deps.pgStore)
+	}
 	if deps.declaredRoutesMatcher != nil {
 		// A nil pointer in the interface would defeat the handler's nil checks.
 		handler.WithDeclaredRouteMatcher(deps.declaredRoutesMatcher)
@@ -3818,6 +3821,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"flush_interval", 5*time.Second,
 			"apid_target", apidRTTarget)
 	}
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheStageLoader(deps.pgStore.ReadCommittedCacheStage)
+		go watchCachePublications(ctx, deps.pgStore, handler, log)
+		if deps.trafficSession != nil {
+			go watchCacheStages(ctx, deps.pgStore, deps.responseCache, deps.trafficSession, log)
+		}
+	}
 
 	// SIGHUP = "drop in-memory rate-limit buckets". Operators use this after
 	// a mass-app-delete (apid → publish app.deleted; once M5 ships the LISTEN
@@ -4350,6 +4360,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			})
 			if strings.HasSuffix(r.URL.Path, "/streaming-cap") {
 				internalStreamingCapHandler(deps.edgeRulesMatcher, resolve, log).ServeHTTP(w, r)
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, "/cache-preflight") || strings.HasSuffix(r.URL.Path, "/cache-preflight/start") || strings.HasSuffix(r.URL.Path, "/cache-preflight/prepare") {
+				responseChecker.CachePreflight(w, r, handler)
 				return
 			}
 			if strings.HasSuffix(r.URL.Path, "/response-check") {

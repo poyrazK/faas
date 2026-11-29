@@ -9127,6 +9127,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`

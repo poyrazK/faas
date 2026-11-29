@@ -312,7 +312,7 @@ See [Authentication](auth.md), [Errors](errors.md).
 
 ### `bad_gateway`
 
-HTTP 503 Service Unavailable · App connection failed; Edge rule compile error
+HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
 
 Retry the request; if it still fails, check the app logs.
 
@@ -479,6 +479,22 @@ HTTP 400 Bad Request
 See [Troubleshooting](troubleshooting.md).
 
 ## C
+
+### `cache_candidate_start_capacity`
+
+HTTP 503 Service Unavailable · Candidate start delayed
+
+### `cache_candidate_start_failed`
+
+HTTP 503 Service Unavailable · Candidate could not start
+
+### `cache_candidate_start_timeout`
+
+HTTP 503 Service Unavailable · Candidate start timed out
+
+### `cache_prepared_promotion_blocked`
+
+HTTP 409 Conflict · Cache preparation paused promotion
 
 ### `cache_shrink_needs_evict`
 

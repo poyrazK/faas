@@ -116,5 +116,14 @@ func (s *gatewayPolicyRepairStore) UpsertGatewayCorsPresetWatermark(ctx context.
 	return s.publish(ctx, node, state.GatewayPolicyCorsPresets, cursor)
 }
 func (s *gatewayPolicyRepairStore) UpsertGatewayResponseCachePurgeWatermark(ctx context.Context, node string, cursor int64) error {
-	return s.publish(ctx, node, state.GatewayPolicyCachePurge, cursor)
+	if err := s.publish(ctx, node, state.GatewayPolicyCachePurge, cursor); err != nil {
+		return err
+	}
+	if s.session != nil {
+		epoch, lost := s.session.current()
+		if !lost && epoch.Generation != 0 {
+			return s.ReportCachePublicationSupport(ctx, epoch)
+		}
+	}
+	return nil
 }

@@ -4725,7 +4725,7 @@ Delete a list no rule references
 
 ### edge cache
 
-Cache an app&#39;s responses at the edge, or purge them
+Cache, refresh, or purge an app&#39;s responses at the edge
 
 #### edge cache purge
 
@@ -4738,6 +4738,32 @@ Purge cached responses for one app
 | `--app <SLUG>` | app slug (defaults to linked project context) |  |
 | `--path <GLOB>` | optional normalized request path glob |  |
 | `--tag <TAG>` | optional cache tag |  |
+
+#### edge cache refresh
+
+Publish a group of cached responses and wait for gateway confirmation
+
+`gregale edge cache refresh [--app <SLUG>] [--path <PATH>] [--rule <ID>] [--host <HOST>] [--expect-release <ID>] [--retain-previous] [--allow-wake] [--wait <DURATION>] [--idempotency-key <KEY>] [--receipt <UUID>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked project context) |  |
+| `--path <PATH>` | exact public GET path (repeat) |  |
+| `--rule <ID>` | 32-character cache rule ID (repeat when publishing) |  |
+| `--host <HOST>` | verified hostname (defaults to the app&#39;s Gregale hostname) |  |
+| `--expect-release <ID>` | expected X-Content-Version on every selected origin response |  |
+| `--retain-previous` | keep an eligible previous verified snapshot for undo |  |
+| `--allow-wake` | allow the refresh to wake a parked app |  |
+| `--wait <DURATION>` | maximum time for gateway confirmation (default 2m, 0 to return immediately) |  |
+| `--idempotency-key <KEY>` | key to reuse when retrying the same submission |  |
+| `--receipt <UUID>` | resume checking a receipt with one --rule |  |
+
+Examples:
+
+```sh
+gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m
+gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df
+```
 
 #### edge cache set
 

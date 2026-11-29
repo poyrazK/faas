@@ -3552,7 +3552,9 @@ type DeploymentWorkerDrainStatus struct {
 }
 
 type DeploymentResponse struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
+	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
+	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -4069,7 +4071,8 @@ type AdvanceCanaryRequest struct {
 	ExpectedStep        int                  `json:"expected_step"`
 	// Decision is the circuit-breaker evidence for this advance (ADR-1447).
 	// Reserved for the lease-bound internal worker; public requests reject it.
-	Decision *RolloutDecision `json:"decision,omitempty"`
+	Decision      *RolloutDecision     `json:"decision,omitempty"`
+	CacheRecovery *CanaryCacheRecovery `json:"cache_recovery,omitempty"`
 }
 
 // CanaryAdvanceResponse carries the atomically advanced deployment and the
@@ -10936,6 +10939,7 @@ func (a *EdgeRuleBudgetAction) Validate() *Problem {
 // Only idempotent methods are cacheable. Anything outside
 // edgeRuleCacheMethodVocab trips Validate.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -11053,6 +11057,9 @@ func (a *EdgeRuleCacheAction) Validate() *Problem {
 		return ErrValidation(fmt.Sprintf(
 			"cache action: stale_while_revalidate_seconds (%d) exceeds the hard cap (%d s = 5 min)",
 			a.StaleWhileRevalidateSeconds, ResponseCacheStaleWhileRevalidateMaxSeconds))
+	}
+	if a.RefreshOnlyWhenAwake && (a.StaleWhileRevalidateSeconds == 0 || a.StaleIfErrorSeconds != 0) {
+		return ErrValidation("cache action: refresh_only_when_awake requires a positive stale_while_revalidate_seconds and stale_if_error_seconds of 0")
 	}
 	// Methods defaults to {GET, HEAD} but may be empty (caller
 	// chose not to enumerate). Reject anything outside the closed
@@ -11268,9 +11275,35 @@ type EdgeRuleHitStatsResponse struct {
 
 // EdgeRuleStatsResponse is GET /v1/apps/{slug}/edge-rules/stats.
 type EdgeRuleStatsResponse struct {
-	Window string                     `json:"window"`
-	Since  time.Time                  `json:"since"`
-	Rules  []EdgeRuleHitStatsResponse `json:"rules"`
+	Window        string                     `json:"window"`
+	Since         time.Time                  `json:"since"`
+	Rules         []EdgeRuleHitStatsResponse `json:"rules"`
+	CacheActivity *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+}
+
+// EdgeRuleCacheActivity is gateway telemetry for the exact requested window.
+type EdgeRuleCacheActivity struct {
+	From      time.Time                  `json:"from"`
+	Until     time.Time                  `json:"until"`
+	Available bool                       `json:"available"`
+	Rules     []EdgeRuleCacheActivityRow `json:"rules"`
+}
+
+// EdgeRuleCacheActivityRow counts responses and dispatches separately.
+// Serving stale after an origin failure contributes to both counts.
+type EdgeRuleCacheActivityRow struct {
+	RuleID                   string `json:"rule_id"`
+	EdgeResponses            int64  `json:"edge_responses"`
+	OriginRequests           int64  `json:"origin_requests"`
+	RefreshWakes             int64  `json:"refresh_wakes"`
+	BypassCredentials        int64  `json:"bypass_credentials"`
+	BypassRequest            int64  `json:"bypass_request"`
+	EligibleGETs             int64  `json:"eligible_gets,omitempty"`
+	RouteWakes               int64  `json:"route_wakes,omitempty"`
+	WakeRefilled             int64  `json:"wake_refilled,omitempty"`
+	WakeRefillSkipped        int64  `json:"wake_refill_skipped,omitempty"`
+	WakeRefillOriginRequests int64  `json:"wake_refill_origin_requests,omitempty"`
+	WakeRefillUsed           *int64 `json:"wake_refill_used,omitempty"`
 }
 
 // EdgeRuleEventResponse (ADR-964) is one sampled rule match, kind=waf

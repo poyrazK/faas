@@ -10300,10 +10300,13 @@ SELECT scope FROM deployments
 WHERE id = sqlc.arg(deployment_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
 
 -- name: ReadPublicRoutingOwner :one
-SELECT EXISTS (
-    SELECT 1 FROM apps WHERE id = sqlc.arg(app_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
-      AND project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid AND status <> 'deleted' AND deleted_at IS NULL
-)::boolean AS verified;
+SELECT (a.id IS NOT NULL)::boolean AS verified, edge.edge_stage_id, edge.revision AS cache_stage_revision
+FROM (SELECT 1) gate
+LEFT JOIN apps a ON a.id = sqlc.arg(app_id)::uuid AND a.account_id = sqlc.arg(account_id)::uuid
+    AND a.project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true;
 
 -- name: ReadPublicRoutingWeights :many
 SELECT id, traffic_percent FROM deployments
@@ -10371,12 +10374,15 @@ SELECT EXISTS (
 -- revision_pin_ttl_valid is false when the stored value is not an integer, which
 -- the per-request read fails on; such an app's revision pins keep that read.
 -- name: ReadPublicRoutingViewOwners :many
-SELECT id, account_id, project_id,
+SELECT a.id, a.account_id, a.project_id, edge.edge_stage_id, edge.revision AS cache_stage_revision,
        (coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$')::boolean AS revision_pin_ttl_valid,
        (CASE WHEN coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$'
              THEN coalesce(manifest->>'revision_pin_ttl_seconds', '0')::integer > 0 ELSE false END)::boolean AS revision_pins
-FROM apps
-WHERE id = ANY(sqlc.arg(app_ids)::uuid[]) AND status <> 'deleted' AND deleted_at IS NULL;
+FROM apps a
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true
+WHERE a.id = ANY(sqlc.arg(app_ids)::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL;
 
 -- Live deployments in every scope, for host and revision pins
 -- (ReadPublicRoutingHostPin, ReadPublicRoutingRevision). row_limit + 1 rows per

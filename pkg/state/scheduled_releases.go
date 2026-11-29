@@ -53,7 +53,17 @@ type ScheduledRelease struct {
 	UpdatedAt            time.Time
 	StartedAt            *time.Time
 	// Revision is the release's deployment revision, read with the schedule.
-	Revision int
+	Revision                   int
+	CachePreparation           api.ScheduledCachePreparation
+	CacheOutcome               string
+	CacheDetail                string
+	CacheCandidateStart        string
+	CacheCandidateStartDetail  string
+	CacheUsedPrestage          bool
+	CacheCutoverDelayReason    string
+	CachePrestageAttempted     bool
+	CachePreparationInProgress bool
+	CachePrestageInProgress    bool
 }
 
 // ScheduledReleaseLadder is the canary a scheduled release starts with. A
@@ -71,6 +81,46 @@ type ScheduledReleaseStart struct {
 	DeploymentID string
 	Ladder       ScheduledReleaseLadder
 	Now          time.Time
+	Cache        *ScheduledReleaseCacheStart
+}
+
+// ScheduledReleaseCacheStart carries the current worker's decision into admission.
+type ScheduledReleaseCacheStart struct {
+	ClaimID           string
+	Prepared          *PreparedCacheFence
+	Detail            string
+	Prestaged         bool
+	PreparedAtCutover bool
+}
+
+type ScheduledCacheStage struct {
+	Fence     PreparedCacheFence
+	Progress  api.CacheStagingProgress
+	Prestaged bool
+}
+
+func (s ScheduledReleaseCacheStart) Outcome() string {
+	if s.Prepared != nil {
+		return api.ScheduledCachePrepared
+	}
+	return api.ScheduledCacheRegularRefresh
+}
+
+func (s ScheduledReleaseStart) checkCache(prep api.ScheduledCachePreparation) error {
+	if prep.PlanVersion == "" && s.Cache == nil {
+		return nil
+	}
+	if prep.PlanVersion == "" || s.Cache == nil || s.Ladder.TotalSteps != 0 {
+		return ErrPreparedCachePromotion
+	}
+	if s.Cache.Prepared != nil {
+		if s.Cache.Prepared.PlanVersion == prep.PlanVersion {
+			return nil
+		}
+	} else if prep.FailurePolicy == api.ScheduledCacheRegularRefresh && s.Cache.Detail != "" {
+		return nil
+	}
+	return ErrPreparedCachePromotion
 }
 
 // ScheduledReleaseStore persists scheduled releases.
@@ -190,6 +240,13 @@ func (m *MemStore) checkScheduledStartLocked(start ScheduledReleaseStart, d Depl
 	s, ok := m.scheduledReleases[start.ScheduleID]
 	if !ok || s.State != ScheduledReleasePending || !sameDeploymentID(s.DeploymentID, d.ID) {
 		return ErrNotFound
+	}
+	if err := start.checkCache(s.CachePreparation); err != nil {
+		return err
+	}
+	// The in-memory store cannot prove gateway staging or claim ownership.
+	if start.Cache != nil {
+		return ErrPreparedCachePromotion
 	}
 	if d.TrafficPercent != 0 || d.CanaryTotalSteps != 0 {
 		return ErrScheduledReleaseNotParked

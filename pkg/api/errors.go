@@ -2372,6 +2372,12 @@ const MaxOrgSlugLen = 32
 // 500 — a reconstructed Problem is never served without a real status.
 func StatusForCode(code string) int {
 	switch code {
+	case CodeCachePreflightPlanChanged:
+		return http.StatusConflict
+	case CodeCacheCandidateStartCapacity, CodeCacheCandidateStartFailed:
+		return http.StatusServiceUnavailable
+	case CodeCacheCandidateStartTimeout:
+		return http.StatusGatewayTimeout
 	case CodeProfileGateBlocked, CodeRegressionChanged, CodeReleaseReviewChanged, CodeGitHubAccountConflict,
 		CodeGitHubInstallationChoiceRequired, CodeGitHubInstallationRequired,
 		CodeBillingEmailInUse, CodeBillingContactMember, CodeBillingSubscriptionEnding, CodeDevDebugNotDeveloperEnvironment:

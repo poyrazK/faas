@@ -88,6 +88,12 @@ func (s *PgStore) CreateResponseCachePurge(ctx context.Context, appID, pathGlob,
 	`, appID, pathGlob, tag).Scan(&id); err != nil {
 		return 0, fmt.Errorf("state: insert response cache purge: %w", mapErr(err))
 	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM response_cache_publication_undo u USING response_cache_publications p
+		WHERE u.publication_id = p.id AND p.app_id = $1
+	`, appID); err != nil {
+		return 0, fmt.Errorf("state: delete cache undo snapshots: %w", err)
+	}
 	payload, err := json.Marshal(struct {
 		ID       int64  `json:"id"`
 		AppID    string `json:"app_id"`

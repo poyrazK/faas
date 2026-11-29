@@ -7940,7 +7940,7 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "cache",
 		DocSlug: "cache",
-		Short:   "Cache an app's responses at the edge, or purge them",
+		Short:   "Cache, refresh, or purge an app's responses at the edge",
 		Subcommands: []cliSub{
 			{Name: "GET", Short: "Cache GET responses for a route", Positionals: []string{"<path>", "for", "<duration>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
@@ -7962,6 +7962,21 @@ var cliCommands = []cliCommand{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
 				{Name: "path", Short: "optional normalized request path glob", Value: "GLOB"},
 				{Name: "tag", Short: "optional cache tag", Value: "TAG"},
+			}},
+			{Name: "refresh", Short: "Publish a group of cached responses and wait for gateway confirmation", Positionals: []string{"[<slug>]"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
+				{Name: "path", Short: "exact public GET path (repeat)", Value: "PATH"},
+				{Name: "rule", Short: "32-character cache rule ID (repeat when publishing)", Value: "ID"},
+				{Name: "host", Short: "verified hostname (defaults to the app's Gregale hostname)", Value: "HOST"},
+				{Name: "expect-release", Short: "expected X-Content-Version on every selected origin response", Value: "ID"},
+				{Name: "retain-previous", Short: "keep an eligible previous verified snapshot for undo", Bool: true},
+				{Name: "allow-wake", Short: "allow the refresh to wake a parked app", Bool: true},
+				{Name: "wait", Short: "maximum time for gateway confirmation (default 2m, 0 to return immediately)", Value: "DURATION"},
+				{Name: "idempotency-key", Short: "key to reuse when retrying the same submission", Value: "KEY"},
+				{Name: "receipt", Short: "resume checking a receipt with one --rule", Value: "UUID"},
+			}, Examples: []string{
+				"gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m",
+				"gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df",
 			}},
 		},
 	},

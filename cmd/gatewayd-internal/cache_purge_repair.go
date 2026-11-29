@@ -58,6 +58,25 @@ func repairDurableResponseCachePurges(
 		if change.ID <= nextID {
 			continue
 		}
+		if reader, ok := store.(cachePublicationReplayStore); ok {
+			found, payload, err := reader.CachePublicationForRevision(ctx, change.ID)
+			if err != nil {
+				return 0, err
+			}
+			if found {
+				if len(payload) > 0 {
+					applier, ok := inv.(cachePublicationApplier)
+					if !ok {
+						return 0, fmt.Errorf("gateway cannot apply response cache publication %d", change.ID)
+					}
+					if err := applier.ApplyResponseCachePublication(change.AppID, change.ID, payload); err != nil {
+						return 0, fmt.Errorf("apply response cache publication %d: %w", change.ID, err)
+					}
+				}
+				nextID = change.ID
+				continue
+			}
+		}
 		if strings.TrimSpace(change.AppID) == "" || (change.PathGlob != "" && change.Tag != "") {
 			return 0, fmt.Errorf("response-cache purge %d has invalid scope", change.ID)
 		}
@@ -130,6 +149,7 @@ func watchDurableResponseCachePurges(
 		baselineReady = true
 	}
 
+	var restored bool
 	poll := time.NewTicker(responseCachePurgePollInterval)
 	defer poll.Stop()
 	lastPrune := time.Time{}
@@ -157,6 +177,14 @@ func watchDurableResponseCachePurges(
 				}
 				lastID = cursor
 				baselineReady = true
+			}
+			if !restored {
+				if err := restoreCachePublications(pollCtx, store, inv, lastID); err != nil {
+					cancel()
+					log.Warn("gatewayd: restore cache publications", "err", err)
+					continue
+				}
+				restored = true
 			}
 			_, err := repairDurableResponseCachePurges(pollCtx, store, inv, &lastID, log)
 			if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/approval"
@@ -18,17 +19,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const scheduledCacheCaptureBudget = 28 * time.Second
+
+type scheduledCacheMode int
+
+const (
+	scheduledCacheCutover scheduledCacheMode = iota
+	scheduledCacheCandidate
+	scheduledCachePrestage
+)
+
+type scheduledCacheClaims interface {
+	ClaimScheduledCachePreparation(context.Context, string, string, time.Time) (bool, error)
+	ReleaseScheduledCachePreparationClaim(context.Context, string, string) error
+}
+
 // runScheduledReleaseWorker starts due scheduled releases
 // (ADR-20261021152201). Concurrent apid processes are safe: a start runs in
 // one transaction that rechecks the schedule.
 func (s *server) runScheduledReleaseWorker(ctx context.Context) {
-	if _, ok := s.scheduledReleases(); !ok {
+	store, ok := s.scheduledReleases()
+	if !ok {
 		return
+	}
+	if candidates, ok := store.(scheduledCacheCandidates); ok {
+		go s.runScheduledCacheCandidateWorker(ctx, store, candidates)
+	}
+	if prestages, ok := store.(scheduledCachePrestages); ok {
+		go s.runScheduledCachePrestageWorker(ctx, store, prestages)
 	}
 	ticker := time.NewTicker(api.ScheduledReleaseCheckInterval)
 	defer ticker.Stop()
 	for {
-		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+		bounded, cancel := context.WithTimeout(ctx, 40*time.Second)
 		s.startDueScheduledReleases(bounded, time.Now().UTC())
 		cancel()
 		select {
@@ -52,6 +75,7 @@ func (s *server) startDueScheduledReleases(ctx context.Context, now time.Time) {
 		s.releaseMetrics.Pass(releasemetrics.WorkerScheduledReleases, now)
 		return
 	}
+	passStarted := time.Now()
 	due, err := store.DueScheduledReleasesPage(ctx, now, api.ScheduledReleaseBatch, s.scheduledReleaseCursor)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -65,10 +89,14 @@ func (s *server) startDueScheduledReleases(ctx context.Context, now time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
+		if deadline, bounded := ctx.Deadline(); sr.CachePreparation.PlanVersion != "" && bounded &&
+			time.Until(deadline) < scheduledCacheCaptureBudget+3*time.Second {
+			return
+		}
 		// Advance past attempted rows, including waits and read errors. A
 		// cancelled sweep leaves unattempted rows for the next tick.
 		s.scheduledReleaseCursor = state.ReleaseScanCursor{At: sr.ReleaseAt, ID: sr.ID}
-		if err := s.runScheduledRelease(ctx, store, sr, now); err != nil {
+		if err := s.runScheduledRelease(ctx, store, sr, now.Add(time.Since(passStarted))); err != nil {
 			s.log.Warn("scheduled releases: start", "schedule", sr.ID, "deployment", sr.DeploymentID, "err", err)
 			s.releaseMetrics.Error(releasemetrics.WorkerScheduledReleases)
 		}
@@ -80,8 +108,26 @@ func (s *server) startDueScheduledReleases(ctx context.Context, now time.Time) {
 
 // runScheduledRelease decides one due schedule and acts on it.
 func (s *server) runScheduledRelease(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, now time.Time) error {
+	return s.runScheduledReleaseAttempt(ctx, store, sr, now, nil, scheduledCacheCutover)
+}
+
+func (s *server) runScheduledReleaseAttempt(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, now time.Time, cache *state.ScheduledReleaseCacheStart, mode scheduledCacheMode) error {
+	if s.platformReleasePauseProblem() != nil {
+		return nil
+	}
+
+	evaluatingAt := time.Now()
+	early := now.Before(sr.ReleaseAt)
+	if mode == scheduledCacheCutover && early ||
+		mode == scheduledCacheCandidate && !sr.CachePreparation.StartCandidate ||
+		mode == scheduledCachePrestage && (!early || sr.CachePreparation.PlanVersion == "") {
+		return nil
+	}
 	app, err := s.store.AppByID(ctx, sr.AppID)
 	if errors.Is(err, state.ErrNotFound) || err == nil && app.Status == state.AppDeleted {
+		if mode != scheduledCacheCutover {
+			return nil
+		}
 		_, err := store.FinishScheduledRelease(ctx, sr.ID, state.ScheduledReleaseCancelled, schedule.CodeAppDeleted, "the app was deleted", now)
 		if errors.Is(err, state.ErrNotFound) {
 			return nil
@@ -100,25 +146,132 @@ func (s *server) runScheduledRelease(ctx context.Context, store state.ScheduledR
 		return err
 	}
 	decision := schedule.Decide(sr, d, siblings, now)
+	delayReason := api.ScheduledCacheDelayReleaseGate
+	if d.Status != state.DeployLive {
+		delayReason = api.ScheduledCacheDelayCandidate
+	}
 	if decision.Action == schedule.ActionWait || decision.State == state.ScheduledReleaseExpired {
 		// A release waiting for approval before its release command is not
 		// a build that did not finish (ADR-20261020085706 amendment 14).
 		// imaged closes it if the schedule ends first.
 		if wait, err := approval.LoadReleaseCommandWait(ctx, s.store, app, d, now); err == nil && (wait.Pending() || wait.SandboxSuiteWindowOpen(d, now)) {
 			decision = schedule.WaitOrExpire(sr, now, "it was still waiting for approval before its release command")
+			delayReason = api.ScheduledCacheDelayReleaseGate
 		}
 	}
 	var overridden []string
 	if decision.Action == schedule.ActionStart {
 		decision, overridden = s.scheduleStartChecks(ctx, sr, app, d, siblings, now)
 	}
+	if mode != scheduledCacheCutover {
+		if decision.Action != schedule.ActionStart {
+			return nil
+		}
+		if early {
+			// Leave a worker interval for cutover before a short idle timeout.
+			if idle := time.Duration(app.IdleTimeoutS) * time.Second; mode == scheduledCacheCandidate && idle > 0 &&
+				now.Add(max(time.Second, idle-api.ScheduledReleaseCheckInterval)).Before(sr.ReleaseAt) {
+				return nil
+			}
+			// A known freeze at release time also makes an early start unnecessary.
+			if atRelease, _ := s.scheduleStartChecks(ctx, sr, app, d, siblings, sr.ReleaseAt); atRelease.Action != schedule.ActionStart {
+				return nil
+			}
+		}
+		if mode == scheduledCachePrestage {
+			return s.prestageScheduledCache(ctx, store, sr, app, now.Add(time.Since(evaluatingAt)))
+		}
+		return s.startScheduledCacheCandidate(ctx, store, sr, app, now)
+	}
 	switch decision.Action {
 	case schedule.ActionWait:
+		s.recordScheduledCacheDelay(ctx, store, sr, delayReason)
 		return nil
 	case schedule.ActionEnd:
 		return s.endSchedule(ctx, store, sr, app, d, decision, now)
 	}
-	return s.startSchedule(ctx, store, sr, app, d, siblings, overridden, now)
+	ladder, _ := s.scheduleLadder(sr, siblings)
+	if sr.CachePreparation.PlanVersion != "" {
+		if ladder.TotalSteps != 0 {
+			return s.endSchedule(ctx, store, sr, app, d, schedule.Blocked(
+				schedule.CodeStartRefused, "Cache preparation requires an all-traffic-at-once schedule."), now)
+		}
+		if cache == nil {
+			if sr.CachePreparation.StartCandidate {
+				switch sr.CacheCandidateStart {
+				case "":
+					s.recordScheduledCacheDelay(ctx, store, sr, api.ScheduledCacheDelayCandidate)
+					return nil // The candidate worker owns start attempts, including overdue releases.
+				case api.ScheduledCacheCandidateStarting:
+					s.recordScheduledCacheDelay(ctx, store, sr, api.ScheduledCacheDelayCandidate)
+					return s.startScheduledCacheCandidate(ctx, store, sr, app, now)
+				}
+			}
+			return s.prepareScheduledCache(ctx, store, sr, app, d, now)
+		}
+		if cache.Prepared == nil && sr.CachePreparation.FailurePolicy == api.ScheduledCacheHold {
+			return s.endSchedule(ctx, store, sr, app, d, schedule.Blocked(api.CodeScheduledCacheHeld, cache.Detail), now)
+		}
+	}
+	return s.startSchedule(ctx, store, sr, app, d, ladder, overridden, now.Add(time.Since(evaluatingAt)), cache)
+}
+
+func (s *server) prepareScheduledCache(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, d state.Deployment, now time.Time) error {
+	claims, ok := store.(scheduledCacheClaims)
+	if !ok {
+		return s.endSchedule(ctx, store, sr, app, d, schedule.Blocked(
+			api.CodeScheduledCacheHeld, "Scheduled cache preparation is unavailable."), now)
+	}
+	claim := uuid.NewString()
+	acquired, err := claims.ClaimScheduledCachePreparation(ctx, sr.ID, claim, now)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		if sr.CachePrestageInProgress {
+			s.recordScheduledCacheDelay(ctx, store, sr, api.ScheduledCacheDelayPreparation)
+		}
+		return nil
+	}
+	defer s.releaseScheduledCacheClaim(ctx, claims, sr.ID, claim)
+
+	if stages, ok := store.(scheduledCacheStageReader); ok && sr.CacheCandidateStart != api.ScheduledCacheCandidateFailed {
+		stage, err := stages.ReadScheduledCacheStage(ctx, sr)
+		if err != nil {
+			return err
+		}
+		if stage.Prestaged && stage.Progress.AllReady() && stage.Fence.ExpiresAt.After(now.Add(api.CachePreparationMinRemaining)) {
+			cache := &state.ScheduledReleaseCacheStart{ClaimID: claim, Prepared: &stage.Fence, Prestaged: true}
+			return s.runScheduledReleaseAttempt(ctx, store, sr, now, cache, scheduledCacheCutover)
+		}
+	}
+	return s.prepareScheduledCacheAtCutover(ctx, store, sr, app, d, now, claim)
+}
+
+func (s *server) prepareScheduledCacheAtCutover(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, d state.Deployment, now time.Time, claim string) error {
+	captureStarted := time.Now()
+	cache := &state.ScheduledReleaseCacheStart{ClaimID: claim}
+	if sr.CacheCandidateStart == api.ScheduledCacheCandidateFailed {
+		cache.Detail = sr.CacheCandidateStartDetail
+		if cache.Detail == "" {
+			cache.Detail = "The scheduled candidate could not become ready."
+		}
+	} else {
+		cache.PreparedAtCutover = true
+		capture, cancel := context.WithTimeout(ctx, scheduledCacheCaptureBudget)
+		prepared, p := s.prepareCacheForTrafficChange(capture, app, d.ID, sr.CachePreparation.PlanVersion, claim, sr.ID)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if p != nil {
+			cache.Detail = schedule.ClipDetail(p.Detail)
+		} else {
+			cache.Prepared = &prepared
+		}
+	}
+	// Re-read the release and its gates immediately before any cutover.
+	return s.runScheduledReleaseAttempt(ctx, store, sr, now.Add(time.Since(captureStarted)), cache, scheduledCacheCutover)
 }
 
 // scheduleSiblings are the release's other live releases in its scope.
@@ -209,11 +362,24 @@ func (s *server) canaryWorkerReady(ctx context.Context) bool {
 }
 
 // startSchedule gives the release its first traffic.
-func (s *server) startSchedule(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, d state.Deployment, siblings []state.Deployment, overridden []string, now time.Time) error {
-	ladder, _ := s.scheduleLadder(sr, siblings)
+func (s *server) startSchedule(ctx context.Context, store state.ScheduledReleaseStore, sr state.ScheduledRelease, app state.App, d state.Deployment, ladder state.ScheduledReleaseLadder, overridden []string, now time.Time, cache *state.ScheduledReleaseCacheStart) error {
 	started, err := store.StartScheduledRelease(ctx, state.ScheduledReleaseStart{
-		ScheduleID: sr.ID, DeploymentID: d.ID, Ladder: ladder, Now: now,
+		ScheduleID: sr.ID, DeploymentID: d.ID, Ladder: ladder, Now: now, Cache: cache,
 	})
+	if cache != nil && cache.Prepared != nil && errors.Is(err, state.ErrPreparedCachePromotion) {
+		// An invalidated advance preparation gets one fresh capture under
+		// the current claim. Both attempts re-enter the ordinary release gates.
+		if cache.Prestaged {
+			return s.prepareScheduledCacheAtCutover(ctx, store, sr, app, d, now, cache.ClaimID)
+		}
+		// Traffic and the schedule state both rolled back.
+		fallback := &state.ScheduledReleaseCacheStart{
+			ClaimID:           cache.ClaimID,
+			PreparedAtCutover: cache.PreparedAtCutover,
+			Detail:            "The prepared responses were no longer ready at cutover. The plan, cache contents or gateway fleet may have changed.",
+		}
+		return s.runScheduledReleaseAttempt(ctx, store, sr, now, fallback, scheduledCacheCutover)
+	}
 	if err != nil {
 		return s.scheduleStartFailed(ctx, store, sr, app, d, err, now)
 	}
@@ -228,6 +394,7 @@ func (s *server) startSchedule(ctx context.Context, store state.ScheduledRelease
 	if s.audit != nil {
 		s.audit.Emit(ctx, "release.schedule_started", &app.AccountID, map[string]any{
 			"app": app.ID, "deployment": started.ID, "schedule": sr.ID, "release_at": sr.ReleaseAt.Format(time.RFC3339),
+			"started_at":      now.UTC().Format(time.RFC3339),
 			"traffic_percent": started.TrafficPercent, "canary_steps": started.CanaryTotalSteps, "scheduled_by": sr.ScheduledBy,
 		})
 		if len(overridden) > 0 {
@@ -236,7 +403,17 @@ func (s *server) startSchedule(ctx context.Context, store state.ScheduledRelease
 			})
 		}
 	}
-	s.notifySchedule(ctx, app, started, sr, alertchannels.EventScheduleStarted, "")
+	var cacheNotice string
+	if cache != nil {
+		s.releaseMetrics.ScheduledCacheCutover(now.Sub(sr.ReleaseAt), cache.Prestaged, cache.Prepared != nil)
+		if cache.Prepared != nil {
+			cacheNotice = "Prepared cache published with the release."
+		} else {
+			cacheNotice = "Release started with regular cache refresh. " + cache.Detail
+		}
+	}
+	sr.StartedAt = &now
+	s.notifySchedule(ctx, app, started, sr, alertchannels.EventScheduleStarted, cacheNotice)
 	return nil
 }
 
@@ -250,6 +427,7 @@ func (s *server) scheduleStartFailed(ctx context.Context, store state.ScheduledR
 		return nil
 	case errors.Is(err, state.ErrTrafficChangeDuringCanary), errors.Is(err, state.ErrDeploymentNotLive),
 		errors.Is(err, state.ErrScheduledReleaseNotParked), errors.Is(err, state.ErrTrafficPercentSumInvalid):
+		s.recordScheduledCacheDelay(ctx, store, sr, api.ScheduledCacheDelayReleaseGate)
 		if decision := schedule.WaitOrExpire(sr, now, "it could not take traffic"); decision.Action == schedule.ActionEnd {
 			return s.endSchedule(ctx, store, sr, app, d, decision, now)
 		}

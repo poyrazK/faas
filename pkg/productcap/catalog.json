@@ -1546,7 +1546,15 @@
       ],
       "routes": [
         "/dashboard/apps/{}/cache",
-        "/v1/apps/{}/cache"
+        "/v1/apps/{}/cache",
+        "/v1/apps/{}/edge-rules/{}/cache-check",
+        "/v1/apps/{}/edge-rules/{}/cache-refresh",
+        "/v1/apps/{}/cache-refresh-plan",
+        "/v1/apps/{}/deployments/{}/cache-refresh",
+        "/v1/apps/{}/deployments/{}/cache-preflight",
+        "/v1/apps/{}/deployments/{}/cache-preflight/start",
+        "/v1/apps/{}/deployments/{}/cache-preflight/prepare",
+        "/v1/apps/{}/deployments/{}/cache-preflight/edge-readiness"
       ],
       "cli": [
         "cache"
@@ -4827,6 +4835,7 @@
         "/v1/deployments/{}/canary/advance",
         "/v1/deployments/{}/promote",
         "/v1/deployments/{}/promote-with-application-ack",
+        "/v1/deployments/{}/promote-with-prepared-cache",
         "/v1/deployments/{}/timeline",
         "/v1/deployments/{}/traffic"
       ],
