@@ -1,4 +1,4 @@
--- filename: 20261127143000001_object_lifecycle_cleanup_history_indexes.sql
+-- filename: 20261129111239800_object_lifecycle_cleanup_history_indexes.sql
 -- migration-compat: expand
 -- Build history indexes without blocking lifecycle or multipart writers.
 -- +goose NO TRANSACTION

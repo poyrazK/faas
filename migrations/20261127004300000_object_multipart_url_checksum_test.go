@@ -15,7 +15,7 @@ func TestObjectMultipartURLChecksumMigration(t *testing.T) {
 	if err := db.MigrateUp(t.Context(), pool); err != nil {
 		t.Fatal(err)
 	}
-	data, err := migrations.FS.ReadFile("20261127004300000_object_multipart_url_checksum.sql")
+	data, err := migrations.FS.ReadFile("20261129111239200_object_multipart_url_checksum.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,10 @@
+-- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE object_upload_completions
  ADD COLUMN IF NOT EXISTS checksum_sha256 text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS checksum_verified boolean NOT NULL DEFAULT false;
-ALTER TABLE object_upload_completions DROP CONSTRAINT IF EXISTS object_signed_put_checksum_phase;
 ALTER TABLE object_upload_completions ADD CONSTRAINT object_signed_put_checksum_phase CHECK (
    (checksum_sha256='' AND NOT checksum_verified) OR
    (origin='gateway' AND checksum_sha256 ~ '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$' AND
