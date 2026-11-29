@@ -190,10 +190,125 @@ client, never one that adds your Gregale credentials. For a download, request
   automatically.
 - Revoking the API key or its bucket grant stops URLs that have not been used.
 
+If the dashboard loses the response to a signed PUT, it checks that upload's
+receipt. For an unconfirmed upload, reopen **Upload files** in the same tab
+and choose **Check status** for the object key. The receipt ID survives a page
+reload, so you can check it without selecting the file again. A completed
+receipt confirms that upload attempt committed.
+
+The upload dialog shows the remaining bytes under the tighter bucket, account
+or organization limit after reservations. Use **Unfinished uploads** in the
+dialog to review or abort open uploads for that bucket. When accounting is
+stale, the dialog says the estimate is unavailable.
+
+API clients can read the same estimate with
+`GET /v1/apps/{app}/buckets/{bucket-id}/upload-capacity`. The estimate is
+read-only. Upload admission checks the current quota when it issues a signed
+PUT URL or opens a multipart session. Quota errors include `limit_kind`
+alongside the existing `limit` and `observed` values.
+
 For files above the single-request limit, create a multipart upload with
 `POST .../buckets/{bucket-id}/multipart-uploads`, sign each part with
 `POST .../multipart-uploads/{upload-id}/parts/{part}/signed-url`, then complete
 it with the parts' ETags in order. Uploads expire after 24 hours.
+
+The dashboard sends up to two parts at a time and shows progress in confirmed
+bytes. If a part response is lost, it checks storage for that part before
+sending it again. If storage asks it to slow down, the dashboard waits before
+sending more requests.
+
+**Pause** lets parts already in flight settle. The session keeps its confirmed
+parts, reserved capacity, and original overwrite condition. Select **Resume**
+to continue. After a reload, select the same file, object key, and upload
+settings in the same tab to continue. **Cancel upload** waits for active parts
+to settle, then requests an abort. The dashboard checks the session when it
+needs to verify cleanup or when completion is already underway.
+
+Buckets advertising `multipart_checksum_sha256` use SHA-256 for new dashboard
+multipart uploads. API clients can opt in with `checksum_algorithm: SHA256` at
+creation. Send each part's base64 `checksum_sha256` when signing and send the
+returned `x-amz-checksum-sha256` header verbatim with the PUT. A listed part's
+checksum applies to its listed ETag. On resume the dashboard compares it with
+the local file, and completion requires every part number, ETag, size and
+checksum to agree with the provider. The dashboard checks the completed
+object's composite checksum against the saved part manifest after completion
+or recovery. The upload keeps its checksum mode when resumed. If a part cannot
+be verified, check or cancel the unfinished session.
+
+Buckets advertising `signed_put_checksum_sha256` also verify dashboard uploads
+that fit in one PUT. To opt in through the API, pass the full file's base64
+`checksum_sha256` when signing. The gateway verifies the request body before
+contacting the provider. A completed write receipt includes the provider-verified
+checksum for that exact upload ID, even after the key is overwritten. When a
+provider acknowledgment is lost, recovery checks the receipt against provider
+evidence before settling it.
+
+For buckets advertising `verified_download_sha256`, the dashboard offers
+**Verify download** for current files with a strong ETag and for immutable
+versions. It checks the selected revision, file size and full-object SHA-256
+before saving the file. Browsers with a file save picker can stage the download
+on disk. Other browsers can verify files up to 64 MiB in memory.
+
+To use it from code, request a signed GET with `checksum_mode: "ENABLED"` and
+either the current object's exact `if_match` ETag or the immutable `version_id`.
+Send the returned signed headers. Confirm the returned ETag or public version
+ID and compare the streamed bytes with `x-amz-checksum-sha256`. A changed ETag
+returns HTTP 412. The transfer requires the original bytes and a complete
+response with no content encoding.
+
+On backends advertising `verified_multipart_download_sha256`, the dashboard
+also verifies objects with composite SHA-256 and a provider part manifest.
+API clients can request the same proof with `verify_multipart: true` alongside
+`checksum_mode: "ENABLED"`. When `multipart_checksum` is returned, require
+the GET's composite SHA-256 to match it, hash the streamed bytes using
+the ordered part sizes, and verify each part and the recomputed composite
+before saving. This uses one data GET. The signing API meters each provider
+metadata page. Inherited branch files can still use the full-object flow.
+
+Backends advertising `resumable_verified_downloads` support same-tab retries
+for verified multipart downloads using the browser file save picker. On a
+disconnected or truncated transfer, the dashboard keeps the verified prefix
+and requests a fresh signed URL. It allows two retries per download. If no part
+verified, it requests a new full GET.
+
+To retry from a completed part boundary, supply
+`resume_range: {"offset": ..., "size_bytes": ...}` with the same exact ETag
+or version ID, `checksum_mode: "ENABLED"`, and `verify_multipart: true`.
+The offset is the start of the next part, and the size is the total object
+size. Send the signed `Range` header and require a matching HTTP 206 and
+`Content-Range`. Compare the returned part manifest with the original one,
+and use it to verify the remaining bytes and final composite SHA-256.
+
+In Files, **Keep progress on this device** saves completed SHA-256 multipart
+parts in browser-private storage on browsers with a file save picker and Web
+Locks support. **Saved downloads** offers **Resume** and **Discard** after
+closing or reloading the tab. The dashboard scopes progress to the signed-in
+account, bucket, and exact ETag or version. Resume rehashes the saved parts,
+requests a fresh signed URL, and saves the destination only after composite
+verification. It clears the saved parts after a successful export. Clearing
+the site's browser data or browser storage eviction can remove saved progress.
+
+Clients can bind an upload to a file by supplying a lowercase 64-character
+`resume_fingerprint` when creating the session. Send the same fingerprint on
+each retry and verify the response before reusing any parts. A mismatch,
+including a fingerprint supplied for an older unbound session, returns
+`409 object_multipart_resume_mismatch`. Use the original file to resume a
+bound session. To replace the file or start over from an unbound session,
+abort the unfinished upload first.
+
+Dashboard uploads use a create-only condition for a new key. Replacing an
+existing object requires confirming its current ETag. If another writer changes
+that ETag before the upload commits, Gregale asks you to review the current
+object before trying again.
+
+For multipart uploads, check the bucket catalog for `conditional_multipart`.
+On an enrolled bucket, set `if_none_match` to `*` at initiation to create a new
+key, or set `if_match` to the current object's quoted ETag to replace it.
+Gregale binds the condition to the session and applies it on every completion
+attempt. It rejects changes to the condition when resuming. A failed condition
+returns `412`, a competing provider write can return `409`, and a deleted
+replacement target can return `404`. Review the current object before starting
+a new guarded upload.
 
 ### Uploads from your users
 
@@ -439,6 +554,59 @@ Lifecycle rules delete objects for you: current objects after a number of days
 or on a date, older versions, expired delete markers, and abandoned multipart
 uploads. Rules can filter by prefix and tags.
 
+In **Settings → Cleanup rules**, choose **Preview cleanup** while editing rules
+that expire current objects or older versions, clear expired delete markers, or
+abort unfinished multipart uploads. For object and marker rules, Gregale checks
+up to 50 version listing entries and reports current matches and the effect of
+versioning.
+For older versions, it reports the matching rule, version timestamp, size,
+and when the version became noncurrent. Active retention and holds appear
+as **Protected**. Incomplete history or unavailable protection information
+appears as **Couldn’t verify**. For delete markers, the report shows the
+marker timestamp, matching rule, and whether it is eligible, older versions
+remain, or the history could not be verified. A marker is eligible only when
+it is the sole entry for its key.
+For multipart abort rules, Gregale checks up to 32 active uploads in the bucket
+and shows each match's start time, rule, and tracked part reservations. An upload
+with an active session lease, undrained signed part URL, or pending part write
+appears as **Busy**. Cleanup releases tracked
+part reservations once it verifies the abort.
+**Estimated space reclaimed** shows how many stored bytes eligible older
+versions could release, with totals by cleanup rule. It also shows tracked
+part reservations for uploads eligible to abort. Protected or unverified
+versions and busy uploads stay outside the estimate. A retained version still
+takes up space when a delete marker hides it. A partial preview limits the
+results and estimates to the entries checked.
+The control API accepts the same draft rules at
+`POST /v1/apps/{slug}/buckets/{bucket}/lifecycle/preview`.
+Preview leaves the bucket and its saved rules unchanged. Cleanup checks
+eligibility again when it runs.
+
+Open **Cleanup history** in the same settings panel to review recent runs by
+rule revision. A scan can finish while object deletions or multipart aborts are
+still pending. History shows permanent deletions, delete markers created and
+removed, and deletions deferred by Object Lock. **Exact versions verified
+absent** counts completed version or marker removals backed by an explicit
+absence check. Older receipts can record a version removal without its type.
+Capacity reconciliation updates stored object and version usage.
+History also reports verified multipart aborts and tracked part reservation bytes
+released during verification. Runs with missing release records show the total
+as unavailable. The control API lists runs at
+`GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans`.
+
+Choose **View affected objects** on a run to inspect its recorded object and
+version deletions. Filter by literal key prefix or outcome to find pending,
+completed, deferred, or unsuccessful attempts. Each receipt shows its key,
+matching rule, and targeted version when available. **Verified** marks an exact
+version absence check. The paginated control API is
+`GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions` and
+requires lifecycle management access plus both bucket read and write grants.
+
+New Object Lock deferrals record the protection Gregale observed and when it
+checked the version. Fixed retention includes the retain-until date. Cleanup
+rechecks the version on a later scan. Older receipts show **Deferred by Object
+Lock** when the original protection reason is unavailable.
+
 ```sh
 gregale bucket lifecycle set my-api BUCKET_ID lifecycle.json
 gregale bucket lifecycle get my-api BUCKET_ID
@@ -659,7 +827,26 @@ headers applies. An origin is `*` or an `http(s)` origin with at most one `*`,
 such as `https://*.example.com`. CORS decides which pages may read responses; it
 is not authorization, and every request still needs a signature or grant.
 
+The [Node.js S3 uploader starter](../cmd/gregale/templates/s3-uploader/README.md#browser-multipart-uploads)
+shows how to send signed parts directly from the browser, expose `ETag` and
+resume using the provider-confirmed part list.
+
 ## Usage
+
+Open **Capacity breakdown** in a bucket’s **Files** tab to see the stored bytes
+from its last inventory, multipart part reservations, and the total counted
+against the bucket limit. The panel shows the declared size of unfinished
+fixed-size uploads separately. Upload admission accounts for those uploads
+within write reservations, which may share capacity with an existing file
+being replaced. The panel shows how much space remains under both the bucket
+limit and the shared account or organization limit. When accounting is stale,
+remaining capacity is unavailable and the last recorded inventory stays visible.
+
+When the completed inventory can classify every version, the panel splits
+its stored bytes into current files, retained versions and any delete marker
+overhead. All three amounts use the inventory timestamp shown above them.
+Use **Review all versions** to inspect retained files or **Open cleanup rules**
+to preview cleanup from the rule editor.
 
 ```sh
 gregale bucket usage

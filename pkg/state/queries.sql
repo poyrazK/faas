@@ -6610,6 +6610,12 @@ FOR NO KEY UPDATE;
 SELECT count(*) FROM object_storage_multipart_uploads
 WHERE bucket_id=$1 AND state IN ('initiating','active','completing','completing_conditional','aborting');
 
+-- name: ObjectMultipartCapacitySummary :one
+SELECT count(*) AS unfinished_uploads,
+COALESCE(sum(size_bytes) FILTER (WHERE fixed_admission), 0)::bigint AS fixed_upload_bytes
+FROM object_storage_multipart_uploads
+WHERE bucket_id=$1 AND state IN ('initiating','active','completing','completing_conditional','aborting');
+
 -- name: ObjectMultipartInsert :one
 INSERT INTO object_storage_multipart_uploads
 (id,account_id,app_id,bucket_id,object_key,size_bytes,part_size_bytes,part_count,content_type,object_metadata,expires_at,encryption_snapshot,protection_snapshot,fixed_admission,encryption_default_revision,checksum_snapshot)
@@ -15352,7 +15358,14 @@ AND g.upload_id=d.upload_id AND g.part_number=d.part_number AND g.transfer_token
 AND g.unsafe_until IS NOT NULL AND g.unsafe_until<=clock_timestamp();
 
 -- name: ObjectMultipartReleaseTrackedParts :exec
-DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked;
+WITH released AS (
+    DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
+    RETURNING max_bytes
+)
+INSERT INTO object_lifecycle_multipart_releases(upload_id, released_part_bytes)
+SELECT id, (SELECT coalesce(sum(max_bytes), 0)::bigint FROM released)
+FROM object_storage_multipart_uploads
+WHERE id=$1 AND lifecycle_scan_id IS NOT NULL AND state='aborted';
 
 
 -- name: ObjectMultipartClearTransfers :exec
@@ -15469,6 +15482,7 @@ UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispat
 -- name: ObjectTrackedUploadFinish :one
 UPDATE object_upload_completions SET status=$2,etag=$3,error_code=$4,encryption_verified=sqlc.arg(encryption_verified)::boolean,protection_verified=sqlc.arg(protection_verified)::boolean,write_phase='settled',recovery_token='',recovery_lease_until=NULL,recovery_cursor='',
 	version_id=sqlc.arg(version_id)::text,
+ checksum_verified=sqlc.arg(checksum_verified)::boolean,
  recovery_versions_observed=recovery_versions_observed OR sqlc.arg(recovery_versions_observed)::boolean
  WHERE id=$1 RETURNING *;
 
@@ -15590,8 +15604,8 @@ SELECT * FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id
 
 -- name: ObjectGatewayUploadInsert :one
 INSERT INTO object_upload_completions
- (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',sqlc.arg(origin)::text,sqlc.arg(source_key)::text,sqlc.arg(source_etag)::text,sqlc.narg(source_bucket_id)::uuid,sqlc.narg(source_copy_grant_id)::uuid,sqlc.arg(encryption_snapshot)::jsonb,sqlc.arg(protection_snapshot)::jsonb,now()+make_interval(secs=>sqlc.arg(retry_seconds)::int),sqlc.arg(encryption_default_revision)::bigint) RETURNING *;
+ (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision,checksum_sha256)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',sqlc.arg(origin)::text,sqlc.arg(source_key)::text,sqlc.arg(source_etag)::text,sqlc.narg(source_bucket_id)::uuid,sqlc.narg(source_copy_grant_id)::uuid,sqlc.arg(encryption_snapshot)::jsonb,sqlc.arg(protection_snapshot)::jsonb,now()+make_interval(secs=>sqlc.arg(retry_seconds)::int),sqlc.arg(encryption_default_revision)::bigint,sqlc.arg(checksum_sha256)::text) RETURNING *;
 
 -- name: ObjectWriteReceiptGet :one
 SELECT * FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 AND write_phase <> 'untracked';
@@ -15614,8 +15628,8 @@ SELECT coalesce(u.inventory_scope,'current')::text AS inventory_scope,
 FROM object_buckets b LEFT JOIN object_storage_bucket_usage u ON u.bucket_id=b.id WHERE b.id=$1 AND b.account_id=$2;
 
 -- name: ObjectVersionInventoryEntriesInsert :execrows
-INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes)
-SELECT sqlc.arg(job_id),d.identity,d.bytes FROM jsonb_to_recordset(sqlc.arg(items)::jsonb) AS d(identity text,bytes bigint);
+INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes,inventory_kind)
+SELECT sqlc.arg(job_id),d.identity,d.bytes,d.kind FROM jsonb_to_recordset(sqlc.arg(items)::jsonb) AS d(identity text,bytes bigint,kind text);
 
 -- name: ObjectVersionInventoryCursorInsert :exec
 INSERT INTO object_storage_version_inventory_cursors(job_id,cursor_hash) VALUES($1,$2);
@@ -15628,8 +15642,26 @@ DELETE FROM object_storage_version_inventory_cursors WHERE job_id=$1;
 
 -- name: ObjectVersionCapacityRebase :execrows
 UPDATE object_storage_bucket_usage SET baseline_bytes=sqlc.arg(bytes),baseline_keys=sqlc.arg(objects),observed_bytes=sqlc.arg(bytes),observed_keys=sqlc.arg(objects),
- granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions'
-WHERE bucket_id=$1 AND EXISTS(SELECT 1 FROM object_buckets WHERE id=$1 AND state='ready');
+ granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions',
+ version_breakdown_observed_at=CASE WHEN totals.known THEN now() END,
+ current_version_bytes=CASE WHEN totals.known THEN totals.current_bytes END,
+ retained_version_bytes=CASE WHEN totals.known THEN totals.retained_bytes END,
+ delete_marker_bytes=CASE WHEN totals.known THEN totals.marker_bytes END
+FROM (
+    SELECT count(*)=count(inventory_kind) AND count(*)=sqlc.arg(objects)::bigint AS known,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='current'),0)::bigint AS current_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='retained'),0)::bigint AS retained_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='delete_marker'),0)::bigint AS marker_bytes
+    FROM object_storage_version_inventory_entries WHERE job_id=sqlc.arg(job_id)
+) totals
+WHERE bucket_id=sqlc.arg(bucket_id) AND EXISTS(SELECT 1 FROM object_buckets WHERE id=sqlc.arg(bucket_id) AND state='ready');
+
+-- name: ObjectVersionInventoryBreakdown :one
+SELECT coalesce(current_version_bytes,0)::bigint AS current_bytes,
+       coalesce(retained_version_bytes,0)::bigint AS retained_bytes,
+       coalesce(delete_marker_bytes,0)::bigint AS marker_bytes
+FROM object_storage_bucket_usage
+WHERE bucket_id=$1 AND inventory_scope='all_versions' AND version_breakdown_observed_at=observed_at;
 
 -- name: ObjectVersionBucketOwned :one
 SELECT id FROM object_buckets WHERE id=$1 AND account_id=$2 AND state='ready' FOR SHARE;
@@ -15708,7 +15740,9 @@ SELECT bucket_id FROM object_bucket_encryption WHERE state<>'ready' AND retry_at
  AND (lease_until IS NULL OR lease_until<=clock_timestamp()) ORDER BY retry_at,bucket_id LIMIT $1;
 
 -- name: ObjectDeletionGet :one
-SELECT d.*,b.account_id,b.app_id FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id WHERE d.id=$1;
+SELECT d.*,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.id=$1;
 
 -- name: ObjectDeletionActive :one
 SELECT (EXISTS(SELECT 1 FROM object_deletions WHERE object_deletions.bucket_id=$1 AND object_deletions.state IN ('prepared','dispatched')) OR EXISTS(SELECT 1 FROM object_version_protection WHERE object_version_protection.bucket_id=$1 AND object_version_protection.state IN ('waiting','applying')))::boolean AS active;
@@ -15719,6 +15753,10 @@ VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,sqlc.arg(target_provider_vers
 
 -- name: ObjectDeletionSave :exec
 UPDATE object_deletions SET state=$2,baseline=$3,provider_version_id=$4,version_id=$5,delete_marker=$6,lease_token=$7,lease_until=$8,retry_at=$9,last_error_code=$10,updated_at=$11,recovery_claimed=sqlc.arg(recovery_claimed),protection_verified=sqlc.arg(protection_verified),deletion_verified=sqlc.arg(deletion_verified) WHERE id=$1;
+
+-- name: ObjectLifecycleProtectionDeferralInsert :exec
+INSERT INTO object_lifecycle_protection_deferrals(deletion_id,reason,observed_at,retain_until)
+VALUES ($1,$2,$3,sqlc.narg(retain_until));
 
 -- name: ObjectDeletionDue :many
 SELECT id FROM object_deletions WHERE state IN ('prepared','dispatched') AND retry_at<=now() AND (lease_until IS NULL OR lease_until<=now()) ORDER BY retry_at,id LIMIT $1;
@@ -15743,8 +15781,80 @@ SELECT s.*,b.account_id,b.app_id FROM object_lifecycle_scans s JOIN object_bucke
 -- name: ObjectLifecycleScanActive :one
 SELECT id FROM object_lifecycle_scans WHERE bucket_id=$1 AND state='scanning';
 
+-- name: ObjectLifecycleScanHistoryList :many
+WITH anchor AS (
+    SELECT created_at, id FROM object_lifecycle_scans
+    WHERE bucket_id=sqlc.arg(bucket_id)::uuid AND id=sqlc.narg(cursor_id)::uuid
+), page AS (
+    SELECT s.id, s.bucket_id, s.revision, s.state, s.phase, s.scanned_keys, s.scanned_uploads,
+           s.created_at, s.updated_at, s.finished_at
+    FROM object_lifecycle_scans s JOIN object_buckets b ON b.id=s.bucket_id
+    WHERE s.bucket_id=sqlc.arg(bucket_id)::uuid AND b.account_id=sqlc.arg(account_id)::uuid
+      AND b.app_id=sqlc.arg(app_id)::uuid
+      AND (sqlc.narg(cursor_id)::uuid IS NULL OR (s.created_at,s.id)<(SELECT created_at,id FROM anchor))
+    ORDER BY s.created_at DESC, s.id DESC LIMIT sqlc.arg(page_limit)::int
+)
+SELECT page.*, outcomes.pending, outcomes.verified, outcomes.released_part_bytes, deletions.*
+FROM page CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE u.state='aborting') AS pending,
+           count(*) FILTER (WHERE u.state='aborted') AS verified,
+           (CASE WHEN count(*) FILTER (WHERE u.state='aborted' AND r.upload_id IS NULL) > 0 THEN ''
+                 ELSE coalesce(sum(r.released_part_bytes) FILTER (WHERE u.state='aborted'), 0)::text END)::text AS released_part_bytes
+    FROM object_storage_multipart_uploads u
+    LEFT JOIN object_lifecycle_multipart_releases r ON r.upload_id=u.id
+    WHERE u.lifecycle_scan_id=page.id
+) outcomes
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE state='completed' AND
+                   ((kind='noncurrent' AND target_marker IS FALSE) OR
+                    (kind='current' AND NOT delete_marker AND provider_status NOT IN ('GCS_Enabled','GCS_Suspended')))) AS permanent_deletions,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND delete_marker) AS delete_markers_created,
+           count(*) FILTER (WHERE state='completed' AND kind='expired_marker') AS expired_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker) AS noncurrent_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker IS NULL) AS unclassified_version_removals,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND NOT delete_marker AND provider_status IN ('GCS_Enabled','GCS_Suspended')) AS current_expirations_without_marker,
+           count(*) FILTER (WHERE state='completed' AND deletion_verified) AS exact_version_absences_verified,
+           count(*) FILTER (WHERE state IN ('prepared','dispatched')) AS pending_deletions,
+           count(*) FILTER (WHERE state='failed' AND last_error_code='object_protected') AS deferred_by_object_lock
+    FROM (
+        SELECT state, last_error_code, delete_marker, deletion_verified, provider_status,
+               lifecycle_binding->>'kind' AS kind,
+               coalesce((lifecycle_binding->>'expected_delete_marker')::bool, CASE WHEN delete_marker THEN true END) AS target_marker
+        FROM object_deletions WHERE lifecycle_scan_id=page.id AND bucket_id=page.bucket_id
+    ) receipts
+) deletions
+ORDER BY page.created_at DESC, page.id DESC;
+
 -- name: ObjectLifecycleScanInsert :exec
 INSERT INTO object_lifecycle_scans(id,bucket_id,revision,rules,retry_at,created_at,updated_at,phase) VALUES($1,$2,$3,$4,$5,$5,$5,$6);
+
+-- name: ObjectLifecycleDeletionHistoryList :many
+WITH anchor AS (
+    SELECT object_key, id FROM object_deletions
+    WHERE bucket_id=sqlc.arg(bucket_id)::uuid AND lifecycle_scan_id=sqlc.arg(scan_id)::uuid
+      AND id=sqlc.narg(cursor_id)::uuid
+)
+SELECT d.id, d.object_key, d.selector, d.state, d.delete_marker, d.provider_status,
+       d.deletion_verified, d.last_error_code, d.updated_at,
+       (d.lifecycle_binding->>'rule_id')::text AS rule_id,
+       (d.lifecycle_binding->>'kind')::text AS rule_kind,
+       coalesce(d.lifecycle_binding->>'expected_delete_marker','')::text AS expected_delete_marker,
+       coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id
+WHERE d.bucket_id=sqlc.arg(bucket_id)::uuid AND d.lifecycle_scan_id=sqlc.arg(scan_id)::uuid
+  AND b.account_id=sqlc.arg(account_id)::uuid AND b.app_id=sqlc.arg(app_id)::uuid
+  AND (sqlc.narg(cursor_id)::uuid IS NULL OR (d.object_key,d.id)>(SELECT object_key,id FROM anchor))
+  AND starts_with(d.object_key,sqlc.arg(key_prefix)::text)
+  AND CASE sqlc.arg(outcome)::text
+      WHEN '' THEN true
+      WHEN 'pending' THEN d.state IN ('prepared','dispatched')
+      WHEN 'completed' THEN d.state='completed'
+      WHEN 'deferred' THEN d.state='failed' AND d.last_error_code='object_protected'
+      WHEN 'failed' THEN d.state='failed' AND d.last_error_code<>'object_protected'
+      ELSE false
+  END
+ORDER BY d.object_key,d.id LIMIT sqlc.arg(page_limit)::int;
 
 -- name: ObjectLifecycleScanSave :exec
 UPDATE object_lifecycle_scans SET state=$2,last_key=$3,scanned_keys=$4,lease_token=$5,lease_until=$6,retry_at=$7,updated_at=$8,finished_at=$9,phase=$10,last_upload_id=$11,scanned_uploads=$12 WHERE id=$1;
@@ -15753,6 +15863,26 @@ UPDATE object_lifecycle_scans SET state=$2,last_key=$3,scanned_keys=$4,lease_tok
 SELECT * FROM object_storage_multipart_uploads
 WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND state='active' AND provider_upload_id<>'' AND created_at<=$4 AND id>$5
 ORDER BY id LIMIT sqlc.arg(page_limit)::int;
+
+-- name: ObjectLifecycleMultipartPreviewList :many
+SELECT u.id, u.object_key, u.created_at, u.lease_until,
+       (coalesce(u.part_url_unsafe_until > sqlc.arg(as_of)::timestamptz, false)
+          OR EXISTS (SELECT 1 FROM object_storage_multipart_part_grants g
+                      WHERE g.upload_id = u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until > clock_timestamp()
+                     UNION ALL
+                     SELECT 1 FROM object_multipart_part_writers d
+                      WHERE d.upload_id = u.id AND d.dispatched AND NOT d.settled))::boolean AS parts_busy,
+       (SELECT coalesce(sum(g.max_bytes), 0)::bigint
+          FROM object_storage_multipart_part_grants g
+         WHERE g.upload_id = u.id AND g.cleanup_tracked) AS reserved_part_bytes
+FROM (
+    SELECT m.id, m.object_key, m.created_at, m.lease_until, m.part_url_unsafe_until
+    FROM object_storage_multipart_uploads m
+    WHERE m.account_id=sqlc.arg(account_id)::uuid AND m.app_id=sqlc.arg(app_id)::uuid AND m.bucket_id=sqlc.arg(bucket_id)::uuid
+      AND m.state='active' AND m.provider_upload_id<>'' AND m.created_at<=sqlc.arg(as_of)::timestamptz
+    ORDER BY m.id LIMIT sqlc.arg(page_limit)::int
+) u
+ORDER BY u.id;
 
 -- name: ObjectLifecycleMultipartAdmit :execrows
 UPDATE object_storage_multipart_uploads SET state='aborting',lease_token=NULL,lease_until=NULL,attempt_count=0,last_error_code='',retry_at=$2,updated_at=$2,lifecycle_scan_id=$3,lifecycle_binding=$4
