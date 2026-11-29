@@ -141,8 +141,18 @@ type ProjectEnvironmentBranchDataStore interface {
 	RemoveProjectEnvironmentBranchDatabase(ctx context.Context, id, leaseToken string) error
 	// ProjectEnvironmentBranchDeploymentsAwaitingActivation lists the branch
 	// deployments still in snapshotting, so the reconciler can prime them once
-	// the data is ready.
+	// the data is ready: the branch's own, and builds into its scope with no
+	// release command (imaged resumes one with a release command).
 	ProjectEnvironmentBranchDeploymentsAwaitingActivation(ctx context.Context, environmentID string) ([]Deployment, error)
+}
+
+// ProjectEnvironmentBranchDataReopener sets a ready branch's data pending
+// again with fresh attempts, due at now, so the branch data reconciler binds
+// what the parent bound after the branch's data was copied. Every copy step
+// is idempotent, so the copies already made are adopted. It reports whether
+// the branch was ready.
+type ProjectEnvironmentBranchDataReopener interface {
+	ReopenProjectEnvironmentBranchData(ctx context.Context, environmentID string, now time.Time) (bool, error)
 }
 
 // ProjectEnvironmentBranchCreate asks for a new branch of ParentSlug.
@@ -152,10 +162,12 @@ type ProjectEnvironmentBranchCreate struct {
 	ParentSlug string
 	Slug       string
 	// BranchPoint is the time data layers read the parent as of. Zero means
-	// the creating transaction's time.
-	BranchPoint time.Time
-	ExpiresAt   time.Time
-	EgressMode  string
+	// the creating transaction's time less BranchPointLag, on the store's
+	// clock, the one CreatedAt and the source databases' times come from.
+	BranchPoint    time.Time
+	BranchPointLag time.Duration
+	ExpiresAt      time.Time
+	EgressMode     string
 	// PrivateNetworks is off (the default when empty) or join; join needs
 	// live egress.
 	PrivateNetworks string
@@ -180,7 +192,7 @@ func (r ProjectEnvironmentBranchCreate) validate() error {
 		r.PullRequestNumber < 0 {
 		return ErrInvalidArgument
 	}
-	if !r.BranchPoint.IsZero() && !r.BranchPoint.Before(r.ExpiresAt) {
+	if !r.BranchPoint.IsZero() && !r.BranchPoint.Before(r.ExpiresAt) || r.BranchPointLag < 0 || r.BranchPointLag > time.Minute {
 		return ErrInvalidArgument
 	}
 	switch r.EgressMode {
@@ -246,7 +258,8 @@ type ProjectEnvironmentBranchStore interface {
 type EnvironmentBranchDeploymentReader interface {
 	EnvironmentBranchDeployment(ctx context.Context, deploymentID string) (bool, error)
 	// EnvironmentBranchDataReady reports whether the branch that created the
-	// deployment has its data. A deployment no branch created is ready.
+	// deployment, or whose scope it was built into (a pull request's build),
+	// has its data. A deployment of no branch is ready.
 	EnvironmentBranchDataReady(ctx context.Context, deploymentID string) (bool, error)
 }
 
@@ -254,7 +267,11 @@ type projectEnvironmentBranchDeploymentInput struct {
 	AccountID, ProjectID, Slug string
 	// Seed, when set, seeds a rehearsal member from the branch workload
 	// instead of creating the branch's own deployment (slice 6b).
-	Seed *EnvironmentBranchSeed
+	Seed            *EnvironmentBranchSeed
+	SandboxSourceID string
+	// RouteSplit, when set, seeds a route split's target app from the
+	// source app's live artifact (ADR-20261121170000 amendment 2).
+	RouteSplit *RouteSplitSeed
 }
 
 type projectEnvironmentBranchDeployment struct {
@@ -326,7 +343,7 @@ func (m *MemStore) prepareProjectEnvironmentBranchLocked(req ProjectEnvironmentB
 	}
 	point := req.BranchPoint
 	if point.IsZero() {
-		point = now
+		point = now.Add(-req.BranchPointLag)
 	}
 	dataState := EnvironmentBranchDataReady
 	if dataPending {
@@ -510,8 +527,14 @@ func (m *MemStore) CreateDeploymentForEnvironmentBranch(ctx context.Context, acc
 // second call for the same app returns the deployment already created.
 func (m *MemStore) prepareBranchDeploymentLocked(d Deployment) (Deployment, *Deployment, string, error) {
 	input := d.branchInput
+	if input.RouteSplit != nil {
+		return m.prepareRouteSplitDeploymentLocked(d)
+	}
 	if input.Seed != nil {
 		return m.prepareSeedDeploymentLocked(d)
+	}
+	if input.SandboxSourceID != "" {
+		return m.prepareAPISandboxDeploymentLocked(d)
 	}
 	branch, err := m.projectEnvironmentBranchBySlugLocked(input.AccountID, input.ProjectID, input.Slug)
 	if err != nil {
@@ -542,8 +565,16 @@ func (m *MemStore) prepareBranchDeploymentLocked(d Deployment) (Deployment, *Dep
 }
 
 func (m *MemStore) attachBranchDeploymentLocked(input projectEnvironmentBranchDeploymentInput, sourceID string, created Deployment) {
+	if input.RouteSplit != nil {
+		m.attachRouteSplitDeploymentLocked(sourceID, created)
+		return
+	}
 	if input.Seed != nil {
 		m.attachSeedDeploymentLocked(input, sourceID, created)
+		return
+	}
+	if input.SandboxSourceID != "" {
+		m.copyBranchDeploymentLayersLocked(sourceID, created.ID)
 		return
 	}
 	branch, err := m.projectEnvironmentBranchBySlugLocked(input.AccountID, input.ProjectID, input.Slug)

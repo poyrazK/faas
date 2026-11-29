@@ -204,11 +204,17 @@ func executeAppTaskCommand(ctx context.Context, req apptaskproto.Request, manife
 	if isPostgresBindingProbeCommand(req) {
 		return executePostgresBindingProbeCommand(ctx, req, manifest, secrets, apiEnv, stdout)
 	}
+	if len(req.Command) > 0 && req.Command[0] == api.AppTaskDataAPIWriteInspectionCommand {
+		return executeDataAPIWriteInspection(ctx, req, manifest, secrets, apiEnv, stdout)
+	}
 	if isServiceBindingProbeCommand(req) {
 		return executeServiceBindingProbeCommand(ctx, req, manifest, secrets, apiEnv, stdout)
 	}
 	if isServiceBindingSmokeCommand(req) {
 		return executeServiceBindingSmokeCommand(ctx, req, manifest, secrets, apiEnv, stdout)
+	}
+	if isRedisCLICommand(req) {
+		return executeRedisCLICommand(ctx, req, stdout)
 	}
 	cmd, credential, failure := prepareAppTaskCommand(req, manifest, secrets, apiEnv)
 	if failure != nil {

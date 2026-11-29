@@ -120,6 +120,10 @@ func (s *MemoryStore) Reserve(ctx context.Context, database Database, limit int)
 		if !exists || source.AccountID != database.AccountID || source.EnvironmentCloneOperationID != "" {
 			return Database{}, false, ErrNotFound
 		}
+		if database.RestoreFromRecovery && (source.RecoveryRegion != database.Spec.Region || source.Spec.Region == database.Spec.Region ||
+			source.Spec.PostgresMajor < database.Spec.PostgresMajor || source.ObservedGeneration != source.DesiredGeneration) {
+			return Database{}, false, ErrConflict
+		}
 		if source.State != StateReady || source.ProviderResourceID == "" ||
 			databaseDataResource(source) != database.RestoreSourceResourceID {
 			return Database{}, false, ErrConflict
@@ -448,6 +452,10 @@ func (s *MemoryStore) Release(ctx context.Context, databaseID, leaseToken string
 	}
 	database.State = next
 	database.LastErrorCode = errorCode
+	if errorCode == "" {
+		// The provider still working is not a failed attempt (PostgresStore).
+		database.AttemptCount = 0
+	}
 	database.LeaseToken = ""
 	database.LeaseUntil = time.Time{}
 	database.UpdatedAt = now

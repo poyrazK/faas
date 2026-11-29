@@ -128,7 +128,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -152,6 +152,11 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--release-secrets-request-id <ID>` | replay the printed encrypted staging request |  |
 | `--config-file <PATH>` | activate non-secret workload variables with an atomic verified release |  |
 | `--image <REF>` | deploy a digest-pinned container image |  |
+| `--docker-config <PATH>` | with --image, save the credential `docker login` stored for the image&#39;s registry (config.json or its directory, credential helpers included) to the app before deploying |  |
+| `--local-image <NAME>` | deploy a linux/amd64 image from this machine&#39;s Docker without a registry (uploads `docker save` output) |  |
+| `--boot` | with --local-image, first run the image with local Docker (as `doctor --boot` does) and stop before saving or uploading it if it crashes, listens on the wrong address, runs out of memory or fails --healthcheck-path, --healthcheck-grpc or its HEALTHCHECK |  |
+| `--boot-env-file <FILE>` | with --boot, KEY=VALUE lines for the local boot only (docker env-file format); nothing in it is uploaded |  |
+| `--image-archive <PATH>` | deploy a linux/amd64 image from a `docker save` archive without a registry |  |
 | `--tarball <PATH>` | deploy from a source tarball |  |
 | `--path <DIR>` | source directory (default: current directory) |  |
 | `--source <auto|head|worktree>` | local source policy (default: auto) | one of `auto` · `head` · `worktree` |
@@ -249,7 +254,7 @@ gregale deploy --path packages/api --source=worktree
 
 Check local source, an image or project prerequisites before deploying
 
-`gregale deploy check [--project] [--image <REF>] [--registry-user <USER>] [--registry-password-stdin] [--strict] [--app <SLUG>] [--project-slug <SLUG>] [--path <DIR>] [--source <MODE>] [--worktree] [--env <ENV>] [--from <ENV>] [--expected-state <SHA256>] [--atomic] [--add-services] [--verify] [--workers] [--worker-health] [--migrate] [--progressive] [--stabilize] [--sync-config] [--config-file <PATH>] [--secrets-file <PATH>]`
+`gregale deploy check [--project] [--image <REF>] [--registry-user <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--boot] [--env-file <FILE>] [--ram <MB>] [--healthcheck-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <NAME>] [--execution-mode <MODE>] [--strict] [--app <SLUG>] [--project-slug <SLUG>] [--path <DIR>] [--source <MODE>] [--worktree] [--env <ENV>] [--from <ENV>] [--expected-state <SHA256>] [--atomic] [--add-services] [--verify] [--workers] [--worker-health] [--migrate] [--progressive] [--stabilize] [--sync-config] [--config-file <PATH>] [--secrets-file <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -257,6 +262,14 @@ Check local source, an image or project prerequisites before deploying
 | `--image <REF>` | without --project: inspect this Linux/amd64 image without downloading layers |  |
 | `--registry-user <USER>` | without --project: registry username; requires --registry-password-stdin |  |
 | `--registry-password-stdin` | without --project: read the registry password or token from stdin |  |
+| `--docker-config <PATH>` | without --project: with --image, use the credentials `docker login` stored for the image&#39;s registry, from this config.json or its directory |  |
+| `--boot` | without --project: with --image, also run the image with local Docker and check it starts, answers GET / on 0.0.0.0:$PORT (gRPC health with --healthcheck-grpc) and stays up |  |
+| `--env-file <FILE>` | without --project: with --boot, pass KEY=VALUE lines from this file to the container |  |
+| `--ram <MB>` | without --project: with --boot, the container&#39;s memory limit in MB (default: --app&#39;s RAM, else your plan&#39;s default for a new app) |  |
+| `--healthcheck-path <PATH>` | without --project: with --boot, probe this readiness path instead of / and require 2xx |  |
+| `--healthcheck-grpc` | without --project: with --boot, probe standard gRPC health on $PORT and require SERVING |  |
+| `--healthcheck-grpc-service <NAME>` | without --project: with --healthcheck-grpc, the service name to check (default: the whole server) |  |
+| `--execution-mode <MODE>` | without --project: with --boot, the app&#39;s lifecycle mode (request\|service\|worker\|job); a worker must keep running and a job exit 0, with no HTTP check |  |
 | `--strict` | without --project: exit 1 on warnings |  |
 | `--app <SLUG>` | without --project: app whose env and secret names count as declared (defaults to linked context) |  |
 | `--project-slug <SLUG>` | with --project: project slug (defaults to linked context or selected directory) |  |
@@ -864,15 +877,15 @@ Writes functions/&lt;name&gt;/ with a handler whose config `gregale deploy` read
 
 Provision or attach PostgreSQL and inject DATABASE_URL
 
-`gregale add postgres --app <APP> [--env <SCOPE>] [--scope <SCOPE>] [--database <REF>] [--region <REGION>] [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--environment-key <KEY>] [--access <MODE>] [--wait-timeout <DURATION>]`
+`gregale add postgres [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--database <REF>] [--region <REGION>] [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--environment-key <KEY>] [--access <MODE>] [--wait-timeout <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <APP>` | app slug | required |
+| `--app <APP>` | app slug (defaults to the linked app) |  |
 | `--env <SCOPE>` | environment scope (defaults to linked project environment) |  |
 | `--scope <SCOPE>` | environment scope (alias for --env) |  |
 | `--database <REF>` | existing database ID or name |  |
-| `--region <REGION>` | provider-neutral region when creating |  |
+| `--region <REGION>` | region for a new database (default: the platform default) |  |
 | `--postgres-major <N>` | PostgreSQL major version |  |
 | `--class <CLASS>` | service class | one of `development` · `burstable` · `production` |
 | `--availability <MODE>` | availability mode | one of `single_zone` · `high_availability` |
@@ -885,14 +898,15 @@ Provision or attach PostgreSQL and inject DATABASE_URL
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket --app <APP> [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <APP>` | app slug | required |
+| `--app <APP>` | app slug (defaults to the linked app) |  |
 | `--env <SCOPE>` | environment scope (defaults to linked project environment) |  |
 | `--scope <SCOPE>` | environment scope (alias for --env) |  |
 | `--region <REGION>` | object-storage region |  |
+| `--object-lock` | create the bucket with Object Lock (permanent; keeps every version) |  |
 | `--public` | serve objects publicly from the app host |  |
 | `--serve-at <PATH>` | public mount path |  |
 | `--permission <MODE>` | compute binding permission | one of `read` · `write` · `read_write` |
@@ -905,11 +919,11 @@ Provision or attach object storage and inject sealed S3 settings
 
 Set up the AI gateway for an app in one step
 
-`gregale add ai --app <APP> --provider <PROVIDER> [--integration <ID>] [--name <NAME>] [--origin <URL>] [--region <REGION>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--no-env] [--env <SCOPE>]`
+`gregale add ai [--app <APP>] --provider <PROVIDER> [--integration <ID>] [--name <NAME>] [--origin <URL>] [--region <REGION>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--no-env] [--env <SCOPE>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <APP>` | app slug | required |
+| `--app <APP>` | app slug (defaults to the linked app) |  |
 | `--provider <PROVIDER>` | AI provider | required; one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` |
 | `--integration <ID>` | existing AI integration to bind instead of creating one |  |
 | `--name <NAME>` | integration name (default the provider) |  |
@@ -1284,11 +1298,11 @@ gregale release wait 00000000000000000000000000000001 --rollout --progress
 
 Verify an application response from an exact live deployment
 
-`gregale release verify --app <SLUG> [--path <PATH>] [--project-id <UUID>] [--environment-id <UUID>] <deployment-uuid>`
+`gregale release verify [--app <SLUG>] [--path <PATH>] [--project-id <UUID>] [--environment-id <UUID>] <deployment-uuid>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <SLUG>` |  | required |
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
 | `--path <PATH>` | app-relative GET path (default /) |  |
 | `--project-id <UUID>` | project identity for a named environment (looked up when omitted) |  |
 | `--environment-id <UUID>` | environment identity for a named environment (looked up when omitted) |  |
@@ -2400,14 +2414,15 @@ List registry credentials
 
 Set a registry credential
 
-`gregale registry set --app <slug> --registry <host> --user <user> [--password-stdin]`
+`gregale registry set --app <slug> --registry <host> [--user <user>] [--password-stdin] [--docker-config <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug | required |
 | `--registry <host>` | registry host | required |
-| `--user <user>` | registry username | required |
+| `--user <user>` | registry username (required unless --docker-config) |  |
 | `--password-stdin` | read the registry password/token from stdin |  |
+| `--docker-config <PATH>` | copy the credential `docker login` stored for --registry from this config.json or its directory, including credential helpers |  |
 
 ### registry delete
 
@@ -3021,7 +3036,7 @@ Change an app&#39;s settings
 | `--no-require-authn` | disable the per-deployment token requirement |  |
 | `--platform-tenant-required` | require verified customer identity on app traffic (Hobby and above) |  |
 | `--no-platform-tenant-required` | allow app traffic without verified customer identity |  |
-| `--maintenance` | put every request into 503 maintenance mode |  |
+| `--maintenance` | put every request into 503 maintenance mode; queued, async and cron deliveries wait until it is off |  |
 | `--no-maintenance` | resume normal request handling |  |
 | `--streaming-enabled` | enable streamed responses (plan eligibility is checked by the API) |  |
 | `--no-streaming-enabled` | use buffered responses |  |
@@ -3465,7 +3480,7 @@ gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
 
 Remove named sealed secrets (alias: rm)
 
-`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [<KEY>...]`
+`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [--yes] [<KEY>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3477,6 +3492,7 @@ Remove named sealed secrets (alias: rm)
 | `--wait-for-ack` | wait until every active authorized runtime confirms it removed the secret |  |
 | `--timeout <DURATION>` | maximum time to wait for runtime acknowledgements (requires --wait-for-ack) |  |
 | `--no-guard` | do not open a config guard for this change |  |
+| `--yes` | accepted for scripts; removing named keys does not prompt |  |
 
 Examples:
 
@@ -3942,11 +3958,12 @@ Bind a custom domain to an app or project environment
 
 Remove a custom domain binding
 
-`gregale domain delete [--yes] <domain>`
+`gregale domain delete [--yes] [--app <SLUG>] <domain>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--yes` | confirm removal without prompting |  |
+| `--app <SLUG>` | refuse unless the domain is bound to this app |  |
 
 ### domain verify
 
@@ -4058,7 +4075,7 @@ gregale edge rule waf review --app my-api
 gregale edge rule waf review --app my-api --rule RULE_ID --since 24h
 ```
 
-Each group is assessed: likely_false_positive (a documented false positive, or many clients flagged on one path), likely_attack (clients flagged on many paths), excluded or review.
+Each group is assessed: likely_false_positive (a documented false positive), likely_attack (clients flagged on many paths), excluded or review (read the examples; a path flagged from many clients looks like a false positive but also like a few addresses probing it).
 
 Detections are sampled, so counts are lower bounds.
 
@@ -4263,7 +4280,7 @@ Add an edge rule
 | `--app <slug>` | app slug | required |
 | `--kind <KIND>` | rule kind | required; one of `route` · `rewrite` · `redirect` · `headers` · `cors` · `jwt` · `ip` · `validate` · `limit` · `geo` · `maintenance` · `throttle` · `budget` · `cache` · `respond` · `retry` · `circuit_breaker` · `waf` · `async` · `challenge` |
 | `--match-host <HOST>` | host to match; @app covers every host the app serves | required |
-| `--match-path <PATH>` | path glob to match (default / covers only the root; /** covers every path) |  |
+| `--match-path <PATH>` | path glob to match (default / covers only the root, except /** for waf and challenge; /** covers every path) |  |
 | `--match-method <METHOD>` | HTTP method to match (repeat for multiple) |  |
 | `--match-header <Name=Value>` | exact request header selector (repeat) |  |
 | `--priority <N>` | match priority; lower wins (default 100) |  |
@@ -4949,11 +4966,11 @@ Show monthly managed PostgreSQL usage and guardrail state
 
 Create a managed PostgreSQL database
 
-`gregale postgres create --region <REGION> [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--storage-bytes <N>] [--restore-window-seconds <N>] <name>`
+`gregale postgres create [--region <REGION>] [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--storage-bytes <N>] [--restore-window-seconds <N>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--region <REGION>` | provider-neutral region | required |
+| `--region <REGION>` | region (default: the platform default) |  |
 | `--postgres-major <N>` | PostgreSQL major version |  |
 | `--class <CLASS>` | service class | one of `development` · `burstable` · `production` |
 | `--availability <MODE>` | availability mode | one of `single_zone` · `high_availability` |
@@ -4964,7 +4981,7 @@ Create a managed PostgreSQL database
 Examples:
 
 ```sh
-gregale postgres create orders --region us-east-2 --class development --scale-to-zero
+gregale postgres create orders --class development --scale-to-zero
 ```
 
 ### postgres get
@@ -5083,6 +5100,25 @@ Drop a custom role; what it owns goes to the schema owner
 |---|---|---|
 | `--yes` | skip the typed confirmation |  |
 
+### postgres activity
+
+Show what kept a database awake: starts, causes and what to do
+
+`gregale postgres activity [--since <PERIOD>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <PERIOD>` | period: a duration such as 24h or 7d, or an RFC 3339 time (default 24h) |  |
+
+Examples:
+
+```sh
+gregale postgres activity orders-db
+gregale postgres activity orders-db --since 7d
+```
+
+Causes are best guesses from timing: wake-with-app, a cron, a request, an app connecting at start, a running app, or a client outside Gregale. Starts are kept 30 days.
+
 ### postgres restore
 
 Restore a database to a new database
@@ -5091,7 +5127,7 @@ Restore a database to a new database
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name for the restored database | required |
+| `--name <NAME>` | name for the restored database when creating a copy | required |
 | `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
 | `--switch <APP>` | move this app to the copy, keeping its code |  |
 | `--env <SCOPE>` | with --switch: environment whose bindings move |  |
@@ -5619,7 +5655,7 @@ Show or wait for a durable realtime drain
 
 List managed realtime endpoints
 
-`gregale realtime list <app>`
+`gregale realtime list [<app>]`
 
 ### realtime get
 
@@ -5854,7 +5890,7 @@ List cron rules
 
 Schedule a POST to an app path, or a deployment command
 
-`gregale cron create [--at <RFC3339>] [--in <DURATION>] [--interactive] [--app <slug>] [--schedule <EXPR>] [--path <PATH>] [--command <EXEC>] [--arg <ARG>] [--shell] [--timeout-seconds <N>] [--max-output-bytes <N>] [--timezone <TZ>] [--skip-if-running] [--retry-max] [--retry-backoff-seconds] [--schedule-policy <JSON>] [--failure-rules <JSON>]`
+`gregale cron create [--at <RFC3339>] [--in <DURATION>] [--interactive] [--app <slug>] [--schedule <EXPR>] [--path <PATH>] [--command <EXEC>] [--arg <ARG>] [--shell] [--timeout-seconds <N>] [--max-output-bytes <N>] [--timezone <TZ>] [--skip-if-running] [--retry-max <N>] [--retry-backoff-seconds <N>] [--schedule-policy <JSON>] [--failure-rules <JSON>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5871,8 +5907,8 @@ Schedule a POST to an app path, or a deployment command
 | `--max-output-bytes <N>` | captured output limit (default 1048576 bytes) |  |
 | `--timezone <TZ>` | IANA timezone (default UTC) |  |
 | `--skip-if-running` | skip fires while the previous run is active |  |
-| `--retry-max` | additional command attempts after failure or timeout |  |
-| `--retry-backoff-seconds` | base retry delay; doubles per attempt |  |
+| `--retry-max <N>` | additional command attempts after failure or timeout |  |
+| `--retry-backoff-seconds <N>` | base retry delay; doubles per attempt |  |
 | `--schedule-policy <JSON>` | versioned schedule policy JSON |  |
 | `--failure-rules <JSON>` | versioned failure and outcome-code rules JSON |  |
 
@@ -5902,7 +5938,7 @@ Show one cron rule
 
 Update one cron rule
 
-`gregale cron update [--interactive] [--app <SLUG>] [--schedule <EXPR>] [--path <PATH>] [--timezone <TZ>] [--enable] [--disable] [--skip-if-running] [--allow-overlap] [--retry-max] [--retry-backoff-seconds <N>] [--schedule-policy <JSON>] [--failure-rules <JSON>] [--clear-schedule-policy] [--clear-failure-rules] [<id>]`
+`gregale cron update [--interactive] [--app <SLUG>] [--schedule <EXPR>] [--path <PATH>] [--timezone <TZ>] [--enable] [--disable] [--skip-if-running] [--allow-overlap] [--retry-max <N>] [--retry-backoff-seconds <N>] [--schedule-policy <JSON>] [--failure-rules <JSON>] [--clear-schedule-policy] [--clear-failure-rules] [<id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5915,7 +5951,7 @@ Update one cron rule
 | `--disable` | disable the cron |  |
 | `--skip-if-running` | skip fires while a previous run is active |  |
 | `--allow-overlap` | allow scheduled fires to overlap |  |
-| `--retry-max` | additional command attempts after failure or timeout |  |
+| `--retry-max <N>` | additional command attempts after failure or timeout |  |
 | `--retry-backoff-seconds <N>` | base retry delay; doubles per attempt |  |
 | `--schedule-policy <JSON>` | replace versioned schedule policy JSON |  |
 | `--failure-rules <JSON>` | replace versioned failure and outcome-code rules JSON |  |
@@ -7294,21 +7330,23 @@ Create a local stored workflow starter with simulation samples
 
 List stored workflow versions and ownership for an app
 
-`gregale workflow stored list --app <SLUG>`
+`gregale workflow stored list --app <SLUG> [--env <ENV>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 
 #### workflow stored get
 
 Inspect stored workflow state or export a definition
 
-`gregale workflow stored get --app <SLUG> --name <NAME> [--definition-out <PATH>] [--published]`
+`gregale workflow stored get --app <SLUG> [--env <ENV>] --name <NAME> [--definition-out <PATH>] [--published]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--definition-out <PATH>` | export the selected definition as JSON to a new file |  |
 | `--published` | export the published definition instead of the draft |  |
@@ -7407,11 +7445,12 @@ Reports each run&#39;s outcome.
 
 Stop future scheduled and event-triggered admissions
 
-`gregale workflow stored pause --app <SLUG> --name <NAME> --expected-version <N>`
+`gregale workflow stored pause --app <SLUG> [--env <ENV>] --name <NAME> --expected-version <N>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--expected-version <N>` | current stored workflow version | required |
 
@@ -7419,11 +7458,12 @@ Stop future scheduled and event-triggered admissions
 
 Resume automatic scheduled and event-triggered admissions
 
-`gregale workflow stored resume --app <SLUG> --name <NAME> --expected-version <N>`
+`gregale workflow stored resume --app <SLUG> [--env <ENV>] --name <NAME> --expected-version <N>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--expected-version <N>` | current stored workflow version | required |
 
@@ -7437,11 +7477,12 @@ Inspect immutable published snapshots
 
 List published revisions for a stored workflow
 
-`gregale workflow stored revisions list --app <SLUG> --name <NAME> [--limit <N>] [--offset <N>]`
+`gregale workflow stored revisions list --app <SLUG> [--env <ENV>] --name <NAME> [--limit <N>] [--offset <N>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--limit <N>` | page size (1..100, default 50) |  |
 | `--offset <N>` | number of revisions to skip |  |
@@ -7450,11 +7491,12 @@ List published revisions for a stored workflow
 
 Inspect a revision or export its definition
 
-`gregale workflow stored revisions show --app <SLUG> --name <NAME> --revision <N> [--definition-out <PATH>]`
+`gregale workflow stored revisions show --app <SLUG> [--env <ENV>] --name <NAME> --revision <N> [--definition-out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--revision <N>` | published revision number | required |
 | `--definition-out <PATH>` | export the definition as JSON to a new file |  |
@@ -7476,11 +7518,12 @@ Restore a published revision as a draft
 
 Delete a stored workflow using its current version
 
-`gregale workflow stored delete --app <SLUG> --name <NAME> --expected-version <N> --yes [--restore-manifest]`
+`gregale workflow stored delete --app <SLUG> [--env <ENV>] --name <NAME> --expected-version <N> --yes [--restore-manifest]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--expected-version <N>` | current stored workflow version | required |
 | `--yes` | required explicit confirmation of stored workflow deletion | required |
@@ -7521,11 +7564,12 @@ Does not run steps.
 
 Save a stored workflow definition as a draft
 
-`gregale workflow stored apply --app <SLUG> --file <PATH> --expected-version <N>`
+`gregale workflow stored apply --app <SLUG> [--env <ENV>] --file <PATH> --expected-version <N>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--file <PATH>` | YAML or JSON definition file | required |
 | `--expected-version <N>` | current version; use 0 for a new draft | required |
 
@@ -7533,11 +7577,12 @@ Save a stored workflow definition as a draft
 
 Publish the current stored workflow draft
 
-`gregale workflow stored publish --app <SLUG> --name <NAME> --expected-version <N> [--take-over-manifest] [--scenarios <PATH>] [--require-coverage]`
+`gregale workflow stored publish --app <SLUG> [--env <ENV>] --name <NAME> --expected-version <N> [--take-over-manifest] [--scenarios <PATH>] [--require-coverage]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug | required |
+| `--env <ENV>` | project environment that holds the workflow (default production) (also --environment) |  |
 | `--name <NAME>` | stored workflow name | required |
 | `--expected-version <N>` | current version of the draft | required |
 | `--take-over-manifest` | explicitly take over YAML ownership |  |
@@ -7765,7 +7810,7 @@ gregale workflow schedule simulate --app billing --workflow nightly --at 2027-03
 
 Trigger a new workflow run
 
-`gregale workflow run [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] [--app <slug>] [--input <JSON>] [--input-file <PATH|->] [--idempotency-key <KEY>] <workflow-name>`
+`gregale workflow run [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] [--app <slug>] [--input <JSON>] [--input-file <PATH|->] [--idempotency-key <KEY>] [--env <ENV>] <workflow-name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7776,6 +7821,7 @@ Trigger a new workflow run
 | `--input <JSON>` | JSON input payload (default {}; excludes --input-file) |  |
 | `--input-file <PATH|->` | read one JSON value from a file, or - for stdin; maximum 1 MiB; excludes --input |  |
 | `--idempotency-key <KEY>` | stable key for retrying an uncertain run start |  |
+| `--env <ENV>` | project environment whose live deployment runs it (default production) (also --environment) |  |
 
 Examples:
 
@@ -8597,29 +8643,35 @@ Send a marked test notification
 
 Delete a channel
 
-`gregale alert channel delete <channel-id>`
+`gregale alert channel delete [--yes] <channel-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete without prompting on a terminal |  |
 
 ### alert list
 
 List alert rules
 
-`gregale alert list [--app <slug>]`
+`gregale alert list [--app <slug>] [--env <ENV>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--env <ENV>` | project environment whose rules to list; omitted is production (also --environment) |  |
 
 ### alert create
 
 Add an alert rule
 
-`gregale alert create [--app <slug>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
+`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -8627,6 +8679,8 @@ Add an alert rule
 | `--edge-rule-id <ID>` | edge rule for edge_rule_hits / edge_rule_log_hits (empty = all rules) |  |
 | `--mcp-readiness-scope <SCOPE>` | readiness environment; omitted means all environments (immutable) |  |
 | `--failure-source <SOURCE>` | any\|cron\|queue\|delayed_task\|async_invoke\|inbound_webhook |  |
+| `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
+| `--cron <CRON_ID>` | with --failure-source cron: count only this cron&#39;s invocations (see gregale cron list) |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
@@ -8682,7 +8736,7 @@ gregale alert deliveries --app my-api --interactive
 
 Update one alert rule
 
-`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [<alert-id>]`
+`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [<alert-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8690,7 +8744,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -8700,6 +8754,8 @@ Update one alert rule
 | `--post-deploy-rollback-window <duration>` | completed-release rollback window (0 off; up to 1h) |  |
 | `--webhook-secret-stdin` | read the replacement webhook secret from stdin |  |
 | `--notify-resolved` | send the webhook alert.resolved events (=false turns them off) |  |
+| `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
+| `--cron <CRON_ID>` | cron failure rule: count only this cron&#39;s invocations (--cron= clears) |  |
 
 Examples:
 
@@ -10054,7 +10110,7 @@ gregale mcp server diff --before baseline.json --after candidate.json --check --
 
 ### mcp client
 
-tools · call · complete · prompts · render · resources · read · watch · status · wait · respond · cancel
+tools · call · complete · prompts · render · resources · read · watch · status · inbox · group · wait · respond · cancel
 
 #### mcp client tools
 
@@ -10306,7 +10362,7 @@ Read the status or result of a previously returned task handle
 | `--arguments-file <PATH>` | JSON file containing tool or prompt arguments |  |
 | `--name <NAME>` | connection name (config) |  |
 | `--timeout <DURATION>` | total diagnostic timeout (default 30s) |  |
-| `--task-id <ID>` | opaque task ID (task-get, task-wait or task-cancel) |  |
+| `--task-id <ID>` | opaque task ID (task-get, task-wait, task-respond or task-cancel) |  |
 | `--metadata-only` | show Task metadata and next action |  |
 | `--read-result` | read a completed Task result from a private receipt |  |
 | `--task-submission-key <UUID>` | find a retained Task by saved UUIDv7 |  |
@@ -10318,6 +10374,179 @@ Examples:
 
 ```sh
 gregale mcp client status --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe840
+```
+
+#### mcp client inbox
+
+List your retained Task metadata on a server
+
+`gregale mcp client inbox [--url <URL>] [--app <SLUG>] [--endpoint <PATH>] [--token-env <ENV>] [--status <STATUS>] [--limit <N>] [--cursor <CURSOR>] [--follow] [--once] [--wait-timeout <DURATION>] [--checkpoint-file <FILE>] [--interval <DURATION>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | full MCP endpoint URL |  |
+| `--app <SLUG>` | resolve a Gregale app&#39;s public endpoint |  |
+| `--endpoint <PATH>` | endpoint path with --app (default /mcp) |  |
+| `--token-env <ENV>` | environment variable containing an MCP client token |  |
+| `--status <STATUS>` | filter by retained Task status | one of `working` · `input_required` · `completed` · `failed` · `cancelled` |
+| `--limit <N>` | maximum entries on this page (1–50, default 20) |  |
+| `--cursor <CURSOR>` | nextCursor from the previous page (single-page reads) |  |
+| `--follow` | follow new and changed inbox entries as JSON lines (also --watch) |  |
+| `--once` | exit after printing one inbox event (requires --watch) |  |
+| `--wait-timeout <DURATION>` | total time to wait for the first event (requires --watch --once) |  |
+| `--checkpoint-file <FILE>` | save inbox watch progress to a private file (requires --watch) |  |
+| `--interval <DURATION>` | time between watch scans (1s–1h, default 30s) |  |
+| `--timeout <DURATION>` | deadline for one inbox read or watch scan (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client inbox --app my-mcp --token-env MCP_TOKEN --status input_required
+gregale mcp client inbox --app my-mcp --token-env MCP_TOKEN --status input_required --watch
+```
+
+#### mcp client group
+
+status · stop · watch · ack · submit · review · respond
+
+`gregale mcp client group <status|stop|watch|ack|submit|review|respond>`
+
+##### mcp client group status
+
+Read the current status of a saved Node SDK Task group
+
+`gregale mcp client group status --url <URL> --token-env <ENV> --group <DIR> [--include-results] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL used to save the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private group directory saved by the Node SDK | required |
+| `--include-results` | include retained results and execution errors |  |
+| `--timeout <DURATION>` | total Task read deadline (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client group status --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports
+```
+
+##### mcp client group stop
+
+Stop a saved Node SDK Task group and request cancellation
+
+`gregale mcp client group stop --url <URL> --token-env <ENV> --group <DIR> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL used to save the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private group directory saved by the Node SDK | required |
+| `--timeout <DURATION>` | total group stop deadline (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client group stop --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports
+```
+
+##### mcp client group watch
+
+Stream status changes of a saved Node SDK Task group
+
+`gregale mcp client group watch --url <URL> --token-env <ENV> --group <DIR> [--interval <DURATION>] [--timeout <DURATION>] [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL used to save the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private group directory saved by the Node SDK | required |
+| `--interval <DURATION>` | polling interval when a stream is unavailable (default 2s) |  |
+| `--timeout <DURATION>` | total group watch deadline (default 2m) |  |
+| `--resume` | skip updates acknowledged from the CLI or Node SDK |  |
+
+Examples:
+
+```sh
+gregale mcp client group watch --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports
+```
+
+##### mcp client group ack
+
+Acknowledge a handled update in a saved Task group
+
+`gregale mcp client group ack --group <DIR> --update-id <ID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--group <DIR>` | private group directory saved by the Node SDK | required |
+| `--update-id <ID>` | updateId from a Task group watch event | required |
+
+Examples:
+
+```sh
+gregale mcp client group ack --group ./reports --update-id UPDATE_ID
+```
+
+##### mcp client group submit
+
+Submit or continue a recoverable group of owner-bound Tasks
+
+`gregale mcp client group submit --url <URL> --token-env <ENV> --group <DIR> --plan <FILE> [--retry-unconfirmed] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL for the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private interoperable Task group directory | required |
+| `--plan <FILE>` | JSON file with the original tool calls in order | required |
+| `--retry-unconfirmed` | retry recorded submissions after a Task-not-found lookup |  |
+| `--timeout <DURATION>` | total group submission deadline (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client group submit --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --plan ./calls.json
+```
+
+##### mcp client group review
+
+Export private reviewed-input templates for paused Task group members
+
+`gregale mcp client group review --url <URL> --token-env <ENV> --group <DIR> --out-dir <DIR> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL used to save the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private interoperable Task group directory | required |
+| `--out-dir <DIR>` | private directory for new reviewed-input templates | required |
+| `--timeout <DURATION>` | total group review deadline (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client group review --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --out-dir ./reviews
+```
+
+##### mcp client group respond
+
+Apply selected reviewed inputs to Tasks in a saved group
+
+`gregale mcp client group respond --url <URL> --token-env <ENV> --group <DIR> --reviewed-input-file <FILE>... [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | MCP endpoint URL used to save the group | required |
+| `--token-env <ENV>` | environment variable containing a current MCP client token | required |
+| `--group <DIR>` | private interoperable Task group directory | required |
+| `--reviewed-input-file <FILE>` | private completed review file (repeatable) | required |
+| `--timeout <DURATION>` | total group response deadline (default 30s) |  |
+
+Examples:
+
+```sh
+gregale mcp client group respond --url https://reports.example.com/mcp --token-env MCP_TOKEN --group ./reports --reviewed-input-file ./reviews/member-0-input.json --reviewed-input-file ./reviews/member-2-input.json
 ```
 
 #### mcp client wait
@@ -10341,7 +10570,7 @@ Resume waiting for a task to finish
 | `--arguments-file <PATH>` | JSON file containing tool or prompt arguments |  |
 | `--name <NAME>` | connection name (config) |  |
 | `--timeout <DURATION>` | total task wait timeout (default 5m) |  |
-| `--task-id <ID>` | opaque task ID (task-get, task-wait or task-cancel) |  |
+| `--task-id <ID>` | opaque task ID (task-get, task-wait, task-respond or task-cancel) |  |
 | `--task-receipt <FILE>` | resume a retained Task from a private receipt instead of supplying the Task ID |  |
 | `--interactive` | answer modern MCP task input forms in the terminal |  |
 | `--input-responses-file <PATH>` | JSON file with elicitation responses keyed by request ID |  |
@@ -10359,7 +10588,7 @@ gregale mcp client wait --app my-mcp --task-id 786512e2-9e0d-44bd-8f29-789f320fe
 
 Submit reviewed Task input and return a status snapshot
 
-`gregale mcp client respond [--url <URL>] [--app <SLUG>] [--endpoint <PATH>] [--token-env <ENV>] --task-receipt <FILE> --reviewed-input-file <FILE> [--timeout <DURATION>] [<slug>]`
+`gregale mcp client respond [--url <URL>] [--app <SLUG>] [--endpoint <PATH>] [--token-env <ENV>] [--task-receipt <FILE>] [--task-id <ID>] --reviewed-input-file <FILE> [--timeout <DURATION>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -10367,7 +10596,8 @@ Submit reviewed Task input and return a status snapshot
 | `--app <SLUG>` | resolve a Gregale app&#39;s public endpoint |  |
 | `--endpoint <PATH>` | endpoint path with --app (default /mcp) |  |
 | `--token-env <ENV>` | environment variable containing an MCP client token |  |
-| `--task-receipt <FILE>` | private receipt for the retained Task | required |
+| `--task-receipt <FILE>` | private receipt for the retained Task |  |
+| `--task-id <ID>` | Task ID from the inbox or a Task submission |  |
 | `--reviewed-input-file <FILE>` | answer forms from a reviewed private Task input template | required |
 | `--timeout <DURATION>` | total request timeout (default 30s) |  |
 
@@ -10375,6 +10605,7 @@ Examples:
 
 ```sh
 gregale mcp client respond --app my-mcp --token-env MCP_TOKEN --task-receipt ./task.json --reviewed-input-file ./reviewed-input.json
+gregale mcp client respond --app my-mcp --token-env MCP_TOKEN --task-id 786512e2-9e0d-44bd-8f29-789f320fe840 --reviewed-input-file ./reviewed-input.json
 ```
 
 #### mcp client cancel
@@ -10398,7 +10629,7 @@ Request cooperative cancellation of a previously returned task
 | `--arguments-file <PATH>` | JSON file containing tool or prompt arguments |  |
 | `--name <NAME>` | connection name (config) |  |
 | `--timeout <DURATION>` | total diagnostic timeout (default 30s) |  |
-| `--task-id <ID>` | opaque task ID (task-get, task-wait or task-cancel) |  |
+| `--task-id <ID>` | opaque task ID (task-get, task-wait, task-respond or task-cancel) |  |
 | `--task-receipt <FILE>` | cancel a retained Task from a private receipt instead of supplying the Task ID |  |
 
 Examples:
@@ -11443,6 +11674,12 @@ Show seat usage
 ### org list
 
 List orgs
+
+`gregale org list [--all]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--all` | include deleted organizations (their slugs are released 30 days after deletion) |  |
 
 ### org create
 

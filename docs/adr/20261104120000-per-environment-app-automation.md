@@ -436,3 +436,103 @@ consumers; (2) platform-tenant consumer creation writes `ON CONFLICT (app_id,
 COALESCE(environment_id, zero uuid), external_ref)`, the per-environment
 index; (3) once every apid runs (2), the contract migration drops the
 app-wide indexes and full clones copy consumers, keys and plan assignments.
+
+### Alert rules (detail, 2026-11-26)
+
+- `alert_rules.environment_id` (NULL is production) names one of the app's
+  project environments; a trigger checks it and keeps it fixed, and the
+  environment's deletion removes its rules. Account-wide rules are
+  production's.
+- **What a stage rule reads.** The gateway's per-environment request series
+  from ADR-744 (amendment 2026-11-23):
+  `gateway_environment_request_duration_seconds{app,scope,class}` and
+  `gateway_environment_capacity_refusals_total{app,scope}`, labelled by
+  environment slug and recorded for production (`production`, or `default`
+  for a legacy app) as well as stages. This amendment adds
+  `gateway_environment_cold_boot_total{app,scope}` beside them. A stage
+  rule reads its stage's slug (looked up from `environment_id`). Failed
+  invocations already carry their environment.
+- **Production rules leave stages out.** A production rule's request
+  metrics are the app-wide series minus every non-production scope's, and
+  its failed-invocation counts take only invocations without an
+  environment, so a stage's traffic fires only the stage's rules. Anomaly
+  baselines (ADR-744) keep reading the whole app. Production's other
+  readers of the account's rules (the app's dashboard alerts and preset
+  cards, preset lookup, the platform outage notice's "owner already has an
+  error-rate rule" check) skip stage rules. A stage rule's webhook payloads
+  carry `app_id` and `environment_id`.
+- **Not to be confused with `environment_scope`** (ADR-744): that is a
+  production rule's anomaly baseline read over one environment's traffic.
+  A rule has at most one of the two: `environment_scope` needs an anomaly
+  comparison, and a stage rule a fixed one.
+- **A stage rule can run** on `request_count`, `error_rate_pct`,
+  `latency_p50_ms`, `latency_p95_ms`, `latency_p99_ms`, `cold_start_pct` or
+  `failed_invocations`, with `gt`, `gte`, `lt` or `lte` and a webhook action
+  (`alert_rules_environment_enabled_chk`). The API refuses creating any
+  other stage rule, and refuses enabling one; a clone's paused copy of such
+  a rule can be edited or deleted. Notification channels work as for
+  production.
+- API and CLI take `environment` on the app's alert list and create routes.
+- **Release.** An N-1 meterd would evaluate a stage rule over the whole app,
+  and an N-1 gateway does not count environment hosts, so creating or
+  enabling a stage rule waits for the apid runtime key
+  `stage_alert_rules_enabled` (default off), turned on once every meterd and
+  gatewayd-internal runs this release.
+- Rule names become unique per app and environment
+  (`alert_rules_app_environment_name_uniq`); the app-wide
+  `alert_rules_app_name_uniq` is dropped by the contract release that also
+  lets a full clone copy rules paused, as for consumers. Until then a stage
+  rule's name must differ from production's.
+
+### Stored workflows (detail, 2026-11-27)
+
+- **Storage first, then the runtime.** Before this, runs, schedule
+  cursors, event and webhook starts all used production's live deployment
+  (`scope = 'default'`). The owner chose to land storage first and the
+  runtime (manual and schedule triggers on the stage's own deployment) as
+  the next slice; both now ship together on the same runtime key.
+- `stored_workflows.environment_id` (NULL is production) names one of the
+  app's project environments; a trigger checks it and keeps it fixed, and
+  the environment's deletion removes its workflows.
+  `stored_workflow_revisions.environment_id` is copied from the workflow by a
+  trigger, whichever release writes the revision.
+- **A stage runs its manual and schedule workflows** on its own live
+  deployment (`deployments.scope` = the stage's slug); the ADR's "HTTP and
+  cron" triggers are manual API starts and schedules. Event and webhook
+  workflows stay disabled in a stage
+  (`stored_workflows_environment_enabled_chk`): publish leaves them off and
+  enable refuses them. `app_workflow_definitions()` (production's runnable
+  definitions, read by schedules, events, webhooks and manual starts on N
+  and N-1) and `ListStoredWorkflows` take production's workflows only.
+- A manual start takes `?environment=` on `POST
+  /v1/apps/{slug}/workflows/{name}/runs` (`gregale workflow run
+  --environment`): it pins the run to the stage's live deployment and
+  overlays the stage's runnable stored workflows (never production's) on
+  that deployment's code workflows. Steps already reach the run's
+  deployment through the revision header. A stage's run start is a stage
+  write, so it waits for the runtime key too, and its idempotency
+  fingerprint includes the scope (production's stays as N-1 stored it), so
+  a key never replays another environment's run.
+- `WorkflowMaxPerApp` counts every environment's stored workflows of the
+  app. Revision reads filter by environment, so a name freed in one
+  environment never shows or restores the other's history.
+- schedd runs a second schedule pass over stage candidates (an enabled
+  stage schedule workflow and a live stage deployment). Its cursors live
+  in `stage_workflow_schedule_cursors`, keyed by (environment, name), so
+  production's cursor pruning on N and N-1 never removes them; publishing,
+  disabling or deleting the workflow clears its cursor.
+- A workflow is reached only through its own environment. The routes take
+  `environment`; a stage supports list, get, save, publish, disable, delete
+  and its revisions, and refuses the routes that test, verify, watch or
+  restore a workflow (501). Stage writes wait for the apid runtime key
+  `stage_stored_workflows_enabled` (default off), turned on once every apid
+  and schedd runs this release, since N-1 apid lists every workflow of the
+  app and N-1 schedd has no stage schedule pass.
+- Names become unique per app and environment
+  (`stored_workflows_app_environment_name_uniq`). `stored_workflows_pkey`
+  stays `(app_id, name)` until the contract release, so a stage's workflow
+  name must differ from production's; the workflow-keyed side tables
+  (failure policies, live suites, publish receipts) move to the
+  per-environment identity in that release, which also lets a full clone
+  copy workflows disabled.
+

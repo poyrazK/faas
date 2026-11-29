@@ -2167,6 +2167,10 @@ func humanizeYAMLLine(raw string) string {
 		msg := fmt.Sprintf("line %s: unknown key %q%s", m[1], m[2], where)
 		if near := nearestKey(m[2], keys); near != "" {
 			msg += fmt.Sprintf("; did you mean %q?", near)
+		} else if where == "" && (m[2] == "name" || m[2] == "app" || m[2] == "slug") {
+			// Prod hunt r57: `name: my-worker` was refused with no way
+			// forward; the app name is not a gregale.yaml key.
+			msg += "; the app name is not set in gregale.yaml: deploy with --name SLUG, or `gregale link --app SLUG` once in this directory"
 		}
 		return msg
 	}
@@ -2688,9 +2692,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 			return fmt.Errorf("database[%d]: env: %w", i, problem)
 		}
 		access := dependency.EffectiveAccess()
-		if access != "read_write" && access != "read_only" && access != "migration" && access != "data_api" && access != "auth" && access != "session" {
+		if access != "read_write" && access != "read_only" && access != "migration" && access != "data_api" && access != "auth" && access != "session" && access != "replica_only" {
 			// auth (application Auth, ADR-1190) is accepted but not yet listed.
-			return fmt.Errorf("database[%d]: access %q not in {read_write, read_only, migration, data_api, session}", i, access)
+			return fmt.Errorf("database[%d]: access %q not in {read_write, read_only, migration, data_api, session, replica_only}", i, access)
 		}
 		// A database dependency targets one environment variable on one
 		// workload. Different databases must not silently compete for the

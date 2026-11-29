@@ -44,23 +44,54 @@ wake. A cache binds only to an app that exists, so for a new app deploy once,
 bind, and deploy again. An app that needs Redis to start fails that first
 deploy's health check; the deploy after binding fixes it.
 
-Binding also lets the app call the cache. An app in a project reaches only its
-own project's services under the default `project` policy, and a cache is not
-part of any project, so the binding is what lets it connect. To take that
-away:
+Binding also lets a project app call the cache. An app in a project reaches
+only its own project's services under the default `project` policy, and a
+cache is not part of any project, so the binding is what lets it connect. To
+take that away:
 
 ```bash
 gregale redis unbind sessions --app web
 ```
 
-The app's `REDIS_URL` stays set until you remove it with `gregale env unset`;
-its connections are refused from then on.
+The project app's `REDIS_URL` stays set until you remove it with
+`gregale env unset`; its connections are refused from then on.
 
-Caches have no password. A cache has no public address, and only apps in the
-same account that are allowed to call it can connect, so clients configured
-with a bare `host:port` work too. An app that calls with the `account`
-service policy (`x-gregale-service-policy: account`) reaches every service in
-the account, caches included, without a binding.
+**An app outside a project reaches every cache in the account, bound or not.**
+Standalone apps keep `account` service reachability unless they opt into a
+declared policy ([internal services](internal-services.md)), so for them a
+binding only sets `REDIS_URL` and `unbind` does not refuse connections. To
+limit a standalone app to the services it names, set
+`service_binding_policy: "declared"` with its `service_binding_targets`.
+
+Caches have no password and no per-key or per-app permissions: any app that
+can connect can read, write and delete every key, `FLUSHALL` included. A
+cache has no public address, and only apps in the same account that are
+allowed to call it can connect, so clients configured with a bare
+`host:port` work too. An app that calls with the `account` service policy
+(`x-gregale-service-policy: account`) reaches every service in the account,
+caches included, without a binding. Keep data that one app must not see from
+another in a separate account, or put the apps in projects and bind only the
+apps that need each cache.
+
+## Run a command from your machine
+
+```bash
+gregale redis exec sessions PING
+gregale redis exec sessions LRANGE queue 0 -1
+gregale redis exec sessions --app worker -- GET user:42
+```
+
+A cache has no public address, so `gregale redis exec` sends the command from a
+short task in an app bound to the cache (`gregale redis get` lists them under
+*Bound to*). It uses the only bound app, or the one named with `--app`. The
+command goes through the same private address and binding as the app's own
+connections, and the reply prints the way `redis-cli` prints it. The app's image
+needs no Redis client; an app deployed before this command existed needs one
+redeploy.
+
+It sends one command per call and waits for one reply, so commands that stream
+(`SUBSCRIBE`, `MONITOR`) are refused. Put `--` before a command whose first
+word starts with a dash.
 
 ## Docker Compose
 
@@ -99,7 +130,8 @@ gregale redis restart sessions
 ```
 
 All three keep your data. A resize or update starts a new VM that copies the
-cache before it takes over; writes pause for a moment at the switch. Shrinking
+cache before it takes over; open connections are closed at the switch, so a
+client reconnects (most Redis clients do on their own). Shrinking
 below the data the cache holds needs `--evict`, which lets the cache evict keys
 by its policy. A restart saves the cache's memory and restores it. A parked
 cache, or one switching to its new VM during a resize or update, has nothing
@@ -109,8 +141,11 @@ running to restart; its next connection starts it with its data.
 
 - Commands that change the server (`CONFIG`, `DEBUG`, `MODULE`, `SHUTDOWN`,
   `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`, `FAILOVER`,
-  `CLUSTER`, `ACL`, `MONITOR`, `SYNC`, `PSYNC`, `REPLCONF`) are refused. Lua scripts,
-  functions, pub/sub, streams and transactions work.
+  `CLUSTER`, `ACL`, `MONITOR`, `SYNC`, `PSYNC`, `REPLCONF`) are refused, and so
+  is `MIGRATE`, which would make the cache open its own connection to another
+  host. To copy keys between caches, read them in your app and write them to
+  the other cache. Lua scripts, functions, pub/sub, streams and transactions
+  work.
 - You cannot deploy your own image to a cache. Use `gregale redis resize` to
   change its size.
 
@@ -120,5 +155,8 @@ running to restart; its next connection starts it with its data.
 gregale redis delete sessions
 ```
 
-The cache and its data are deleted. Apps bound to it keep their `REDIS_URL`
-until you remove it with `gregale env unset`.
+The cache and its data are deleted. A cache that apps are still bound to is
+not deleted: the refusal names each app and its `gregale redis unbind` step.
+Unbind them, remove their `REDIS_URL` with `gregale env unset`, then delete the
+cache. Otherwise each app's `REDIS_URL` would point at a deleted cache, which
+answers every command with `ERR cache unavailable`.

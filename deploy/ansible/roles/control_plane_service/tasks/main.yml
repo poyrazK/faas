@@ -24,6 +24,10 @@
 # imaged's tripwires (sign.key, sign-pub.pem, imaged's ReadWritePaths=,
 # /srv/fc/snap, /srv/fc/sigs) are now in compute_only_service.
 
+- name: control_plane_service — install the reload-or-restart helper
+  # outboundd's restart handler hands off through it (ADR-20261128150000).
+  ansible.builtin.include_tasks: ../../_shared/tasks/reload_or_restart_helper.yml
+
 - name: control_plane_service — validate billing mode
   ansible.builtin.assert:
     that:
@@ -487,6 +491,15 @@
 
 - name: control_plane_service — converge cluster workload trust (ADR-1141)
   ansible.builtin.include_tasks: workload_trust.yml
+
+- name: control_plane_service — switch outboundd's hand-off (ADR-20261128150000)
+  ansible.builtin.template:
+    src: 98-faas-outboundd-handoff.conf.j2
+    dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-handoff.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-outboundd
 
 - name: control_plane_service — converge the app outbound relay (ADR-989)
   ansible.builtin.include_tasks: outbound_relay.yml

@@ -832,6 +832,10 @@ const (
 	// gains a fan-out event. Its payload is empty: vmmd's replica worker
 	// wakes and rereads its cursor, and keeps a slow tick for retries.
 	NotifySnapshotFanout = "snapshot_fanout"
+	// NotifyStaticEgressAddresses is sent by apid after an operator changes
+	// the static egress address inventory (ADR-20261128090000). vmmd rereads
+	// its node's rows; its periodic refresh covers a missed notice.
+	NotifyStaticEgressAddresses = "static_egress_addresses_changed"
 	// NotifyAppTaskChanged is a durable terminal-state handoff. Release tasks
 	// use it to resume deployment priming only after their command succeeds;
 	// manual tasks currently have no daemon-side consumer.
@@ -1104,6 +1108,12 @@ const (
 	//   every cors_presets INSERT / UPDATE / DELETE. ADR-129
 	//   D4 (issue #975 #4 PR-B).
 	NotifyCorsPresetChanged = "cors_preset_changed"
+
+	// NotifySandboxSessionRequest carries a sandbox session id after apid
+	// records a pause, close or fork request on it (ADR-20261122132055).
+	// The agentd replica holding the session renews its lease at once; the
+	// lease renewal every third of its TTL stays the fallback.
+	NotifySandboxSessionRequest = "sandbox_session_request"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

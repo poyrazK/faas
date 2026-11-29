@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { APIConsumerBillingPolicyResponse } from '../models/APIConsumerBillingPolicyResponse.js';
+import type { APIConsumerBillingProgressResponse } from '../models/APIConsumerBillingProgressResponse.js';
 import type { APIConsumerCreditListResponse } from '../models/APIConsumerCreditListResponse.js';
 import type { APIConsumerCreditResponse } from '../models/APIConsumerCreditResponse.js';
 import type { APIConsumerListResponse } from '../models/APIConsumerListResponse.js';
@@ -23,6 +24,7 @@ import type { APIConsumerUsageResponse } from '../models/APIConsumerUsageRespons
 import type { APIConsumerUsageStatementHandoffResponse } from '../models/APIConsumerUsageStatementHandoffResponse.js';
 import type { APIConsumerUsageStatementListResponse } from '../models/APIConsumerUsageStatementListResponse.js';
 import type { APIConsumerUsageStatementResponse } from '../models/APIConsumerUsageStatementResponse.js';
+import type { APIMonetizationFunnelResponse } from '../models/APIMonetizationFunnelResponse.js';
 import type { AssignAPIConsumerPlanRequest } from '../models/AssignAPIConsumerPlanRequest.js';
 import type { ChangeConsumerBillingPlanRequest } from '../models/ChangeConsumerBillingPlanRequest.js';
 import type { ClaimAPIConsumerUsageStatementRequest } from '../models/ClaimAPIConsumerUsageStatementRequest.js';
@@ -57,11 +59,18 @@ import type { CreateConsumerCreditPurchaseRequest } from '../models/CreateConsum
 import type { CreateConsumerKeyRequest } from '../models/CreateConsumerKeyRequest.js';
 import type { CreateConsumerSignupRequest } from '../models/CreateConsumerSignupRequest.js';
 import type { CreateConsumerSignupResponse } from '../models/CreateConsumerSignupResponse.js';
+import type { CreateMCPContractOverrideRequest } from '../models/CreateMCPContractOverrideRequest.js';
 import type { CreateStatementInvoiceRequest } from '../models/CreateStatementInvoiceRequest.js';
+import type { MCPContractOverride } from '../models/MCPContractOverride.js';
+import type { MCPContractResponse } from '../models/MCPContractResponse.js';
+import type { MCPListingResponse } from '../models/MCPListingResponse.js';
+import type { MCPSellerStatsResponse } from '../models/MCPSellerStatsResponse.js';
+import type { PublicMCPListingResponse } from '../models/PublicMCPListingResponse.js';
 import type { PutAPIConsumerBillingPolicyRequest } from '../models/PutAPIConsumerBillingPolicyRequest.js';
 import type { PutAPIConsumerSpendCapRequest } from '../models/PutAPIConsumerSpendCapRequest.js';
 import type { PutAPIConsumerTrialRequest } from '../models/PutAPIConsumerTrialRequest.js';
 import type { PutConsumerSignupRequest } from '../models/PutConsumerSignupRequest.js';
+import type { PutMCPListingRequest } from '../models/PutMCPListingRequest.js';
 import type { StartConsumerUpgradeRequest } from '../models/StartConsumerUpgradeRequest.js';
 import type { StatementInvoiceExportResponse } from '../models/StatementInvoiceExportResponse.js';
 import type { UpdateAPIConsumerPlanLimitsRequest } from '../models/UpdateAPIConsumerPlanLimitsRequest.js';
@@ -479,6 +488,66 @@ export class ConsumersService {
     });
   }
   /**
+   * Read a sold MCP server's public listing.
+   * Needs no credential. Serves while the seller has published a listing
+   * and the app takes sign-ups: the tools as of the last publish, the
+   * offered plans and their current prices, the sign-up link and install
+   * links for MCP clients.
+   *
+   * @returns PublicMCPListingResponse The public listing with plans, sign-up and install links.
+   * @throws ApiError
+   */
+  public static getPublicMcpListing({
+    slug,
+  }: {
+    /**
+     * The app whose public listing to read.
+     */
+    slug: string,
+  }): CancelablePromise<PublicMCPListingResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-signup/{slug}/listing',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        404: `code: not_found`,
+        429: `Too many listing reads from this address (\`consumer_signup_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * Read a listed MCP server's registry server.json.
+   * Needs no credential. The MCP registry server.json (schema
+   * 2025-12-11) of a listing with a registry name, with one
+   * streamable-http remote at the listed endpoint; submit it with
+   * mcp-publisher.
+   *
+   * @returns any The server.json document.
+   * @throws ApiError
+   */
+  public static getMcpListingServerJson({
+    slug,
+  }: {
+    /**
+     * The app whose registry server.json to read.
+     */
+    slug: string,
+  }): CancelablePromise<Record<string, any>> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-signup/{slug}/server.json',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        404: `code: not_found`,
+        429: `Too many server.json reads from this address (\`consumer_signup_rate_limited\`).`,
+      },
+    });
+  }
+  /**
    * Complete a sign-up once the card is saved and get a consumer key.
    * Needs no credential: the claim token proves the sign-up. Each call
    * returns a new key and revokes the one the sign-up issued before.
@@ -829,6 +898,66 @@ export class ConsumersService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read customer monetization milestones for one app.
+   * Counts milestones independently for up to 50 recent app customer registrations in the last 120 days. Completed Stripe test signups and platform-managed customers are excluded.
+   * @returns APIMonetizationFunnelResponse Registration cohort and observed pricing and live Stripe collection milestones.
+   * @throws ApiError
+   */
+  public static getApiMonetizationFunnel({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<APIMonetizationFunnelResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/monetization-funnel',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Read first-invoice progress for one app customer.
+   * Summarizes authoritative usage and pricing, the relevant statement and invoice, and any confirmed live payment.
+   * @returns APIConsumerBillingProgressResponse Billing milestones with timestamps and a bounded recent usage check.
+   * @throws ApiError
+   */
+  public static getApiConsumerBillingProgress({
+    slug,
+    consumerId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * App customer whose billing setup progress is being checked.
+     */
+    consumerId: string,
+  }): CancelablePromise<APIConsumerBillingProgressResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}/billing-progress',
+      path: {
+        'slug': slug,
+        'consumer_id': consumerId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
       },
     });
@@ -1311,6 +1440,76 @@ export class ConsumersService {
         422: `The app consumer statement or customer cannot be invoiced, or the provider rejected the request.`,
         502: `The provider could not be reached (\`billing_provider_unavailable\`); retry to resume the app consumer statement export.`,
         503: `The provider could not be reached (\`billing_provider_unavailable\`); retry to resume the app consumer statement export. Sent as 503 by the public edge.`,
+      },
+    });
+  }
+  /**
+   * Export a finalized app consumer statement as a Stripe draft.
+   * Requires a Stripe connection set to draft collection. Refuses an
+   * unfinished export configured to send or charge, including when that
+   * export started concurrently. Requires the same Stripe test or live
+   * mode as the reviewed draft. Uses the verified customer link for that
+   * Stripe account and mode, falling back to a Stripe customer ID in the
+   * consumer's external reference. The export pins the customer for retries.
+   * Repeating the request returns the same draft. Requires a verified
+   * admin session with fresh MFA step-up.
+   *
+   * @returns StatementInvoiceExportResponse The completed Stripe draft export.
+   * @throws ApiError
+   */
+  public static exportApiConsumerUsageStatementStripeDraft({
+    slug,
+    consumerId,
+    statementId,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Consumer whose finalized statement will be exported.
+     */
+    consumerId: string,
+    /**
+     * Finalized statement revision to turn into a Stripe draft.
+     */
+    statementId: string,
+    requestBody: {
+      /**
+       * The Stripe mode reviewed before export.
+       */
+      livemode: boolean;
+    },
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<StatementInvoiceExportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}/usage-statements/{statement_id}/invoice/draft',
+      path: {
+        'slug': slug,
+        'consumer_id': consumerId,
+        'statement_id': statementId,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `The statement or Stripe customer cannot be invoiced.`,
+        502: `Stripe could not be reached. Retry to resume the same export.`,
       },
     });
   }
@@ -2113,7 +2312,7 @@ export class ConsumersService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        409: `Stripe is not connected.`,
+        409: `A paid plan is offered and Stripe is not connected, or oauth_consumers is on and the gateway does not check the MCP server's OAuth tokens (no MCP jwt edge rule).`,
         422: `A provider other than Stripe, an unknown plan, an invalid scope or URL, or a value out of range.`,
       },
     });
@@ -2165,6 +2364,217 @@ export class ConsumersService {
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Customer funnel, revenue, tool usage and near-limit customers of a sold MCP server.
+   * Reads the app's consumers over UTC calendar months, the current month
+   * to date last. Per month: sign-ups by source (oauth, signup, owner),
+   * customers with billable units, paying customers, closures, requests,
+   * units and revenue per currency. Closed months report billed revenue
+   * from finalized statements before credits; the current month reports
+   * an estimate priced as statements are. Tools come from the
+   * `MCP /tools/<name>` billing labels: units and distinct customers over
+   * the window, and this month's estimated revenue. near_limit lists open
+   * customers at 80% or more of their plan's monthly units.
+   * estimate_complete is false when the estimate priced only the 500
+   * customers with the most units this month, or a customer could not be
+   * priced.
+   *
+   * @returns MCPSellerStatsResponse The app's seller stats.
+   * @throws ApiError
+   */
+  public static getMcpSellerStats({
+    slug,
+    months = 1,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Calendar months to read, 1 (this month, the default) to 12.
+     */
+    months?: number,
+  }): CancelablePromise<MCPSellerStatsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-stats',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'months': months,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read a sold MCP server's published listing.
+   * @returns MCPListingResponse The app's published listing.
+   * @throws ApiError
+   */
+  public static getMcpListing({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MCPListingResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-listing',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Publish or refresh a sold MCP server's public listing.
+   * Publishes the server's title, summary, endpoint and tools as they are
+   * now; the page shows this snapshot until the next publish, which bumps
+   * version. The endpoint must be https on the app's own host. The page
+   * serves while the app takes sign-ups. With registry_name set, the
+   * listing also serves an MCP registry server.json. The tools are
+   * scanned for prompt injection; high-severity findings refuse the
+   * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
+   * unless scan_review_reason says why they are safe.
+   *
+   * @returns MCPListingResponse The published listing.
+   * @throws ApiError
+   */
+  public static putMcpListing({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: PutMCPListingRequest,
+  }): CancelablePromise<MCPListingResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/mcp-listing',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        413: `The request body is above 1.5 MiB (\`request_too_large\`).`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+      },
+    });
+  }
+  /**
+   * Take a sold MCP server's public listing down.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteMcpListing({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/mcp-listing',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `The app does not exist or has no published listing.`,
+      },
+    });
+  }
+  /**
+   * Read the tool contract a listed MCP server's production deploys are held to.
+   * A listing published with a contract gates production deploys: a
+   * candidate whose MCP tools break it is not promoted unless an override
+   * admits it. The baseline is the listing's contract, or the newest
+   * accepted candidate's since the listing was published. Lists the
+   * newest checks and the open overrides.
+   *
+   * @returns MCPContractResponse The contract, its checks and open overrides.
+   * @throws ApiError
+   */
+  public static getMcpContract({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MCPContractResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-contract',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Let the next breaking production deploy of a listed MCP server ship.
+   * Records why paying customers' tools may break. The override admits
+   * one breaking or unverified candidate before it expires (one hour by
+   * default, at most 24 hours); an app holds at most five open
+   * overrides. The webhook event mcp.contract.changed and the listing's
+   * changelog tell customers about the change once it is live.
+   *
+   * @returns MCPContractOverride The override.
+   * @throws ApiError
+   */
+  public static createMcpContractOverride({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateMCPContractOverrideRequest,
+  }): CancelablePromise<MCPContractOverride> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/mcp-contract/overrides',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `The app already holds five open overrides (\`conflict\`).`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
       },
     });
   }

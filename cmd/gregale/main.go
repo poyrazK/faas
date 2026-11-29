@@ -302,7 +302,8 @@ func run(args []string) (status int) {
 	if err != nil {
 		return printErr("Invalid app target", err)
 	}
-	args = rewritten
+	// …and in a linked checkout the app may be left out entirely.
+	args = linkedAppAsArgument(rewritten)
 	// Help and version must remain available when saved configuration is broken.
 	switch args[0] {
 	case "version", "--version", "-v":
@@ -525,6 +526,11 @@ func run(args []string) (status int) {
 			return cmdAppsRm(args[1:])
 		}
 		if len(args) > 1 {
+			// `app list --limit 0` printed only the usage line, never that
+			// list takes no flags (prod hunt r76).
+			if strings.HasPrefix(args[1], "-") {
+				printCommandValidation(os.Stderr, "app list does not take %s: it lists every app on one page. Use --json and filter, or `gregale app SLUG` for one app.\n", strings.SplitN(args[1], "=", 2)[0])
+			}
 			PrintUsage(os.Stderr, "usage: gregale app list [ls|list|rm <slug>|restore <slug>|routes <slug>|tcp <slug>|udp <slug>|streaming-cap <slug>|-q|--quiet|--yes <slug>]", "apps")
 			return 1
 		}
@@ -639,6 +645,8 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-sessions":
+		return cmdSandboxSessions(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

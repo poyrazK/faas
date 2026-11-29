@@ -112,6 +112,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricRouteMonitorIncidents, AlertMetricRouteHealthHolds,
 	AlertMetricAIBudgetAlerts,
 	AlertMetricOOMKills,
+	AlertMetricBootFailures, AlertMetricJobFailures,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
 	"event_recovery_notification_admission_unknown_jobs",
@@ -369,8 +370,14 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures {
 		return action == "" || action == "webhook"
+	}
+	if metric == AlertMetricBootFailures {
+		// Rollback only undoes a completed release inside its post-deploy
+		// window, on that release's own boots (ADR-605 amendment 2); an
+		// app-wide count never acts on an in-flight canary.
+		return action == "" || action == "webhook" || action == "rollback"
 	}
 	if metric == MetricMCPReadinessUnhealthy || IsMCPProtocolMetric(metric) || IsMCPConnectionHealthMetric(metric) || IsMCPCatalogMonitorMetric(metric) || IsMCPPolicyConvergenceMetric(metric) || metric == "mcp_tasks_oldest_age_seconds" || metric == "mcp_tasks_metrics_stale" || metric == "mcp_task_promotion_hold_age_seconds" {
 		return action == "" || action == "webhook"
@@ -390,6 +397,8 @@ type CreateAlertRuleRequest struct {
 	PostDeployRollbackWindowSeconds *int    `json:"post_deploy_rollback_window_seconds,omitempty"`
 	Name                            string  `json:"name"`
 	Enabled                         *bool   `json:"enabled,omitempty"`
+	ObserveOnly                     bool    `json:"observe_only,omitempty"`
+	EnvironmentScope                string  `json:"environment_scope,omitempty"`
 	Metric                          string  `json:"metric"`
 	Comparison                      string  `json:"comparison"`
 	Threshold                       float64 `json:"threshold"`
@@ -403,13 +412,19 @@ type CreateAlertRuleRequest struct {
 	LogQuery           string            `json:"log_query,omitempty"`
 	SLOID              string            `json:"slo_id,omitempty"`
 	SyntheticCheckID   string            `json:"synthetic_check_id,omitempty"`
+	// JobName narrows a job_failures rule to the account's job of that
+	// name; CronID narrows a failed_invocations rule with failure_source
+	// cron to one cron of the app (ADR-045 amendment 1).
+	JobName string `json:"job_name,omitempty"`
+	CronID  string `json:"cron_id,omitempty"`
 	// ChannelIDs are ADR-749 notification channels the rule delivers to.
 	// With at least one channel, webhook_url and webhook_secret may be omitted.
-	ChannelIDs      []string `json:"channel_ids,omitempty"`
-	Action          *string  `json:"action,omitempty"`
-	WebhookURL      string   `json:"webhook_url"`
-	WebhookSecret   string   `json:"webhook_secret"`
-	CooldownMinutes *int     `json:"cooldown_minutes,omitempty"`
+	ChannelIDs                 []string `json:"channel_ids,omitempty"`
+	Action                     *string  `json:"action,omitempty"`
+	WebhookURL                 string   `json:"webhook_url"`
+	WebhookSecret              string   `json:"webhook_secret"`
+	CooldownMinutes            *int     `json:"cooldown_minutes,omitempty"`
+	RecoveryConfirmationChecks *int     `json:"recovery_confirmation_checks,omitempty"`
 	// NotifyResolved also sends the webhook a signed resolve event when the
 	// rule recovers (ADR-20261029203000). Needs webhook_url.
 	NotifyResolved bool `json:"notify_resolved,omitempty"`
@@ -433,18 +448,25 @@ type UpdateAlertRuleRequest struct {
 	PostDeployRollbackWindowSeconds *int     `json:"post_deploy_rollback_window_seconds,omitempty"`
 	Name                            *string  `json:"name,omitempty"`
 	Enabled                         *bool    `json:"enabled,omitempty"`
+	ObserveOnly                     *bool    `json:"observe_only,omitempty"`
+	EnvironmentScope                *string  `json:"environment_scope,omitempty"`
 	Metric                          *string  `json:"metric,omitempty"`
 	Comparison                      *string  `json:"comparison,omitempty"`
 	Threshold                       *float64 `json:"threshold,omitempty"`
 	WindowSpec                      *string  `json:"window_spec,omitempty"`
 	// ChannelIDs replaces the rule's notification channels; an empty list
 	// clears them (allowed only while the rule has a webhook).
-	ChannelIDs      *[]string `json:"channel_ids,omitempty"`
-	Action          *string   `json:"action,omitempty"`
-	WebhookURL      *string   `json:"webhook_url,omitempty"`
-	WebhookSecret   *string   `json:"webhook_secret,omitempty"`
-	CooldownMinutes *int      `json:"cooldown_minutes,omitempty"`
-	NotifyResolved  *bool     `json:"notify_resolved,omitempty"`
+	ChannelIDs                 *[]string `json:"channel_ids,omitempty"`
+	Action                     *string   `json:"action,omitempty"`
+	WebhookURL                 *string   `json:"webhook_url,omitempty"`
+	WebhookSecret              *string   `json:"webhook_secret,omitempty"`
+	CooldownMinutes            *int      `json:"cooldown_minutes,omitempty"`
+	RecoveryConfirmationChecks *int      `json:"recovery_confirmation_checks,omitempty"`
+	NotifyResolved             *bool     `json:"notify_resolved,omitempty"`
+	// JobName and CronID change a failure rule's filter (ADR-045
+	// amendment 1); omitted keeps it, "" clears it.
+	JobName *string `json:"job_name,omitempty"`
+	CronID  *string `json:"cron_id,omitempty"`
 }
 
 // RotateAlertRuleSecretRequest carries a caller-supplied replacement. The
@@ -465,37 +487,49 @@ type RotateAlertRuleSecretRequest struct {
 // state.* typed values at the boundary (handles the import cycle
 // for us).
 type AlertRuleResponse struct {
-	MCPReadinessScope               string            `json:"mcp_readiness_scope,omitempty"`
-	MCPMinCalls                     int               `json:"mcp_min_calls,omitempty"`
-	MCPForMinutes                   int               `json:"mcp_for_minutes,omitempty"`
-	EventSubscriptionID             string            `json:"event_subscription_id,omitempty"`
-	EdgeRuleID                      string            `json:"edge_rule_id,omitempty"`
-	PostDeployRollbackWindowSeconds int               `json:"post_deploy_rollback_window_seconds,omitempty"`
-	ID                              string            `json:"id"`
-	AppID                           string            `json:"app_id"`
-	Name                            string            `json:"name"`
-	Enabled                         bool              `json:"enabled"`
-	Metric                          string            `json:"metric"`
-	Comparison                      string            `json:"comparison"`
-	Threshold                       float64           `json:"threshold"`
-	WindowSpec                      string            `json:"window_spec"`
-	FailureSource                   string            `json:"failure_source,omitempty"`
-	CustomMetricName                string            `json:"custom_metric_name,omitempty"`
-	CustomMetricLabels              map[string]string `json:"custom_metric_labels,omitempty"`
-	LogQuery                        string            `json:"log_query,omitempty"`
-	SLOID                           string            `json:"slo_id,omitempty"`
-	SyntheticCheckID                string            `json:"synthetic_check_id,omitempty"`
-	ChannelIDs                      []string          `json:"channel_ids,omitempty"`
-	Action                          string            `json:"action"`
-	WebhookURL                      string            `json:"webhook_url"`
-	WebhookSecretSealedMasked       string            `json:"webhook_secret_sealed_masked"`
-	NotifyResolved                  bool              `json:"notify_resolved,omitempty"`
-	CooldownMinutes                 int               `json:"cooldown_minutes"`
-	State                           string            `json:"state"`
-	LastFiredAt                     string            `json:"last_fired_at,omitempty"`
-	LastEvaluatedAt                 string            `json:"last_evaluated_at,omitempty"`
-	CreatedAt                       string            `json:"created_at"`
-	UpdatedAt                       string            `json:"updated_at"`
+	AnomalyEvaluation   *AlertAnomalyEvaluation   `json:"anomaly_evaluation,omitempty"`
+	ObservedIncidents   []AlertObservedIncident   `json:"observed_incidents,omitempty"`
+	ObservationCoverage *AlertObservationCoverage `json:"observation_coverage,omitempty"`
+
+	MCPReadinessScope               string `json:"mcp_readiness_scope,omitempty"`
+	MCPMinCalls                     int    `json:"mcp_min_calls,omitempty"`
+	MCPForMinutes                   int    `json:"mcp_for_minutes,omitempty"`
+	EventSubscriptionID             string `json:"event_subscription_id,omitempty"`
+	EdgeRuleID                      string `json:"edge_rule_id,omitempty"`
+	PostDeployRollbackWindowSeconds int    `json:"post_deploy_rollback_window_seconds,omitempty"`
+	ID                              string `json:"id"`
+	AppID                           string `json:"app_id"`
+	// EnvironmentID is the stage the rule belongs to; omitted for
+	// production.
+	EnvironmentID              string            `json:"environment_id,omitempty"`
+	Name                       string            `json:"name"`
+	Enabled                    bool              `json:"enabled"`
+	ObserveOnly                bool              `json:"observe_only,omitempty"`
+	EnvironmentScope           string            `json:"environment_scope,omitempty"`
+	Metric                     string            `json:"metric"`
+	Comparison                 string            `json:"comparison"`
+	Threshold                  float64           `json:"threshold"`
+	WindowSpec                 string            `json:"window_spec"`
+	FailureSource              string            `json:"failure_source,omitempty"`
+	CustomMetricName           string            `json:"custom_metric_name,omitempty"`
+	CustomMetricLabels         map[string]string `json:"custom_metric_labels,omitempty"`
+	LogQuery                   string            `json:"log_query,omitempty"`
+	SLOID                      string            `json:"slo_id,omitempty"`
+	SyntheticCheckID           string            `json:"synthetic_check_id,omitempty"`
+	JobName                    string            `json:"job_name,omitempty"`
+	CronID                     string            `json:"cron_id,omitempty"`
+	ChannelIDs                 []string          `json:"channel_ids,omitempty"`
+	Action                     string            `json:"action"`
+	WebhookURL                 string            `json:"webhook_url"`
+	WebhookSecretSealedMasked  string            `json:"webhook_secret_sealed_masked"`
+	NotifyResolved             bool              `json:"notify_resolved,omitempty"`
+	CooldownMinutes            int               `json:"cooldown_minutes"`
+	RecoveryConfirmationChecks int               `json:"recovery_confirmation_checks,omitempty"`
+	State                      string            `json:"state"`
+	LastFiredAt                string            `json:"last_fired_at,omitempty"`
+	LastEvaluatedAt            string            `json:"last_evaluated_at,omitempty"`
+	CreatedAt                  string            `json:"created_at"`
+	UpdatedAt                  string            `json:"updated_at"`
 }
 
 // AlertRuleRow is the closed-set-typed counterpart of AlertRuleResponse,
@@ -515,6 +549,8 @@ type AlertRuleRow struct {
 	AppID                           string
 	Name                            string
 	Enabled                         bool
+	ObserveOnly                     bool
+	EnvironmentScope                string
 	Metric                          string
 	Comparison                      string
 	Threshold                       float64
@@ -525,10 +561,12 @@ type AlertRuleRow struct {
 	LogQuery                        string
 	SLOID                           string
 	SyntheticCheckID                string
+	JobName, CronID                 string
 	Action                          string
 	WebhookURL                      string
 	NotifyResolved                  bool
 	CooldownMinutes                 int
+	RecoveryConfirmationChecks      int
 	State                           string
 	LastFiredAt                     time.Time
 	LastEvaluatedAt                 time.Time
@@ -555,6 +593,8 @@ func AlertRuleResponseFromRow(r AlertRuleRow) AlertRuleResponse {
 		AppID:                           r.AppID,
 		Name:                            r.Name,
 		Enabled:                         r.Enabled,
+		ObserveOnly:                     r.ObserveOnly,
+		EnvironmentScope:                r.EnvironmentScope,
 		Metric:                          r.Metric,
 		Comparison:                      r.Comparison,
 		Threshold:                       r.Threshold,
@@ -565,11 +605,14 @@ func AlertRuleResponseFromRow(r AlertRuleRow) AlertRuleResponse {
 		LogQuery:                        r.LogQuery,
 		SLOID:                           r.SLOID,
 		SyntheticCheckID:                r.SyntheticCheckID,
+		JobName:                         r.JobName,
+		CronID:                          r.CronID,
 		Action:                          r.Action,
 		WebhookURL:                      r.WebhookURL,
 		WebhookSecretSealedMasked:       AlertRuleWebhookSecretMasked,
 		NotifyResolved:                  r.NotifyResolved,
 		CooldownMinutes:                 r.CooldownMinutes,
+		RecoveryConfirmationChecks:      r.RecoveryConfirmationChecks,
 		State:                           r.State,
 		LastFiredAt:                     FormatAlertTime(r.LastFiredAt),
 		LastEvaluatedAt:                 FormatAlertTime(r.LastEvaluatedAt),
@@ -715,7 +758,7 @@ func IsRouteAlertMetric(metric string) bool {
 // window. Mirrors the alert_rules_route_alerts_chk constraint. AI budget
 // alerts share the same scope and windows and are checked here too.
 func ValidateRouteAlert(metric, windowSpec, appID string) *Problem {
-	if metric == AlertMetricOOMKills && appID == "" {
+	if (metric == AlertMetricOOMKills || metric == AlertMetricBootFailures) && appID == "" {
 		return ErrAlertRuleInvalid(metric + " alerts require an app")
 	}
 	if metric == AlertMetricAIBudgetAlerts {
@@ -745,6 +788,24 @@ const AlertMetricAIBudgetAlerts = "ai_budget_alerts"
 // loop on a too-small plan was visible only there, with no alert a customer
 // could set (Observe audit 2026-11-21, finding 18). App-scoped.
 const AlertMetricOOMKills = "oom_kills"
+
+// AlertMetricBootFailures counts the app's failed VM boots within the window,
+// leaving out mirror-mode boots of a candidate deployment and schedd's own
+// runtime-state write failures. An app that crashes on start and scales to
+// zero between wakes answers some requests and never trips api_up; support
+// saw these as boot_failing attention signals with no alert a customer could
+// set. App-scoped. Rollback needs a post-deploy rollback window and undoes
+// only a completed release, on that release's own evidence: its failed boots
+// on otherwise healthy nodes meet the rule and it has not started once since
+// cutover, so a node or fleet fault under a healthy release never rolls it
+// back. It never acts on an in-flight canary (ADR-605 amendment 2).
+const AlertMetricBootFailures = "boot_failures"
+
+// AlertMetricJobFailures counts the account's job runs that finished failed
+// or dead-lettered within the window. Jobs belong to the account, so a rule
+// on any app counts every job, like account_spend_eur. Webhook action only:
+// a failing job is no reason to roll back an app.
+const AlertMetricJobFailures = "job_failures"
 
 // AIBudgetAlertNotes caps how many crossings one notification lists.
 const AIBudgetAlertNotes = 5
@@ -816,6 +877,18 @@ func AlertMetricActionRestriction(metric string) string {
 		return "log search alerts support webhook action only"
 	case AlertMetricAIBudgetAlerts:
 		return "AI budget alerts support webhook action only"
+	case AlertMetricBootFailures:
+		return "boot failure alerts support webhook and rollback actions; rollback needs post_deploy_rollback_window_seconds"
+	case AlertMetricJobFailures:
+		return "job failure alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"
 }
+
+// AlertJobNameMaxBytes bounds a job_failures rule's job filter, like
+// alert_rules_job_name_chk (ADR-045 amendment 1).
+const AlertJobNameMaxBytes = 128
+
+// AlertFailureNotes caps how many failures one boot_failures, job_failures
+// or failed_invocations notification lists (ADR-045 amendment 1).
+const AlertFailureNotes = 5

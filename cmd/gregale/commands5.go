@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -461,9 +462,14 @@ func envPush(args []string) int {
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
+			startLine := lineNo
+			line, err := joinDotenvQuotedLines(scanner, line, &lineNo)
+			if err != nil {
+				return printErr("Bad stdin line", err)
+			}
 			p, err := parseDotenvLine(line)
 			if err != nil {
-				return printErr("Bad stdin line", fmt.Errorf("line %d: %w", lineNo, err))
+				return printErr("Bad stdin line", fmt.Errorf("line %d: %w", startLine, err))
 			}
 			pairs = append(pairs, pair{k: p.Key, v: p.Value})
 		}
@@ -487,9 +493,14 @@ func envPush(args []string) int {
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
+			startLine := lineNo
+			line, err := joinDotenvQuotedLines(scanner, line, &lineNo)
+			if err != nil {
+				return printErr("Bad .env line", err)
+			}
 			p, err := parseDotenvLine(line)
 			if err != nil {
-				return printErr("Bad .env line", fmt.Errorf("line %d: %w", lineNo, err))
+				return printErr("Bad .env line", fmt.Errorf("line %d: %w", startLine, err))
 			}
 			pairs = append(pairs, pair{k: p.Key, v: p.Value})
 		}
@@ -727,34 +738,16 @@ func renderEnvPushScanWarnings(findings []secretscan.Finding, w io.Writer) {
 // symlink points at gets streamed verbatim into the multipart source
 // part and ends up in the build artefact the builder microVM ingests.
 //
-// Two checks:
-//  1. Lstat the FINAL component. If it's a symlink, the kernel would
-//     follow it on Open — refuse before opening.
-//  2. After Open, Lstat again on the resolved path. If a symlink was
-//     swapped in between (TOCTOU race), the second Lstat catches it.
-//     Also confirms the file is a regular file, not a device or FIFO.
-//
-// Note 1: we intentionally don't EvalSymlinks the whole path and
-// compare strings. On macOS, /var is itself a symlink to /private/var
-// (a system-level layout quirk), so EvalSymlinks("/var/folders/...")
-// returns "/private/var/folders/..." even for plain files. Comparing
-// strings there would reject every legitimate customer file on macOS
-// dev boxes. Lstat-on-the-final-component catches the actual attack
-// (a symlink AT the path the customer named) without false-positives.
-// The same reasoning applies to the tarball call site — a customer
-// may legitimately point `--tarball` at /var/folders/.../foo.tar.gz.
-//
-// Note 2: both call sites — cmdEnvPush (env push) and
-// Client.DeployTarball (deploy --tarball) — now share this helper.
-// If you add a third caller that ships customer bytes over the wire,
-// route it through here too; duplicating the Lstat discipline is
-// what causes TOCTOU drift.
+// Validate the final component before opening so a non-regular path cannot
+// block the CLI. Open with no-follow and nonblocking flags to protect the
+// same boundary if a path is replaced before open. Match the opened file
+// and the path to the file that passed the pre-open check. Parent directory
+// symlinks are supported, including macOS's /var alias.
 func openCustomerFile(path string) (*os.File, error) {
 	absIn, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("could not absolutize %q: %w", path, err)
 	}
-	// Pre-open: refuse if the final component is a symlink.
 	preInfo, err := os.Lstat(absIn)
 	if err != nil {
 		return nil, err
@@ -762,32 +755,26 @@ func openCustomerFile(path string) (*os.File, error) {
 	if preInfo.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("refusing to follow symlink at %q", path)
 	}
-	// The Lstat guards above (pre-open + post-open) ARE the security
-	// boundary that the .golangci.yml forbidigo rule exists to enforce.
-	// This call site is the documented escape hatch: any other os.Open
-	// in this repo is a tripwire and must route through a vetted
-	// helper. The pre-open + post-open Lstat discipline below is the
-	// security boundary; the bare Open on the next line is necessary.
-	//nolint:forbidigo // openCustomerFile IS the security boundary — pre-open + post-open Lstat discipline above is what makes os.Open safe here.
-	f, err := os.Open(absIn)
+	if !preInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing non-regular file %q (mode %s)", path, preInfo.Mode())
+	}
+	f, err := os.OpenFile(absIn, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	// Post-open: confirm the path is still a regular file. Catches
-	// TOCTOU swaps (someone `ln -sf`'ing the path between our preInfo
-	// check and the Open) and refuses devices / FIFOs / directories.
+	opened, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	postInfo, err := os.Lstat(absIn)
 	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}
-	if postInfo.Mode()&os.ModeSymlink != 0 {
+	if !opened.Mode().IsRegular() || !os.SameFile(preInfo, opened) || !os.SameFile(opened, postInfo) {
 		_ = f.Close()
-		return nil, fmt.Errorf("refusing to follow symlink at %q (raced after open)", path)
-	}
-	if !postInfo.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, fmt.Errorf("refusing non-regular file %q (mode %s)", path, postInfo.Mode())
+		return nil, fmt.Errorf("refusing changed or non-regular file %q", path)
 	}
 	return f, nil
 }
@@ -800,7 +787,7 @@ const appScaleUsage = "usage: gregale app scale <slug> [--interactive | --plan [
 // Uses the same fs.Visit pattern so 0 is distinguishable from "unset".
 func cmdAppScale(slug string, args []string) int {
 	for _, arg := range args {
-		if arg == "--suggest" || arg == "-suggest" {
+		if isAppScaleSplitArg(arg) {
 			return cmdAppScaleSuggest(slug, args)
 		}
 	}
@@ -1147,6 +1134,12 @@ func cmdAppRename(slug, newSlug string) int {
 	// "old" from "new". The leading glyph goes through PrintOK so the
 	// §3.2 NO_COLOR rule still applies to the status-indicator half.
 	PrintOK(osStdout, "Renamed %s → %s", slug, updated.Slug)
+	// The old hostname answers 404 at once (prod hunt r58); help said so,
+	// the result did not, so clients kept the dead URL.
+	if newURL := canonicalAppURL(updated); strings.Contains(newURL, "://"+updated.Slug+".") {
+		oldURL := strings.Replace(newURL, "://"+updated.Slug+".", "://"+slug+".", 1)
+		_, _ = fmt.Fprintf(osStdout, "Now serving at %s; %s no longer routes.\n", newURL, oldURL)
+	}
 	if path, ok := followRenameInSavedContext(".", slug, updated.Slug); ok {
 		PrintOK(osStdout, "Updated %s to the new name", path)
 	}
@@ -1250,6 +1243,8 @@ func cmdAppDispatch(args []string) int {
 			return cmdAppCopy(slug, commandArgs)
 		case "port-forward":
 			return cmdAppPortForward(slug, commandArgs)
+		case "tasks":
+			return cmdAppTasks(slug, commandArgs)
 		case subSecurity:
 			return cmdAppSecurity(slug, commandArgs)
 		case subEgressAllowlist:
@@ -1318,13 +1313,22 @@ func cmdPlan(args []string) int {
 	if err != nil {
 		return printErr("Could not fetch account", err)
 	}
+	if org := client.ProjectOrganization(); org != "" {
+		// gregale --org <slug> billing plan: the client sends the change to
+		// the organization, so compare against the organization's plan.
+		current, err := client.GetOrg(context.Background(), org)
+		if err != nil {
+			return printErr("Could not fetch organization", err)
+		}
+		acct.Plan = current.Plan
+	}
 	if acct.Plan != "" && planRank[api.Plan(acct.Plan)] > planRank[target] && !*yes {
 		question := fmt.Sprintf("Downgrade from %s to %s: existing apps may exceed the new plan's limits. Continue?", acct.Plan, target)
 		if code := confirmYesNo(question, "--yes", "the plan downgrade"); code != 0 {
 			return code
 		}
 	}
-	updated, err := client.ChangePlan(context.Background(), string(target))
+	updated, response, err := changePlanFor(client, target)
 	if err != nil {
 		// 402 with a checkout / portal URL is not a failure: the provider
 		// must confirm the paid upgrade, and the URL is where the customer
@@ -1335,7 +1339,7 @@ func cmdPlan(args []string) int {
 			return renderPlanCheckoutHandoff(ae, target)
 		}
 		if errors.As(err, &ae) && ae.Problem.Code == api.CodeBillingSubscriptionEnding && !jsonOutput && acct.Plan != "" {
-			PrintWarn(osStderr, "Keep the subscription first: gregale billing plan %s", acct.Plan)
+			PrintWarn(osStderr, "Keep the subscription first: %s", billingPlanCommand(acct.Plan))
 		}
 		return printErr("Plan change failed", err)
 	}
@@ -1343,8 +1347,9 @@ func cmdPlan(args []string) int {
 		// The account as apid returned it: plan, plus plan_change_status,
 		// requested_plan and effective_at when the change is scheduled or
 		// a scheduled change was undone. Scripts branch on these instead
-		// of the human lines below.
-		return jsonOut(writeJSON(updated))
+		// of the human lines below. Under --org it is the organization's
+		// plan result (org_id, plan, ...), not an account.
+		return jsonOut(writeJSON(response))
 	}
 	if updated.PlanChangeStatus == "scheduled_change_undone" {
 		PrintOK(osStdout, "Kept the %s subscription: its scheduled cancellation or plan change was undone", updated.Plan)
@@ -1366,6 +1371,23 @@ func cmdPlan(args []string) int {
 	}
 	PrintOK(osStdout, "Plan changed to %s", updated.Plan)
 	return 0
+}
+
+// changePlanFor changes the personal account's plan, or under --org the
+// organization's (ADR-20261127200000). It returns the fields the human output
+// reads and the response as apid sent it, for --json.
+func changePlanFor(client *Client, target api.Plan) (api.AccountResponse, any, error) {
+	ctx := context.Background()
+	if org := client.ProjectOrganization(); org != "" {
+		res, err := client.ChangeOrgPlan(ctx, org, target)
+		if err != nil {
+			return api.AccountResponse{}, nil, err
+		}
+		return api.AccountResponse{Plan: string(res.Plan), PlanChangeStatus: res.PlanChangeStatus,
+			RequestedPlan: res.RequestedPlan, EffectiveAt: res.EffectiveAt}, res, nil
+	}
+	res, err := client.ChangePlan(ctx, string(target))
+	return res, res, err
 }
 
 // --- dashboard -------------------------------------------------------------
@@ -1472,10 +1494,9 @@ func cmdQueueDispatch(args []string) int {
 	case "bindings":
 		return cmdQueueBindings(args[1:])
 	default:
-		sug, _ := suggestSubcommand(args[0], parent)
-		PrintUsage(os.Stderr, queueDispatchUsage, "queue")
-		maybeSuggestSub(sug)
-		return 1
+		// `queue get nope` printed the usage without saying "get" was the
+		// word it could not use (prod hunt r75).
+		return printUnknownSubcommand(os.Stderr, "queue", parent, args[0])
 	}
 }
 
@@ -1918,6 +1939,9 @@ func cmdQueueDeadLetter(args []string) int {
 	}
 	if next != "" {
 		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", next)
+	}
+	if len(resp.Messages) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Replay one: gregale dlq replay %s ID (all: gregale dlq replay %s --all)\n", slug, slug)
 	}
 	return 0
 }

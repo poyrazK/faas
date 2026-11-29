@@ -91,6 +91,16 @@ func (m *Manager) WithAdoptAdmittedRuntimes(on bool) *Manager {
 	return m
 }
 
+// WithAdoptionDriveBase writes each guest's drive layer key into its
+// adoption block (vmmd.toml adoption_drive_base). Startup only. Every release
+// from this one reads the field; an older vmmd fails to open a journal that
+// holds it, so turn it on only once every compute node and rollback target
+// reads it.
+func (m *Manager) WithAdoptionDriveBase(on bool) *Manager {
+	m.adoptionDriveBase = on
+	return m
+}
+
 // AdmissionHeldFrom returns the incarnation that issued parent when this
 // process adopted instance carrying exactly that receipt, else "". A grant
 // naming parent is then this process's to serve although parent names its
@@ -226,8 +236,8 @@ func adoptionScope(chrootRoot func(string) string, adoptAdmitted bool, r resourc
 		return adoptionRefusedAdmitted, "the block does not carry the admission receipt"
 	case (a.Network.PrivateNetworkHandleV4 != 0 || a.Network.PrivateNetworkHandleV6 != 0) && a.Network.Private == nil:
 		return adoptionRefusedPrivateNetwork, "private network member recorded before attachments were"
-	case a.Network.StaticEgressIP != "" || a.Network.StaticEgressBlocked:
-		return adoptionRefusedStaticEgress, "static egress SNAT is not rebuilt yet"
+	case (a.Network.StaticEgressIP != "" || a.Network.StaticEgressBlocked) && (a.Instance.AppID == "" || a.Instance.AccountID == ""):
+		return adoptionRefusedStaticEgress, "static egress record lacks its app or account"
 	case a.Network.RehearsalRunID != "":
 		return adoptionRefusedRehearsal, "rehearsal containment and recorder are not rebuilt"
 	case a.Network.EnvironmentBranchContained:
@@ -391,6 +401,10 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 			m.alloc.unadopt(id)
 			return fmt.Errorf("restore adopted egress: %w", err)
 		}
+	}
+	if err := m.restoreAdoptedStaticEgress(ctx, inst.AccountID, inst.AppID, r.Adoption); err != nil {
+		m.alloc.unadopt(id)
+		return fmt.Errorf("restore adopted static egress: %w", err)
 	}
 	if inst.Net.PrivateNetworkAddress.IsValid() {
 		if err := m.reservePrivateNetworkAddresses(inst.Net, id); err != nil {
@@ -558,6 +572,9 @@ func (m *Manager) restoreAdoptedPolicy(instance, appID string, a *resourceAdopti
 		}
 		m.instanceBacking[instance] = *a.Backing
 		m.backingMu.Unlock()
+	}
+	if k, ok := m.vmm.(driveBaseKeeper); ok && a.DriveBase != "" {
+		k.setDriveBaseKey(instance, a.DriveBase)
 	}
 }
 

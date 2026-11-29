@@ -558,6 +558,16 @@ app's first query as before.
 `apid_managed_postgres_wake_starts_total{outcome}` counts claims (`started`,
 `running`, `failed`, `unsupported`).
 
+The usage sweep's idle-tail read also records each `start_compute` and
+`suspend_compute` it sees in `managed_postgres_compute_starts`, with a cause
+picked in SQL from `managed_postgres_wake_with_app`, `cron.fired` and
+`wake.admitted` events and live instances of the apps bound at the start
+([ADR-20261125231222](adr/20261125231222-managed-postgres-activity.md)). It
+sends no extra Neon requests, so a window the idle-tail budget skips leaves a
+gap. Rows are pruned after 30 days, at most hourly. `gregale postgres
+activity` and `GET /v1/postgres/databases/{id}/activity` read them; roll out
+the migration before apid.
+
 PostgreSQL majors 15 through 18 are enabled. PostgreSQL 14 reached upstream
 end of life in November 2026 and is not supported (owner, 2026-11-12); Neon
 has no in-place major upgrade, and no upgrade path from 14 is offered.
@@ -623,6 +633,19 @@ archive data until the mirror applies the release. Recovery also checks the
 mirror when the primary returns an empty catalog or lacks a backup consistent
 at the requested time. See
 [ADR-20261105120854](adr/20261105120854-managed-postgres-mirror-retention-safety.md).
+
+### Check extension compatibility before an in-place upgrade
+
+For an account in the in-place major-upgrade preview, check the installed
+extensions against the target PostgreSQL image.
+
+```sh
+gregale postgres upgrade orders --major 18 --check
+```
+
+The check lists incompatible extension names and installed versions.
+Gregale checks again before stopping a running database for an upgrade.
+PostgreSQL runs its full `pg_upgrade --check` before modifying the cluster.
 
 ## Safety boundary
 
@@ -1514,6 +1537,13 @@ windows keeps its targets stale. This keeps account-level COGS ceilings effectiv
 per-target usage isolation; the usage collector exposes skipped descendants as
 `included_in_source` rather than as independently metered databases. Providers
 that can meter restores independently may instead declare that capability.
+Neon stops reporting a deleted project at the last hour that closed before the
+deletion. The collector settles that final, partial hour at zero once the
+provider has published the hour for another database on the same backend, or
+three hours after it closed when no other database exists there. Neon bills
+from the same consumption data, so the hour is zero on both sides; the
+correction tail asks again, and a late report replaces the zeros. The collector
+exposes these databases as `settled_unreported`.
 If a create response is lost, branch-name discovery recovers the accepted
 branch without a second POST. Deleting a restore target removes only its
 branch. A source with an active restore descendant can be deleted

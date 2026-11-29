@@ -74,12 +74,54 @@ func runtimeFromBaseRef(ref string) string {
 	return runtime
 }
 
+// sharedRuntimeBaseDiffIDs returns the layer diff IDs of the runner base
+// dep's build artifact was made FROM, so the artifact splits at that base.
+// builderd records the digest-pinned base in the build's provenance. A
+// release that moves the node's runner-base pin while a build is in flight
+// leaves an artifact made FROM the previous base (release N runs beside
+// N-1, docs/release-compatibility.md), and splitting it at the new pin
+// failed the deployment with image_manifest_invalid. Without a recorded
+// base for runtime, with a test base redirect, or when the provenance cannot be read, the node's
+// current base is used: the split then fails only if the artifact was not
+// built FROM it, as it did before. The test harness's base redirect
+// (deployBaseRefOverride) replaces every base reference, so it wins. drive0
+// stays the node's current runner base either way (ADR-1500 §4): the /app
+// layer holds no Node, and the base keeps the build's major.
+func (h *Handler) sharedRuntimeBaseDiffIDs(ctx context.Context, runtime string, dep state.Deployment) ([]string, error) {
+	builtFrom := ""
+	if dep.BuildID != "" && h.deployBaseRefOverride == "" {
+		prov, err := h.store.BuildProvenanceByBuildID(ctx, dep.BuildID)
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+		case err != nil:
+			if h.log != nil {
+				h.log.Warn("imaged: shared runtime split uses the node's current base: build provenance unreadable",
+					"deployment", dep.ID, "build", dep.BuildID, "err", err)
+			}
+		case recordedRunnerBase(prov.RuntimeBaseRef, runtime):
+			builtFrom = prov.RuntimeBaseRef
+		}
+	}
+	_, ids, err := h.runtimeBaseDiffIDs(ctx, runtime, builtFrom)
+	return ids, err
+}
+
+// recordedRunnerBase reports whether ref is a digest-pinned runner base for
+// runtime, the only recorded base an artifact may be split at.
+func recordedRunnerBase(ref, runtime string) bool {
+	parsed, err := oci.ParseReference(ref)
+	return err == nil && parsed.Digest != "" && runtime != "" && runtimeFromBaseRef(ref) == runtime
+}
+
 type sharedRuntimeLayers struct {
 	layers  []io.Reader
 	cleanup func()
 	// Reason names why the layer keeps everything above the base; empty
 	// when it holds only /app.
 	Reason string
+	// OutsideApp names the first files outside /app that are not toolchain
+	// when Reason is content_outside_app.
+	OutsideApp []string
 }
 
 // sharedRuntimeAppLayers splits a build artifact at its runner base and
@@ -134,14 +176,15 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 	case len(report.Unexpected) > 0:
 		reason = "content_outside_app"
 	default:
-		if nodeRunner && report.NextStandalone && !release.keepsApp && sharedruntime.NextStart(command, report.PackageJSON) {
+		nextArgv, nextStart := sharedruntime.NextStandaloneStartFor(command, report.PackageJSON)
+		if nodeRunner && report.NextStandalone && !release.keepsApp && nextStart {
 			// ADR-20261124160000: the builder kept a standalone tree, which
 			// it does only when the whole /app is over the plan's app layer
 			// cap. Ship only that tree.
 			next, nextCleanup, err := selectNextStandalone(filtered)
 			if err == nil {
 				cleanup()
-				setSharedRuntimeStart(manifest, sharedruntime.NextStandaloneStart, sharedruntime.RunnerPath)
+				setSharedRuntimeStart(manifest, nextArgv, sharedruntime.RunnerPath)
 				for k, v := range sharedruntime.NextStandaloneEnvVars {
 					if _, set := manifest.Env[k]; !set {
 						manifest.Env[k] = v
@@ -168,7 +211,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				reason = sharedruntime.ReasonPackageManagerStart
 				break
 			}
-			argv := []string{"/bin/sh", "-c", command}
+			argv := sharedruntime.ShellStart(command)
 			if strings.TrimSpace(app.StartCommand) == "" && !shellEntrypoint(manifest.Entrypoint) {
 				// Exec form keeps its words as the image gave them.
 				argv = manifest.Entrypoint
@@ -179,6 +222,12 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		if nodeRunner && sharedruntime.StartReachesBun(command, report.PackageJSON) {
 			// A package manager script runs Bun; keep the toolchain.
 			reason = sharedruntime.ReasonBunInScript
+			break
+		}
+		if nodeRunner && report.YarnPnP {
+			// ADR-20261125170000: only yarn's loader resolves a Plug'n'Play
+			// install, and the runner base has no yarn.
+			reason = sharedruntime.ReasonYarnPnP
 			break
 		}
 		argv, why := sharedRuntimeStart(*manifest, app, runtime, report)
@@ -206,7 +255,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		allCleanup()
 		return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
 	}
-	return sharedRuntimeLayers{layers: layersAsReaders(all[start:]), cleanup: allCleanup, Reason: reason}, nil
+	return sharedRuntimeLayers{layers: layersAsReaders(all[start:]), cleanup: allCleanup, Reason: reason, OutsideApp: report.Unexpected}, nil
 }
 
 // setSharedRuntimeStart points manifest at argv with PATH path.
@@ -245,7 +294,16 @@ func sharedRuntimeStart(manifest api.AppManifest, app state.App, runtime string,
 	resolve := func(command string) ([]string, string) {
 		return sharedruntime.ResolveStart(command, report.PackageJSON)
 	}
-	needsTool := func(name string) bool { return name == "npm" }
+	// An exec-form start through a package manager resolves like the shell
+	// form: npm, pnpm and yarn run a script (ADR-20261125170000), and the
+	// others are not on the runner base.
+	needsTool := func(name string) bool {
+		switch name {
+		case "npm", "pnpm", "yarn", "npx", "corepack":
+			return true
+		}
+		return false
+	}
 	if sharedruntime.PythonRuntime(runtime) {
 		resolve = func(command string) ([]string, string) {
 			return sharedruntime.ResolvePythonStart(command, &report.Python)

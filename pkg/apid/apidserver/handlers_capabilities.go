@@ -13,6 +13,9 @@ import (
 
 const disposableRunsCapabilityKey = "disposable-runs"
 
+// monetizationCapability is the registry entry for API monetization.
+const monetizationCapability = "api-monetization"
+
 // getCapabilities returns the canonical customer capability registry with
 // plan entitlement resolved for the authenticated account. It is read-only
 // and intentionally does not require MFA so API keys can use it during setup.
@@ -71,7 +74,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
 				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
 			}
-		case "app-tasks", "tcp-listeners", "udp-listeners", dataAPICapability, api.ManagedValkeyCapability:
+		case "app-tasks", "interactive-app-sessions", "tcp-listeners", "udp-listeners", dataAPICapability, api.ManagedValkeyCapability, "ai-access-tokens":
 			// Prod findings 2026-11-15 #25: these were listed as available
 			// while their runtime was off and every request was refused.
 			available = s.capabilityRuntimeReady(capabilities.Capabilities[i].Key)
@@ -103,11 +106,29 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 			available = false
 		}
 		applyCapabilityRuntimeAvailability(&capabilities.Capabilities[i], available)
+		// Name the host only when it is what is missing; a preview flag that
+		// is off keeps the generic detail.
+		if c := &capabilities.Capabilities[i]; c.Key == "ai-access-tokens" && c.UnavailableReason == api.CapabilityUnavailableRuntime && !s.aiAccessTokenHostEnabled {
+			c.UnavailableDetail = aiAccessTokenHostOffDetail
+		}
 	}
 	applyParentRuntimeAvailability(capabilities.Capabilities)
-	capabilities.HiddenCapabilities = mergeHiddenCapabilities(s.hiddenCapabilities(flagSubject(r, acct)),
-		s.realtime.PreviewHiddenCapabilities(acct.ID))
+	capabilities.HiddenCapabilities = withMonetizationVisibility(mergeHiddenCapabilities(s.hiddenCapabilities(flagSubject(r, acct)),
+		s.realtime.PreviewHiddenCapabilities(acct.ID)), s.apiMonetizationFor(acct.ID))
 	writeJSON(w, http.StatusOK, capabilities)
+}
+
+// withMonetizationVisibility makes the view say what the routes do. A
+// monetization route needs both the capability gate (capabilityAllowed,
+// which hides api-monetization through hiddenCapabilities when its flag is
+// off) and apiMonetizationFor (runtime switch or api_monetization flag), so
+// the capability is hidden when either refuses, with or without the gate.
+// The CLI shows the selling commands from this (ADR-20261020170649).
+func withMonetizationVisibility(hidden []string, released bool) []string {
+	if released {
+		return hidden
+	}
+	return mergeHiddenCapabilities(hidden, []string{monetizationCapability})
 }
 
 // openAPIHidden leaves the operator routes and the capabilities off by
@@ -171,10 +192,17 @@ func (s *server) capabilityRuntimeReady(key string) bool {
 	switch key {
 	case "app-tasks":
 		return s.appTaskAPIEnabled
+	case "interactive-app-sessions":
+		// `app exec -it`, cp, port-forward and postgres connect need
+		// FAAS_INTERACTIVE_APP_TASKS on top of the app-task API; they were
+		// listed under app-tasks while every session was refused with 501.
+		return s.appTaskAPIEnabled && s.interactiveAppTasksEnabled
 	case "tcp-listeners":
 		return s.tcpListenersEnabled
 	case "udp-listeners":
 		return s.udpListenersEnabled
+	case "ai-access-tokens":
+		return s.aiAccessTokenHostEnabled
 	case dataAPICapability:
 		return s.managedPostgres != nil && s.managedPostgresBindings != nil && s.notif != nil
 	case api.ManagedValkeyCapability:
@@ -227,6 +255,12 @@ func applyCapabilityRuntimeAvailability(capability *api.CapabilityStatus, availa
 	capability.UnavailableReason = api.CapabilityUnavailableRuntime
 	capability.UnavailableDetail = runtimeUnavailableDetail(capability.Key)
 }
+
+// aiAccessTokenHostOffDetail explains AI access tokens on an installation
+// whose edge does not serve the AI gateway's public host (prod hunt
+// 2026-11-28: ai.gregale.dev answered "No such app").
+const aiAccessTokenHostOffDetail = "The AI gateway's public host is not enabled on this Gregale installation, so an AI access token cannot be used from outside it. " +
+	"Apps on Gregale reach the AI gateway without one. Contact support if you need access from elsewhere."
 
 // runtimeUnavailableDetail explains a capability this installation does not
 // run. Public TCP and UDP listeners are easy to confuse with private TCP

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
@@ -137,6 +139,54 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 	if resolved.RequireLiveDeployment {
 		return s.createServiceBindingSmokeTask(ctx, resolved)
 	}
+	if resolved.Kind == AppTaskKindRelease && resolved.ReleaseApprovalPolicyUpdatedAt != nil {
+		return s.createAppTaskWithSandboxSuite(ctx, resolved)
+	}
+	if capsAppTaskConcurrency(resolved) {
+		return s.createCappedAppTask(ctx, resolved)
+	}
+	return createAppTaskOnDB(ctx, s.pool, resolved)
+}
+
+// createCappedAppTask counts the account's active manual tasks and inserts
+// the new one under a per-account advisory lock, so concurrent submissions
+// cannot both pass the count.
+func (s *PgStore) createCappedAppTask(ctx context.Context, resolved CreateAppTaskParams) (AppTask, error) {
+	var task AppTask
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('gregale.app-task-concurrency.' || $1::text, 0))`, resolved.AccountID); err != nil {
+			return fmt.Errorf("lock app task concurrency: %w", err)
+		}
+		rows, err := tx.Query(ctx, `
+			select command from app_tasks
+			 where account_id = $1 and kind = 'manual'
+			   and status in ('queued', 'restoring', 'running')`, resolved.AccountID)
+		if err != nil {
+			return fmt.Errorf("count active app tasks: %w", err)
+		}
+		commands, err := pgx.CollectRows(rows, pgx.RowTo[[]string])
+		if err != nil {
+			return fmt.Errorf("count active app tasks: %w", err)
+		}
+		active := 0
+		for _, command := range commands {
+			if api.AppTaskCountsTowardConcurrency(command) {
+				active++
+			}
+		}
+		if active >= resolved.MaxActiveTasks {
+			return &AppTaskConcurrencyError{Limit: resolved.MaxActiveTasks, Active: active}
+		}
+		task, err = createAppTaskOnDB(ctx, tx, resolved)
+		return err
+	})
+	if err != nil {
+		return AppTask{}, err
+	}
+	return task, nil
+}
+
+func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTaskParams) (AppTask, error) {
 	// ADR-1037: an interactive task's attach record is inserted by the same
 	// statement, so no claim can observe the task without it.
 	var interactiveTTY bool
@@ -145,7 +195,7 @@ func (s *PgStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams)
 		interactiveTTY = resolved.Interactive.TTY
 		attachDigest = familyStoredCredential(credhash.FamilyAttach, credTagInteractiveAttach, resolved.Interactive.TokenSHA256)
 	}
-	row := s.pool.QueryRow(ctx, `
+	row := db.QueryRow(ctx, `
 		with created as (
 		insert into app_tasks (
 			account_id, app_id, deployment_id, kind, command, command_shell,
@@ -1043,6 +1093,9 @@ func (s *PgStore) CompleteAppTask(ctx context.Context, params CompleteAppTaskPar
 	if err := validateCompleteAppTask(params, current.MaxOutputBytes); err != nil {
 		return AppTask{}, err
 	}
+	if err := validateDataAPIInspectionExecution(current, params); err != nil {
+		return AppTask{}, err
+	}
 	if current.CancelRequested != nil && params.Status != AppTaskCancelled {
 		return AppTask{}, ErrAppTaskCancellationPending
 	}
@@ -1141,6 +1194,12 @@ func (s *PgStore) CompleteAppTask(ctx context.Context, params CompleteAppTaskPar
 	}
 	if err := enqueueTerminalReleaseTask(ctx, tx, completed); err != nil {
 		return AppTask{}, err
+	}
+	if params.DataAPIInspectionProtocol != 0 {
+		digest := sha256.Sum256([]byte(params.StdoutTail))
+		if _, err := tx.Exec(ctx, `INSERT INTO data_api_inspection_executions (task_id,protocol_version,stdout_sha256,finished_at) VALUES ($1,$2,$3,$4)`, params.ID, int16(params.DataAPIInspectionProtocol), digest[:], params.FinishedAt); err != nil {
+			return AppTask{}, mapErr(err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppTask{}, fmt.Errorf("complete app task: commit: %w", err)

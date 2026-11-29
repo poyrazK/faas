@@ -100,6 +100,12 @@ type Config struct {
 	// this process (docs/adr/20261018-runtime-admission-rebind.md). Off,
 	// they are refused and re-admitted. Requires adopt_running_vms.
 	AdoptAdmittedRuntimes bool `toml:"adopt_admitted_runtimes"`
+	// AdoptionDriveBase writes each guest's drive layer key into its
+	// adoption block, so an adopted guest's park uploads a drive delta
+	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
+	// journal holding the field, so turn it on only after every compute
+	// node, and any rollback target, runs a reader.
+	AdoptionDriveBase bool `toml:"adoption_drive_base"`
 	// FlatTenantCgroups launches every new tenant VM directly under
 	// faas-tenant.slice instead of its plan's sub-slice
 	// (ADR-20261109172421 step 6.5). This release adopts and tears down VMs
@@ -136,6 +142,11 @@ type Config struct {
 	// It is on by default on Firecracker 1.16+ hosts with the tsc
 	// clocksource; FAAS_RESTORE_CLOCK_REALTIME=0 overrides TOML.
 	DisableRestoreClockRealtime bool `toml:"disable_restore_clock_realtime"`
+	// SandboxDiffSnapshots captures restored persistent sandbox sessions as
+	// Diff snapshots merged over their parent image (ADR-20261122132055).
+	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
+	// TOML.
+	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -302,6 +313,9 @@ type Config struct {
 	// for opt-in HTTPS calls to <service>.internal. Empty disables guest
 	// staging and the :443 netns admission rule.
 	ServiceProxyCAPath string `toml:"service_proxy_ca_path"`
+	// DataAPIInspectionCAPath names operator-owned public CA certificates for
+	// the native PostgreSQL inspection; empty leaves the probe unavailable.
+	DataAPIInspectionCAPath string `toml:"data_api_inspection_ca_path"`
 
 	// ScheddClientTLS is the client mTLS material vmmd uses to dial
 	// schedd for the capacity publisher (ADR-052 / issue #95 slice 2).
@@ -533,6 +547,9 @@ type ComputeNodeConfig struct {
 	// PublicIngressCIDRs, which the drop-in sends beside it for a vmmd that
 	// predates this field.
 	PublicEntryAddrs []string `toml:"public_entry_addrs"`
+	// PublicEntryNoHTTP closes port 80 on the entry addresses when the edge
+	// runs no HTTP redirect (FAAS_PUBLIC_ENTRY_HTTP=off).
+	PublicEntryNoHTTP bool `toml:"public_entry_no_http"`
 	// PeerEntryAddrs are the other compute edges' IPv4 entry addresses, as
 	// the nftables role renders for faas_peer_entry_addrs
 	// (ADR-20261123100000): a guest's 443 call to one is DNATed to this
@@ -841,6 +858,7 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		{"FAAS_VMMD_ADOPTION_RECORD", &c.AdoptionRecord},
 		{"FAAS_VMMD_ADOPT_RUNNING_VMS", &c.AdoptRunningVMs},
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
+		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
 		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
 		if v := os.Getenv(sw.env); v != "" {
@@ -969,6 +987,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_PUBLIC_ENTRY_HTTP"); v != "" {
+		c.ComputeNode.PublicEntryNoHTTP = strings.EqualFold(strings.TrimSpace(v), "off")
 	}
 	if v := os.Getenv("FAAS_PEER_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PeerEntryAddrs = splitNonEmpty(v)
@@ -1245,6 +1266,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_RESTORE_CLOCK_REALTIME must be a boolean (got %q)", v)
 		}
 		c.DisableRestoreClockRealtime = !enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_DIFF_SNAPSHOTS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
+		}
+		c.SandboxDiffSnapshots = enabled
 	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
@@ -1583,6 +1611,7 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 			policy.PublicEntryAddrs = append(policy.PublicEntryAddrs, addr)
 		}
 	}
+	policy.PublicEntryNoHTTP = cfg.PublicEntryNoHTTP
 	for _, raw := range cfg.PeerEntryAddrs {
 		if addr, err := netip.ParseAddr(raw); err == nil {
 			policy.PeerEntryAddrs = append(policy.PeerEntryAddrs, addr)

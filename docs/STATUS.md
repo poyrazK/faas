@@ -1166,6 +1166,24 @@ deploy needs `dns.origin_pull` set in the manifest, and for `required` the
 origin-pull CA installed first (docs/runbooks/EdgeDirectEntry.md, "The
 control plane's Caddy").
 
+2026-11-26: a WAF review found that long URIs emptied an app's check budget
+and turned its `block` rules off, that the in-path rule set passed Log4Shell
+in a header, Spring4Shell, prototype pollution and Node.js and PHP injection,
+and that the false-positive review called a few addresses probing one
+endpoint a false positive. A check now scores at most 8 KiB of URI for every account. Behind the new
+`edge_waf_strict_inspection` flag (off by default), `warn`/`block` count a
+longer one as a detection and the in-path set adds CRS 911, 933, 934, 943
+and 944. The review calls only catalogued rules
+likely false positives, leaving groups spread across clients for review
+(ADR-831 amendment 21). Open before turning
+`edge_waf_strict_inspection` on for an account: check its `observe`
+detections for long URIs and other methods. Criterion W1 holds with the
+wider set: in-path p95 1.02–1.34 ms at 100–500 req/s on a 4-vCPU host
+(baseline 0.96–0.98 ms), nothing skipped (ADR-831 amendment 21). Separately,
+the load test saw about 19% of requests at 500 req/s refused with 404 at
+the host-ownership step (`ownership_response`) whichever set ran; this is not
+the WAF and is still open.
+
 ## Event substrate benchmark (V12) — 2026-10-23
 
 `make bench-event-substrate` measures event publish, fanout routing, the
@@ -4055,7 +4073,7 @@ spinner) and PR #51 (the closeout batch):
   `pkg/state/memstore.go:585,602`. Metal regression in
   `pkg/netns/allowlist_metal_test.go::TestMetalAllowlistRuleInstalled`.
   Per spec §7 the feature is gated to **Pro / Scale** plans.
-- **ADR-119 per-app static outbound IP (BYOIP, Scale-only, single-node v1)** —
+- **ADR-119 per-app static outbound IP (Scale-only; multi-node per ADR-20261128090000)** —
   `migrations/00303_apps_static_egress_ip.sql` adds a nullable
   `static_egress_ip INET` + `static_egress_ip_set_at TIMESTAMPTZ` to
   `apps`, with a `family(INET)=4` CHECK (IPv6 deferred) and a partial
@@ -4078,6 +4096,16 @@ spinner) and PR #51 (the closeout batch):
   `gregale app <slug> static-egress-ip {show|set <ip>|clear}`. Metal
   acceptance gates in `pkg/netns/static_egress_ip_metal_test.go`
   (nft syntax check + `ifconfig.me` round-trip from inside the netns).
+  **Amended by ADR-20261128090000 (multi-node):** addresses live in the
+  `static_egress_addresses` inventory (one compute node each, assigned to an
+  account), managed hot with `gregalectl static-egress-ips list|set|remove`
+  (`/v1/admin/ops/static-egress-ips`); vmmd loads its node's rows on
+  `static_egress_addresses_changed` + every 5 s; schedd places a pinned
+  production deployment only on the address's node (`static_egress_node`
+  blocker) and live migration refuses to move it; vmmd restart adoption keeps
+  pinned guests; a downgrade leaves the pin inactive; included in Scale.
+  Packet flow: `pkg/netns/static_egress_packet_metal_test.go`. The TOML bundle
+  stays as a legacy, placement-free grant.
 
 **Observability & dashboards (PR #156):**
 

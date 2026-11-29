@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/edgevalidate"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -7923,6 +7924,9 @@ type PlanWorkload struct {
 	Command             []string          `json:"command"`
 	DependsOn           []string          `json:"depends_on,omitempty"`
 	DependsOnConditions map[string]string `json:"depends_on_conditions,omitempty"`
+	// Uses is the service's cross-app grants from gregale.yaml
+	// (ADR-20261122191423), shown so a plan says what each service may call.
+	Uses *capgrant.Uses `json:"uses,omitempty"`
 	// ReleaseCommand is the command the service runs once before each of
 	// its releases goes live, as one shell string or exec-form argv joined
 	// by spaces; empty when it declares none. ReleaseCommandSource names the
@@ -8408,6 +8412,13 @@ type AppStaticEgressIPResponse struct {
 	SetAt       *time.Time  `json:"set_at"`
 	PlanCap     int         `json:"plan_cap"`
 	PlanAllowed bool        `json:"plan_allowed"`
+	// Active reports whether the pin is in effect: an IP is set and the
+	// account's plan allows static egress. A pin kept after a downgrade is
+	// inactive and the app leaves through shared egress until an upgrade.
+	Active bool `json:"active"`
+	// AvailableIPs are the static egress addresses assigned to the account,
+	// the only addresses its apps can pin.
+	AvailableIPs []netip.Addr `json:"available_ips"`
 }
 
 // SetAppStaticEgressIPRequest is the body of PUT
@@ -13899,7 +13910,8 @@ type CustomMetricListResponse struct {
 }
 
 // EgressFlowLogEntry is one ADR-371 egress flow log row: a destination
-// address and TCP port a tenant guest opened a new flow to.
+// address and port a tenant guest opened a new flow to or, when Blocked,
+// tried to and the egress policy dropped. Protocol is "tcp" or "udp".
 type EgressFlowLogEntry struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Node       string    `json:"node"`
@@ -13908,6 +13920,11 @@ type EgressFlowLogEntry struct {
 	InstanceID string    `json:"instance_id"`
 	RemoteIP   string    `json:"remote_ip"`
 	RemotePort int       `json:"remote_port"`
+	Protocol   string    `json:"protocol"`
+	Blocked    bool      `json:"blocked"`
+	// SourceIP is the static egress address the flow left from; empty is
+	// the node's shared egress address.
+	SourceIP string `json:"source_ip,omitempty"`
 }
 
 // EgressFlowLogResponse is GET /v1/admin/egress-flows. Truncated is true

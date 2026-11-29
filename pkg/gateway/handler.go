@@ -208,7 +208,10 @@ type App struct {
 	// ProductionAppID is a PR preview's production app, whose app-wide edge
 	// rules the preview applies too (ADR-091 amendment 2026-10-30). Empty
 	// for production apps.
-	ProductionAppID string
+	ProductionAppID   string
+	IsAPISandbox      bool
+	APISandboxPartner bool
+	APISandboxRun     bool
 	// MaintenanceMode (ADR-091 amendment / §4.1.2.0) is the
 	// coarse-grained per-app maintenance flag mirrored from
 	// apps.maintenance_mode. When true, every inbound request is
@@ -320,6 +323,9 @@ type App struct {
 	ConsumerAuthMode string
 	// PlatformTenantRequired gates app traffic on verified tenant attribution.
 	PlatformTenantRequired bool
+	// RouteOfAppID marks a route split's route app: it serves only requests
+	// its source app's route rule sends it (ADR-20261121170000 amendment 6).
+	RouteOfAppID string
 	// PublicAuth (issue #477 / ADR-079) is the per-app
 	// public-URL auth mode (open|bearer|basic|ip_allowlist|internal_only). When
 	// mode='open' (the pre-#477 default), ServeHTTP
@@ -1385,7 +1391,8 @@ type Handler struct {
 	credentialMatcher CredentialMatcher
 	// consumerKeyTouches coalesces best-effort last_used_at writes so a hot
 	// customer key does not turn every request into a database update.
-	consumerKeyTouches *consumerKeyToucher
+	consumerKeyTouches    *consumerKeyToucher
+	sandboxSuccessTouches *consumerKeyToucher
 	// publicAuthCache is the unsealed basic-auth credential
 	// cache (issue #477 / ADR-079). Nil = no caching; the
 	// basic-auth path falls back to per-request unsealing
@@ -2133,6 +2140,9 @@ func (h *Handler) WithConsumerAuth(store ConsumerAuthStore) *Handler {
 	h.consumerAuthStore = store
 	if store != nil && h.consumerKeyTouches == nil {
 		h.consumerKeyTouches = newConsumerKeyToucher()
+	}
+	if _, ok := store.(sandboxPartnerStore); ok {
+		h.sandboxSuccessTouches = newConsumerKeyToucher()
 	}
 	return h
 }
@@ -3109,8 +3119,10 @@ func (h *Handler) applyEdgeRuleCORS(w http.ResponseWriter, r *http.Request, app 
 		rec.installHeaderOps(respOps)
 	}
 	if r.Method == http.MethodOptions {
-		// Preflight short-circuit: 204 + headers, no proxy.
-		for _, op := range respOps {
+		// Preflight short-circuit: 204 + headers, no proxy. The answer
+		// depends on Origin too, and it is written to w directly, so the
+		// recorder's Vary op never ran on it (prod hunt r80).
+		for _, op := range slices.Concat(respOps, corsVaryOps) {
 			applyHeaderOp(w.Header(), op)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -6532,6 +6544,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				delete(r.Header, name)
 			}
 		}
+		// The trigger delivery path is the platform's: a request it did not
+		// deliver could post records that look like a broker batch (prod hunt
+		// r80). Refused before app lookup, so it never wakes or bills an app.
+		if api.IsTriggerDeliveryPath(r.URL.Path) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
+				"Reserved path", "paths under "+api.TriggerDeliveryPathPrefix+" are reserved for Gregale trigger deliveries"))
+			return
+		}
 	}
 	// Direct HTTP calls do not have a scheduler invocation row. Give function
 	// adapters the same public-safe correlation id returned to the caller,
@@ -6645,7 +6665,15 @@ haveApp:
 	// ADR-732: a request addressed to a production fork never takes the
 	// serving path (no wake, no picker, no cache or edge rules).
 	if forkRequested(r) {
+		if h.refuseDirectRouteApp(w, r, app) {
+			h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+			return
+		}
 		h.serveFork(w, r, app)
+		return
+	}
+	if h.refuseDirectRouteAppEarly(w, r, app) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
 	if h.pinAppTrafficPolicy(w, r, &app) {
@@ -6730,6 +6758,9 @@ haveApp:
 			"Deployment smoke not authorized", "the smoke challenge is unknown or expired on this gateway"))
 		return
 	}
+	if !deploymentSmoke && h.metrics != nil {
+		r = r.WithContext(withRequestEnvironment(r.Context(), app))
+	}
 	workloadAdmissionScope := app.Scope
 	if app.PinnedDeploymentScope != "" {
 		workloadAdmissionScope = app.PinnedDeploymentScope
@@ -6753,6 +6784,10 @@ haveApp:
 	}
 	if routeProbe {
 		r = r.WithContext(withRouteProbe(r.Context(), probeDeploymentID, probeToken, h.routeProbeUnbilled(app, probeDeploymentID, probeToken)))
+	}
+	if !deploymentSmoke && !routeProbe && h.refuseDirectRouteApp(w, r, app) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
 	}
 	// Preserve the bounded classification across the gateway → schedd gRPC
 	// boundary. The scheduler includes it in wake.boot_started metadata.
@@ -6880,8 +6915,13 @@ haveApp:
 		if billingAttributed {
 			r = withBillingRoute(r, h.billingRouteSetFor(app.ID).admit(preLabel))
 			r = withPlanRoute(r, preLabel)
-		} else if jwtTenantPossible {
-			r = withBillingRouteCandidate(r, preLabel)
+		} else {
+			if jwtTenantPossible {
+				r = withBillingRouteCandidate(r, preLabel)
+			}
+			// An MCP OAuth caller becomes a consumer only in the JWT rule,
+			// after edge rewrites; keep the original path's label for it.
+			r = withUnattributedRoute(r, preLabel)
 		}
 		// A route earns one of the app's bounded labels only once the app
 		// answers it (ADR-20261026143210): until then the label is pending
@@ -7080,7 +7120,11 @@ haveApp:
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
-	if h.applyEdgeRuleIP(w, r, app) {
+	// Customer kind=ip and kind=geo rules skip authorized smoke for the same
+	// reason: a deny covering the verifier's address left the deployment
+	// unable to go live (a route split denies every address on the route
+	// app's own hosts before deploying it, ADR-20261121170000 amendment 4).
+	if !deploymentSmoke && h.applyEdgeRuleIP(w, r, app) {
 		h.metrics.ObserveEdgeRejection(app.ID, "ip", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
@@ -7093,7 +7137,7 @@ haveApp:
 	// gate is gated on the country, not on auth). The gate is
 	// fail-open on lookup failure (see applyEdgeRuleGeo for the
 	// metric + audit + slog path).
-	if h.applyEdgeRuleGeo(w, r, app) {
+	if !deploymentSmoke && h.applyEdgeRuleGeo(w, r, app) {
 		h.metrics.ObserveEdgeRejection(app.ID, "geo", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
@@ -7171,9 +7215,12 @@ haveApp:
 	// ADR-831 / kind=waf. Placed after the cheap rejections (limit, body
 	// cap, throttle) so rejected traffic is never inspected, and before
 	// validate so a schema 422 is still sampled. Warn and block rules check
-	// headers and URI in-path (~1 ms; block answers 403 here). Every rule
-	// records the body prefix as later stages read it and submits the
-	// sample when ServeHTTP returns, so bodies never delay the request.
+	// headers and URI in-path (~1 ms; block answers 403 here). Under
+	// edge_waf_strict_inspection and edge_waf_inline_body they first read
+	// the body's first 2 KiB, under upload admission's deadlines and only for
+	// a body admitRequestBody reads to the end anyway (ADR-831 amendment
+	// 22), and put it back. Every rule records the body prefix as later
+	// stages read it and submits the sample when ServeHTTP returns.
 	if blocked, submitWAF := h.applyEdgeRuleWAF(w, r, app, rec); blocked {
 		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
@@ -7310,7 +7357,7 @@ haveApp:
 		projectReleaseScope = "production"
 	}
 	var asyncRule *EdgeRuleAsyncResolved
-	if !deploymentSmoke {
+	if !app.APISandboxRun && !deploymentSmoke {
 		asyncRule = h.matchAsyncRoute(r, sidecarName)
 	}
 	if h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil)) {
@@ -7603,7 +7650,7 @@ haveApp:
 
 	// Scoped local execution retains ordinary authentication, body limits and
 	// rate/budget admission, then streams without VM upload spooling or wake.
-	if h.devBridgeForward != nil && h.devBridgeForward(w, r, app) {
+	if !app.APISandboxRun && h.devBridgeForward != nil && h.devBridgeForward(w, r, app) {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
@@ -8221,6 +8268,11 @@ haveApp:
 		return
 	}
 
+	if app.APISandboxRun && rec.sandboxPartnerKeyID != "" && !h.claimSandboxPartnerStep(w, r, rec, app, target) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), cold, target)
+		return
+	}
+
 	// Stamp the per-instance identity on the request BEFORE proxying so
 	// the per-node vmmd forwarder (issue #98 / ADR-028) can attribute
 	// the HTTP bytes to this exact instance. A retry restamps for its own
@@ -8675,6 +8727,9 @@ haveApp:
 	// The held-back tools/list answer reaches the client before the
 	// request's bytes and latency are recorded.
 	finishAccountTools()
+	if completionTarget.DeploymentID != "" && r.Context().Err() == nil {
+		h.recordSandboxPartnerSuccess(r.Context(), app.ID, rec)
+	}
 	identity = platformIdentityForTarget(r.Context(), r, app, completionTarget)
 	r = r.WithContext(wire.WithPlatformIdentity(r.Context(), identity))
 	requestAttrs.addTarget(completionTarget)
@@ -8794,6 +8849,7 @@ haveApp:
 		// behind a wake rather than by how long the wake took.
 		if cold && wakeMethod != WakeMethodUnspecified {
 			h.metrics.ObserveColdBootWithTrace(app.ID, firstByteAt.Sub(wakeStart), target.NodeID, traceID)
+			h.metrics.environmentRequests.observeColdBoot(r.Context(), app.ID)
 			if !platformWakeStart.IsZero() {
 				switch {
 				case startupOOM.Any():
@@ -8893,9 +8949,12 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 			h.metrics.ObservePlatformError(appID, plan)
 			ObservedRouteCarrierFrom(r.Context()).MarkUnanswered5xx()
 		}
-		if capacityRefusalForSLO(r, status) {
+		refused := capacityRefusalForSLO(r, status)
+		if refused {
 			h.metrics.ObserveCapacityRefusal(appID)
 		}
+		class := statusClassBucket(status)
+		h.metrics.environmentRequests.observe(r.Context(), appID, class, elapsed, refused)
 		// Per-app full request duration histogram (issue #273 / ADR-042).
 		// The class label is the 3-digit status bucketed to 2xx/3xx/4xx/5xx
 		// to keep cardinality bounded — full status codes would explode
@@ -8912,7 +8971,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 		// ObserveRequestDuration call; that helper is retained for
 		// test paths that don't carry a deployment id.
 		deploymentLabel := h.metrics.deploymentLabels.admit(appID, api.Plan(plan), target.DeploymentID)
-		h.metrics.ObserveRequestDurationByDeploymentWithTrace(appID, statusClassBucket(status), deploymentLabel, elapsed, traceIDFromContext(r.Context()))
+		h.metrics.ObserveRequestDurationByDeploymentWithTrace(appID, class, deploymentLabel, elapsed, traceIDFromContext(r.Context()))
 		// ADR-093: per-route emission. Gated on a non-empty
 		// routeLabel (the routeLabelSet always returns a non-empty
 		// label for an opted-in app — the empty string is the
@@ -8922,7 +8981,6 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 		// (preserved per ADR-042 §1 deviation). The gateway's series
 		// budget may decline a route it has no room for
 		// (ADR-20261024154324).
-		class := statusClassBucket(status)
 		if routeLabel != "" && h.metrics.AdmitRouteSeries(appID, plan, routeLabel, code, class, time.Now()) {
 			h.metrics.ObserveRequestRoute(appID, plan, routeLabel, code)
 			h.metrics.ObserveRequestDurationRoute(appID, routeLabel, class, elapsed)
@@ -9583,8 +9641,10 @@ func (h *Handler) RoutesFor(appID string) (routes []string, overflowed bool) {
 // streaming path).
 type statusRecorder struct {
 	http.ResponseWriter
-	status      int
-	wroteHeader bool
+	status                     int
+	wroteHeader                bool
+	sandboxPartnerKeyID        string
+	sandboxPartnerStepResponse func(int)
 	// platformResponse marks a response the gateway wrote itself (a
 	// forwarder problem), not the app: its bytes are not app egress.
 	platformResponse bool
@@ -9766,6 +9826,9 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 		// Who wrote the response is fixed when its headers commit; a header
 		// set afterwards never unbills bytes already sent.
 		s.platformProblem = s.ResponseWriter.Header().Get(api.ErrorCodeHeader) != ""
+		if s.sandboxPartnerStepResponse != nil {
+			s.sandboxPartnerStepResponse(code)
+		}
 		s.headCachePrivate = s.sharedCachePrivate || responseForbidsSharedCaching(s.Header())
 		// ADR-089 / issue #561 PR 4: apply any EdgeRuleHeaderOp
 		// mutations the applyEdgeRuleHeaders helper installed

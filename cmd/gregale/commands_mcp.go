@@ -24,7 +24,7 @@ import (
 
 func cmdMCP(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale mcp serve|connect|connections|approval-channels|init|capabilities|validate|test|deploy|readiness|overview|status|monitor|diagnostics|health|retirements|access|policy|tasks|doctor|tools|resources|resource-read|resource-watch|prompts|prompt-get|complete|call|task-get|task-wait|task-respond|task-cancel|watch|config|lock|diff [flags]", "mcp")
+		PrintUsage(os.Stderr, "usage: gregale mcp serve|connect|connections|approval-channels|init|capabilities|validate|test|deploy|readiness|overview|status|monitor|diagnostics|health|retirements|access|policy|tasks|doctor|tools|resources|resource-read|resource-watch|prompts|prompt-get|complete|call|task-get|task-inbox|task-wait|task-respond|task-cancel|watch|config|lock|diff [flags]", "mcp")
 		return 1
 	}
 	switch args[0] {
@@ -74,6 +74,19 @@ func cmdMCP(args []string) int {
 		return cmdMCPAccess(args[1:])
 	case "policy":
 		return cmdMCPPolicy(args[1:])
+	case "stats", "listing", "contract":
+		// API monetization surfaces: shown to the accounts it is released to.
+		if hiddenMonetizationVerb("mcp", args[0]) {
+			printCommandValidation(os.Stderr, "unknown mcp subcommand %q\n", args[0])
+			return unknownSubcommandChoices(os.Stderr, "mcp", nestedCliCommand("mcp"), args[0])
+		}
+		switch args[0] {
+		case "stats":
+			return cmdMCPStats(args[1:])
+		case "contract":
+			return cmdMCPContract(args[1:])
+		}
+		return cmdMCPListing(args[1:])
 	case "auth", "replay", "insights", "keys":
 		if !mcpGatewayPreviewCLI() {
 			printCommandValidation(os.Stderr, "unknown mcp subcommand %q\n", args[0])
@@ -100,6 +113,22 @@ func cmdMCP(args []string) int {
 		return cmdMCPResourceWatch(args[1:])
 	case "complete":
 		return cmdMCPComplete(args[1:])
+	case "task-inbox":
+		return cmdMCPTaskInbox(args[1:])
+	case "task-group-status":
+		return cmdMCPTaskGroup("status", args[1:])
+	case "task-group-stop":
+		return cmdMCPTaskGroup("stop", args[1:])
+	case "task-group-watch":
+		return cmdMCPTaskGroup("watch", args[1:])
+	case "task-group-ack":
+		return cmdMCPTaskGroupAck(args[1:])
+	case "task-group-submit":
+		return cmdMCPTaskGroupSubmit(args[1:])
+	case "task-group-review":
+		return cmdMCPTaskGroup("review", args[1:])
+	case "task-group-respond":
+		return cmdMCPTaskGroup("respond", args[1:])
 	case "doctor":
 		for i, arg := range args[1:] {
 			if arg == "--stack" {
@@ -474,7 +503,7 @@ func cmdMCPRemote(command string, args []string) int {
 	name := fs.String("name", "gregale", "connection name (config)")
 	uri := fs.String("uri", "", "resource URI to read (resource-read only)")
 	promptName := fs.String("prompt", "", "prompt name to render (prompt-get only)")
-	taskID := fs.String("task-id", "", "opaque task ID (task-get, task-wait or task-cancel)")
+	taskID := fs.String("task-id", "", "opaque task ID (task-get, task-wait, task-respond or task-cancel)")
 	var metadataOnly, readResult bool
 	var inputTemplatePath, reviewedInputPath, receiptDir string
 	if command == "task-get" {
@@ -584,8 +613,8 @@ func cmdMCPRemote(command string, args []string) int {
 	if *cancelOnTimeout && (command != "task-wait" || *legacy) {
 		return printErr("Invalid MCP task flags", errors.New("--cancel-on-timeout is supported only by modern task-wait"))
 	}
-	if *taskID != "" && command != "task-get" && command != "task-wait" && command != "task-cancel" {
-		return printErr("Invalid MCP task flags", errors.New("--task-id is supported only by mcp task-get, mcp task-wait and mcp task-cancel"))
+	if *taskID != "" && command != "task-get" && command != "task-wait" && command != "task-respond" && command != "task-cancel" {
+		return printErr("Invalid MCP task flags", errors.New("--task-id requires mcp client status, wait, respond or cancel"))
 	}
 	if command == "task-get" && ((*taskID == "" && !keyed && receiptDir == "") || *legacy) {
 		return printErr("Invalid MCP task flags", errors.New("modern task-get requires --task-id or a keyed Task selector"))
@@ -596,8 +625,8 @@ func cmdMCPRemote(command string, args []string) int {
 			return printErr("Invalid MCP task flags", fmt.Errorf("modern %s requires exactly one of --task-id or --task-receipt", command))
 		}
 	}
-	if command == "task-respond" && (*legacy || taskReceiptPath == "" || reviewedInputPath == "") {
-		return printErr("Invalid MCP task flags", errors.New("modern task-respond requires --task-receipt and --reviewed-input-file"))
+	if command == "task-respond" && (*legacy || (*taskID == "") == (taskReceiptPath == "") || reviewedInputPath == "") {
+		return printErr("Invalid MCP task flags", errors.New("modern mcp client respond requires --reviewed-input-file and exactly one of --task-id or --task-receipt"))
 	}
 	if *interactive && (nonInteractive || !mcpInputIsTerminal(osStdin)) {
 		return printErr("MCP interactive input", errors.New("--interactive requires terminal stdin; use --input-responses-file for non-interactive calls"))
@@ -675,6 +704,12 @@ func cmdMCPRemote(command string, args []string) int {
 		if err != nil {
 			return printErr("MCP Task input review", err)
 		}
+	}
+	if command == "task-respond" && *taskID != "" {
+		return runMCPTaskInputResponseByID(ctx, c, *taskID, review)
+	}
+	if reviewedInputPath != "" && review.Revision != "" {
+		return printErr("MCP Task input review", errors.New("submit this template with mcp client respond --task-id"))
 	}
 	if command == "task-respond" {
 		return runMCPTaskInputResponse(ctx, c, submissionKey, review)
@@ -903,12 +938,31 @@ type mcpDeployOptions struct {
 	validateEndpoint                           string
 	accessAudit, accessAuditAlgorithms         string
 	mcpTaskMigrationOverride                   bool
-	timeout                                    int
-	expectedServing                            *string
-	expectedAppID                              string
-	requireCatalogPin                          bool
-	requireReviewedTools                       bool
-	replay                                     bool
+	allowBreaking                              bool
+	acceptScanFindings                         bool
+	breakingReason                             string
+	// onCandidateQueued sees every candidate deployment this command queues
+	// (the discovery one and the catalog-pinned one).
+	onCandidateQueued    func(api.DeploymentResponse)
+	timeout              int
+	expectedServing      *string
+	expectedAppID        string
+	requireCatalogPin    bool
+	requireReviewedTools bool
+	replay               bool
+}
+
+// overrideKinds are the tool contract override kinds the deploy records for
+// each candidate it queues.
+func (o mcpDeployOptions) overrideKinds() []string {
+	var kinds []string
+	if o.allowBreaking {
+		kinds = append(kinds, api.MCPContractOverrideKindContract)
+	}
+	if o.acceptScanFindings {
+		kinds = append(kinds, api.MCPContractOverrideKindToolScan)
+	}
+	return kinds
 }
 
 func cmdMCPDeploy(args []string) int {
@@ -927,6 +981,9 @@ func cmdMCPDeploy(args []string) int {
 	fs.StringVar(&o.accessAudit, "access-audit", "", "optional stored-policy promotion gate: gateway or guest-only")
 	fs.StringVar(&o.accessAuditAlgorithms, "access-audit-algorithms", "", "reviewed gateway algorithms (default RS256,ES256; requires --access-audit)")
 	fs.BoolVar(&o.mcpTaskMigrationOverride, "mcp-task-migration-override", false, "allow this deployment to replace incompatible MCP task workers once")
+	fs.BoolVar(&o.allowBreaking, "allow-breaking", false, "let this deploy break the listing's tool contract; records an audited override (needs --reason)")
+	fs.BoolVar(&o.acceptScanFindings, "accept-scan-findings", false, "ship despite unreviewed high-severity tool safety scan findings; records an audited override (needs --reason)")
+	fs.StringVar(&o.breakingReason, "reason", "", "why paying customers' tools may break or the flagged tool text is safe (with --allow-breaking or --accept-scan-findings)")
 	fs.IntVar(&o.timeout, "timeout", 1200, "deployment and verification wait timeout in seconds")
 	// A failed submission's recovery hint tells the user to retry with this
 	// flag; without it the documented retry was an unknown-flag error
@@ -942,6 +999,9 @@ func cmdMCPDeploy(args []string) int {
 	}
 	if fs.NArg() != 0 || o.slug == "" || o.timeout <= 0 || o.timeout > int((24*time.Hour)/time.Second) {
 		return printErr("Invalid MCP deploy", errors.New("--name and a --timeout from 1s to 24h are required"))
+	}
+	if (o.allowBreaking || o.acceptScanFindings) != (strings.TrimSpace(o.breakingReason) != "") {
+		return printErr("Invalid MCP deploy", errors.New("--allow-breaking or --accept-scan-findings and --reason go together: say why paying customers' tools may break or the flagged tool text is safe"))
 	}
 	return runMCPDeploy(o)
 }
@@ -1023,13 +1083,23 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	if err := requireMCPGatewayPolicy(ctx, c, o.slug, cfg); err != nil {
 		return printErr("MCP gateway policy", err)
 	}
+	if kinds := o.overrideKinds(); len(kinds) > 0 {
+		if o.onCandidateQueued, err = mcpDeployOverrides(ctx, c, o.slug, o.breakingReason, kinds); err != nil {
+			return printErr("MCP tool contract override", err)
+		}
+	}
 	if !jsonOutput {
 		PrintProgress(osStdout, "Deploying stateless MCP (%s client access)", cfg.Auth.Mode)
 	}
 	deployArgs := mcpDeployArgs(o, dir, true)
 	// Preserve the existing ingress gate until the new app passes readiness.
 	var candidate api.DeploymentResponse
-	code := quietMCPDeploy(ctx, deployArgs, deployExecution{onQueued: func(dep api.DeploymentResponse) { candidate = dep }})
+	code := quietMCPDeploy(ctx, deployArgs, deployExecution{onQueued: func(dep api.DeploymentResponse) {
+		candidate = dep
+		if o.onCandidateQueued != nil {
+			o.onCandidateQueued(dep)
+		}
+	}})
 	if code != 0 {
 		return code
 	}
@@ -1055,9 +1125,13 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	verificationCtx, cancel := context.WithTimeout(ctx, time.Duration(o.timeout)*time.Second)
 	defer cancel()
 	if o.publicationID != "" {
-		return finishPrivateMCPDeploy(verificationCtx, c, o, cfg, candidate.ID, pinReceipt)
+		code = finishPrivateMCPDeploy(verificationCtx, c, o, cfg, candidate.ID, pinReceipt)
+		if code == 0 {
+			syncExternalOAuthGatewayPolicy(ctx, c, o.path, o.slug, cfg, token, audit)
+		}
+		return code
 	}
-	return finishMCPDeployWithSmoke(verificationCtx, c, o.slug, candidate.ID, cfg, token, roles, audit, smoke, pinReceipt)
+	return finishMCPDeployWithSmoke(verificationCtx, c, o.path, o.slug, candidate.ID, cfg, token, roles, audit, smoke, pinReceipt)
 }
 
 func validateMCPDeploySecretsFile(path string) error {
@@ -1098,7 +1172,12 @@ func pinMCPCandidateRevision(ctx context.Context, c *Client, o mcpDeployOptions,
 	return pinMCPCandidateRevisionWithSubmit(ctx, c, o, dir, cfg, candidate, func(args []string, env map[string]string) (api.DeploymentResponse, error) {
 		var pinned api.DeploymentResponse
 		code := quietMCPDeploy(ctx, args, deployExecution{
-			onQueued: func(dep api.DeploymentResponse) { pinned = dep }, overrideEnv: env,
+			onQueued: func(dep api.DeploymentResponse) {
+				pinned = dep
+				if o.onCandidateQueued != nil {
+					o.onCandidateQueued(dep)
+				}
+			}, overrideEnv: env,
 		})
 		if code != 0 {
 			return pinned, fmt.Errorf("catalog-pinned candidate deployment failed with exit code %d", code)

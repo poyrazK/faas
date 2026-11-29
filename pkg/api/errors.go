@@ -194,6 +194,10 @@ type Problem struct {
 	// the dashboard / SDK can render the hint as a one-line footer
 	// without parsing prose. Optional + omitempty.
 	SecretHint string `json:"secret_hint,omitempty"`
+	// ToolScanFindings lists the high-severity tool safety scan findings
+	// that refused an MCP listing publish (mcp_tool_scan_blocked,
+	// ADR-20261128135329). Optional + omitempty.
+	ToolScanFindings []MCPToolScanFinding `json:"tool_scan_findings,omitempty"`
 	// Hint is the single short next-action line shown on the CLI's
 	// 3-5 line renderer (spec §6.4 amendment 1). Mirrors SecretHint
 	// shape — a one-line remediation nudge. Distinct from SecretHint:
@@ -406,6 +410,12 @@ func (p *Problem) WithDocs(url string) *Problem {
 func (p *Problem) WithSecretScan(findings []SecretFinding, hint string) *Problem {
 	p.SecretFindings = findings
 	p.SecretHint = hint
+	return p
+}
+
+// WithToolScan attaches the findings that refused an MCP listing publish.
+func (p *Problem) WithToolScan(findings []MCPToolScanFinding) *Problem {
+	p.ToolScanFindings = findings
 	return p
 }
 
@@ -731,6 +741,10 @@ const (
 	// notification channels more test messages than a minute allows
 	// (ADR-20261028101615).
 	CodeNotificationChannelTestRateLimited = "notification_channel_test_rate_limited"
+	// CodePublicSourceFetchRateLimited marks an account past
+	// PublicSourceFetchesPerHour reads of public repositories without a
+	// GitHub installation (ADR-20261126164847).
+	CodePublicSourceFetchRateLimited = "public_source_fetch_rate_limited"
 	// CodeNotificationChannelInUse marks a channel delete refused because the
 	// channel is the only destination of alert rules (ADR-20261029203000).
 	CodeNotificationChannelInUse = "notification_channel_in_use"
@@ -768,6 +782,13 @@ const (
 	// CodeUnauthorized so a customer can tell "I need to log in" from
 	// "my key does not have permission for this endpoint".
 	CodeForbidden = "insufficient_scope"
+	// CodeWorkloadBucketRequired refuses a workload credential request that
+	// names no bucket from an app holding several bucket grants
+	// (ADR-20261122191423); the detail lists the buckets it may name.
+	CodeWorkloadBucketRequired = "workload_bucket_required"
+	// CodeWorkloadBucketNotFound refuses a workload credential for a granted
+	// bucket that does not exist, or is not ready, in its owner's production.
+	CodeWorkloadBucketNotFound = "workload_bucket_not_found"
 	// CodeChallengeRequired is returned by gatewayd for a request on a
 	// kind=challenge route that carries no valid pass and is not a browser
 	// navigation (ADR-831 amendment 7). A browser earns the pass by loading
@@ -806,6 +827,20 @@ const (
 	CodeRealtimeEntityVersionConflict   = "realtime_entity_version_conflict"
 	CodeRealtimeSequenceConflict        = "realtime_sequence_conflict"
 	CodeConflict                        = "conflict"
+	// CodeRouteSplitChanged (409, ADR-20261121170000 amendment 2): the
+	// split suggestion is no longer the one the request repeats; read the
+	// route resources again.
+	CodeRouteSplitChanged = "route_split_changed"
+	// CodeRouteSplitInFlight (409): the app already has a split in flight.
+	CodeRouteSplitInFlight = "route_split_in_flight"
+	// CodeRouteSplitUnsupported (422): the app has something a split does
+	// not carry (a project, a preview, a binding not ready, an app that admits
+	// it as a caller by name).
+	CodeRouteSplitUnsupported = "route_split_unsupported"
+	// CodeRouteSplitRuleConflict (409, ADR-20261121170000 amendment 5): an
+	// edge-rule change would undo a live route split (change one of its
+	// rules, add an @app rule to its source, or decide its moved path).
+	CodeRouteSplitRuleConflict = "route_split_rule_conflict"
 	// CodeProjectServicesCallEachOther (409, ADR-20261104221217): deleting the
 	// project would detach services that still call each other by service
 	// name. Pass detach_services=true once they no longer do.
@@ -1983,6 +2018,15 @@ const (
 	// promoted (ADR-20261122220000). The deployment's hosting receipt holds
 	// the full report.
 	CodeDeploymentVerificationContractFailed = "deployment_verification_contract_failed"
+	// CodeMCPContractBreaking means a listed MCP server's candidate breaks
+	// the tool contract its paying customers were promised, so it was not
+	// promoted (ADR-20261127191645). The hosting receipt lists the changes.
+	CodeMCPContractBreaking = "mcp_contract_breaking"
+	// CodeMCPToolScanBlocked means a sold MCP server's tools have
+	// high-severity tool safety scan findings the seller has not reviewed:
+	// the listing was not published, or the candidate was not promoted
+	// (ADR-20261128135329). The problem or hosting receipt lists them.
+	CodeMCPToolScanBlocked = "mcp_tool_scan_blocked"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2332,10 +2376,17 @@ func StatusForCode(code string) int {
 		CodeGitHubInstallationChoiceRequired, CodeGitHubInstallationRequired,
 		CodeBillingEmailInUse, CodeBillingContactMember, CodeBillingSubscriptionEnding, CodeDevDebugNotDeveloperEnvironment:
 		return http.StatusConflict
-	case CodeGitHubInstallationNotAccessible, CodeGitHubInstallationOwnerRequired, CodeGitHubOrgAdminRequired, CodeGitHubPermissionPending:
+	case CodeGitHubInstallationNotAccessible, CodeGitHubInstallationOwnerRequired, CodeGitHubOrgAdminRequired, CodeGitHubPermissionPending,
+		CodeGitHubRepoNotAccessible:
 		return http.StatusForbidden
-	case CodeGitHubAppNotInstalled, CodeWorkflowFunctionNotInvocable:
+	case CodeGitHubAppNotInstalled, CodeWorkflowFunctionNotInvocable, CodeGitHubInstallNotFound:
 		return http.StatusNotFound
+	// githubd's source-ref streams return these through gRPC; without them
+	// apid answered a missing ref or an unreachable GitHub with HTTP 500.
+	case CodeInvalidRef:
+		return http.StatusBadRequest
+	case CodeSourceRefUnavailable:
+		return http.StatusServiceUnavailable
 	case CodeProfileInvestigationLimit:
 		return http.StatusTooManyRequests
 	case CodeStoredWorkflowEventsUnavailable:
@@ -2529,6 +2580,8 @@ func StatusForCode(code string) int {
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
+		CodeMCPContractBreaking,
+		CodeMCPToolScanBlocked,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -3024,7 +3077,8 @@ func ErrBillingContactMember() *Problem {
 // to select the plan default; an update pointer is always explicit.
 func ErrInvalidAppRAM(requestedMB int) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeInvalidAppRAM,
-		"Invalid RAM", fmt.Sprintf("ram_mb must be greater than zero; requested %d MB.", requestedMB)).WithDocs(docsBase + "/plans#what-each-limit-means")
+		"Invalid RAM", fmt.Sprintf("ram_mb must be at least %d MB, the smallest guest that boots; requested %d MB.", AppMinRAMMB, requestedMB)).
+		WithLimit(int64(AppMinRAMMB), int64(requestedMB)).WithDocs(docsBase + "/plans#what-each-limit-means")
 }
 
 // ErrInvalidCPURAMPair rejects an explicit guest vCPU count that is not its
@@ -4997,12 +5051,34 @@ func ErrPlanJobsNotAllowed(p Plan) *Problem {
 // 403 (not 402) because the plan DOES unlock jobs — the right copy
 // is "delete / cancel / shrink to add another", not "upgrade".
 func ErrJobQuota(plan Plan, quotaName string, limit, observed int) *Problem {
+	// A per-job setting over the plan cap was told to cancel a task or
+	// delete a job (prod hunt r80, --ram over the cap); only the count caps
+	// free up that way.
+	if setting, ok := jobQuotaSettings[quotaName]; ok {
+		return NewProblem(http.StatusForbidden, CodeJobQuotaExceeded,
+			"Job setting over plan limit",
+			fmt.Sprintf("%s plan allows at most %d for a job's %s; this job asks for %d. Lower it to %d or less, or upgrade the plan.",
+				plan, limit, setting, observed, limit)).
+			WithLimit(int64(limit), int64(observed)).
+			WithDocs(docsBase + "/plans")
+	}
 	return NewProblem(http.StatusForbidden, CodeJobQuotaExceeded,
 		"Job limit reached",
 		fmt.Sprintf("%s plan caps jobs at %d for %s; you have %d. Cancel a task or delete a job to free capacity.",
 			plan, limit, quotaName, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/plans")
+}
+
+// jobQuotaSettings names the per-job caps of ErrJobQuota, as the setting a
+// customer lowers (the CLI flag in parentheses).
+var jobQuotaSettings = map[string]string{
+	"ram_mb":          "memory in MB (--ram)",
+	"task_timeout_s":  "task timeout in seconds (--timeout)",
+	"timeout_sec":     "timeout in seconds (--timeout)",
+	"max_parallelism": "parallelism (--parallelism)",
+	"tasks_per_run":   "task count",
+	"retry_max":       "retries (--retries)",
 }
 
 // ValidateJobRAMMB refuses a job or image run whose memory cannot boot a
@@ -6992,7 +7068,7 @@ func ErrAccountEgressAllowlistExtraOutOfRange(got, maxExtra int) *Problem {
 func ErrInvalidEgressAllowlist(entry string, reason error) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeInvalidEgressAllowlist,
 		"Invalid egress allowlist entry",
-		fmt.Sprintf("entry %q is not a valid v4 or v6 CIDR (non-/0): %v.", entry, reason)).
+		fmt.Sprintf("entry %q is refused: %v.", entry, reason)).
 		WithDocs(docsBase + "/networking#outbound-connections")
 }
 
@@ -7102,8 +7178,8 @@ func ErrAppStaticEgressIPInvalid(ip string, reason string) *Problem {
 // copy directs the customer to the host operator.
 func ErrStaticEgressIPNotProvisioned(ip string) *Problem {
 	return NewProblem(http.StatusNotFound, CodeStaticEgressIPNotProvisioned,
-		"Static egress IP not provisioned on this host",
-		fmt.Sprintf("static_egress_ip=%q is not in the operator bundle; ask the host operator to provision it on the host's AS before pinning.", ip)).
+		"Static egress IP not assigned to this account",
+		fmt.Sprintf("static_egress_ip=%q is not a static egress address assigned to this account; `gregale app APP static-egress-ip show` lists the addresses you can pin, and support assigns new ones.", ip)).
 		WithDocs(docsBase + "/static-egress-ip")
 }
 
@@ -7436,6 +7512,21 @@ func ErrSourceRefUnavailable(reason string) *Problem {
 		WithDocs(docsBase + "/deploy-from-source#failure-modes")
 }
 
+// ErrPublicSourceFetchRateLimited is the 429 for an account past
+// PublicSourceFetchesPerHour reads of public repositories without an
+// installation (ADR-20261126164847).
+func ErrPublicSourceFetchRateLimited(limit, retryAfterS int) *Problem {
+	if retryAfterS <= 0 {
+		retryAfterS = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodePublicSourceFetchRateLimited,
+		"Public repository reads rate limited",
+		fmt.Sprintf("This account has read %d public GitHub repositories without a GitHub installation in the last hour. Connect GitHub to deploy without this limit.", limit)).
+		WithLimit(int64(limit), int64(limit)).
+		WithHeader("Retry-After", strconv.Itoa(retryAfterS)).
+		WithDocs(docsBase + "/deploy-from-source")
+}
+
 // PreviewDatabaseRetryAfter is the Retry-After of
 // ErrPreviewDatabaseProvisioning.
 const PreviewDatabaseRetryAfter = 10 * time.Second
@@ -7679,6 +7770,45 @@ func ErrOrgInvitationCapExceeded(limit, observed int) *Problem {
 		fmt.Sprintf("the plan caps this organization at %d pending invitation(s); you have %d.",
 			limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgPlanHasNoSeats is the 403 an organization whose plan has no member
+// seats (Free) answers to an invitation. It keeps the invitation-cap code so
+// clients that branch on it still do, and names the upgrade instead of a
+// "0 of 0" limit (ADR-20261127200000).
+func ErrOrgPlanHasNoSeats(slug string, plan Plan) *Problem {
+	detail := fmt.Sprintf("organization %s is on the %s plan, which has no seats for other members; upgrade the organization before inviting.",
+		slug, plan)
+	if !plan.Valid() {
+		detail = fmt.Sprintf("organization %s has no plan with seats for other members; choose a paid plan for it before inviting.", slug)
+	}
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationCapExceeded,
+		"Organization plan has no member seats", detail).
+		WithLimit(0, 0).
+		WithFix("gregale --org " + slug + " billing plan hobby").
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgSeatsUnavailable is the 403 an invitation accept answers when the
+// organization's plan has no member seats: the invitation stays pending until
+// an owner upgrades the organization.
+func ErrOrgSeatsUnavailable() *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgMemberCapExceeded,
+		"Organization plan has no member seats",
+		"this organization's plan has no seats for other members; ask its owner to upgrade the organization, then accept the invitation again.").
+		WithLimit(0, 0).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgSeatsFull is the 403 an invitation accept answers when the
+// organization's paid plan has no free seat. The invitee is not a member yet,
+// so it names neither the limit nor the headcount; members read those from
+// seat_usage.
+func ErrOrgSeatsFull() *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgMemberCapExceeded,
+		"Organization has no free member seat",
+		"every member seat on this organization's plan is taken; ask its owner to free a seat or upgrade the plan, then accept the invitation again.").
 		WithDocs(docsBase + "/orgs#member-limits")
 }
 
