@@ -25,7 +25,7 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	capabilities := api.ManagedPostgresCapabilities{
 		ContractVersion: 1, Region: database.Region, ProvisioningEnabled: true, DatabaseLimit: 3,
 		ServiceClasses: []string{"development"}, Availability: []string{"single_zone"},
-		CredentialAccess: []string{"read_write", "migration"}, ScaleToZero: true,
+		CredentialAccess: []string{"read_write", "migration", "replica_only"}, ScaleToZero: true,
 	}
 	var mu sync.Mutex
 	var databaseCreates, runtimeCreates, migrationCreates int
@@ -157,6 +157,18 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	plan := runSetup(0, "--dry-run")
 	if plan.Status != "planned" || plan.DatabaseAction != "create" || plan.Database.Region != database.Region || plan.Bindings[1].Key != addPostgresMigrationKey {
 		t.Fatalf("unexpected dry run: %+v", plan)
+	}
+	output.Reset()
+	replicaArgs := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--with-migrations" })
+	if code := run(append(replicaArgs, "--dry-run", "--class", "development", "--access", "replica_only")); code != 1 {
+		t.Fatalf("replica-only development preview returned %d: %s", code, &output)
+	}
+	var replicaPlan addPostgresSetupReport
+	if err := json.Unmarshal(output.Bytes(), &replicaPlan); err != nil || replicaPlan.Status != "blocked" ||
+		!slices.ContainsFunc(replicaPlan.Issues, func(issue addPostgresSetupIssue) bool {
+			return issue.Code == "access_unavailable" && strings.Contains(issue.Detail, "--class production")
+		}) {
+		t.Fatalf("preview did not report the creation rule: %+v, %v", replicaPlan, err)
 	}
 	mu.Lock()
 	conflictingKey = addPostgresMigrationKey

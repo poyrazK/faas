@@ -11619,7 +11619,8 @@
       "source_database_id",
       "sqlstate",
       "status",
-      "step"
+      "step",
+      "tested_postgres_major"
     ],
     "kind": "operational"
   },
@@ -11627,6 +11628,7 @@
     "table": "managed_postgres_rehearsal_pull_requests",
     "columns": [
       "app_id",
+      "attempt_generation",
       "attempt_id",
       "attempt_namespace",
       "base_sha",
@@ -11685,6 +11687,33 @@
       "source_database_id",
       "source_resource_id",
       "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_restore_drills",
+    "columns": [
+      "account_id",
+      "checked_at",
+      "cleaned_at",
+      "code",
+      "created_at",
+      "expect_table",
+      "expires_at",
+      "lease_token",
+      "lease_until",
+      "org_id",
+      "point_in_time",
+      "policy_subject_id",
+      "retry_at",
+      "run_id",
+      "source_backend_fingerprint",
+      "source_backend_id",
+      "source_database_id",
+      "source_resource_id",
+      "status",
+      "step",
+      "target_database_id"
     ],
     "kind": "operational"
   },

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,7 @@ func openMigrationRehearsalTest(t *testing.T) (*pgxpool.Pool, testMigrationDatab
 	}
 	t.Cleanup(catalog.Close)
 	applyRehearsalTestMigration(t, catalog, "20261129125255100_managed_postgres_migration_rehearsals.sql")
+	applyRehearsalTestMigration(t, catalog, "20261129144734290_postgres_rehearsal_tested_major.sql")
 	return catalog, testMigrationDatabases{admin, cfg.ConnConfig.Host, cfg.ConnConfig.Port}
 }
 
@@ -103,6 +105,9 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 		return result
 	}
 	first := start(plan)
+	if first.ExpiresAt.Sub(first.CreatedAt) != migrationRehearsalQueueTTL {
+		t.Fatalf("queued expiry: %+v", first)
+	}
 	noReadmission := func() error { return errors.New("replay must not recheck the binding") }
 	if retry, err := store.Start(ctx, account, app, plan, noReadmission); err != nil || retry.DatabaseID != first.DatabaseID {
 		t.Fatalf("retry got %+v, %v", retry, err)
@@ -115,10 +120,19 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 	if _, err := store.Get(ctx, uuid.NewString(), app, first.RunID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("another account read a run: %v", err)
 	}
+	// Give the queued receipt a short time left. Claiming it must grant a
+	// fresh execution window and move the cleanup deadline with it.
+	if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_migration_rehearsals SET expires_at=now()+interval '1 minute', cleanup_after=now()+interval '1 minute' WHERE run_id=$1", first.RunID); err != nil {
+		t.Fatal(err)
+	}
+	claimedAfter := time.Now()
 	if err := worker.executeNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	failed := read(first.RunID)
+	if remaining := failed.ExpiresAt.Sub(claimedAfter); remaining < migrationRehearsalExecutionTTL-time.Second || remaining > migrationRehearsalExecutionTTL+time.Minute {
+		t.Fatalf("claim did not set a fresh execution deadline: %v", remaining)
+	}
 	if failed.Status != "failed" || failed.Step != "base_smoke" || failed.BaseSmoke == nil || failed.BaseSmoke.SQLState != "42703" || failed.HeadSmoke == nil || failed.HeadSmoke.Status != "passed" {
 		t.Fatalf("rename: %+v", failed)
 	}
@@ -136,6 +150,25 @@ func TestManagedMigrationRehearsal(t *testing.T) {
 	}
 	if result := read(second.RunID); result.Status != "passed" || result.BaseSmoke == nil || result.HeadSmoke == nil {
 		t.Fatalf("additive migration: %+v", result)
+	}
+	if err := worker.cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	transient := changed
+	transient.AttemptID = uuid.NewString()
+	transient.HeadMigrations = append(slices.Clone(transient.HeadMigrations), `CREATE FUNCTION unavailable() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'fixture connection unavailable' USING ERRCODE = '08006';
+END;
+$$;`)
+	transient.HeadSmokeSQL = "SELECT unavailable()"
+	third := start(transient)
+	if err := worker.executeNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if result := read(third.RunID); result.Status != "failed" || result.Code != "rehearsal_unavailable" ||
+		result.Step != "candidate_smoke" || result.HeadSmoke == nil || result.HeadSmoke.SQLState != "08006" || !retryableMigrationExecution(result) {
+		t.Fatalf("temporary smoke failure became terminal: %+v", result)
 	}
 	if err := worker.cleanup(ctx); err != nil {
 		t.Fatal(err)
@@ -191,7 +224,7 @@ func (d testMigrationDatabases) CreateMigrationRehearsalDatabase(ctx context.Con
 	}); err != nil {
 		return managedpostgres.Database{}, err
 	}
-	return managedpostgres.Database{ID: id, State: managedpostgres.StateReady}, nil
+	return managedpostgres.Database{ID: id, State: managedpostgres.StateReady, Spec: managedpostgres.Spec{PostgresMajor: 16}}, nil
 }
 
 func (d testMigrationDatabases) WithMigrationRehearsalCredential(_ context.Context, _, id string, role managedpostgres.CredentialAccess, use func(managedpostgres.CredentialMaterial) error) error {

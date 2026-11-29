@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -22,9 +23,28 @@ import (
 func (s *server) postgresMigrationPullRequests() *managedpg.MigrationPullRequests {
 	return &managedpg.MigrationPullRequests{
 		Runs: s.postgresRehearsals, Apps: s.store, Rollout: s.postgresRehearsalRollout,
-		Resolve: s.resolvePostgresMigrationPR, Source: s.postgresMigrationPRSource, Start: s.reservePostgresMigrationRehearsal,
+		Resolve: s.resolvePostgresMigrationPR, Source: s.postgresMigrationPRSource, SourceMajor: s.postgresMigrationSourceMajor,
+		Start:   s.reservePostgresMigrationRehearsal,
 		Publish: s.publishPostgresMigrationPR, Logger: s.log,
 	}
+}
+
+func (s *server) postgresMigrationSourceMajor(ctx context.Context, accountID, databaseID string) (int, error) {
+	if s.managedPostgres == nil {
+		return 0, managedpostgres.ErrUnavailable
+	}
+	ctx, err := s.rehearsalOwnership(ctx, accountID)
+	if err != nil {
+		return 0, err
+	}
+	database, err := s.managedPostgres.Get(ctx, accountID, databaseID)
+	if err != nil {
+		return 0, err
+	}
+	if database.State != managedpostgres.StateReady {
+		return 0, managedpostgres.ErrNotReady
+	}
+	return database.Spec.PostgresMajor, nil
 }
 
 func (s *server) trackPostgresMigrationPR(ctx context.Context, account state.Account, event api.GitHubPullRequestEvent) error {

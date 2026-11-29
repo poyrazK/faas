@@ -20,7 +20,8 @@ import (
 
 type restoreDrillAPIProvider struct {
 	branchAPIProvider
-	retentionErr error
+	retentionErr     error
+	retentionSeconds int64
 }
 
 func (*restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
@@ -38,7 +39,7 @@ func (*restoreDrillAPIProvider) Delete(_ context.Context, req managedpostgres.De
 }
 
 func (p *restoreDrillAPIProvider) ObserveHistoryRetention(context.Context, string) (managedpostgres.HistoryRetentionObservation, error) {
-	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_SCOPE", Seconds: 60 * 60}, p.retentionErr
+	return managedpostgres.HistoryRetentionObservation{Scope: "PRIVATE_SCOPE", Seconds: p.retentionSeconds}, p.retentionErr
 }
 
 func (*restoreDrillAPIProvider) SetHistoryRetention(context.Context, string, int64) error {
@@ -52,7 +53,7 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 	if err := (*e.Store()).MarkAccountEmailVerified(ctx, account); err != nil {
 		t.Fatal(err)
 	}
-	provider := &restoreDrillAPIProvider{}
+	provider := &restoreDrillAPIProvider{retentionSeconds: 60 * 60}
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "us-east-1", MaxDatabasesPerAccount: 3, Defaults: map[string]string{"us-east-1": "fixture"},
 		Backends: []managedpostgres.BackendConfig{{ID: "fixture", Driver: "fixture", Region: "us-east-1", Namespace: "test"}},
@@ -141,12 +142,25 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		empty.Header().Get("Cache-Control") != "no-store" || page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("empty list = %d %s (%v)", empty.Code, empty.Body, err)
 	}
+	provider.retentionSeconds = 10
+	planDrill("?point_in_time="+explicitPoint, "blocked", "restore_drill_point_outside_window")
+	outsideHistory := request
+	outsideHistory.RunID = uuid.NewString()
+	outsideHistory.PointInTime = now.Add(-30 * time.Second)
+	if rec := e.Do(t, http.MethodPost, collection, outsideHistory, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("point outside effective retention = %d %s", rec.Code, rec.Body)
+	}
+	provider.retentionSeconds = 60 * 60
 	for _, expected := range []int{http.StatusAccepted, http.StatusOK} {
+		if expected == http.StatusOK {
+			provider.retentionErr = errors.New("PRIVATE_RETENTION")
+		}
 		rec := e.Do(t, http.MethodPost, collection, request, nil)
 		if rec.Code != expected || rec.Header().Get("Location") != path || strings.Contains(rec.Body.String(), "PRIVATE_") {
 			t.Fatalf("start = %d %s, want %d and status location %s", rec.Code, rec.Body, expected, path)
 		}
 	}
+	provider.retentionErr = nil
 	planDrill("", "blocked", "restore_drill_queue_full")
 	additional := request
 	additional.RunID = uuid.NewString()

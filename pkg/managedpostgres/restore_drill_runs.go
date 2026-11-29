@@ -83,12 +83,11 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 	if !source.Preview.IsZero() {
 		return zero, false, ErrPreviewDatabase
 	}
-	earliest, latest, inWindow := source.RestoreRange(s.now())
-	if !inWindow || point.Before(earliest) || !point.Before(latest) {
-		return zero, false, fmt.Errorf("%w: choose a point inside the source database's restore window", ErrInvalid)
-	}
 	limit, err := s.restoreDrillAdmission(ctx, source)
 	if err != nil {
+		return zero, false, err
+	}
+	if err := s.validateRestoreDrillPoint(ctx, source, point); err != nil {
 		return zero, false, err
 	}
 	if admit != nil {
@@ -134,6 +133,33 @@ func (s *Service) restoreDrillAdmission(ctx context.Context, source Database) (i
 		return 0, err
 	}
 	return s.branchAllowance(ctx, source.AccountID)
+}
+
+func (s *Service) validateRestoreDrillPoint(ctx context.Context, source Database, point time.Time) error {
+	earliest, latest, ok := source.RestoreRange(s.now())
+	if !ok || point.Before(earliest) || !point.Before(latest) {
+		return fmt.Errorf("%w: choose a point inside the source database's restore window", ErrInvalid)
+	}
+	backend, err := s.registry.Resolve(source.BackendID, source.BackendFingerprint)
+	if err != nil {
+		return err
+	}
+	if _, reported := backend.Provider.(HistoryRetentionProvider); !reported {
+		// These backends validate history when restoring from their configured window.
+		return nil
+	}
+	readiness := s.ReadRestoreReadiness(ctx, source)
+	if readiness.Status == "unavailable" {
+		return fmt.Errorf("%w: %s", ErrInvalid, readiness.Detail)
+	}
+	earliest, latest, ok = restoreReadinessBounds(readiness)
+	if !ok {
+		return ErrUnavailable
+	}
+	if point.Before(earliest) || !point.Before(latest) {
+		return fmt.Errorf("%w: choose a point inside the provider's reported restore window", ErrInvalid)
+	}
+	return nil
 }
 
 func replayRestoreDrill(run restoreDrillRun, point time.Time, table string) (api.ManagedPostgresRestoreDrillRun, bool, error) {

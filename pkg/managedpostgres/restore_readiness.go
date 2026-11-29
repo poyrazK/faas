@@ -9,6 +9,15 @@ import (
 
 const restoreRetentionReadTimeout = 2 * time.Second
 
+func restoreReadinessBounds(readiness api.ManagedPostgresRestoreReadiness) (earliest, latest time.Time, ok bool) {
+	if readiness.Range == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	earliest, firstErr := time.Parse(time.RFC3339Nano, readiness.Range.Earliest)
+	latest, lastErr := time.Parse(time.RFC3339Nano, readiness.Range.Latest)
+	return earliest, latest, firstErr == nil && lastErr == nil && earliest.Before(latest)
+}
+
 // ReadRestoreReadiness reads provider retention metadata for a database
 // already resolved in the caller's account or organization. Its observation
 // must not open a SQL connection or start the database.

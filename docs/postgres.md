@@ -479,12 +479,13 @@ In scripts, read `status` to decide whether to proceed. The command exits
 0 when it retrieves a plan.
 
 Planning uses `postgres:read` and leaves the database idle. Starting the
-drill requires `postgres:manage` and checks admission again. An owner can
-queue up to its short-lived branch allowance in outstanding drills. If the
-queue is full, wait for cleanup before starting a new run. Retrying the
-same request with the same run ID still returns the existing run. A drill
-copy uses one short-lived branch slot, standard branch usage billing and a
-two-hour expiry.
+drill requires `postgres:manage` and checks admission again. On backends
+that report retention, start verifies the point against the reported
+window. An owner can queue up to its short-lived branch allowance in
+outstanding drills. If the queue is full, wait for cleanup before starting
+a new run. Retrying the same request with the same run ID still returns the
+existing run. A drill copy uses one short-lived branch slot, standard
+branch usage billing and a two-hour expiry.
 
 ### Run a restore drill
 

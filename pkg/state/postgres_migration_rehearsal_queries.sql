@@ -13,15 +13,19 @@ WHERE account_id=$1 AND app_id=$2 AND run_id=$3;
 SELECT * FROM managed_postgres_migration_rehearsals
 WHERE status='queued' AND expires_at > now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED;
 
--- name: StartPostgresMigrationRehearsal :exec
+-- name: StartPostgresMigrationRehearsal :one
 UPDATE managed_postgres_migration_rehearsals
-SET status='running', step='provisioning', plan=NULL
-WHERE app_id=$1 AND run_id=$2;
+SET status='running', step='provisioning', plan=NULL,
+    expires_at=statement_timestamp()+make_interval(secs=>sqlc.arg(execution_seconds)::integer),
+    cleanup_after=statement_timestamp()+make_interval(secs=>sqlc.arg(execution_seconds)::integer)
+WHERE app_id=sqlc.arg(app_id) AND run_id=sqlc.arg(run_id)
+RETURNING expires_at;
 
 -- name: SavePostgresMigrationRehearsal :execrows
 UPDATE managed_postgres_migration_rehearsals
 SET status=sqlc.arg(status), step=sqlc.arg(step), code=sqlc.arg(code), sqlstate=sqlc.arg(sqlstate),
     base_smoke=sqlc.narg(base_smoke), head_smoke=sqlc.narg(head_smoke),
+    tested_postgres_major=sqlc.arg(tested_postgres_major),
     cleanup_after=CASE WHEN sqlc.arg(status) IN ('passed','failed') THEN now() ELSE cleanup_after END
 WHERE app_id=sqlc.arg(app_id) AND run_id=sqlc.arg(run_id) AND status='running' AND expires_at > now();
 

@@ -110,9 +110,10 @@ gregale --json postgres migration status "$RUN_ID" --app my-api
 ```
 
 Retry the same plan to retrieve the same run. Use a new attempt ID to run
-again on a new database. A run expires after 15 minutes. Cleanup starts as
-soon as the run finishes or expires, and the result stays readable for 14
-days after cleanup. Stopping the CLI leaves the managed run available by ID.
+again on a new database. A run can wait in the queue for up to one hour.
+Once a worker starts it, it has 15 minutes to finish. Cleanup starts when
+the run finishes or expires. The result stays readable for 14 days after
+cleanup. Stopping the CLI leaves the managed run available by ID.
 The result includes both smoke outcomes and any failing SQLSTATE.
 
 Operators enroll pilot accounts through
@@ -161,10 +162,11 @@ branch. Open or push to a pull request after enrollment to start tracking it.
 The check's details link opens the run's authenticated evidence when available. A change to either commit invalidates the previous verdict. The
 CLI and MCP verify both commits on read. GitHub refreshes open, opted-in
 PRs on the worker's poll, normally within about a minute of a base update.
-Changing the app's source directory also requires a rehearsal with the new
-inputs. If the database or its migration binding is unavailable during
-admission, the worker checks again for the same commits. An expired
-attempt or a temporary provisioning failure gets a new attempt after cleanup
+Changing the app's source directory or the source database's PostgreSQL
+major version requires a new rehearsal. If the database or its migration
+binding is unavailable during admission, the worker checks again for the
+same commits. An expired attempt, a temporary provisioning failure, or a
+connection failure during a smoke check gets a new attempt after cleanup
 and a retry delay. The earlier result remains readable by its run ID. A
 temporary GitHub Checks write failure does not stop the rehearsal.
 

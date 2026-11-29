@@ -185,9 +185,16 @@ func (r *addPostgresSetupReport) checkCapabilities(capabilities api.ManagedPostg
 			r.issue("restore_window_limit_exceeded", "The requested restore window exceeds the plan allowance.")
 		}
 	}
+	creating := r.DatabaseAction == "create"
 	for _, binding := range r.Bindings {
-		if len(capabilities.CredentialAccess) > 0 && !slices.Contains(capabilities.CredentialAccess, binding.Access) {
-			r.issue("access_unavailable", fmt.Sprintf("The region does not offer %s access for %s.", binding.Access, binding.Key))
+		if creating {
+			if err := validateAddPostgresCreateAccess(binding.Access, create.ServiceClass); err != nil {
+				r.issue("access_unavailable", err.Error())
+				continue
+			}
+		}
+		if err := validateAddPostgresRegionAccess(capabilities, r.Database.Region, binding.Access, creating); err != nil {
+			r.issue("access_unavailable", err.Error())
 		}
 	}
 }

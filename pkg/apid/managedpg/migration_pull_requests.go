@@ -25,12 +25,13 @@ type MigrationPullRequests struct {
 		AccountByID(context.Context, string) (state.Account, error)
 		GetGithubInstallBindingForApp(context.Context, string, string) (state.GitHubBinding, error)
 	}
-	Rollout Rollout
-	Resolve func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error)
-	Source  func(context.Context, state.GitHubBinding, string, string, bool) (postgresrehearsal.PRSource, error)
-	Start   func(context.Context, state.App, api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error)
-	Publish func(context.Context, state.GitHubBinding, state.App, ci.PullRequestState, api.PostgresMigrationPullRequest) error
-	Logger  *slog.Logger
+	Rollout     Rollout
+	Resolve     func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error)
+	Source      func(context.Context, state.GitHubBinding, string, string, bool) (postgresrehearsal.PRSource, error)
+	SourceMajor func(context.Context, string, string) (int, error)
+	Start       func(context.Context, state.App, api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error)
+	Publish     func(context.Context, state.GitHubBinding, state.App, ci.PullRequestState, api.PostgresMigrationPullRequest) error
+	Logger      *slog.Logger
 }
 
 func (p *MigrationPullRequests) Track(ctx context.Context, binding state.GitHubBinding, number int64) error {
@@ -64,15 +65,17 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 	out.BaseSHA, out.HeadSHA = pr.BaseSHA, pr.HeadSHA
 	out.Status, out.Code = migrationPullRequestStatus(row, binding, pr, app.RootDir)
 	if row.AttemptID.Valid && exposesMigrationRun(out.Status, out.Code) {
-		run, err := p.Runs.Get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
+		run, err := p.Runs.get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
 		if errors.Is(err, pgx.ErrNoRows) {
 			out.Status, out.Code = "expired", "rehearsal_evidence_expired"
 		} else if err != nil {
 			return api.PostgresMigrationPullRequest{}, err
 		} else {
-			out.Run = &run
-			out.Status, out.Code = managedRunConclusion(run)
-			if retryableMigrationExecution(run) {
+			out.Run = &run.PostgresMigrationRehearsal
+			out.Status, out.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
+			if code := p.passingRunSourceCode(ctx, run); code != "" {
+				out.Status, out.Code = "waiting", code
+			} else if retryableMigrationExecution(run.PostgresMigrationRehearsal) {
 				out.Status = "waiting"
 			}
 		}
@@ -237,14 +240,14 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 		if row.Status == "blocked" && retryableMigrationAdmission(row.Code) {
 			p.prepare(ctx, row, binding, app, pr)
 		} else if exposesMigrationRun(row.Status, row.Code) {
-			run, err := p.Runs.Get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
+			run, err := p.Runs.get(ctx, app.AccountID, app.ID, uuid.UUID(row.AttemptID.Bytes).String())
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				row.Status, row.Code = "expired", "rehearsal_evidence_expired"
 			case err != nil:
 				return 0, err
 			default:
-				refreshMigrationAttempt(row, pr, app.RootDir, run)
+				p.refreshMigrationAttempt(ctx, row, pr, app.RootDir, run)
 			}
 		}
 	}
@@ -289,10 +292,10 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 	// Look for a reservation first. This closes the lost-response window
 	// between reserving the run and saving the pull request projection.
 	attemptID := uuid.UUID(row.AttemptID.Bytes).String()
-	run, err := p.Runs.Get(ctx, app.AccountID, app.ID, attemptID)
+	run, err := p.Runs.get(ctx, app.AccountID, app.ID, attemptID)
 	if err == nil {
 		row.OptedIn = true
-		refreshMigrationAttempt(row, pr, app.RootDir, run)
+		p.refreshMigrationAttempt(ctx, row, pr, app.RootDir, run)
 		return
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -348,12 +351,13 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 		row.Status, row.Code = "waiting", "rehearsal_source_changed"
 		return
 	}
-	run, err = p.Start(ctx, currentApp, plan)
+	_, err = p.Start(ctx, currentApp, plan)
 	switch {
 	case errors.Is(err, ErrMigrationRehearsalConflict):
 		row.Status, row.Code = "waiting", "active_rehearsal_exists"
 	case err == nil:
-		refreshMigrationAttempt(row, pr, app.RootDir, run)
+		// Read the stored evidence before publishing a verdict.
+		row.Status, row.Code = "queued", ""
 	default:
 		row.Status, row.Code = "waiting", "rehearsal_unavailable"
 		if problem := api.AsProblem(err); problem != nil {
@@ -377,18 +381,43 @@ func migrationSourceFailure(err error) (string, string) {
 	return "waiting", "github_source_unavailable"
 }
 
-func refreshMigrationAttempt(row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string, run api.PostgresMigrationRehearsal) {
-	row.Status, row.Code = managedRunConclusion(run)
-	if !retryableMigrationExecution(run) || run.CleanedAt == nil {
-		return
+const rehearsalPostgresVersionChanged = "rehearsal_postgres_version_changed"
+
+func (p *MigrationPullRequests) passingRunSourceCode(ctx context.Context, run rehearsalRun) string {
+	if run.Status != "passed" {
+		return ""
 	}
-	delay := time.Duration(min(row.AttemptGeneration, 4)+1) * time.Minute
-	if time.Since(*run.CleanedAt) < delay {
-		return
+	major, err := p.SourceMajor(ctx, run.account, run.SourceDatabaseID)
+	if err != nil || major <= 0 {
+		return "rehearsal_database_unavailable"
+	}
+	if int(run.testedMajor) != major {
+		return rehearsalPostgresVersionChanged
+	}
+	return ""
+}
+
+func (p *MigrationPullRequests) refreshMigrationAttempt(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, pr ci.PullRequestState, root string, run rehearsalRun) {
+	row.Status, row.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
+	code := p.passingRunSourceCode(ctx, run)
+	if code != "" {
+		row.Status, row.Code = "waiting", code
+		if code != rehearsalPostgresVersionChanged || run.CleanedAt == nil {
+			return
+		}
+	} else {
+		if !retryableMigrationExecution(run.PostgresMigrationRehearsal) || run.CleanedAt == nil {
+			return
+		}
+		delay := time.Duration(min(row.AttemptGeneration, 4)+1) * time.Minute
+		if time.Since(*run.CleanedAt) < delay {
+			return
+		}
+		code = "rehearsal_retrying"
 	}
 	row.AttemptGeneration++
 	row.AttemptID = migrationPRAttempt(*row, pr, root)
-	row.Status, row.Code = "checking", "rehearsal_retrying"
+	row.Status, row.Code = "checking", code
 }
 
 func retryableMigrationExecution(run api.PostgresMigrationRehearsal) bool {

@@ -45,9 +45,8 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 		}
 		return result("unknown", readiness.Code, readiness.Detail, "retry_plan")
 	}
-	earliest, firstErr := time.Parse(time.RFC3339Nano, readiness.Range.Earliest)
-	latest, lastErr := time.Parse(time.RFC3339Nano, readiness.Range.Latest)
-	if firstErr != nil || lastErr != nil || !earliest.Before(latest) {
+	earliest, latest, ok := restoreReadinessBounds(readiness)
+	if !ok {
 		return result("unknown", "restore_window_unknown", "Gregale could not confirm usable restore bounds.", "retry_plan")
 	}
 	point := req.PointInTime.UTC().Truncate(time.Microsecond)

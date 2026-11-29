@@ -19,7 +19,7 @@ SET code=CASE WHEN status IN ('queued','running') THEN 'rehearsal_expired' ELSE 
 WHERE (app_id,run_id) = (SELECT app_id,run_id FROM managed_postgres_migration_rehearsals
     WHERE cleaned_at IS NULL AND cleanup_after <= now()
     ORDER BY cleanup_after LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at
+RETURNING account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at, tested_postgres_major
 `
 
 func (q *Queries) ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db DBTX) (ManagedPostgresMigrationRehearsal, error) {
@@ -45,12 +45,13 @@ func (q *Queries) ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db
 		&i.ExpiresAt,
 		&i.CleanupAfter,
 		&i.CleanedAt,
+		&i.TestedPostgresMajor,
 	)
 	return i, err
 }
 
 const getPostgresMigrationRehearsal = `-- name: GetPostgresMigrationRehearsal :one
-SELECT account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at FROM managed_postgres_migration_rehearsals
+SELECT account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at, tested_postgres_major FROM managed_postgres_migration_rehearsals
 WHERE account_id=$1 AND app_id=$2 AND run_id=$3
 `
 
@@ -83,6 +84,7 @@ func (q *Queries) GetPostgresMigrationRehearsal(ctx context.Context, db DBTX, ar
 		&i.ExpiresAt,
 		&i.CleanupAfter,
 		&i.CleanedAt,
+		&i.TestedPostgresMajor,
 	)
 	return i, err
 }
@@ -127,7 +129,7 @@ func (q *Queries) InsertPostgresMigrationRehearsal(ctx context.Context, db DBTX,
 }
 
 const lockQueuedPostgresMigrationRehearsal = `-- name: LockQueuedPostgresMigrationRehearsal :one
-SELECT account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at FROM managed_postgres_migration_rehearsals
+SELECT account_id, app_id, run_id, database_id, source_database_id, base_sha, head_sha, request_sha256, plan, status, step, code, sqlstate, base_smoke, head_smoke, created_at, expires_at, cleanup_after, cleaned_at, tested_postgres_major FROM managed_postgres_migration_rehearsals
 WHERE status='queued' AND expires_at > now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
 `
 
@@ -154,6 +156,7 @@ func (q *Queries) LockQueuedPostgresMigrationRehearsal(ctx context.Context, db D
 		&i.ExpiresAt,
 		&i.CleanupAfter,
 		&i.CleanedAt,
+		&i.TestedPostgresMajor,
 	)
 	return i, err
 }
@@ -188,19 +191,21 @@ const savePostgresMigrationRehearsal = `-- name: SavePostgresMigrationRehearsal 
 UPDATE managed_postgres_migration_rehearsals
 SET status=$1, step=$2, code=$3, sqlstate=$4,
     base_smoke=$5, head_smoke=$6,
+    tested_postgres_major=$7,
     cleanup_after=CASE WHEN $1 IN ('passed','failed') THEN now() ELSE cleanup_after END
-WHERE app_id=$7 AND run_id=$8 AND status='running' AND expires_at > now()
+WHERE app_id=$8 AND run_id=$9 AND status='running' AND expires_at > now()
 `
 
 type SavePostgresMigrationRehearsalParams struct {
-	Status    string
-	Step      string
-	Code      string
-	Sqlstate  string
-	BaseSmoke []byte
-	HeadSmoke []byte
-	AppID     pgtype.UUID
-	RunID     pgtype.UUID
+	Status              string
+	Step                string
+	Code                string
+	Sqlstate            string
+	BaseSmoke           []byte
+	HeadSmoke           []byte
+	TestedPostgresMajor int16
+	AppID               pgtype.UUID
+	RunID               pgtype.UUID
 }
 
 func (q *Queries) SavePostgresMigrationRehearsal(ctx context.Context, db DBTX, arg SavePostgresMigrationRehearsalParams) (int64, error) {
@@ -211,6 +216,7 @@ func (q *Queries) SavePostgresMigrationRehearsal(ctx context.Context, db DBTX, a
 		arg.Sqlstate,
 		arg.BaseSmoke,
 		arg.HeadSmoke,
+		arg.TestedPostgresMajor,
 		arg.AppID,
 		arg.RunID,
 	)
@@ -220,18 +226,24 @@ func (q *Queries) SavePostgresMigrationRehearsal(ctx context.Context, db DBTX, a
 	return result.RowsAffected(), nil
 }
 
-const startPostgresMigrationRehearsal = `-- name: StartPostgresMigrationRehearsal :exec
+const startPostgresMigrationRehearsal = `-- name: StartPostgresMigrationRehearsal :one
 UPDATE managed_postgres_migration_rehearsals
-SET status='running', step='provisioning', plan=NULL
-WHERE app_id=$1 AND run_id=$2
+SET status='running', step='provisioning', plan=NULL,
+    expires_at=statement_timestamp()+make_interval(secs=>$1::integer),
+    cleanup_after=statement_timestamp()+make_interval(secs=>$1::integer)
+WHERE app_id=$2 AND run_id=$3
+RETURNING expires_at
 `
 
 type StartPostgresMigrationRehearsalParams struct {
-	AppID pgtype.UUID
-	RunID pgtype.UUID
+	ExecutionSeconds int32
+	AppID            pgtype.UUID
+	RunID            pgtype.UUID
 }
 
-func (q *Queries) StartPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg StartPostgresMigrationRehearsalParams) error {
-	_, err := db.Exec(ctx, startPostgresMigrationRehearsal, arg.AppID, arg.RunID)
-	return err
+func (q *Queries) StartPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg StartPostgresMigrationRehearsalParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, startPostgresMigrationRehearsal, arg.ExecutionSeconds, arg.AppID, arg.RunID)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }

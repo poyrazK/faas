@@ -50314,6 +50314,8 @@ CREATE TABLE public.managed_postgres_migration_rehearsals (
     expires_at timestamp with time zone NOT NULL,
     cleanup_after timestamp with time zone NOT NULL,
     cleaned_at timestamp with time zone,
+    tested_postgres_major smallint DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_migration_rehearsa_tested_postgres_major_check CHECK ((tested_postgres_major >= 0)),
     CONSTRAINT managed_postgres_migration_rehearsals_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'expired'::text])))
 );
 

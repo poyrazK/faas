@@ -34,13 +34,16 @@ func (f rehearsalAppFixture) GetGithubInstallBindingForApp(context.Context, stri
 type quotaRehearsalDatabases struct {
 	testMigrationDatabases
 	quotaFull bool
+	major     int
 }
 
 func (d *quotaRehearsalDatabases) CreateMigrationRehearsalDatabase(ctx context.Context, account, source, id string, storage int64) (managedpostgres.Database, error) {
 	if d.quotaFull {
 		return managedpostgres.Database{}, managedpostgres.ErrQuotaExceeded
 	}
-	return d.testMigrationDatabases.CreateMigrationRehearsalDatabase(ctx, account, source, id, storage)
+	database, err := d.testMigrationDatabases.CreateMigrationRehearsalDatabase(ctx, account, source, id, storage)
+	database.Spec.PostgresMajor = d.major
+	return database, err
 }
 
 func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
@@ -71,6 +74,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	migrationBindingReady := true
 	var publishErr error
 	apps := &rehearsalAppFixture{app, binding}
+	databases := &quotaRehearsalDatabases{testMigrationDatabases: backend, major: 16}
 	var published []api.PostgresMigrationPullRequest
 	p := MigrationPullRequests{
 		Runs: store, Apps: apps, Rollout: rollout,
@@ -93,6 +97,12 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			}
 			return source, nil
 		},
+		SourceMajor: func(_ context.Context, account, database string) (int, error) {
+			if account != app.AccountID || database != sourceDB {
+				t.Fatalf("source version checked on the wrong database: %s %s", account, database)
+			}
+			return databases.major, nil
+		},
 		Start: func(ctx context.Context, app state.App, plan api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error) {
 			return store.Start(ctx, app.AccountID, app.ID, plan, func() error {
 				if !migrationBindingReady {
@@ -107,7 +117,6 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			return publishErr
 		},
 	}
-	databases := &quotaRehearsalDatabases{testMigrationDatabases: backend}
 	worker := MigrationRehearsalWorker{Store: store, Databases: databases, Logger: slog.Default(),
 		Ownership: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }}
 	poll := func() {
@@ -290,6 +299,27 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	if original, err := store.Get(ctx, app.AccountID, app.ID, blocked.Run.RunID); err != nil || original.Status != "failed" {
 		t.Fatalf("the retry lost the previous run: %+v, %v", original, err)
+	}
+
+	databases.major = 17
+	if readiness := postgresrehearsal.AssessPullRequest(read(), firstBase, live.HeadSHA).Readiness; readiness.Passed ||
+		readiness.Status != "pending" || readiness.Code != rehearsalPostgresVersionChanged {
+		t.Fatalf("a major upgrade reused the previous passing evidence: %+v", readiness)
+	}
+	poll()
+	if last := published[len(published)-1]; last.Status != "checking" || last.Code != rehearsalPostgresVersionChanged {
+		t.Fatalf("the advisory check did not invalidate the old version: %+v", last)
+	}
+	poll()
+	execute()
+	poll()
+	upgraded := read()
+	if upgraded.Status != "passed" || upgraded.BaseSHA != retried.BaseSHA || upgraded.HeadSHA != retried.HeadSHA ||
+		upgraded.Run == nil || upgraded.Run.RunID == retried.Run.RunID || upgraded.Run.DatabaseID == retried.Run.DatabaseID {
+		t.Fatalf("the source upgrade did not start fresh evidence for the same commits: %+v", upgraded)
+	}
+	if run, err := store.get(ctx, app.AccountID, app.ID, upgraded.Run.RunID); err != nil || run.testedMajor != 17 {
+		t.Fatalf("the upgraded rehearsal did not record its major version: %+v, %v", run, err)
 	}
 }
 

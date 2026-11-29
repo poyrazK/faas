@@ -19,7 +19,10 @@ import (
 
 var ErrMigrationRehearsalConflict = errors.New("migration rehearsal request conflicts with an existing run")
 
-const MigrationRehearsalTTL = 15 * time.Minute
+const (
+	migrationRehearsalQueueTTL     = time.Hour
+	migrationRehearsalExecutionTTL = 15 * time.Minute
+)
 
 type MigrationRehearsalStore struct {
 	pool *pgxpool.Pool
@@ -33,6 +36,7 @@ func NewMigrationRehearsalStore(pool *pgxpool.Pool) *MigrationRehearsalStore {
 type rehearsalRun struct {
 	api.PostgresMigrationRehearsal
 	account, digest string
+	testedMajor     int16
 	plan            api.PostgresMigrationRehearsalRequest
 }
 
@@ -42,7 +46,7 @@ func rehearsalUUID(value string) pgtype.UUID {
 }
 
 func rehearsalView(row sqlc.ManagedPostgresMigrationRehearsal) (rehearsalRun, error) {
-	r := rehearsalRun{account: uuid.UUID(row.AccountID.Bytes).String(), digest: row.RequestSha256, PostgresMigrationRehearsal: api.PostgresMigrationRehearsal{
+	r := rehearsalRun{account: uuid.UUID(row.AccountID.Bytes).String(), digest: row.RequestSha256, testedMajor: row.TestedPostgresMajor, PostgresMigrationRehearsal: api.PostgresMigrationRehearsal{
 		AppID: uuid.UUID(row.AppID.Bytes).String(), RunID: uuid.UUID(row.RunID.Bytes).String(),
 		DatabaseID: uuid.UUID(row.DatabaseID.Bytes).String(), SourceDatabaseID: uuid.UUID(row.SourceDatabaseID.Bytes).String(),
 		BaseSHA: row.BaseSha, HeadSHA: row.HeadSha, Status: row.Status, Step: row.Step, Code: row.Code, SQLState: row.Sqlstate,
@@ -86,7 +90,7 @@ func (s *MigrationRehearsalStore) Start(ctx context.Context, account, app string
 		AccountID: rehearsalUUID(account), AppID: rehearsalUUID(app), RunID: rehearsalUUID(request.AttemptID),
 		DatabaseID: rehearsalUUID(databaseID), SourceDatabaseID: rehearsalUUID(request.SourceDatabaseID),
 		BaseSha: request.BaseSHA, HeadSha: request.HeadSHA, RequestSha256: digest, Plan: plan,
-		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: now.Add(MigrationRehearsalTTL), Valid: true},
+		CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: now.Add(migrationRehearsalQueueTTL), Valid: true},
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -140,10 +144,13 @@ func (s *MigrationRehearsalStore) claim(ctx context.Context) (rehearsalRun, erro
 	if err := json.Unmarshal(row.Plan, &r.plan); err != nil {
 		return rehearsalRun{}, err
 	}
-	if err := s.q.StartPostgresMigrationRehearsal(ctx, tx, sqlc.StartPostgresMigrationRehearsalParams{AppID: row.AppID, RunID: row.RunID}); err != nil {
+	expires, err := s.q.StartPostgresMigrationRehearsal(ctx, tx, sqlc.StartPostgresMigrationRehearsalParams{
+		AppID: row.AppID, RunID: row.RunID, ExecutionSeconds: int32(migrationRehearsalExecutionTTL / time.Second),
+	})
+	if err != nil {
 		return rehearsalRun{}, err
 	}
-	r.Status, r.Step = "running", "provisioning"
+	r.Status, r.Step, r.ExpiresAt = "running", "provisioning", expires.Time
 	return r, tx.Commit(ctx)
 }
 
@@ -158,7 +165,7 @@ func (s *MigrationRehearsalStore) save(ctx context.Context, r rehearsalRun) erro
 	}
 	rows, err := s.q.SavePostgresMigrationRehearsal(ctx, s.pool, sqlc.SavePostgresMigrationRehearsalParams{
 		AppID: rehearsalUUID(r.AppID), RunID: rehearsalUUID(r.RunID), Status: r.Status, Step: r.Step,
-		Code: r.Code, Sqlstate: r.SQLState, BaseSmoke: base, HeadSmoke: head,
+		Code: r.Code, Sqlstate: r.SQLState, BaseSmoke: base, HeadSmoke: head, TestedPostgresMajor: r.testedMajor,
 	})
 	if err == nil && rows != 1 {
 		return ErrMigrationRehearsalConflict

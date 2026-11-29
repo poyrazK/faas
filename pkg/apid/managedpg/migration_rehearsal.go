@@ -5,8 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -85,7 +87,12 @@ func (w *MigrationRehearsalWorker) executeNext(ctx context.Context) error {
 		r.Status, r.Code, r.SQLState = "failed", rehearsalFailureCode(err), rehearsalSQLState(err)
 	} else if r.BaseSmoke.Status == "failed" || r.HeadSmoke.Status == "failed" {
 		r.Status, r.Code = "failed", "runtime_incompatible"
-		if r.BaseSmoke.Status == "failed" {
+		switch {
+		case r.BaseSmoke.Code == "rehearsal_unavailable":
+			r.Step, r.Code = "base_smoke", r.BaseSmoke.Code
+		case r.HeadSmoke.Code == "rehearsal_unavailable":
+			r.Code = r.HeadSmoke.Code
+		case r.BaseSmoke.Status == "failed":
 			r.Step = "base_smoke"
 		}
 	} else {
@@ -149,6 +156,7 @@ func (w *MigrationRehearsalWorker) prepareDatabase(ctx context.Context, r *rehea
 			return err
 		}
 		if err == nil && database.ID == r.DatabaseID && database.State == managedpostgres.StateReady {
+			r.testedMajor = int16(database.Spec.PostgresMajor)
 			return nil
 		}
 		select {
@@ -196,7 +204,8 @@ func runMigrationSmoke(ctx context.Context, conn *pgx.Conn, query string) *api.P
 	defer cancel()
 	tx, err := conn.BeginTx(smoke, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: rehearsalFailureCode(err), SQLState: rehearsalSQLState(err)}
+		// An error starting the transaction precedes the smoke assertion.
+		return &api.PostgresMigrationSmoke{Status: "failed", Code: "rehearsal_unavailable", SQLState: rehearsalSQLState(err)}
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -237,8 +246,9 @@ func rehearsalSQLState(err error) string {
 }
 
 func rehearsalFailureCode(err error) string {
+	sqlState := rehearsalSQLState(err)
 	switch {
-	case errors.Is(err, context.DeadlineExceeded) || rehearsalSQLState(err) == "57014":
+	case errors.Is(err, context.DeadlineExceeded) || sqlState == pgerrcode.QueryCanceled:
 		return "statement_timed_out"
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
 		return "database_quota_exceeded"
@@ -248,7 +258,9 @@ func rehearsalFailureCode(err error) string {
 		return "database_not_ready"
 	case errors.Is(err, managedpostgres.ErrProvisioningClosed):
 		return "provisioning_closed"
-	case rehearsalSQLState(err) != "":
+	case strings.HasPrefix(sqlState, "08"), sqlState == pgerrcode.AdminShutdown, sqlState == pgerrcode.CrashShutdown, sqlState == pgerrcode.CannotConnectNow:
+		return "rehearsal_unavailable"
+	case sqlState != "":
 		return "sql_failed"
 	default:
 		return "rehearsal_unavailable"

@@ -9942,25 +9942,26 @@ type ManagedPostgresLiveLoginAttempt struct {
 }
 
 type ManagedPostgresMigrationRehearsal struct {
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	RunID            pgtype.UUID
-	DatabaseID       pgtype.UUID
-	SourceDatabaseID pgtype.UUID
-	BaseSha          string
-	HeadSha          string
-	RequestSha256    string
-	Plan             []byte
-	Status           string
-	Step             string
-	Code             string
-	Sqlstate         string
-	BaseSmoke        []byte
-	HeadSmoke        []byte
-	CreatedAt        pgtype.Timestamptz
-	ExpiresAt        pgtype.Timestamptz
-	CleanupAfter     pgtype.Timestamptz
-	CleanedAt        pgtype.Timestamptz
+	AccountID           pgtype.UUID
+	AppID               pgtype.UUID
+	RunID               pgtype.UUID
+	DatabaseID          pgtype.UUID
+	SourceDatabaseID    pgtype.UUID
+	BaseSha             string
+	HeadSha             string
+	RequestSha256       string
+	Plan                []byte
+	Status              string
+	Step                string
+	Code                string
+	Sqlstate            string
+	BaseSmoke           []byte
+	HeadSmoke           []byte
+	CreatedAt           pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+	CleanupAfter        pgtype.Timestamptz
+	CleanedAt           pgtype.Timestamptz
+	TestedPostgresMajor int16
 }
 
 // Cumulative managed PostgreSQL overage charge delivered per billing provider, usage subject and UTC month; written only by apid (ADR-20261031110037).
