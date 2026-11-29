@@ -50,6 +50,10 @@ func TestRouteMonitorRegressionReplayPostgres(t *testing.T) {
 	// rows still go through the same receiver and database writer as live data.
 	promote := func(deployment string, at time.Time) {
 		t.Helper()
+		// Drain the other deployments first: deployments_app_scope_live_uniq
+		// is checked per row, so one UPDATE could briefly hold two live rows.
+		productionMonitorExec(t, pool, `UPDATE deployments SET traffic_percent = 0
+			WHERE app_id = $2 AND id <> $1`, deployment, app.ID)
 		productionMonitorExec(t, pool, `UPDATE deployments SET
 			traffic_percent = CASE WHEN id = $1 THEN 100 ELSE 0 END,
 			status = CASE WHEN id = $1 THEN 'live' ELSE status END,

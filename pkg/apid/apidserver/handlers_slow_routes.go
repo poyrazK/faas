@@ -140,7 +140,7 @@ func (s *server) slowRoutesProjectID(ctx context.Context, acct state.Account, or
 	if err != nil {
 		return "", api.ErrCapacity("could not resolve analytics project")
 	}
-	if project.OrgID != org.ID && !(org.Personal && project.OrgID == "") {
+	if project.OrgID != org.ID && (!org.Personal || project.OrgID != "") {
 		return "", projectNotFound(slug)
 	}
 	return project.ID, nil

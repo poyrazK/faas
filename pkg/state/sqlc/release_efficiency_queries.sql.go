@@ -88,7 +88,7 @@ SELECT d.status, d.scope, d.traffic_percent, d.rollout_state, d.canary_total_ste
              AND r.status = 'complete' AND r.finished_at = d.rollout_completed_at
        ) OR EXISTS (
            SELECT 1 FROM deployment_rollback_operations r
-           WHERE r.app_id = a.id AND r.account_id = a.account_id AND r.target_deployment_id = d.id
+           WHERE r.app_id = a.id AND r.target_deployment_id = d.id
              AND r.status = 'complete'
              AND r.updated_at BETWEEN d.rollout_completed_at AND d.rollout_completed_at + interval '2 minutes'
              AND NULLIF(r.receipt->>'completed_at', '')::timestamptz

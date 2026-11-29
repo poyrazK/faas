@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,7 +68,7 @@ func readRouteHealthImpactEvidence(ctx context.Context, parent pgx.Tx, accountID
 	}
 	request, err := json.Marshal(selectors)
 	if err != nil {
-		return nil
+		return fmt.Errorf("encode route health impact selectors: %w", err)
 	}
 	child, err := parent.Begin(ctx)
 	if err != nil {
