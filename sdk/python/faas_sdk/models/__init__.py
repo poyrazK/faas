@@ -959,6 +959,11 @@ from .execution_limit_request_execution_class import ExecutionLimitRequestExecut
 from .execution_limit_request_memory_mb import ExecutionLimitRequestMemoryMb
 from .execution_network_policy import ExecutionNetworkPolicy
 from .execution_network_policy_mode import ExecutionNetworkPolicyMode
+from .execution_path_history_cohort import ExecutionPathHistoryCohort
+from .execution_path_history_cohort_path import ExecutionPathHistoryCohortPath
+from .execution_path_history_response import ExecutionPathHistoryResponse
+from .execution_path_history_stats import ExecutionPathHistoryStats
+from .execution_path_history_window import ExecutionPathHistoryWindow
 from .execution_pipeline_artifact_ref import ExecutionPipelineArtifactRef
 from .execution_pipeline_attempt_response import ExecutionPipelineAttemptResponse
 from .execution_pipeline_attempt_response_status import ExecutionPipelineAttemptResponseStatus
@@ -1069,13 +1074,16 @@ from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
+from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
 from .get_app_metrics_range import GetAppMetricsRange
 from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
+from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
+from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
 from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
 from .get_apps_metrics_range import GetAppsMetricsRange
@@ -1087,6 +1095,7 @@ from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
 )
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .git_hub_account_connection import GitHubAccountConnection
 from .git_hub_account_connection_health import GitHubAccountConnectionHealth
@@ -2528,6 +2537,10 @@ from .record_release_outcome_check_request import RecordReleaseOutcomeCheckReque
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
+from .regression_impact_response import RegressionImpactResponse
+from .regression_impact_route import RegressionImpactRoute
+from .regression_impact_route_method import RegressionImpactRouteMethod
+from .regression_impact_route_status import RegressionImpactRouteStatus
 from .release_approval_decision import ReleaseApprovalDecision
 from .release_approval_decision_decision import ReleaseApprovalDecisionDecision
 from .release_approval_decision_role import ReleaseApprovalDecisionRole
@@ -2545,6 +2558,10 @@ from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
 from .release_diff_side import ReleaseDiffSide
+from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
+from .release_efficiency_response import ReleaseEfficiencyResponse
+from .release_efficiency_response_status import ReleaseEfficiencyResponseStatus
+from .release_efficiency_window import ReleaseEfficiencyWindow
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -2589,8 +2606,13 @@ from .request_analytics_timeseries_response_group_by import RequestAnalyticsTime
 from .request_analytics_timeseries_response_method import RequestAnalyticsTimeseriesResponseMethod
 from .request_analytics_timeseries_series import RequestAnalyticsTimeseriesSeries
 from .request_analytics_timeseries_series_method import RequestAnalyticsTimeseriesSeriesMethod
+from .request_analytics_window_totals import RequestAnalyticsWindowTotals
 from .request_audit_list_response import RequestAuditListResponse
 from .request_audit_record import RequestAuditRecord
+from .request_execution_cohort import RequestExecutionCohort
+from .request_execution_cohort_path import RequestExecutionCohortPath
+from .request_execution_paths_response import RequestExecutionPathsResponse
+from .request_execution_timing import RequestExecutionTiming
 from .resize_managed_postgres_database_request import ResizeManagedPostgresDatabaseRequest
 from .resize_managed_postgres_database_request_service_class import ResizeManagedPostgresDatabaseRequestServiceClass
 from .resource_profile import ResourceProfile
@@ -2849,6 +2871,9 @@ from .simulate_stored_workflow_request_mock_item_attempts_additional_property im
 from .simulate_stored_workflow_request_mock_item_outputs import SimulateStoredWorkflowRequestMockItemOutputs
 from .simulate_stored_workflow_request_mock_outputs import SimulateStoredWorkflowRequestMockOutputs
 from .simulate_stored_workflow_response import SimulateStoredWorkflowResponse
+from .slow_route import SlowRoute
+from .slow_route_method import SlowRouteMethod
+from .slow_routes_response import SlowRoutesResponse
 from .source_ref_deploy_request import SourceRefDeployRequest
 from .source_ref_deploy_request_format import SourceRefDeployRequestFormat
 from .source_ref_deploy_request_native_rollout import SourceRefDeployRequestNativeRollout
@@ -4264,6 +4289,11 @@ __all__ = (
     "ExecutionLimitRequestMemoryMb",
     "ExecutionNetworkPolicy",
     "ExecutionNetworkPolicyMode",
+    "ExecutionPathHistoryCohort",
+    "ExecutionPathHistoryCohortPath",
+    "ExecutionPathHistoryResponse",
+    "ExecutionPathHistoryStats",
+    "ExecutionPathHistoryWindow",
     "ExecutionPipelineArtifactRef",
     "ExecutionPipelineAttemptResponse",
     "ExecutionPipelineAttemptResponseStatus",
@@ -4374,13 +4404,16 @@ __all__ = (
     "GdprAuditExportResponseData",
     "GdprAuditExportResponseSource",
     "GetAppEdgeProtectionRange",
+    "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
     "GetAppMetricsRange",
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
     "GetAppRequestAnalyticsGroupBy",
+    "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
     "GetAppRequestAnalyticsTimeseriesMethod",
+    "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
     "GetAppsMetricsRange",
     "GetAppWakeTimelinePagination",
@@ -4390,6 +4423,7 @@ __all__ = (
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
     "GitHubAccountConnection",
     "GitHubAccountConnectionHealth",
@@ -5689,6 +5723,10 @@ __all__ = (
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
     "RecoveryCodesResponse",
+    "RegressionImpactResponse",
+    "RegressionImpactRoute",
+    "RegressionImpactRouteMethod",
+    "RegressionImpactRouteStatus",
     "ReleaseApprovalDecision",
     "ReleaseApprovalDecisionDecision",
     "ReleaseApprovalDecisionRole",
@@ -5706,6 +5744,10 @@ __all__ = (
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
     "ReleaseDiffSide",
+    "ReleaseEfficiencyMeasurements",
+    "ReleaseEfficiencyResponse",
+    "ReleaseEfficiencyResponseStatus",
+    "ReleaseEfficiencyWindow",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",
@@ -5750,8 +5792,13 @@ __all__ = (
     "RequestAnalyticsTimeseriesResponseMethod",
     "RequestAnalyticsTimeseriesSeries",
     "RequestAnalyticsTimeseriesSeriesMethod",
+    "RequestAnalyticsWindowTotals",
     "RequestAuditListResponse",
     "RequestAuditRecord",
+    "RequestExecutionCohort",
+    "RequestExecutionCohortPath",
+    "RequestExecutionPathsResponse",
+    "RequestExecutionTiming",
     "ResizeManagedPostgresDatabaseRequest",
     "ResizeManagedPostgresDatabaseRequestServiceClass",
     "ResourceProfile",
@@ -6000,6 +6047,9 @@ __all__ = (
     "SimulateStoredWorkflowRequestMockItemOutputs",
     "SimulateStoredWorkflowRequestMockOutputs",
     "SimulateStoredWorkflowResponse",
+    "SlowRoute",
+    "SlowRouteMethod",
+    "SlowRoutesResponse",
     "SourceRefDeployRequest",
     "SourceRefDeployRequestFormat",
     "SourceRefDeployRequestNativeRollout",

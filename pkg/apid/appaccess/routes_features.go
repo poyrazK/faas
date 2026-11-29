@@ -867,12 +867,13 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/route-lifecycle/approvals/{approval_id}": authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-lifecycle/history":                 authz.OrgActionReadAppLogs,
 	// route-monitor
-	"GET /v1/apps/{slug}/route-monitor":                      authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/route-monitor":                      authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents":            authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}": authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/route-monitor/preview":             authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/report":               authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor":                        authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/route-monitor":                        authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents":              authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":   authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/route-monitor/preview":               authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/report":                 authz.OrgActionReadApp,
 	// route-priorities
 	"DELETE /v1/apps/{slug}/route-priorities": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-priorities":    authz.OrgActionReadApp,
@@ -920,6 +921,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/slos/{id}":    authz.OrgActionReadApp,
 	// source-review
 	"POST /v1/apps/{slug}/source-review": authz.OrgActionConfigureApp,
+	// egress-blocked
+	"GET /v1/apps/{slug}/egress/blocked": authz.OrgActionReadApp,
 	// static-egress-ip
 	"DELETE /v1/apps/{slug}/static-egress-ip": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/static-egress-ip":    authz.OrgActionReadApp,
