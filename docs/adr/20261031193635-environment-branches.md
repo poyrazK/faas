@@ -133,6 +133,17 @@ bounded by existing per-project caps.
 - From then on the branch captures its own init and warm snapshots, so later wakes take
   the normal snapshot path.
 - Cost: one cold boot per app, on first use, and none for apps never called.
+- *Amendment 2026-11-29 (owner decision): warm start.* When a branch's request or
+  service deployment goes live (at once, or when the branch's data is ready), its
+  owning schedd boots one instance of it (wake trigger `environment_branch.warm_start`),
+  so the branch's first request does not wait for the cold boot (862 ms on prod,
+  2026-11-28). The instance is billed like any other, plan RAM + 8 MB per running
+  second, and parks after the plan's idle timeout, leaving the branch's first snapshot;
+  the owner chose this over an unbilled warm-up or an opt-in. So the cost is now one
+  cold boot and at most one idle timeout per app per branch, called or not. It is done
+  once: a deployment with a snapshot or a running instance is left alone. Like a
+  wake-ahead it never parks another app for room; a refused boot is logged and the
+  first request cold-boots as before. Workers already boot at prime; jobs never do.
 - *Amendment 2026-11-19.* A branch deployment carries no release command. The parent's
   release already ran against the data the branch copies at T, and schedd primes a
   deployment with a release command only after a release task for that deployment
