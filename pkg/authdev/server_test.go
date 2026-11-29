@@ -174,7 +174,8 @@ func TestTestAddressesGetTheTestCodeAndLinksReturnWithASession(t *testing.T) {
 	if session["access_token"] == nil {
 		t.Fatal("code did not sign in")
 	}
-	e.must(403, "POST", "/auth/v1/verify", "", map[string]string{"type": "email", "email": "ann@shop.test", "token": "424242"})
+	// The test code keeps working for an existing test user, as on a real app.
+	e.must(200, "POST", "/auth/v1/verify", "", map[string]string{"type": "email", "email": "ann@shop.test", "token": "424242"})
 
 	e.out.Reset()
 	e.must(200, "POST", "/auth/v1/otp?redirect_to="+url.QueryEscape("https://evil.example/"), "", map[string]any{"email": "bob@example.com", "create_user": true})
@@ -439,4 +440,20 @@ func TestLogoutRefusesAnUnknownScope(t *testing.T) {
 	e.must(400, "POST", "/auth/v1/logout?scope=all", token, nil)
 	e.must(200, "GET", "/auth/v1/user", token, nil)
 	e.must(204, "POST", "/auth/v1/logout?scope=local", token, nil)
+}
+
+func TestTheTestCodeSignsInAnExistingTestUserWithoutASend(t *testing.T) {
+	e := newEmu(t)
+	e.must(200, "POST", "/admin/v1/test-sessions", "", map[string]string{"email": "ci@shop.test"})
+	e.must(200, "POST", "/auth/v1/verify", "", map[string]string{"type": "email", "email": "ci@shop.test", "token": "424242"})
+	// Never for a test address with no user, nor with another code.
+	e.must(403, "POST", "/auth/v1/verify", "", map[string]string{"type": "email", "email": "new@shop.test", "token": "424242"})
+	e.must(403, "POST", "/auth/v1/verify", "", map[string]string{"type": "email", "email": "ci@shop.test", "token": "111111"})
+}
+
+func TestPhoneSignUpAndChangeSay501(t *testing.T) {
+	e := newEmu(t)
+	e.must(501, "POST", "/auth/v1/signup", "", map[string]string{"phone": "+12025550123", "password": "correct horse"})
+	token := e.signUp("ann@example.com")["access_token"].(string)
+	e.must(501, "PUT", "/auth/v1/user", token, map[string]string{"phone": "+12025550123"})
 }

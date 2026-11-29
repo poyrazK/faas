@@ -110,7 +110,7 @@ func authTestSessionTarget(slug string, named bool, target string, local bool, p
 func authTestSessionHint(err error) error {
 	switch msg := err.Error(); {
 	case strings.Contains(msg, "test_users_off"):
-		return fmt.Errorf("%w: test users are off in this Auth app; turn them on in a staging or preview environment with `gregale auth config NAME --env staging --test-users on --test-code CODE`", err)
+		return fmt.Errorf("%w: test users are off in this Auth app; turn them on in a staging or preview environment with `gregale auth config NAME --env staging --test-users on --test-code CODE`, then pass that environment's Auth URL with --url (NAME alone reaches the default environment)", err)
 	case strings.Contains(msg, "admin_key_scope"):
 		return fmt.Errorf("%w: the admin key needs the users:write scope", err)
 	case strings.Contains(msg, "phone_sign_in_off"):

@@ -25,12 +25,14 @@ test('test users are on only with a code and outside production', () => {
   assert.deepEqual(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '1234567890', AUTH_TEST_APP: '1' }, log), { code: '1234567890', testApp: true, scope: '' })
   // A code set by hand, or turned on in default or production, stays inert.
   for (const scope of [undefined, 'default', 'production']) assert.equal(testUsersConfig({ AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_SCOPE: scope }, log), null, String(scope))
+  // A hand-set flag in production without a code stays inert; the app starts.
+  assert.equal(testUsersConfig({ AUTH_TEST_USERS: '1' }, log), null)
   const refused = logs.filter(line => line.event === 'test_users_refused')
-  assert.equal(refused.length, 3)
+  assert.equal(refused.length, 4)
   assert.deepEqual(refused[0], { level: 'warning', event: 'test_users_refused', reason: 'production_scope' })
   // An app with test users on says so at every start.
   assert.deepEqual(logs.filter(line => line.event === 'test_users_enabled'), [{ level: 'warning', event: 'test_users_enabled', scope: 'staging', test_app: false }, { level: 'warning', event: 'test_users_enabled', scope: '', test_app: true }])
-  for (const bad of [{ AUTH_TEST_USERS: 'yes' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345678901' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: 'abcdef', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_APP: 'true' }]) {
+  for (const bad of [{ AUTH_TEST_USERS: 'yes' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '12345678901', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: 'abcdef', AUTH_TEST_SCOPE: 'staging' }, { AUTH_TEST_USERS: '1', AUTH_TEST_CODE: '424242', AUTH_TEST_APP: 'true', AUTH_TEST_SCOPE: 'staging' }]) {
     assert.throws(() => testUsersConfig(bad, log), undefined, JSON.stringify(bad))
   }
 })
@@ -277,4 +279,12 @@ test('a phone test session on an app without phone sign-in makes no user', async
   const { admin, calls } = fakeGoTrue({})
   await assert.rejects(createTestSession({ testUsers: { ...on, phoneSignIn: false }, admin }, { phone: '+15555550100' }), { status: 409, code: 'phone_sign_in_off' })
   assert.deepEqual(calls, [])
+})
+
+test('a rate limit on a test session stays a 429', async () => {
+  const { admin } = fakeGoTrue({
+    'POST /admin/users': { status: 422, data: { error_code: 'email_exists' } },
+    'POST /admin/generate_link': { status: 429, data: { error_code: 'over_request_rate_limit' } },
+  })
+  await assert.rejects(createTestSession({ testUsers: on, admin }, { email: 'ci@shop.test' }), { status: 429, code: 'over_request_rate_limit' })
 })

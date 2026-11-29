@@ -38,8 +38,6 @@ const passthroughPrefixes = ['GOTRUE_EXTERNAL_', 'GOTRUE_MFA_', 'GOTRUE_PASSWORD
 // stays at GoTrue's 30 an hour against SMS pumping. A limit is a number of
 // events per hour ("30", "2.5") or events over a duration ("10/5m");
 // anything else would stop GoTrue at start, so it is refused here first.
-// Fixed SMS codes come only from the test-user setting, for test numbers
-// outside production (testusers.mjs), never by hand for any number.
 const managedRateLimitKeys = new Set(['GOTRUE_RATE_LIMIT_HEADER', 'GOTRUE_RATE_LIMIT_SMS_SENT'])
 // Fixed SMS codes an owner set by hand (say for an app-store reviewer's
 // number) keep passing through; test users add the test numbers to them

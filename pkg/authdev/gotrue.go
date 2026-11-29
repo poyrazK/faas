@@ -161,6 +161,9 @@ func (s *Server) signIn(req *request, u *user, method string) (int, any) {
 
 func (s *Server) signup(req *request) (int, any) {
 	email, password := strings.ToLower(str(req.body, "email")), secret(req.body, "password")
+	if email == "" && str(req.body, "phone") != "" {
+		return 501, notInEmulator("phone sign-up")
+	}
 	if !emailPattern.MatchString(email) {
 		return 400, gotrueError(400, "validation_failed", "Unable to validate email address: invalid format")
 	}
@@ -365,9 +368,33 @@ func (s *Server) verifyPost(req *request) (int, any) {
 	}
 	o := s.consume(req, kinds...)
 	if o == nil {
+		// As on a real Auth app, an existing test user's test code signs in
+		// with no code sent first (testusers.mjs testVerifyBody).
+		if u := s.testCodeUser(req); u != nil {
+			method := "otp"
+			if str(req.body, "type") == "recovery" {
+				method = "recovery"
+			}
+			return s.signIn(req, u, method)
+		}
 		return 403, gotrueError(403, "otp_expired", "Token has expired or is invalid")
 	}
 	return s.completeOTP(req, o)
+}
+
+// testCodeUser returns the existing test user an email /verify with the test
+// code names, or nil.
+func (s *Server) testCodeUser(req *request) *user {
+	switch str(req.body, "type") {
+	case "email", "magiclink", "signup", "recovery":
+	default:
+		return nil
+	}
+	email := strings.ToLower(str(req.body, "email"))
+	if !testEmail(email) || subtle.ConstantTimeCompare([]byte(str(req.body, "token")), []byte(s.opts.TestCode)) != 1 {
+		return nil
+	}
+	return s.userByEmail(email)
 }
 
 // completeOTP applies a used code (confirming an email change) and signs in.
@@ -416,6 +443,9 @@ func (s *Server) updateUser(req *request) (int, any) {
 	// As in GoTrue, a refused field changes nothing: the email is checked
 	// and the password set before metadata is written.
 	u := req.user
+	if phone := normalizePhone(str(req.body, "phone")); phone != "" && phone != u.Phone {
+		return 501, notInEmulator("phone change")
+	}
 	email := strings.ToLower(str(req.body, "email"))
 	changeEmail := email != "" && email != u.Email
 	if changeEmail && !emailPattern.MatchString(email) {

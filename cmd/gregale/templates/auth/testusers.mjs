@@ -38,14 +38,16 @@ export function testPhone(value) {
 export function testUsersConfig(env, log = console.error) {
   if (env.AUTH_TEST_USERS === undefined || env.AUTH_TEST_USERS === '0') return null
   if (env.AUTH_TEST_USERS !== '1') throw new Error('Invalid AUTH_TEST_USERS')
-  if (env.AUTH_TEST_APP !== undefined && env.AUTH_TEST_APP !== '1' && env.AUTH_TEST_APP !== '0') throw new Error('Invalid AUTH_TEST_APP')
-  if (!validCode(env.AUTH_TEST_CODE ?? '')) throw new Error('AUTH_TEST_CODE must be 6 to 10 digits when AUTH_TEST_USERS is on')
   const scope = env.AUTH_TEST_SCOPE ?? ''
   const testApp = env.AUTH_TEST_APP === '1'
+  // Refused in production before anything else is checked, so a hand-set
+  // flag there stays inert rather than stopping the app.
   if (!testApp && productionScopes.has(scope)) {
     log(JSON.stringify({ level: 'warning', event: 'test_users_refused', reason: 'production_scope' }))
     return null
   }
+  if (env.AUTH_TEST_APP !== undefined && env.AUTH_TEST_APP !== '1' && env.AUTH_TEST_APP !== '0') throw new Error('Invalid AUTH_TEST_APP')
+  if (!validCode(env.AUTH_TEST_CODE ?? '')) throw new Error('AUTH_TEST_CODE must be 6 to 10 digits when AUTH_TEST_USERS is on')
   log(JSON.stringify({ level: 'warning', event: 'test_users_enabled', scope, test_app: testApp }))
   return { code: env.AUTH_TEST_CODE, testApp, scope }
 }
@@ -179,5 +181,7 @@ function verified(answer) {
 function goTrueFailure({ status, data }) {
   if (status >= 500 || status === 0) return new HTTPError(503, 'auth_unavailable')
   const code = typeof data?.error_code === 'string' && /^[a-z0-9_]{1,64}$/.test(data.error_code) ? data.error_code : 'invalid_request'
-  return new HTTPError(status === 422 ? 409 : 400, code)
+  // A rate limit stays a 429, so callers can tell it from a bad request and
+  // wait; GoTrue's other refusals are the caller's to fix.
+  return new HTTPError(status === 429 ? 429 : status === 422 ? 409 : 400, code)
 }
