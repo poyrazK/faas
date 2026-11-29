@@ -136,6 +136,30 @@ with the rest of the shared runtime.
   the standalone tree. A Bun app without it carries Bun (88 MB) plus its
   `node_modules`.
 
+## Amendment 4 (2026-11-29): Next 16.3.0 to 16.3.4
+
+Sizing real templates on 2026-11-29 found an app pinned to Next 16.3.4
+(mickasmt/next-saas-stripe-starter) whose `next build` passes on its own and
+fails under the builder with `ENOENT .next/next-server.js.nft.json`. A
+minimal app reproduces it: on 16.3.0 to 16.3.4, `next build` fails whenever
+an adapter's `modifyConfig` sets `output: "standalone"`; an app that sets
+the same output in its own config builds, and so does an adapter that
+changes nothing. Every other release from 15.4.0 to 16.4.6 builds (endpoints
+of each minor and every 16.3 patch were checked); 16.3.5 fixed it upstream.
+Since the stamp applies on every plan, those apps failed to build on
+Gregale at all.
+
+- The adapter reads the installed `next/package.json` (resolved from the
+  build's working directory) and leaves the config alone on 16.3.0 to
+  16.3.4, including their prereleases. The flag is not written, so the
+  post-build step does nothing and the app builds and ships whole, as it
+  did before this decision: it fits Hobby and above, and on Free it fails
+  `app_layer_too_large` as before. Upgrading to 16.3.5 or later gets the
+  standalone build.
+- `TestNextAdapterSkipsBrokenNext` runs the adapter against fake installs of
+  each version; real builds of 16.3.4 (whole) and 16.3.5 (standalone) with
+  the builder's adapter pass on the EC2 box.
+
 ## Amendment 3 (2026-11-28): Next 15.4 and 15.5
 
 Next 15.5 is about 16 % of Next.js downloads and needed Hobby. The build

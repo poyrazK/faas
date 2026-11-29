@@ -312,6 +312,11 @@ const SandboxPresetTemplate = "template"
 // apid turns it into an image session, so sessions record preset image.
 const SandboxPresetCodeInterpreter = "code-interpreter"
 
+// SandboxPresetUbuntu boots the platform's Ubuntu (glibc) sandbox computer
+// (ADR-20261128180407). apid turns it into an image session, so sessions
+// record preset image.
+const SandboxPresetUbuntu = "ubuntu"
+
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.
 const SandboxTemplateRefPrefix = "template:"

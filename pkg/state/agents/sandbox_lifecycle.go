@@ -77,6 +77,12 @@ type SandboxClaim struct {
 	// restores from the source's backup VolumeBackupID.
 	ForkOf     string
 	LeaseToken string
+	// CreatedAt is when apid admitted the session: the start of its
+	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
+	CreatedAt time.Time
+	// Preset is the session's preset as apid admitted it: an agent preset,
+	// "ubuntu" for the Ubuntu base, or "image"/"template".
+	Preset string
 	SandboxLease
 }
 
@@ -217,6 +223,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
 		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
 		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
+		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }
