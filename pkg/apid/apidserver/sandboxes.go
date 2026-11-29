@@ -2,7 +2,6 @@ package apidserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
-	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
@@ -26,12 +24,6 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	domain, err := api.NormalizeSandboxPreviewDomain(getenv("FAAS_SANDBOX_PREVIEW_DOMAIN"))
 	if err != nil {
 		return err
-	}
-	// ADR-20261124075005 §3a: the desktop boots the platform drive named by
-	// the image's digest, so an unpinned reference cannot start.
-	desktopImage := strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_IMAGE"))
-	if desktopImage != "" && storagekey.SandboxDesktopImageForRef(desktopImage) == "" {
-		return fmt.Errorf("apid: FAAS_SANDBOX_DESKTOP_IMAGE must be pinned by sha256 digest; got %q", desktopImage)
 	}
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
@@ -47,7 +39,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
-		DesktopImage:   desktopImage,
+		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
+		// imaged stages the desktop base and schedd enables it.
+		DesktopBase: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BASE")) == "1",
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
 		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",

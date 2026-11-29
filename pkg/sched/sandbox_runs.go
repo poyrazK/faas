@@ -462,14 +462,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err != nil {
 		return err
 	}
-	desktop := storagekey.IsSandboxDesktopImage(a.ImageKey)
-	if desktop && len(r.basePool) == 0 {
-		return &AgentRunInvalidError{Reason: "the sandbox desktop has no node that stages its drive"}
-	}
 	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
-	if a.Base != "" || desktop {
-		// Bases and the platform desktop drive are node-local: only the
-		// nodes that stage them boot them (ADR-20261124075005 §3a).
+	if a.Base != "" {
+		// Bases are node-local: only the nodes that stage one boot it.
 		req.basePool = r.basePool
 	}
 	if a.large() {
@@ -607,8 +602,12 @@ func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
 	case len(r.basePool) == 0:
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
-	case a.ImageKey != "" || a.StartCmd != "" || a.Browser:
+	case a.ImageKey != "" || a.Browser:
 		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
+	case (a.StartCmd != "" || a.ReadyCmd != "") && !storagekey.IsSandboxDesktopBase(key):
+		// Only the desktop's commands (agentd's constants) run on a base,
+		// after the boot or restore (ADR-20261124075005 amendment 2).
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q runs no start or ready commands", a.Base)}
 	}
 	return key, nil
 }

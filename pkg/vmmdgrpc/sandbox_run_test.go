@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -291,20 +290,24 @@ func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 	}
 }
 
-// A template's commands reach the wake with its image; commands without an
-// image, or a ready command without a timeout, are refused.
+// A template's commands reach the wake with its image, and the desktop
+// base's without one (ADR-20261124075005 amendment 2); commands without an
+// image on another base, or a ready command without a timeout, are refused.
 func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 	const image = "apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4"
+	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
 	for _, tc := range []struct {
-		name                string
-		image, start, ready string
-		timeoutMs           int64
-		ok                  bool
+		name                      string
+		base, image, start, ready string
+		timeoutMs                 int64
+		ok                        bool
 	}{
-		{"commands", image, "serve", "probe", 60_000, true},
-		{"no image", "", "serve", "", 0, false},
-		{"ready without a timeout", image, "", "probe", 0, false},
-		{"timeout past the limit", image, "", "probe", 601_000, false},
+		{"commands", "", image, "serve", "probe", 60_000, true},
+		{"desktop base", desktop, "", "serve", "probe", 60_000, true},
+		{"no image", "", "", "serve", "", 0, false},
+		{"another base", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), "", "serve", "probe", 60_000, false},
+		{"ready without a timeout", "", image, "", "probe", 0, false},
+		{"timeout past the limit", "", image, "", "probe", 601_000, false},
 	} {
 		vmm := newSandboxRunVMM()
 		cli := newSandboxRunClient(t, vmm, true)
@@ -316,6 +319,9 @@ func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 		start := sandboxRunStart()
 		s := start.GetStart()
 		s.ImageKey, s.StartCmd, s.ReadyCmd, s.ReadyTimeoutMs = tc.image, tc.start, tc.ready, tc.timeoutMs
+		if tc.base != "" {
+			s.BaseKey = tc.base
+		}
 		if err := stream.Send(start); err != nil {
 			t.Fatal(err)
 		}
@@ -430,15 +436,12 @@ func (v *sandboxRunVMM) lastWake() fcvm.SandboxWakeRequest {
 // adr: 20261027090013 §12 — a session restores only a sandbox capture of
 // its own kind (a template's only for its account), with the network the
 // snapshot was taken with; a capture names its kind's namespace.
-// adr: 20261124075005 §3a, §3b — the platform desktop drive boots, and its
-// shared snapshot restores only into a session that boots it.
 func TestRunSandboxWarmSnapshots(t *testing.T) {
 	snap := func(namespace string) *vmmdpb.AgentRunSnapshot {
 		return &vmmdpb.AgentRunSnapshot{StorageKey: "snap/" + namespace + "/captures/abc/v2/mem",
 			VmstateStorageKey: "snap/" + namespace + "/captures/abc/v2/vmstate", FcVersion: "1.7.0", MemBytes: 1 << 30}
 	}
 	const image = "apps/sbt-0123456789ab/11111111-1111-4111-8111-111111111111.ext4"
-	desktop := storagekey.SandboxDesktopImage("sha256:" + strings.Repeat("ab", 32))
 	for _, tc := range []struct {
 		name  string
 		image string
@@ -449,10 +452,6 @@ func TestRunSandboxWarmSnapshots(t *testing.T) {
 		{"a template session restores its account's", image, snap("sandbox-template-acct-1"), true},
 		{"not another account's", image, snap("sandbox-template-acct-2"), false},
 		{"not a preset snapshot for a template", image, snap("sandbox-preset"), false},
-		{"a desktop session restores the shared desktop snapshot", desktop, snap("sandbox-desktop"), true},
-		{"not its account's template snapshot", desktop, snap("sandbox-template-acct-1"), false},
-		{"not the desktop snapshot for a template", image, snap("sandbox-desktop"), false},
-		{"not the desktop snapshot for a preset", "", snap("sandbox-desktop"), false},
 		{"not an app's snapshot", "", snap("app-1"), false},
 		{"not with a mismatched state key", "", &vmmdpb.AgentRunSnapshot{StorageKey: "snap/sandbox-preset/captures/abc/v2/mem",
 			VmstateStorageKey: "snap/other/vmstate", FcVersion: "1.7.0", MemBytes: 1}, false},
@@ -499,19 +498,6 @@ func TestRunSandboxWarmSnapshots(t *testing.T) {
 	req.Namespace = "sandbox-preset"
 	if _, err := cli.CaptureSandboxSnapshot(context.Background(), req); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("a template capture into the preset namespace: %v", err)
-	}
-	req.ImageKey, req.Namespace = desktop, "sandbox-desktop"
-	if resp, err := cli.CaptureSandboxSnapshot(context.Background(), req); err != nil ||
-		resp.GetSnapshot().GetStorageKey() != "snap/sandbox-desktop/captures/abc/v2/mem" {
-		t.Fatalf("desktop capture = %v, %v", resp, err)
-	}
-	req.Namespace = "sandbox-template-acct-1"
-	if _, err := cli.CaptureSandboxSnapshot(context.Background(), req); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("a desktop capture into the account's namespace: %v", err)
-	}
-	req.ImageKey, req.Namespace = "base/runner-agent-amd64.ext4", "sandbox-template-acct-1"
-	if _, err := cli.CaptureSandboxSnapshot(context.Background(), req); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("a base as the image drive: %v", err)
 	}
 }
 

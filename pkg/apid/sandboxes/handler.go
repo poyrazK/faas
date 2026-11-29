@@ -91,10 +91,11 @@ type Handler struct {
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
 	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
-	// DesktopImage is FAAS_SANDBOX_DESKTOP_IMAGE: the image preset desktop
-	// boots (ADR-20261124075005 §1), pinned by digest (§3a). Empty, the
-	// preset is sandbox_unsupported.
-	DesktopImage string
+	// DesktopBase is FAAS_SANDBOX_DESKTOP_BASE=1: preset desktop is a preset
+	// session booting the desktop base that agent-pool imaged stages
+	// (ADR-20261124075005 amendment 2). Off, the preset is
+	// sandbox_unsupported.
+	DesktopBase bool
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -158,9 +159,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	admission, prob := h.admission(r.Context(), acct, body)
-	if prob == nil && body.desktop {
-		h.desktopDrive(&admission)
-	} else if prob == nil && body.Image != "" {
+	if prob == nil && body.Image != "" {
 		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	if prob == nil && body.Template != "" {

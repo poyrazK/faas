@@ -106,14 +106,14 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 	}
 }
 
-// adr: 20261124075005 §3b — a capture of the platform desktop drive runs
-// gregale-desktop prewarm as the session's user; other image captures run
+// adr: 20261124075005 §3b, amendment 2 — a capture of the desktop base runs
+// gregale-desktop prewarm as the session's user; other bases' captures run
 // no prewarm.
 func TestCapturePrewarmsTheDesktop(t *testing.T) {
 	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
 	m := newTestManager(&fakeInputRunner{}, vmm)
 	wake := browserWake("sbx-capture")
-	wake.Browser, wake.ImageKey = false, storagekey.SandboxDesktopImage("sha256:"+strings.Repeat("ef", 32))
+	wake.Browser, wake.BaseKey = false, storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
 	if err := m.prewarmCapture(t.Context(), wake); err != nil {
 		t.Fatalf("prewarm: %v", err)
 	}
@@ -122,14 +122,42 @@ func TestCapturePrewarmsTheDesktop(t *testing.T) {
 		ops[0].RunAs == sandboxproto.RunAsRoot {
 		t.Fatalf("desktop prewarm ran %+v; want one exec of gregale-desktop prewarm as the user", ops)
 	}
-	wake.ImageKey = "jobs/11111111-1111-4111-8111-111111111111.ext4"
+	wake.BaseKey = storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
 	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 1 {
-		t.Fatalf("a job image capture prewarmed: %v %+v", err, vmm.ops())
+		t.Fatalf("an Ubuntu base capture prewarmed: %v %+v", err, vmm.ops())
 	}
 	vmm.exitCode = 1
-	wake.ImageKey = storagekey.SandboxDesktopImage("sha256:" + strings.Repeat("ef", 32))
+	wake.BaseKey = storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
 	if err := m.prewarmCapture(t.Context(), wake); err == nil {
 		t.Fatal("a failed desktop prewarm was accepted")
+	}
+}
+
+// adr: 20261124075005 amendment 2 — a desktop base session has no manifest:
+// its start and ready commands run by template_start after the cold boot.
+// Another base without an image refuses commands.
+func TestDesktopBaseSessionStartsItsCommandsAfterAColdBoot(t *testing.T) {
+	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	req := browserWake("sbx-desktop")
+	req.Browser, req.BaseKey = false, storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = "gregale-desktop start --resolution 1280x800", "gregale-desktop wait", 45*time.Second
+	if _, err := m.WakeSandbox(t.Context(), req); err != nil {
+		t.Fatalf("WakeSandbox: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "sbx-desktop") })
+	var starts []sandboxproto.Request
+	for _, r := range vmm.ops() {
+		if r.Op == sandboxproto.OpTemplateStart {
+			starts = append(starts, r)
+		}
+	}
+	if len(starts) != 1 || starts[0].StartCmd != req.StartCmd || starts[0].ReadyCmd != req.ReadyCmd {
+		t.Fatalf("template starts %+v; want the desktop's commands once", starts)
+	}
+	req.Instance, req.BaseKey = "sbx-ubuntu", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
+	if _, err := m.WakeSandbox(t.Context(), req); err == nil || !strings.Contains(err.Error(), "image drive") {
+		t.Fatalf("commands on the Ubuntu base = %v", err)
 	}
 }
 

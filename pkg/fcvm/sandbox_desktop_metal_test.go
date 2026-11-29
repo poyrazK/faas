@@ -1,7 +1,8 @@
 //go:build metal
 
-// adr: 20261124075005 rollout step 4 — the sandbox desktop image boots in a
-// Firecracker session VM with agentd's start and ready commands, answers
+// adr: 20261124075005 rollout step 4, amendment 2 — the sandbox desktop
+// base boots as drive0 under the platform sandbox layer in a Firecracker
+// session VM, runs agentd's start and ready commands, answers
 // gregale-desktop actions as the session's user, and keeps its desktop
 // running across a fork capture and restore. §3b: the shared warm desktop
 // snapshot, prewarmed and stopped before its capture, restores and runs the
@@ -10,7 +11,9 @@
 // Chromium open, the capture's memory size, the restore to a working screen
 // and the warm snapshot's capture and restore to ready.
 //
-//	FAAS_TEST_SANDBOX_DESKTOP_ROOT  an unpacked sandbox-desktop image
+//	FAAS_TEST_SANDBOX_DESKTOP_BASE  the sandbox-desktop image staged as a
+//	                                drive0 (guest-init as /sbin/init), as
+//	                                imaged stages FAAS_SANDBOX_DESKTOP_BASE_REF
 //	FAAS_TEST_DRIVE_DELTA=1         the node cache publishes drives as deltas
 //	                                (FAAS_STORAGE_DRIVE_DELTA)
 //	FAAS_TEST_DESKTOP_DROP_CACHES=1 drop the guest's clean page cache
@@ -38,31 +41,21 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-// desktopImageDrive packs the unpacked desktop image as imaged publishes the
-// platform desktop drive, sized to fit it, and places it in the shared store
-// under the drive's key (ADR-20261124075005 §3a).
-func desktopImageDrive(t *testing.T, root string, shared string) string {
+// desktopBase places the staged desktop drive0 in the shared store at the
+// desktop base's key, where an agent-pool imaged stages it, with a clean
+// scan sidecar for vmmd's admission gate (ADR-20261124075005 amendment 2).
+func desktopBase(t *testing.T, staged string, shared storage.StorageBackend, root string) string {
 	t.Helper()
-	marker := filepath.Join(root, strings.TrimPrefix(api.FullRootfsMarkerPath, "/"))
-	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(marker, []byte(api.FullRootfsMarkerValue), 0o444); err != nil {
-		t.Fatal(err)
-	}
-	drive := filepath.Join(t.TempDir(), "desktop-image.ext4")
-	if out, err := exec.Command("truncate", "-s", "4G", drive).CombinedOutput(); err != nil {
-		t.Fatalf("truncate: %v %s", err, out)
-	}
-	if out, err := exec.Command("mkfs.ext4", "-q", "-O", "^has_journal", "-d", root, "-L", "desktop", "-F", drive).CombinedOutput(); err != nil {
-		t.Fatalf("mkfs.ext4: %v %s", err, out)
-	}
-	key := storagekey.SandboxDesktopImage("sha256:" + strings.Repeat("0d", 32))
-	published := filepath.Join(shared, key)
+	key := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	published := filepath.Join(root, key)
 	if err := os.MkdirAll(filepath.Dir(published), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(drive, published); err != nil {
+	if out, err := exec.Command("cp", "--reflink=auto", "--sparse=always", staged, published).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v %s", err, out)
+	}
+	clean := []byte(`{"image":"metal-sandbox-desktop","findings":{"CRITICAL":0}}`)
+	if err := shared.Put(context.Background(), wire.ScanKeyForBaseKey(key), bytes.NewReader(clean)); err != nil {
 		t.Fatal(err)
 	}
 	return key
@@ -117,10 +110,9 @@ func vmResidentMB(inst *Instance) int64 {
 
 func TestMetalSandboxDesktop(t *testing.T) {
 	kernel := os.Getenv("FAAS_TEST_KERNEL")
-	base := os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
-	root := os.Getenv("FAAS_TEST_SANDBOX_DESKTOP_ROOT")
-	if kernel == "" || base == "" || root == "" {
-		t.Skip("set FAAS_TEST_KERNEL, FAAS_TEST_AGENT_RUN_BASE and FAAS_TEST_SANDBOX_DESKTOP_ROOT (an unpacked sandbox-desktop image)")
+	staged := os.Getenv("FAAS_TEST_SANDBOX_DESKTOP_BASE")
+	if kernel == "" || staged == "" {
+		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_SANDBOX_DESKTOP_BASE (the sandbox-desktop image staged as a drive0)")
 	}
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	snapRoot := t.TempDir()
@@ -131,10 +123,7 @@ func TestMetalSandboxDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean := []byte(`{"image":"metal-sandbox-desktop","findings":{"CRITICAL":0}}`)
-	if err := shared.Put(context.Background(), wire.ScanKeyForBaseKey(base), bytes.NewReader(clean)); err != nil {
-		t.Fatal(err)
-	}
+	base := desktopBase(t, staged, shared, snapRoot)
 	cache, err := storage.NewLocalCacheBackend(shared, filepath.Join(t.TempDir(), "cache"), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -142,12 +131,11 @@ func TestMetalSandboxDesktop(t *testing.T) {
 	cache.SetDriveDeltas(os.Getenv("FAAS_TEST_DRIVE_DELTA") == "1")
 	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 180*time.Second).WithStorage(cache), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	m.WithStorage(cache)
-	image := desktopImageDrive(t, root, snapRoot)
 	ctx := context.Background()
 	const account, source = "acct-desktop", "sbx-desktop-1"
 	// agentd's commands for a 1280x800 desktop (pkg/agentd desktopCommands).
 	req := SandboxWakeRequest{Instance: "sbx-desktop", SandboxID: source, AccountID: account, Plan: api.PlanPro,
-		BaseKey: base, LayerKey: sandboxRootLayer(t), ImageKey: image, VcpuCount: 2, MemSizeMiB: 2048, CPUMillicores: 2000,
+		BaseKey: base, LayerKey: sandboxRootLayer(t), VcpuCount: 2, MemSizeMiB: 2048, CPUMillicores: 2000,
 		Network: api.SandboxNetworkNone, StartCmd: "gregale-desktop start --resolution 1280x800", ReadyCmd: "gregale-desktop wait",
 		ReadyTimeout: time.Duration(api.SandboxDesktopReadyTimeoutSec) * time.Second}
 	begun := time.Now()
@@ -253,14 +241,14 @@ echo "uptime at check ${up}s"`)
 		}
 	}
 
-	// §3b: the warm snapshot of the shared slot — booted, prewarmed with
+	// §3b: the warm snapshot of the shared preset slot — booted, prewarmed with
 	// Chromium, everything stopped, then captured — restores and runs the
 	// session's own commands at the session's own screen.
 	warm := req
 	warm.Instance, warm.SandboxID = "sbx-desktop-warm", "sbx-desktop-warm"
 	warm.StartCmd, warm.ReadyCmd, warm.ReadyTimeout = "", "", 0
 	warmAt := time.Now()
-	snap, info, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: storagekey.SandboxSnapshotNamespace(account, image),
+	snap, info, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: storagekey.SandboxSnapshotNamespace(account, false),
 		CaptureID: uuid.NewString(), Wake: warm})
 	if err != nil {
 		t.Fatalf("warm capture: %v", err)

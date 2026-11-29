@@ -1,8 +1,9 @@
 package agentd
 
 // adr: 20261124075005 §2 — a desktop session's start and ready commands are
-// agentd's constants at the session's resolution, and only an image session
-// with a well-formed resolution gets them.
+// agentd's constants at the session's resolution, and only a session that
+// boots the desktop base (amendment 2) with a well-formed resolution gets
+// them.
 
 import (
 	"testing"
@@ -19,11 +20,12 @@ func TestDesktopCommands(t *testing.T) {
 		start string
 		ok    bool
 	}{
-		{"desktop", agentstore.SandboxClaim{ImageKey: "images/desktop", DesktopResolution: "1280x800"},
+		{"desktop", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800"},
 			"gregale-desktop start --resolution 1280x800", true},
-		{"not a desktop", agentstore.SandboxClaim{ImageKey: "images/desktop"}, "", false},
-		{"no image", agentstore.SandboxClaim{DesktopResolution: "1280x800"}, "", false},
-		{"shell text", agentstore.SandboxClaim{ImageKey: "images/desktop", DesktopResolution: "1280x800; reboot"}, "", false},
+		{"no resolution", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop}, "", false},
+		{"another preset", agentstore.SandboxClaim{Preset: api.SandboxPresetUbuntu, DesktopResolution: "1280x800"}, "", false},
+		{"an image", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, ImageKey: "jobs/j.ext4", DesktopResolution: "1280x800"}, "", false},
+		{"shell text", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800; reboot"}, "", false},
 	} {
 		start, ready, timeout, ok := desktopCommands(tc.claim)
 		if ok != tc.ok || start != tc.start {

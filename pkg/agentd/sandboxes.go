@@ -1015,12 +1015,13 @@ func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
 }
 
 // sandboxBase is the platform base a session boots in place of the agent
-// base: "ubuntu" for an Ubuntu preset session, empty otherwise
-// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
-// image path records preset "image" and boots its image instead.
+// base: "ubuntu" for an Ubuntu preset session (ADR-20261128180407
+// amendment 2), "desktop" for a desktop (ADR-20261124075005 amendment 2),
+// empty otherwise. An Ubuntu session admitted through the image path records
+// preset "image" and boots its image instead.
 func sandboxBase(c agentstore.SandboxClaim) string {
-	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
-		return api.SandboxPresetUbuntu
+	if (c.Preset == api.SandboxPresetUbuntu || c.Preset == api.SandboxPresetDesktop) && c.ImageKey == "" {
+		return c.Preset
 	}
 	return ""
 }

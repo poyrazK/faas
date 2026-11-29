@@ -90,14 +90,14 @@ func (m *Manager) CaptureSandboxSnapshot(ctx context.Context, c SandboxCapture) 
 }
 
 // prewarmCapture runs a capture's prewarm, if its shape has one: the
-// browser shape's (ADR-20261116182615 §2) or the platform desktop's
-// (ADR-20261124075005 §3b). Either leaves nothing running.
+// browser shape's (ADR-20261116182615 §2) or the desktop base's
+// (ADR-20261124075005 §3b, amendment 2). Either leaves nothing running.
 func (m *Manager) prewarmCapture(ctx context.Context, wake SandboxWakeRequest) error {
 	var prewarm func(context.Context, SandboxDialer, string) error
 	switch {
 	case wake.Browser:
 		prewarm = prewarmSandboxBrowser
-	case storagekey.IsSandboxDesktopImage(wake.ImageKey):
+	case wake.ImageKey == "" && storagekey.IsSandboxDesktopBase(wake.BaseKey):
 		prewarm = prewarmSandboxDesktop
 	default:
 		return nil

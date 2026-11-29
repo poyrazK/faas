@@ -15,7 +15,7 @@ import (
 // resolution that gregale-desktop drives, and serves its noVNC views on
 // private preview ports, each behind its own token (ADR-20261124075005). It
 // runs on its own session. Skips where desktops are switched off (no
-// desktop image) or the plan has none.
+// desktop base) or the plan has none.
 func (j *sandboxJourney) desktop(t *testing.T) {
 	body := map[string]any{"preset": "desktop", "resolution": "1024x768", "network": map[string]any{"mode": "none"},
 		"labels": map[string]string{"e2ej": j.label}}

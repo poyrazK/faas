@@ -8,32 +8,23 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
-	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
-// desktop turns preset desktop into an image session of the platform's
-// desktop image (ADR-20261124075005 §1) and marks the body, so admission
-// records the screen and exposes the views.
+// desktop admits preset desktop as a preset session that boots the desktop
+// base agent-pool imaged stages (ADR-20261124075005 §1, amendment 2) and
+// marks the body, so admission records the screen and exposes the views.
 func (h *Handler) desktop(body *createBody) *api.Problem {
 	if body.Preset != api.SandboxPresetDesktop {
 		return nil
 	}
 	switch {
-	case storagekey.SandboxDesktopImageForRef(h.DesktopImage) == "":
+	case !h.DesktopBase:
 		return api.ErrSandboxUnsupported("preset", "sandbox desktops are not available on this platform yet")
 	case body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser:
 		return api.ErrValidation("preset desktop takes no image, template, pull, registry_auth or browser")
 	}
-	body.Preset, body.Image, body.desktop = "", h.DesktopImage, true
+	body.desktop = true
 	return nil
-}
-
-// desktopDrive points a desktop at the platform desktop drive instead of an
-// image-run job: the agent pool's imaged publishes it once for every account
-// (ADR-20261124075005 §3a).
-func (h *Handler) desktopDrive(a *agentstore.SandboxAdmission) {
-	a.ImageRef, a.ImageJobID = h.DesktopImage, ""
-	a.DesktopImageKey = storagekey.SandboxDesktopImageForRef(h.DesktopImage)
 }
 
 // validDesktop admits a desktop on a plan that has them, with its screen

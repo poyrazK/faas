@@ -9,10 +9,11 @@ import (
 )
 
 // The desktop's commands (ADR-20261124075005 §2): gregale-desktop in the
-// platform desktop image starts Xvfb, Xfce, x11vnc and noVNC at the
-// session's screen; its wait polls them. They are agentd's constants and
-// travel as a template's start and ready commands, so schedd and vmmd run
-// them unchanged. The resolution is the only input, and it is digits.
+// desktop base starts Xvfb, Xfce, x11vnc and noVNC at the session's screen;
+// its wait polls them. They are agentd's constants and travel as start and
+// ready commands; vmmd runs them after the boot or restore, since the
+// platform sandbox layer carries no manifest (amendment 2). The resolution
+// is the only input, and it is digits.
 const (
 	sandboxDesktopStartCmd = "gregale-desktop start --resolution "
 	sandboxDesktopReadyCmd = "gregale-desktop wait"
@@ -22,11 +23,10 @@ const (
 var desktopResolutionRE = regexp.MustCompile(`^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$`)
 
 // desktopCommands returns a desktop session's start and ready commands and
-// ready timeout, or ok false for any other session. A desktop needs its
-// image: without one it boots no desktop, and the claim's own commands
-// (none) stand.
+// ready timeout, or ok false for any other session. Only a session that
+// boots the desktop base gets them.
 func desktopCommands(claim agentstore.SandboxClaim) (start, ready string, timeout time.Duration, ok bool) {
-	if claim.DesktopResolution == "" || claim.ImageKey == "" || !desktopResolutionRE.MatchString(claim.DesktopResolution) {
+	if sandboxBase(claim) != api.SandboxPresetDesktop || !desktopResolutionRE.MatchString(claim.DesktopResolution) {
 		return "", "", 0, false
 	}
 	return sandboxDesktopStartCmd + claim.DesktopResolution, sandboxDesktopReadyCmd,

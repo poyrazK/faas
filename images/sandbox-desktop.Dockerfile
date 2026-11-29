@@ -1,7 +1,9 @@
 # The sandbox desktop image (ADR-20261124075005).
 #
-# Sessions created with preset desktop boot this image as an image session
-# (apid FAAS_SANDBOX_DESKTOP_IMAGE names its published digest). guest-init
+# An agent-pool imaged stages this image as the shared desktop base (drive0,
+# FAAS_SANDBOX_DESKTOP_BASE_REF names its published digest), and sessions
+# created with preset desktop boot it under the platform sandbox layer
+# (ADR-20261124075005 amendment 2). guest-init
 # stays PID 1; agentd's start command, gregale-desktop start, runs as the
 # session's user (uid 1000) and brings up Xvfb on :0, Xfce, two x11vnc
 # servers on loopback (one view only) and noVNC on 6080 and 6081. Agents

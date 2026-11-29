@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // ErrSandboxNotFound is an instance that is not a live VM of the sandbox.
@@ -169,6 +170,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return nil, errors.New("fcvm: the vmm cannot dial sandbox sessions")
 	}
 	layer := req.LayerKey
+	// The desktop base's commands have no manifest: the platform sandbox
+	// layer is its drive1 (ADR-20261124075005 amendment 2).
+	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
 	var manifest string
 	if req.ImageKey != "" {
 		layer = req.ImageKey
@@ -177,8 +181,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
-	} else if req.StartCmd != "" || req.ReadyCmd != "" {
-		return nil, errors.New("fcvm: sandbox commands need an image drive")
+	} else if (req.StartCmd != "" || req.ReadyCmd != "") && !desktopBase {
+		return nil, errors.New("fcvm: sandbox commands need an image drive or the desktop base")
 	}
 	if req.Browser && (req.ImageKey != "" || req.StartCmd != "" || req.ReadyCmd != "") {
 		return nil, errors.New("fcvm: the sandbox browser goes with a preset session, without commands of its own")
@@ -208,10 +212,15 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return destroy(err)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
-	// captured before them. The browser's commands have no manifest, so they
-	// run here after either. A restored pause capture already runs them.
+	// captured before them. The browser's and the desktop base's commands
+	// have no manifest, so they run here after either. A restored pause
+	// capture already runs them.
 	switch {
 	case req.SessionCapture && inst.Method == WakeRestore:
+	case desktopBase && (req.StartCmd != "" || req.ReadyCmd != ""):
+		if err := startSandboxTemplate(ctx, dialer, req); err != nil {
+			return destroy(err)
+		}
 	case req.Browser:
 		if err := startSandboxTemplate(ctx, dialer, sandboxBrowserCommands(req)); err != nil {
 			return destroy(err)
