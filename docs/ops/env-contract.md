@@ -1264,6 +1264,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_VMM_TLS_CERT_PATH` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_KEY_PATH` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_WEBHOOK_SECRET` | gatewayd-internal, githubd | `secrets-env` |  |  | `` | deprecated fallback delivered by /etc/faas/secrets/gatewayd-internal/gatewayd-internal.env and /etc/faas/secrets/githubd/githubd.env |
+| `FAAS_WEB_PROXY_SECRET` | apid | `secrets-env` |  |  | `` | ADR-20261129074240: optional shared secret of at least 32 bytes, delivered by /etc/faas/sealed.env, that the dashboard web tier (faas-web on Vercel, env GREGALE_WEB_PROXY_SECRET) sends in X-Gregale-Web-Proxy-Secret; a matching request's X-Real-IP becomes the sign-up record's address; unset or shorter keeps the edge address |
 | `FAAS_WORKFLOWS_ENABLED` | apid, schedd | `unit` |  |  | `` | public-beta apid and schedd units both enable durable workflow run creation and dispatch |
 | `FAAS_WORKFLOW_OUTBOUND_ENABLED` | outboundd, schedd | `unit` |  |  | `` | ADR-489 managed workflow outbound execution; the schedd and outboundd units set 1 (stored workflows beta); schedd keeps running with integration steps off when no active cluster signing key is available |
 | `FAAS_WORKLOAD_` | guest | `guest` |  |  | `` | guest-init injects per-task loopback endpoint metadata for the main workload and declared sidecars |

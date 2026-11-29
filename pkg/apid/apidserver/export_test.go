@@ -269,6 +269,8 @@ const RouteCostByRequestTime = routeCostByRequestTime
 const RouteCostByRequests = routeCostByRequests
 const RuntimeConfigAppNameBlocklist = runtimeConfigAppNameBlocklist
 const RuntimeConfigAppTaskConcurrency = runtimeConfigAppTaskConcurrency
+
+const RuntimeConfigAppTaskQueueDepth = runtimeConfigAppTaskQueueDepth
 const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
@@ -2776,6 +2778,12 @@ func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, tar
 // (ADR-20261113160000); nil lookups leave the facts empty.
 func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.IP) (uint32, string)) {
 	s.signupGeo = &signupGeo{country: country, asn: asn}
+}
+
+// SetWebProxySecretForTest configures the web tier's shared secret
+// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would.
+func (s *server) SetWebProxySecretForTest(secret string) {
+	s.webProxy = openWebProxy(func(string) string { return secret }, s.log)
 }
 
 func (r pgHandlerEnv) DoSession(p0 *testing.T, p1, p2, p3 string, p4 any, p5 map[string]string) *httptest.ResponseRecorder {
