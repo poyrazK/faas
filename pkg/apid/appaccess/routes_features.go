@@ -194,8 +194,16 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/data-api/runtime":             authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/data-api/status":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/data-api/usage":               authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/data-api-inspections":        authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":    authz.OrgActionReadApp,
+	// MCP data tools (ADR-20261129150000): the key is a credential, reads
+	// return customer rows like data-repair's doctor, writes change them.
+	"GET /v1/apps/{slug}/data-api/mcp":              authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp":           authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/data-api/mcp/read":        authz.OrgActionReadAppLogs,
+	"POST /v1/apps/{slug}/data-api/mcp/write":       authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api/mcp/delete":      authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":     authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}": authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
 	// data-repair

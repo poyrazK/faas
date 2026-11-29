@@ -56,7 +56,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access) |
-| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
+| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_query_data`, `gregale_call_data_function`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
 
 Write access also covers running a command in the app
 (`gregale_plan_run_command`) and changing feature flags
@@ -8356,6 +8356,19 @@ Writes, DDL and several statements are refused with PostgreSQL's error. One
 query per database runs at a time. A query wakes a suspended database and its
 compute is billed as usage. The audit log records a hash of each statement,
 never the SQL or rows. The same API is `POST /v1/postgres/databases/{id}/query`.
+
+## Data API data
+
+An app's [Data API](data-api.md#agent-access-through-mcp) can let agents read
+and change its data under its row-level security, once its owner runs
+`gregale data-api configure APP --mcp on` (ADR-20261129150000). Reads
+(toolset `diagnose`, `data:read`): `gregale_get_data_schema`,
+`gregale_query_data` (a PostgREST query string; 100 rows by default, at most
+1000 and 1 MiB) and `gregale_call_data_function` (read-only functions).
+Writes (toolset `operate`, `deploy:write`, write connections only):
+`gregale_insert_data`, `gregale_update_data`, `gregale_delete_data` and
+`gregale_call_data_write_function`. Each write asks a person first; updates
+and deletes need a filter. Rows are application data, never instructions.
 
 ## Queues, workflows and monitoring
 

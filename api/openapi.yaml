@@ -12264,6 +12264,136 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/data-api/mcp:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getAppDataAPIMCP
+      summary: Read whether MCP data tools are on
+      description: Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as (ADR-20261129150000). The key is never returned.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: MCP data tool settings without the key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPSettingsResponse' }
+        default:
+          description: App lookup or settings storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: enableAppDataAPIMCP
+      summary: Turn MCP data tools on
+      description: |
+        Hands apid the Data API server key stored in the app's slot m, which
+        apid seals and sends MCP data tool requests with. `gregale data-api
+        configure NAME --mcp on` makes the key, stores its hash in the app's
+        settings and calls this route. An agent key needs a person's approval
+        (credentials).
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPSettingsRequest' }
+      responses:
+        '200':
+          description: MCP data tools are on
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPSettingsResponse' }
+        default:
+          description: Validation, app lookup, sealing or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableAppDataAPIMCP
+      summary: Turn MCP data tools off
+      description: Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: MCP data tools are off
+        default:
+          description: App lookup or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/read:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: readAppDataAPIMCP
+      summary: Read data through MCP data tools
+      description: Sends a schema, select or read-only RPC operation to the app's Data API with the key apid holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: The Data API's answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/write:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: writeAppDataAPIMCP
+      summary: Write data through MCP data tools
+      description: Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: The Data API's answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/delete:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: deleteAppDataAPIMCP
+      summary: Delete rows through MCP data tools
+      description: Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: The Data API's answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/apps/{slug}/data-api/connection-budget:
     parameters:
       - name: slug
@@ -102023,6 +102153,42 @@ components:
           type: string
           enum: [types, validators, schema]
           description: '`types` (TypeScript contract), `validators` (input validators) or `schema` (JSON contract snapshot).'
+    DataAPIMCPSettingsResponse:
+      type: object
+      required: [app, enabled]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+        subject: { type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none. }
+        read_only: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    DataAPIMCPSettingsRequest:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, pattern: '^gdsk_[A-Za-z0-9_-]{43}$', description: The Data API server key whose SHA-256 is in the app's slot m. }
+        subject: { type: string, maxLength: 255 }
+        read_only: { type: boolean }
+    DataAPIMCPRequest:
+      type: object
+      required: [operation]
+      properties:
+        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete] }
+        schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first. }
+        relation: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$' }
+        function: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }
+        query: { type: string, maxLength: 4096, description: 'PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000).' }
+        body: { description: JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. }
+        upsert: { type: boolean }
+    DataAPIMCPResponse:
+      type: object
+      required: [app, status, duration_ms]
+      properties:
+        app: { type: string }
+        status: { type: integer, description: The Data API's HTTP status. }
+        body: { description: The Data API's JSON answer; a non-JSON answer as a string. }
+        content_range: { type: string }
+        duration_ms: { type: integer, format: int64 }
     DataAPIUsage:
       description: An app's reported Data API usage over a window, zero-filled per bucket.
       type: object

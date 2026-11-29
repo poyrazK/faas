@@ -19,7 +19,7 @@ import (
 
 // dataAPIEverydayUsage lists the verbs `gregale data-api` shows; the rest
 // live under `data-api advanced` (ADR-20261129120000).
-const dataAPIEverydayUsage = "usage: gregale data-api <create|deploy|delete|configure|status|health|diagnostics|usage|types|sync|policy|server-key|live|storage|hooks|dev|onboard|integrate|advanced>"
+const dataAPIEverydayUsage = "usage: gregale data-api <create|deploy|delete|configure|status|health|diagnostics|usage|types|sync|policy|search|server-key|live|storage|hooks|dev|onboard|integrate|advanced>"
 
 // dataAPIAdvancedVerbs run under `data-api advanced`. Their earlier
 // top-level names keep dispatching, so scripts and CI do not break.
@@ -114,8 +114,10 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPISync(args[1:])
 	case "policy":
 		return cmdDataAPIPolicy(args[1:])
+	case "search":
+		return cmdDataAPISearch(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 

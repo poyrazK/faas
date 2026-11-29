@@ -30,6 +30,12 @@ test('server keys are stored as two distinct SHA-256 slots and matched by exact 
   assert.equal(serverKeyConfig({}), null)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: 'ABC' }), /DATA_API_SERVER_KEY_A_SHA256/)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyA) }), /differ/)
+  // Slot m is the key apid holds for MCP data tools (ADR-20261129150000).
+  const keyM = 'gdsk_' + 'M'.repeat(43)
+  const withMCP = serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_M_SHA256: hash(keyM), DATA_API_SERVER_KEY_M_PERMISSIONS: '{"version":1,"access":"read"}' })
+  assert.equal(matchServerKey(withMCP, keyM), 'm')
+  assert.equal(withMCP.find(entry => entry.slot === 'm').permissions.access, 'read')
+  assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_B_SHA256: hash(keyB), DATA_API_SERVER_KEY_M_SHA256: hash(keyB) }), /differ/)
   assert.deepEqual(serverSubject(undefined), { subject: null })
   assert.deepEqual(serverSubject('user-1'), { subject: 'user-1' })
   for (const value of ['', 'a\nb', 'x'.repeat(limits.serverKeySubjectMaxBytes + 1)]) assert.equal(serverSubject(value).invalid, true)

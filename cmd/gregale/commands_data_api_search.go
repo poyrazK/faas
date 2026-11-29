@@ -1,0 +1,165 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Vector search (ADR-20261129150000): `data-api search add SCHEMA.TABLE`
+// writes a migration with a pgvector column, an HNSW index and a
+// match_<table>(query_embedding, match_count) RPC that runs as the caller,
+// so row-level security filters the matches. Embeddings come from the
+// application (bring your own); the RPC takes them as double precision[]
+// because the typed client and the release's RPC check know that type.
+
+const (
+	dataAPISearchMaxDimensions = 2000 // pgvector's HNSW limit for vector
+	dataAPISearchMaxMatches    = 100
+	dataAPISearchUsage         = "usage: gregale data-api search add SCHEMA.TABLE --dimensions N [--embedding COLUMN] [--distance cosine|l2|inner] [--function NAME] [--migrations DIR] [--print]"
+)
+
+// dataAPISearchDistances maps a distance to its operator class and operator.
+var dataAPISearchDistances = map[string][2]string{
+	"cosine": {"vector_cosine_ops", "<=>"},
+	"l2":     {"vector_l2_ops", "<->"},
+	"inner":  {"vector_ip_ops", "<#>"},
+}
+
+type dataAPISearchSpec struct {
+	schema, table string
+	column        string
+	dimensions    int
+	distance      string
+	function      string
+}
+
+func cmdDataAPISearch(args []string) int {
+	if len(args) == 0 || args[0] != "add" {
+		PrintUsage(os.Stderr, dataAPISearchUsage, "data-api")
+		return 1
+	}
+	fs := newFlagSet("data-api search add", flag.ContinueOnError)
+	column := fs.String("embedding", "embedding", "vector column; added when the table lacks it")
+	dimensions := fs.Int("dimensions", 0, "embedding length, such as 1536; at most 2000")
+	distance := fs.String("distance", "cosine", "cosine, l2 or inner (negative inner product)")
+	function := fs.String("function", "", "RPC name (default match_<table>)")
+	migrations := fs.String("migrations", dataAPIDefaultMigrationsDir, "migration directory whose sql/ receives the file")
+	printOnly := fs.Bool("print", false, "print the migration instead of writing it")
+	if err := parseInterspersed(fs, args[1:]); err != nil {
+		return 1
+	}
+	spec, err := parseDataAPISearchSpec(fs.Args(), *column, *dimensions, *distance, *function)
+	if err != nil {
+		PrintUsage(os.Stderr, dataAPISearchUsage, "data-api")
+		return printErr("Invalid search", err)
+	}
+	sql := renderDataAPISearch(spec)
+	if *printOnly {
+		fmt.Fprint(osStdout, sql)
+		return 0
+	}
+	path, err := writeDataAPIMigration(*migrations, "search_"+spec.table, sql)
+	if err != nil {
+		return printErr("Could not write the migration", err)
+	}
+	PrintOK(osStdout, "Wrote %s", path)
+	_, _ = fmt.Fprintf(osStdout, "Enable pgvector once with `gregale postgres extensions enable DATABASE vector`, ship the migration with `gregale data-api deploy NAME`, then call %s.%s(query_embedding, match_count) with an embedding from your model.\n", spec.schema, spec.function)
+	return 0
+}
+
+func parseDataAPISearchSpec(args []string, column string, dimensions int, distance, function string) (dataAPISearchSpec, error) {
+	if len(args) != 1 {
+		return dataAPISearchSpec{}, errors.New("name exactly one SCHEMA.TABLE")
+	}
+	schema, table, ok := strings.Cut(args[0], ".")
+	if !ok || !dataAPIPolicyIdent.MatchString(schema) || !dataAPIPolicyIdent.MatchString(table) {
+		return dataAPISearchSpec{}, errors.New("use a lower-case SCHEMA.TABLE such as api.docs")
+	}
+	if schema == "public" {
+		return dataAPISearchSpec{}, errors.New("the Data API serves the api schema; tables in public are not exposed")
+	}
+	if !dataAPIPolicyIdent.MatchString(column) {
+		return dataAPISearchSpec{}, errors.New("--embedding must be a lower-case column name")
+	}
+	if dimensions < 1 || dimensions > dataAPISearchMaxDimensions {
+		return dataAPISearchSpec{}, fmt.Errorf("--dimensions must be from 1 to %d, the embedding length of your model", dataAPISearchMaxDimensions)
+	}
+	if _, ok := dataAPISearchDistances[distance]; !ok {
+		return dataAPISearchSpec{}, errors.New("--distance must be cosine, l2 or inner")
+	}
+	if function == "" {
+		function = "match_" + table
+	}
+	if !dataAPIPolicyIdent.MatchString(function) || strings.HasPrefix(function, "_") {
+		return dataAPISearchSpec{}, errors.New("--function must be a lower-case function name")
+	}
+	return dataAPISearchSpec{schema: schema, table: table, column: column, dimensions: dimensions, distance: distance, function: function}, nil
+}
+
+// renderDataAPISearch writes an idempotent migration. It finds the schema
+// pgvector is installed in when it runs, so the column, index and function
+// name the extension's type and operator explicitly; the function's
+// pg_catalog search path never resolves an operator someone else defined.
+func renderDataAPISearch(s dataAPISearchSpec) string {
+	ops := dataAPISearchDistances[s.distance]
+	rel := quoteDataAPIIdent(s.schema) + "." + quoteDataAPIIdent(s.table)
+	fn := quoteDataAPIIdent(s.schema) + "." + quoteDataAPIIdent(s.function)
+	signature := fn + "(double precision[], integer)"
+	var b strings.Builder
+	fmt.Fprintf(&b, "-- Generated by gregale data-api search add %s.%s --dimensions %d --embedding %s --distance %s.\n", s.schema, s.table, s.dimensions, s.column, s.distance)
+	b.WriteString("-- Vector search (ADR-20261129150000): an HNSW index and an RPC that runs as\n")
+	b.WriteString("-- the caller, so row-level security on the table filters every match.\n")
+	b.WriteString("DO $gregale_search$\nDECLARE\n")
+	b.WriteString("  ext text;\n")
+	fmt.Fprintf(&b, "  rel regclass := %s::regclass;\n", quoteDataAPILiteral(rel))
+	b.WriteString("BEGIN\n")
+	b.WriteString("  SELECT n.nspname INTO ext FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector';\n")
+	b.WriteString("  IF ext IS NULL THEN\n")
+	b.WriteString("    RAISE EXCEPTION 'pgvector is not enabled on this database; run gregale postgres extensions enable DATABASE vector';\n")
+	b.WriteString("  END IF;\n")
+	fmt.Fprintf(&b, "  EXECUTE format('ALTER TABLE %%s ADD COLUMN IF NOT EXISTS %%I %%I.vector(%d)', rel, %s, ext);\n", s.dimensions, quoteDataAPILiteral(s.column))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE INDEX IF NOT EXISTS %%I ON %%s USING hnsw (%%I %%I.%s)', %s, rel, %s, ext);\n", ops[0], quoteDataAPILiteral(s.table+"_"+s.column+"_hnsw"), quoteDataAPILiteral(s.column))
+	// Iterative scans keep reading the index while RLS filters out rows, so
+	// a caller still gets up to match_count of their own matches.
+	fmt.Fprintf(&b, "  EXECUTE format($sql$CREATE OR REPLACE FUNCTION %s(query_embedding double precision[], match_count integer DEFAULT 10)\n", fn)
+	fmt.Fprintf(&b, "    RETURNS SETOF %s LANGUAGE sql STABLE SECURITY INVOKER\n", rel)
+	b.WriteString("    SET search_path = pg_catalog SET hnsw.iterative_scan = strict_order AS $body$\n")
+	fmt.Fprintf(&b, "      SELECT * FROM %s WHERE %s IS NOT NULL\n", rel, quoteDataAPIIdent(s.column))
+	fmt.Fprintf(&b, "      ORDER BY %s OPERATOR(%%1$I.%s) query_embedding::%%1$I.vector(%d)\n", quoteDataAPIIdent(s.column), ops[1], s.dimensions)
+	fmt.Fprintf(&b, "      LIMIT least(greatest(coalesce(match_count, 10), 1), %d)\n", dataAPISearchMaxMatches)
+	b.WriteString("    $body$$sql$, ext);\n")
+	b.WriteString("END\n$gregale_search$;\n")
+	// The release grants EXECUTE to the Data API's login for annotated RPCs.
+	fmt.Fprintf(&b, "REVOKE ALL ON FUNCTION %s FROM PUBLIC;\n", signature)
+	fmt.Fprintf(&b, "COMMENT ON FUNCTION %s IS '@gregale:rpc';\n", signature)
+	return b.String()
+}
+
+// writeDataAPIMigration writes sql as the next numbered file in dir/sql. It
+// never replaces a file another tool wrote meanwhile (O_EXCL).
+func writeDataAPIMigration(migrations, suffix, sql string) (string, error) {
+	dir := filepath.Join(migrations, "sql")
+	name, err := nextDataAPIMigrationName(dir, suffix)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	if _, err = f.WriteString(sql); err == nil {
+		err = f.Close()
+	} else {
+		_ = f.Close()
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}

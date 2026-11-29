@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -17,6 +16,15 @@ var (
 	dataAPIPolicyIdent     = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 	dataAPIPolicyClaim     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$`)
 	dataAPIMigrationNumber = regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.sql$`)
+	dataAPIPolicyRole      = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+)
+
+// dataAPIOrgClaim and dataAPIOrgRoleClaim are the claims a Gregale Auth app
+// puts in access tokens with org claims on (gregale auth config NAME
+// --org-claims on): the session's active organization and the member's role.
+const (
+	dataAPIOrgClaim     = "org_id"
+	dataAPIOrgRoleClaim = "org_role"
 )
 
 // dataAPIPolicySpec is one starter RLS migration for one table.
@@ -24,6 +32,7 @@ type dataAPIPolicySpec struct {
 	schema, table             string
 	ownerColumn, tenantColumn string
 	tenantClaim               string
+	writeRoles                []string
 	publicRead                bool
 }
 
@@ -39,7 +48,8 @@ func cmdDataAPIPolicyAdd(args []string) int {
 	fs := newFlagSet("data-api policy add", flag.ContinueOnError)
 	owner := fs.String("owner-column", "", "column holding the owning user's JWT sub; users read and write only their rows")
 	tenant := fs.String("tenant-column", "", "column holding the tenant; users read and write only their tenant's rows")
-	claim := fs.String("tenant-claim", "tenant", "JWT claim compared with --tenant-column")
+	claim := fs.String("tenant-claim", dataAPIOrgClaim, "JWT claim compared with --tenant-column (default org_id, a Gregale Auth app's organization)")
+	writeRoles := fs.String("write-roles", "", "comma-separated org_role values that may insert, update and delete; other members only read")
 	public := fs.Bool("public-read", false, "anyone the API admits may read every row; writes need another policy")
 	migrations := fs.String("migrations", dataAPIDefaultMigrationsDir, "migration directory whose sql/ receives the file")
 	printOnly := fs.Bool("print", false, "print the migration instead of writing it")
@@ -47,8 +57,11 @@ func cmdDataAPIPolicyAdd(args []string) int {
 		return 1
 	}
 	spec, err := parseDataAPIPolicySpec(fs.Args(), *owner, *tenant, *claim, *public)
+	if err == nil {
+		spec.writeRoles, err = parseDataAPIPolicyRoles(*writeRoles, spec)
+	}
 	if err != nil {
-		PrintUsage(os.Stderr, "usage: gregale data-api policy add SCHEMA.TABLE (--owner-column COLUMN | --tenant-column COLUMN | --public-read) [--migrations DIR] [--print]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api policy add SCHEMA.TABLE (--owner-column COLUMN | --tenant-column COLUMN [--tenant-claim CLAIM] [--write-roles ROLES] | --public-read) [--migrations DIR] [--print]", "data-api")
 		return printErr("Invalid policy", err)
 	}
 	sql := renderDataAPIPolicy(spec)
@@ -56,24 +69,8 @@ func cmdDataAPIPolicyAdd(args []string) int {
 		fmt.Fprint(osStdout, sql)
 		return 0
 	}
-	dir := filepath.Join(*migrations, "sql")
-	name, err := nextDataAPIMigrationName(dir, "rls_"+spec.table)
+	path, err := writeDataAPIMigration(*migrations, "rls_"+spec.table, sql)
 	if err != nil {
-		return printErr("Could not choose a migration file", err)
-	}
-	path := filepath.Join(dir, name)
-	// O_EXCL: never replace a file another tool wrote meanwhile.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return printErr("Could not write the migration", err)
-	}
-	if _, err = f.WriteString(sql); err == nil {
-		err = f.Close()
-	} else {
-		_ = f.Close()
-	}
-	if err != nil {
-		_ = os.Remove(path)
 		return printErr("Could not write the migration", err)
 	}
 	next := "review it, then ship it with `gregale data-api deploy NAME`"
@@ -81,6 +78,9 @@ func cmdDataAPIPolicyAdd(args []string) int {
 		next += " and allow anonymous reads with `gregale data-api configure NAME --public-read " + spec.schema + "." + spec.table + "`"
 	}
 	PrintOK(osStdout, "Wrote %s; %s", path, next)
+	if spec.tenantColumn != "" && spec.tenantClaim == dataAPIOrgClaim {
+		_, _ = fmt.Fprintln(osStdout, "Tokens carry org_id and org_role once the Auth app puts organizations in them: gregale auth config AUTH --org-claims on.")
+	}
 	return 0
 }
 
@@ -110,6 +110,27 @@ func parseDataAPIPolicySpec(args []string, owner, tenant, claim string, public b
 		return dataAPIPolicySpec{}, errors.New("--tenant-claim must be a plain claim name")
 	}
 	return dataAPIPolicySpec{schema: schema, table: table, ownerColumn: owner, tenantColumn: tenant, tenantClaim: claim, publicRead: public}, nil
+}
+
+// parseDataAPIPolicyRoles reads --write-roles: org_role values that may
+// write rows of their own tenant. It needs --tenant-column, since a role
+// belongs to the token's organization.
+func parseDataAPIPolicyRoles(value string, spec dataAPIPolicySpec) ([]string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	if spec.tenantColumn == "" {
+		return nil, errors.New("--write-roles needs --tenant-column: a role belongs to the token's organization")
+	}
+	roles := strings.Split(value, ",")
+	seen := map[string]bool{}
+	for _, role := range roles {
+		if !dataAPIPolicyRole.MatchString(role) || seen[role] {
+			return nil, errors.New("--write-roles takes distinct lower-case role names such as owner,admin")
+		}
+		seen[role] = true
+	}
+	return roles, nil
 }
 
 // renderDataAPIPolicy writes an idempotent migration: rerunning it replaces
@@ -147,7 +168,11 @@ func renderDataAPIPolicy(s dataAPIPolicySpec) string {
 	b.WriteString("DO $gregale_policy$\nDECLARE\n")
 	fmt.Fprintf(&b, "  rel regclass := %s::regclass;\n", quoteDataAPILiteral(rel))
 	fmt.Fprintf(&b, "  claims text := %s;\n", quoteDataAPILiteral(claims))
-	b.WriteString("  column_type text;\n  condition text := '';\nBEGIN\n")
+	b.WriteString("  column_type text;\n  condition text := '';\n")
+	if len(s.writeRoles) > 0 {
+		b.WriteString("  writer text;\n")
+	}
+	b.WriteString("BEGIN\n")
 	for i, p := range pairs {
 		fmt.Fprintf(&b, "  SELECT format_type(atttypid, atttypmod) INTO column_type FROM pg_attribute\n    WHERE attrelid = rel AND attname = %s AND attnum > 0 AND NOT attisdropped;\n", quoteDataAPILiteral(p.column))
 		fmt.Fprintf(&b, "  IF column_type IS NULL THEN RAISE EXCEPTION '%%.%% has no column %%', %s, %s, %s; END IF;\n", quoteDataAPILiteral(s.schema), quoteDataAPILiteral(s.table), quoteDataAPILiteral(p.column))
@@ -157,15 +182,30 @@ func renderDataAPIPolicy(s dataAPIPolicySpec) string {
 		}
 		fmt.Fprintf(&b, "  condition := %sformat('%%I = (%%s ->> %%L)::%%s', %s, claims, %s, column_type);\n", sep, quoteDataAPILiteral(p.column), quoteDataAPILiteral(p.claim))
 	}
-	fmt.Fprintf(&b, "  EXECUTE format('DROP POLICY IF EXISTS %%I ON %%s', %s, rel);\n", quoteDataAPILiteral(name))
-	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s USING (%%s) WITH CHECK (%%s)', %s, rel, condition, condition);\n", quoteDataAPILiteral(name))
+	// Rerunning with or without --write-roles replaces the other shape too.
+	for _, suffix := range []string{"", "_read", "_insert", "_update", "_delete"} {
+		fmt.Fprintf(&b, "  EXECUTE format('DROP POLICY IF EXISTS %%I ON %%s', %s, rel);\n", quoteDataAPILiteral(name+suffix))
+	}
+	if len(s.writeRoles) == 0 {
+		fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s USING (%%s) WITH CHECK (%%s)', %s, rel, condition, condition);\n", quoteDataAPILiteral(name))
+		b.WriteString("END\n$gregale_policy$;\n")
+		return b.String()
+	}
+	// Every member of the tenant reads; only the listed org_role values write.
+	fmt.Fprintf(&b, "  writer := condition || ' AND ' || format('(%%s ->> %%L) = ANY (%%L::text[])', claims, %s, %s);\n", quoteDataAPILiteral(dataAPIOrgRoleClaim), quoteDataAPILiteral("{"+strings.Join(s.writeRoles, ",")+"}"))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s FOR SELECT USING (%%s)', %s, rel, condition);\n", quoteDataAPILiteral(name+"_read"))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s FOR INSERT WITH CHECK (%%s)', %s, rel, writer);\n", quoteDataAPILiteral(name+"_insert"))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s FOR UPDATE USING (%%s) WITH CHECK (%%s)', %s, rel, writer, writer);\n", quoteDataAPILiteral(name+"_update"))
+	fmt.Fprintf(&b, "  EXECUTE format('CREATE POLICY %%I ON %%s FOR DELETE USING (%%s)', %s, rel, writer);\n", quoteDataAPILiteral(name+"_delete"))
 	b.WriteString("END\n$gregale_policy$;\n")
 	return b.String()
 }
 
 func quoteDataAPIIdent(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
 
-func quoteDataAPILiteral(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+func quoteDataAPILiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
 
 // nextDataAPIMigrationName returns NNNN_<suffix>.sql after the highest
 // numbered migration in dir, matching migrate.mjs's naming rule.

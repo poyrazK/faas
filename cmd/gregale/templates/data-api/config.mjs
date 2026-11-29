@@ -99,17 +99,18 @@ export function serverKeyPermissions(value, name) {
   return Object.freeze({ access: permissions.access ?? 'write', relations: entries(permissions.relations, relationPart), rpcs: entries(permissions.rpcs, functionPart), subjects: permissions.subjects ?? true })
 }
 
-// Only SHA-256 hashes of server keys reach the runtime, in two rotation slots.
+// Only SHA-256 hashes of server keys reach the runtime: two rotation slots,
+// and slot m, the key apid holds for MCP data tools (ADR-20261129150000).
 export function serverKeyConfig(env) {
   const slots = []
-  for (const [slot, name] of [['a', 'DATA_API_SERVER_KEY_A_SHA256'], ['b', 'DATA_API_SERVER_KEY_B_SHA256']]) {
+  for (const [slot, name] of [['a', 'DATA_API_SERVER_KEY_A_SHA256'], ['b', 'DATA_API_SERVER_KEY_B_SHA256'], ['m', 'DATA_API_SERVER_KEY_M_SHA256']]) {
     const value = env[name]
     if (value === undefined) continue
     if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new Error(`Invalid ${name}`)
     const permissionsName = `DATA_API_SERVER_KEY_${slot.toUpperCase()}_PERMISSIONS`
     slots.push(Object.freeze({ slot, hash: Buffer.from(value, 'hex'), permissions: serverKeyPermissions(env[permissionsName], permissionsName) }))
   }
-  if (slots.length === 2 && slots[0].hash.equals(slots[1].hash)) throw new Error('Server key slots must differ')
+  if (slots.some((entry, i) => slots.slice(i + 1).some(other => other.hash.equals(entry.hash)))) throw new Error('Server key slots must differ')
   return slots.length ? Object.freeze(slots) : null
 }
 

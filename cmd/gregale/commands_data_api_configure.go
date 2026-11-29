@@ -152,11 +152,13 @@ type dataAPIConfigureReceipt struct {
 	UsageReporting  string              `json:"usage_reporting,omitempty"`
 	MonthlyCaps     *dataAPIMonthlyCaps `json:"monthly_caps,omitempty"`
 	// Capacity settings (ADR-20261021180534) as given on the command line.
-	Pool                 string   `json:"pool,omitempty"`
-	ServerKeyConcurrency string   `json:"server_key_concurrency,omitempty"`
-	ServerKeyRateLimit   string   `json:"server_key_rate_limit,omitempty"`
-	Changed              []string `json:"changed"`
-	Restarted            bool     `json:"restarted"`
+	Pool                 string `json:"pool,omitempty"`
+	ServerKeyConcurrency string `json:"server_key_concurrency,omitempty"`
+	ServerKeyRateLimit   string `json:"server_key_rate_limit,omitempty"`
+	// MCP is the MCP data tool state after --mcp (ADR-20261129150000).
+	MCP       *api.DataAPIMCPSettingsResponse `json:"mcp,omitempty"`
+	Changed   []string                        `json:"changed"`
+	Restarted bool                            `json:"restarted"`
 	// Parked: nothing ran to restart; the next wake boots with the settings.
 	Parked bool   `json:"parked,omitempty"`
 	WakeID string `json:"wake_id,omitempty"`
@@ -177,6 +179,10 @@ func cmdDataAPIConfigure(args []string) int {
 	monthlyCaps := fs.String("monthly-caps", "", "requests=N[,anonymous=N] or off: monthly owner caps (turns usage reporting on)")
 	sharedBudget := fs.String("shared-budget", "", "shared requests=N,window=DURATION[,claim=JWT_CLAIM], or off")
 	noRestart := fs.Bool("no-restart", false, "store settings without requesting a fresh restart")
+	var mcp dataAPIMCPOptions
+	fs.StringVar(&mcp.mode, "mcp", "", "on or off: let agents on Gregale's MCP server read the data (writes need approval)")
+	fs.StringVar(&mcp.subject, "mcp-subject", "", "JWT subject MCP data tools act as, so row-level security applies to it")
+	fs.BoolVar(&mcp.readOnly, "mcp-read-only", false, "allow MCP data tools to read only")
 	var scale dataAPIScaleSettings
 	fs.StringVar(&scale.Pool, "pool", "", "engine connections per instance, 1 to 8, or default")
 	fs.StringVar(&scale.ServerKeyConcurrency, "server-key-concurrency", "", "admission slots server keys may hold together, 1 to 8, or default")
@@ -187,10 +193,13 @@ func cmdDataAPIConfigure(args []string) int {
 	anonymousOff := *noPublicRead && *noPublicRPC
 	rowSecurityUnchanged := *allowWithoutRLS == "" && !*noAllowWithoutRLS
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || api.ValidateScope(*scope) != nil || (*publicRead != "" && *noPublicRead) || (*publicRPC != "" && *noPublicRPC) || (*allowWithoutRLS != "" && *noAllowWithoutRLS) ||
-		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty()) || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") ||
+		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty() && mcp.mode == "") || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") ||
 		(anonymousOff && *publicReadCache != "") || !dataAPIDiagnosticAllowed(*usageReporting, "", "on", "off") || (*usageReporting == "off" && *monthlyCaps != "" && *monthlyCaps != "off") {
-		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--scope SCOPE] [--no-restart]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--mcp on|off [--mcp-subject SUBJECT] [--mcp-read-only]] [--scope SCOPE] [--no-restart]", "data-api")
 		return 1
+	}
+	if err := mcp.validate(*scope); err != nil {
+		return printErr("Invalid MCP setting", err)
 	}
 	capacity, err := parseDataAPIScale(scale)
 	if err != nil {
@@ -307,6 +316,9 @@ func cmdDataAPIConfigure(args []string) int {
 	if err = configureDataAPIScale(ctx, client, app, *scope, capacity, &receipt); err != nil {
 		return printErr("Could not configure capacity", err)
 	}
+	if err = configureDataAPIMCP(ctx, client, app, mcp, &receipt); err != nil {
+		return printErr("Could not configure MCP data tools", err)
+	}
 	if !*noRestart {
 		restart, parked, restartErr := restartDataAPISettings(ctx, client, app)
 		if restartErr != nil {
@@ -324,6 +336,7 @@ func cmdDataAPIConfigure(args []string) int {
 	if *publicRPC != "" {
 		_, _ = fmt.Fprintln(osStdout, "Public RPCs answer GET and HEAD only. Each function must be approved (@gregale:rpc) and STABLE or IMMUTABLE, or the runtime refuses to start.")
 	}
+	printDataAPIMCPNote(mcp, app)
 	if *aggregates == "on" {
 		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api#sql-deadlines-across-transaction-retries).")
 	}

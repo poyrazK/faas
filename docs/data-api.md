@@ -1069,6 +1069,36 @@ backends and are not checked; anonymous requests follow the
 rule, with the same exemptions; a live read of an unprotected relation is
 refused with a `forbidden` error naming `rls_required`.
 
+### Starter policies
+
+`gregale data-api policy add` writes the next numbered migration under
+`migrations/sql/` that enables RLS on a table with a common policy. It only
+writes the file; review it and ship it with `data-api deploy`. Add `--print`
+to see the SQL instead.
+
+```sh
+gregale data-api policy add api.notes --owner-column subject
+gregale data-api policy add api.orders --tenant-column org_id
+gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin
+gregale data-api policy add api.countries --public-read
+```
+
+- `--owner-column` keeps each row to the user whose JWT `sub` it holds.
+- `--tenant-column` keeps each row to one organization. The column is compared
+  with the `org_id` claim by default, which a Gregale Auth app puts in tokens
+  once organizations are on (`gregale auth config AUTH --org-claims on`). Use
+  `--tenant-claim CLAIM` for another identity provider's claim.
+- `--write-roles` (with `--tenant-column`) lets every member of the
+  organization read, and only members whose `org_role` is listed insert,
+  update and delete. Without it, every member reads and writes.
+- `--owner-column` and `--tenant-column` combine. `--public-read` writes a
+  read-only policy; pair it with `data-api configure --public-read`.
+
+The claim is cast to the column's type, so `uuid` and integer columns work.
+A token without the claim matches no rows. Running the command again for the
+same table replaces its policies, including a switch to or from
+`--write-roles`.
+
 ## Generate types and use the client
 
 After deploying a live Data API revision:
@@ -1377,6 +1407,38 @@ removes them after it, so a key never has another key's permissions or none at
 all. `server-key list` marks restricted slots, and request logs show
 `server_key_restricted`. To change a key's permissions, create a new key with
 the new flags and revoke the old slot.
+
+## Agent access through MCP
+
+Agents connected to [Gregale's MCP server](mcp.md) can read and change an
+API's data with the same row-level security as your users. It is off until
+the API's owner turns it on:
+
+```sh
+gregale data-api configure shop-data --mcp on
+gregale data-api configure shop-data --mcp on --mcp-subject user_123
+gregale data-api configure shop-data --mcp on --mcp-read-only
+gregale data-api configure shop-data --mcp off
+```
+
+Turning it on creates a server key in its own slot, `m`, and gives it to
+Gregale's API, which sends the agent's requests to your Data API with it.
+Everything a server key gets applies: RLS for `server`, the slot's
+permissions, usage caps and request logs (`server_key_slot: m`).
+
+- `--mcp-subject SUB` sends `X-Gregale-Subject`, so the agent acts as that
+  user and owner-only policies work. Without it the agent has no subject and
+  such policies return no rows.
+- `--mcp-read-only` stores a read-only key; write tools are refused.
+- `--mcp off` removes Gregale's copy of the key and then the key itself.
+- `--mcp` works on the API's default scope only.
+
+The tools are `gregale_get_data_schema`, `gregale_query_data` and
+`gregale_call_data_function` for reads, and `gregale_insert_data`,
+`gregale_update_data`, `gregale_delete_data` and
+`gregale_call_data_write_function` for writes. A person approves every write
+before it runs, and updates and deletes need a filter. Queries default to 100
+rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
 
 ## Usage and monthly caps
 
@@ -1702,6 +1764,41 @@ An event's `data` holds the change:
 - **Cost.** Each hooked write adds one row insert in its transaction. Events
   count toward your account's event limits like any publication. See
   [ADR 20261022121642](adr/20261022121642-data-api-change-hooks.md).
+
+## Vector search
+
+Store your own embeddings and find the nearest rows under RLS. Enable pgvector
+on the database once, then add search to a table:
+
+```sh
+gregale postgres extensions enable shop-db vector
+gregale data-api search add api.docs --dimensions 1536
+```
+
+`search add` writes the next numbered migration. The migration:
+
+- adds an `embedding vector(1536)` column (`--embedding NAME`) and an HNSW
+  index for cosine distance (`--distance l2|inner` for the others);
+- creates `api.match_docs(query_embedding, match_count)` (`--function NAME`).
+  It returns rows of `api.docs`, nearest first, and skips rows without an
+  embedding.
+
+The function runs as the caller, so RLS decides which rows match.
+`match_count` defaults to 10 and is capped at 100. It is published as an
+[RPC](#atomic-function-calls-rpc), so the release grants it to the API and
+the typed client gets a method:
+
+```ts
+const { data } = await db.rpc('match_docs', {
+  query_embedding: embedding,
+  match_count: 5,
+})
+```
+
+Compute embeddings with your model of choice when you write rows (set the
+`embedding` column) and for each query. A query embedding with the wrong
+number of dimensions is an error. If the database has no pgvector, the
+migration fails and names the command that enables it.
 
 ## Aggregates
 

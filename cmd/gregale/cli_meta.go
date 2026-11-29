@@ -6283,14 +6283,25 @@ var cliCommands = []cliCommand{
 				{Name: "release-command", Value: "COMMAND", Short: "release command (default node migrations/release.mjs)"},
 			}, Notes: []string{"One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere."}, Examples: []string{"gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop"}},
 			{Name: "policy", Short: "Write starter row-level security policies as a migration", Subcommands: []cliSub{
-				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy."}, Flags: []cliFlag{
+				{Name: "add", Short: "Write the next numbered migration enabling RLS on a table", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_rls_<table>.sql; nothing is applied until you deploy.", "--owner-column and --tenant-column combine; --public-read is a separate read-only policy.", "Tokens carry org_id and org_role once the Auth app has org claims on (gregale auth config AUTH --org-claims on)."}, Flags: []cliFlag{
 					{Name: "owner-column", Value: "COLUMN", Short: "column holding the owning user's JWT sub"},
 					{Name: "tenant-column", Value: "COLUMN", Short: "column holding the tenant"},
-					{Name: "tenant-claim", Value: "CLAIM", Short: "JWT claim compared with --tenant-column (default tenant)"},
+					{Name: "tenant-claim", Value: "CLAIM", Short: "JWT claim compared with --tenant-column (default org_id, a Gregale Auth app's organization)"},
+					{Name: "write-roles", Value: "ROLES", Short: "org_role values that may insert, update and delete (e.g. owner,admin); other members only read"},
 					{Name: "public-read", Short: "allow reading every row (pair with data-api configure --public-read)"},
 					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
 					{Name: "print", Short: "print the migration instead of writing it"},
-				}, Examples: []string{"gregale data-api policy add api.notes --owner-column subject", "gregale data-api policy add api.orders --tenant-column org_id --tenant-claim org_id", "gregale data-api policy add api.countries --public-read --print"}},
+				}, Examples: []string{"gregale data-api policy add api.notes --owner-column subject", "gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin", "gregale data-api policy add api.countries --public-read --print"}},
+			}},
+			{Name: "search", Short: "Add vector similarity search to a table as a migration", Subcommands: []cliSub{
+				{Name: "add", Short: "Write a migration adding a pgvector column, index and match RPC", Positionals: []string{"<schema.table>"}, Notes: []string{"Writes migrations/sql/NNNN_search_<table>.sql with an HNSW index and match_<table>(query_embedding, match_count).", "The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector."}, Flags: []cliFlag{
+					{Name: "dimensions", Value: "N", Short: "embedding length of your model, at most 2000"},
+					{Name: "embedding", Value: "COLUMN", Short: "vector column, added when missing (default embedding)"},
+					{Name: "distance", Value: "cosine|l2|inner", Short: "distance the index and RPC use (default cosine)", ClosedSet: []string{"cosine", "l2", "inner"}},
+					{Name: "function", Value: "NAME", Short: "RPC name (default match_<table>)"},
+					{Name: "migrations", Value: "DIR", Short: "migration directory (default migrations)"},
+					{Name: "print", Short: "print the migration instead of writing it"},
+				}, Examples: []string{"gregale data-api search add api.docs --dimensions 1536", "gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print"}},
 			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},
@@ -6318,6 +6329,9 @@ var cliCommands = []cliCommand{
 				{Name: "pool", Value: "N|default", Short: "engine connections per instance, 1 to 8 (default 2)"},
 				{Name: "server-key-concurrency", Value: "N|default", Short: "admission slots server keys may hold together (default: all but one)"},
 				{Name: "server-key-rate-limit", Value: "N[,burst=M]|off", Short: "requests per second per server key; refusals answer 429"},
+				{Name: "mcp", Value: "on|off", Short: "let MCP agents read the data; each write needs approval", ClosedSet: []string{"on", "off"}},
+				{Name: "mcp-subject", Value: "SUBJECT", Short: "JWT subject MCP agents act as under row-level security"},
+				{Name: "mcp-read-only", Short: "MCP agents may only read"},
 				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 				{Name: "no-restart", Short: "store settings without a fresh restart"},
 			}},
