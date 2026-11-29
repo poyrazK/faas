@@ -38,6 +38,7 @@ func TestAuthReceiverResumeSandboxForCall(t *testing.T) {
 		"resuming":    {resumer: fakeSandboxResumer{st: SandboxCallState{State: "resuming"}}, token: "t1", want: &apidpb.ResumeSandboxForCallResponse{State: "resuming"}},
 		"gone":        {resumer: fakeSandboxResumer{err: ErrSandboxCallGone}, token: "t1", code: codes.NotFound},
 		"off":         {resumer: fakeSandboxResumer{err: ErrSandboxResumeOff}, token: "t1", code: codes.FailedPrecondition},
+		"downgraded":  {resumer: fakeSandboxResumer{err: ErrSandboxResumePlan}, token: "t1", code: codes.PermissionDenied},
 		"store error": {resumer: fakeSandboxResumer{err: errors.New("db down")}, token: "t1", code: codes.Unavailable},
 		"no token":    {resumer: fakeSandboxResumer{}, code: codes.InvalidArgument},
 		"no sessions": {token: "t1", code: codes.Unavailable},

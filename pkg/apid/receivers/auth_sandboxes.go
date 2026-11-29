@@ -19,6 +19,7 @@ type SandboxResumer interface {
 	// answers the session's state with a fresh token once it runs.
 	// ErrSandboxCallGone: the token is not apid's or the session ended or
 	// is closing. ErrSandboxResumeOff: persistent sessions are off.
+	// ErrSandboxResumePlan: the account's plan has none.
 	ResumeForCall(ctx context.Context, token string) (SandboxCallState, error)
 }
 
@@ -35,6 +36,9 @@ var (
 	ErrSandboxCallGone = errors.New("receivers: no live sandbox session for the token")
 	// ErrSandboxResumeOff answers FailedPrecondition.
 	ErrSandboxResumeOff = errors.New("receivers: persistent sandbox sessions are off")
+	// ErrSandboxResumePlan answers PermissionDenied: the account's plan has
+	// no persistent sessions, and the session stays paused.
+	ErrSandboxResumePlan = errors.New("receivers: the account's plan has no persistent sandbox sessions")
 )
 
 // WithSandboxResumer lets the Auth service answer gateways' implicit
@@ -58,6 +62,8 @@ func (r *authReceiver) ResumeSandboxForCall(ctx context.Context, req *apidpb.Res
 		return nil, status.Error(codes.NotFound, "no live sandbox session for the token")
 	case errors.Is(err, ErrSandboxResumeOff):
 		return nil, status.Error(codes.FailedPrecondition, "persistent sandbox sessions are off")
+	case errors.Is(err, ErrSandboxResumePlan):
+		return nil, status.Error(codes.PermissionDenied, "the account's plan has no persistent sandbox sessions")
 	case err != nil:
 		return nil, status.Error(codes.Unavailable, "could not resume the sandbox session")
 	}

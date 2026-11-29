@@ -36,6 +36,7 @@ func TestSandboxResumerMapsApidCodes(t *testing.T) {
 		"gone":             {err: wrapped(codes.NotFound), want: sandboxdata.ErrResumeGone},
 		"off":              {err: wrapped(codes.FailedPrecondition), want: sandboxdata.ErrResumeUnavailable},
 		"older apid":       {err: wrapped(codes.Unimplemented), want: sandboxdata.ErrResumeUnavailable},
+		"downgraded":       {err: wrapped(codes.PermissionDenied), want: sandboxdata.ErrResumePlan},
 		"apid unreachable": {err: wrapped(codes.Unavailable)},
 	} {
 		t.Run(name, func(t *testing.T) {

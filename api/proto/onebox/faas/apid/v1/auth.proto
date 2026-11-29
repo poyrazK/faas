@@ -86,8 +86,10 @@ service Auth {
   // names its new node and instance. A gateway asks again until it gets one
   // or SandboxResumeWaitSec passes. apid is the only writer of the resume
   // request. NotFound: the token is not apid's, or the session ended or is
-  // closing. FailedPrecondition: persistent sessions are off. Unavailable:
-  // no sandbox store or token key.
+  // closing. FailedPrecondition: persistent sessions are off.
+  // PermissionDenied: the account's plan has no persistent sessions (a
+  // downgrade); the session stays paused. Unavailable: no sandbox store or
+  // token key.
   rpc ResumeSandboxForCall(ResumeSandboxForCallRequest) returns (ResumeSandboxForCallResponse);
 
   // DecideAgentRequest runs the agent approval gate for a gateway

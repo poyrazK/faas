@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -323,6 +324,12 @@ func (s *Store) CloseSandbox(ctx context.Context, accountID, id string) (Sandbox
 // persistent one, or a resume of one that is not paused.
 var ErrSandboxNotPausable = errors.New("sandbox session cannot be paused or resumed in its state")
 
+// ErrSandboxPlanNoPersistent is a resume on a plan without persistent
+// sessions (SandboxPersistentMax 0), as after a downgrade to Free: the
+// session stays paused with its capture until the account upgrades or its
+// paused retention ends.
+var ErrSandboxPlanNoPersistent = errors.New("the account's plan has no persistent sandbox sessions")
+
 // PauseSandbox asks agentd to pause a running persistent session
 // (ADR-20261122132055 §1). A session already pausing or paused is answered
 // as it is.
@@ -358,6 +365,13 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		switch sb.State {
 		case SandboxResuming, SandboxReady, SandboxFrozen, SandboxQueued, SandboxStarting:
 			return sb, nil
+		}
+		load, loadErr := s.q.AccountAgentLoad(ctx, s.pool, accountID)
+		if loadErr != nil {
+			return sb, fmt.Errorf("read the account's plan: %w", loadErr)
+		}
+		if plan := api.Plan(load.Plan); !plan.Valid() || api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+			return sb, ErrSandboxPlanNoPersistent
 		}
 		n, err = s.q.RequestSandboxSessionResume(ctx, s.pool, sqlc.RequestSandboxSessionResumeParams{SessionID: id, AccountID: accountID})
 	}

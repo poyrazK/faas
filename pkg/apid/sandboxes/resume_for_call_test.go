@@ -81,6 +81,9 @@ func TestResumeForCallRefusals(t *testing.T) {
 		"persistent off": {setup: func(f *fixture, s *agentstore.Sandbox) {
 			s.State, f.h.Persistent = agentstore.SandboxPaused, false
 		}, want: sandboxes.ErrResumeOff},
+		"downgraded": {setup: func(f *fixture, s *agentstore.Sandbox) {
+			s.State, f.store.resumeErr = agentstore.SandboxPaused, agentstore.ErrSandboxPlanNoPersistent
+		}, want: sandboxes.ErrResumePlan},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

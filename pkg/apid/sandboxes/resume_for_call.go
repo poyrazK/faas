@@ -20,6 +20,9 @@ var (
 	ErrCallGone = errors.New("sandboxes: the session no longer takes calls")
 	// ErrResumeOff: persistent sessions are off on this platform.
 	ErrResumeOff = errors.New("sandboxes: persistent sessions are off")
+	// ErrResumePlan: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused until an upgrade.
+	ErrResumePlan = errors.New("sandboxes: the account's plan has no persistent sessions")
 )
 
 // CallState is where a session stands for a data-plane call. Token is set
@@ -55,6 +58,9 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
 		if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxNotPausable) {
 			return CallState{}, ErrCallGone
+		}
+		if errors.Is(err, agentstore.ErrSandboxPlanNoPersistent) {
+			return CallState{}, ErrResumePlan
 		}
 		if err != nil {
 			return CallState{}, err

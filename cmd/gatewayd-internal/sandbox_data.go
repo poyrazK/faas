@@ -51,6 +51,8 @@ func (r sandboxResumer) ResumeForCall(ctx context.Context, token string) (sandbo
 	switch status.Code(err) {
 	case codes.NotFound:
 		return sandboxdata.Resumed{}, sandboxdata.ErrResumeGone
+	case codes.PermissionDenied:
+		return sandboxdata.Resumed{}, sandboxdata.ErrResumePlan
 	case codes.FailedPrecondition, codes.Unimplemented:
 		// Persistent sessions are off, or apid predates implicit resume.
 		return sandboxdata.Resumed{}, sandboxdata.ErrResumeUnavailable

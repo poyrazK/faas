@@ -308,6 +308,8 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **Uploads are not replayed.** An upload that met the old VM has spent its body. It answers 503 with `Retry-After: 0` and the fresh token in the header.
 - **Unchanged answers.** apid answers FailedPrecondition, or Unimplemented (an apid from before this amendment, release N-1). Or the fresh token names the same VM. The call then keeps its original 404, 409 or 503. A gateway without the apid client behaves as before.
 - **Clients.** The E2B shims (TypeScript and Python) and the Agents SDK keep a fresh token from any data-plane answer, a refusal included. A refusal that carries one (the upload case) is retried with it at once; otherwise they re-read the session with `GET` as before.
+- **Downgrades.** A plan with `SandboxPersistentMax` 0 (Free) refuses a resume with 403 `agent_limit` (`SandboxPersistentMax`), from the API and the implicit resume alike (apid answers the gateway PermissionDenied). A resume asked for before the downgrade is not claimed (Free runs no sessions), so the session stays `paused` with its capture and its request until an upgrade resumes it. Should a plan ever run sessions but no persistent ones, agentd puts such a claim back to `paused` with its request dropped instead of failing the session, which would delete its volume. The session keeps the retention it was paused with; an upgrade resumes it.
+- **List selector.** `GET /v1/sandboxes` applies the label selector before cutting the page, reading store batches (at most 1,000 rows a page) so pages fill and `next_before` continues after the last match.
 - **Not yet:** preview hosts of a paused session (they still need an explicit resume).
 
 ## Open questions

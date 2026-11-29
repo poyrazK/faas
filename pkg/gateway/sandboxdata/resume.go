@@ -25,7 +25,8 @@ type Resumer interface {
 	// ResumeForCall answers the session's state and, once it runs on a VM,
 	// a fresh token. ErrResumeGone: the session ended or is closing.
 	// ErrResumeUnavailable: apid cannot resume it (persistent sessions
-	// off, or an apid from before implicit resume).
+	// off, or an apid from before implicit resume). ErrResumePlan: the
+	// account's plan has no persistent sessions.
 	ResumeForCall(ctx context.Context, token string) (Resumed, error)
 }
 
@@ -40,6 +41,9 @@ var (
 	ErrResumeGone = errors.New("sandboxdata: the session no longer takes calls")
 	// ErrResumeUnavailable: apid cannot resume the session.
 	ErrResumeUnavailable = errors.New("sandboxdata: the session cannot be resumed here")
+	// ErrResumePlan: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused until an upgrade.
+	ErrResumePlan = errors.New("sandboxdata: the account's plan has no persistent sessions")
 )
 
 const (
@@ -91,6 +95,10 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 		case errors.Is(err, ErrResumeGone):
 			return sandboxtoken.Claims{}, api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found",
 				"the session has ended or does not run here")
+		case errors.Is(err, ErrResumePlan):
+			// As POST /resume answers it (ADR-20261122132055 amendment).
+			return sandboxtoken.Claims{}, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
+				"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1)
 		case err != nil:
 			if !errors.Is(err, ErrResumeUnavailable) && h.Log != nil {
 				h.Log.Warn("sandboxdata: resume for a call", "sandbox_id", old.SandboxID, "err", err)

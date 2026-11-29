@@ -112,8 +112,10 @@ type AuthClient interface {
 	// names its new node and instance. A gateway asks again until it gets one
 	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
 	// request. NotFound: the token is not apid's, or the session ended or is
-	// closing. FailedPrecondition: persistent sessions are off. Unavailable:
-	// no sandbox store or token key.
+	// closing. FailedPrecondition: persistent sessions are off.
+	// PermissionDenied: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused. Unavailable: no sandbox store or
+	// token key.
 	ResumeSandboxForCall(ctx context.Context, in *ResumeSandboxForCallRequest, opts ...grpc.CallOption) (*ResumeSandboxForCallResponse, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so
@@ -349,8 +351,10 @@ type AuthServer interface {
 	// names its new node and instance. A gateway asks again until it gets one
 	// or SandboxResumeWaitSec passes. apid is the only writer of the resume
 	// request. NotFound: the token is not apid's, or the session ended or is
-	// closing. FailedPrecondition: persistent sessions are off. Unavailable:
-	// no sandbox store or token key.
+	// closing. FailedPrecondition: persistent sessions are off.
+	// PermissionDenied: the account's plan has no persistent sessions (a
+	// downgrade); the session stays paused. Unavailable: no sandbox store or
+	// token key.
 	ResumeSandboxForCall(context.Context, *ResumeSandboxForCallRequest) (*ResumeSandboxForCallResponse, error)
 	// DecideAgentRequest runs the agent approval gate for a gateway
 	// (ADR-20261111150000): apid is the only writer of approval requests, so

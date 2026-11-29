@@ -100,6 +100,7 @@ func TestResumeRefusals(t *testing.T) {
 	}{
 		"ended":          {res: &fakeResumer{err: sandboxdata.ErrResumeGone}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
 		"apid cannot":    {res: &fakeResumer{err: sandboxdata.ErrResumeUnavailable}, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
+		"downgraded":     {res: &fakeResumer{err: sandboxdata.ErrResumePlan}, status: http.StatusForbidden, code: api.CodeAgentLimit},
 		"same vm":        {res: &fakeResumer{}, freshFrom: &stale, status: http.StatusNotFound, code: api.CodeSandboxNotFound},
 		"still resuming": {res: &fakeResumer{pending: 1 << 20}, status: http.StatusServiceUnavailable, code: api.CodeSandboxNotReady, retry: "2"},
 	} {

@@ -56,6 +56,8 @@ func (r sandboxResumerForGateways) ResumeForCall(ctx context.Context, token stri
 		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
 	case errors.Is(err, sandboxes.ErrResumeOff):
 		return receivers.SandboxCallState{}, receivers.ErrSandboxResumeOff
+	case errors.Is(err, sandboxes.ErrResumePlan):
+		return receivers.SandboxCallState{}, receivers.ErrSandboxResumePlan
 	case err != nil:
 		return receivers.SandboxCallState{}, err
 	}
