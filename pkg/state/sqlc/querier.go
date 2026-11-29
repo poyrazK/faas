@@ -9174,6 +9174,11 @@ type Querier interface {
 	// (account_id) predicate; the SUM is over the partial index.
 	SumOpenUploadSessionBytesByAccount(ctx context.Context, db DBTX, dollar_1 pgtype.UUID) (int64, error)
 	SumSLOHours(ctx context.Context, db DBTX, arg SumSLOHoursParams) (SumSLOHoursRow, error)
+	// GET /v1/apps/{slug}/egress/blocked: one app's blocked egress attempts in
+	// [since, until) grouped by destination, most recently blocked first, with
+	// the number of destinations before the limit. egress_flow_log_app_blocked_idx
+	// bounds the scan to the app's blocked rows.
+	SummarizeAppBlockedEgress(ctx context.Context, db DBTX, arg SummarizeAppBlockedEgressParams) ([]SummarizeAppBlockedEgressRow, error)
 	SummarizeCustomerOperationWorkflowAttention(ctx context.Context, db DBTX, arg SummarizeCustomerOperationWorkflowAttentionParams) ([]byte, error)
 	SummarizeCustomerOperationWorkflowOutcomes(ctx context.Context, db DBTX, arg SummarizeCustomerOperationWorkflowOutcomesParams) ([]byte, error)
 	SummarizeCustomerOperationWorkflowPerformance(ctx context.Context, db DBTX, arg SummarizeCustomerOperationWorkflowPerformanceParams) ([][]byte, error)

@@ -86847,6 +86847,13 @@ CREATE INDEX egress_flow_log_account_idx ON public.egress_flow_log USING btree (
 
 
 --
+-- Name: egress_flow_log_app_blocked_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX egress_flow_log_app_blocked_idx ON public.egress_flow_log USING btree (account_id, app_id, observed_at DESC) WHERE blocked;
+
+
+--
 -- Name: egress_flow_log_observed_idx; Type: INDEX; Schema: public; Owner: -
 --
 
