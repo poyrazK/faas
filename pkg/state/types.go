@@ -4043,6 +4043,11 @@ const (
 	// not an app, so a rule on any app counts every job, like
 	// account_spend_eur.
 	AlertMetricJobFailures AlertMetric = "job_failures"
+	// AlertMetricCronMissedRuns counts a production cron's scheduled times
+	// since its last successful run (ADR-045 amendment 2): a cron that
+	// stopped running or stopped succeeding. An app rule without a cron
+	// filter reports its latest enabled cron.
+	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.

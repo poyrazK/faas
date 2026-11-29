@@ -118,7 +118,15 @@ func validAlertFailureFilter(r AlertRule) bool {
 		if _, err := uuid.Parse(r.CronID); err != nil {
 			return false
 		}
-		return r.Metric == AlertMetricFailedInvocs && r.FailureSource == AlertFailureCron && r.AppID != ""
+		cronFailures := r.Metric == AlertMetricFailedInvocs && r.FailureSource == AlertFailureCron
+		if !cronFailures && r.Metric != AlertMetricCronMissedRuns || r.AppID == "" {
+			return false
+		}
+	}
+	// alert_rules_cron_missed_runs_chk (ADR-045 amendment 2).
+	if r.Metric == AlertMetricCronMissedRuns {
+		return (r.Action == "" || r.Action == AlertActionWebhook) && r.AppID != "" && r.EnvironmentID == "" &&
+			(r.Comparison == AlertGt || r.Comparison == AlertGte)
 	}
 	return true
 }
