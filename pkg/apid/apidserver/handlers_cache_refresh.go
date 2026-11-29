@@ -21,7 +21,7 @@ type cachePublicationStore interface {
 	CachePublicationCurrent(context.Context, int64) (bool, error)
 	CachePublicationFleetReady(context.Context) (bool, error)
 	CachePublicationGroupFleetReady(context.Context) (bool, error)
-	ListServingGatewayControlPlaneStates(context.Context) ([]state.ServingGatewayControlPlaneState, error)
+	CachePublicationGatewayProgress(context.Context, int64) (api.RuntimePolicyComponentStatus, error)
 }
 
 func (s *server) cacheRefreshTarget(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.EdgeRule, bool) {
@@ -300,12 +300,10 @@ func (s *server) writeCacheRefreshReceipt(w http.ResponseWriter, r *http.Request
 		if readyErr == nil && ready && len(p.AdditionalRoutes) > 0 {
 			ready, readyErr = store.CachePublicationGroupFleetReady(r.Context())
 		}
-		gateways, err := store.ListServingGatewayControlPlaneStates(r.Context())
-		if err == nil && readyErr == nil && ready {
-			progress := summarizeRuntimePolicyComponent("app", p.Revision, gateways, now,
-				func(g state.ServingGatewayControlPlaneState) int64 { return g.LastResponseCachePurgeID },
-				func(g state.ServingGatewayControlPlaneState) time.Time { return g.ResponseCachePurgesObservedAt })
-			out.GatewayProgress = &progress
+		if readyErr == nil && ready {
+			if progress, err := store.CachePublicationGatewayProgress(r.Context(), p.Revision); err == nil {
+				out.GatewayProgress = &progress
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

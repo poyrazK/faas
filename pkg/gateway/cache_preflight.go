@@ -67,7 +67,7 @@ func (h *Handler) captureCandidateCacheRoute(ctx context.Context, app App, targe
 	if req == nil {
 		return row, redisResponseCacheRecord{}
 	}
-	rule := h.cachePublicationRule(ctx, host, path, ruleID)
+	rule := h.cachePublicationRule(WithEdgeRuleScope(ctx, app), host, path, ruleID)
 	if rule == nil {
 		row.Reason = "rule_changed"
 		return row, redisResponseCacheRecord{}

@@ -11,6 +11,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acknowledgeCachePublication = `-- name: AcknowledgeCachePublication :exec
+WITH live_node AS MATERIALIZED (
+    SELECT n.name FROM compute_nodes n
+    WHERE n.name = $2::text AND n.active AND n.role IN ('compute-only', 'compute-node')
+        AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
+    FOR KEY SHARE
+), owned AS MATERIALIZED (
+    SELECT o.node_name, o.generation, o.boot_id
+    FROM gateway_traffic_runtime_observations o JOIN live_node n ON n.name = o.node_name
+    WHERE o.generation = $3::bigint AND o.boot_id = $4::uuid
+    FOR SHARE OF o
+)
+INSERT INTO response_cache_publication_gateways (publication_id, node_name, boot_id, generation)
+SELECT p.id, o.node_name, o.boot_id, o.generation
+FROM response_cache_publications p CROSS JOIN owned o
+WHERE p.revision = $1::bigint AND p.state IN ('publishing', 'active')
+ON CONFLICT (publication_id, node_name) DO UPDATE SET
+    boot_id = EXCLUDED.boot_id, generation = EXCLUDED.generation
+`
+
+type AcknowledgeCachePublicationParams struct {
+	Revision   int64
+	NodeName   string
+	Generation int64
+	BootID     pgtype.UUID
+}
+
+func (q *Queries) AcknowledgeCachePublication(ctx context.Context, db DBTX, arg AcknowledgeCachePublicationParams) error {
+	_, err := db.Exec(ctx, acknowledgeCachePublication,
+		arg.Revision,
+		arg.NodeName,
+		arg.Generation,
+		arg.BootID,
+	)
+	return err
+}
+
 const acknowledgeCacheStage = `-- name: AcknowledgeCacheStage :exec
 INSERT INTO response_cache_preparation_gateways (preparation_id, node_name, stage_id, boot_id, generation)
 SELECT p.id, o.node_name, p.edge_stage_id, o.boot_id, o.generation
@@ -852,18 +889,33 @@ func (q *Queries) CompleteCanaryCacheCutover(ctx context.Context, db DBTX, arg C
 }
 
 const confirmCachePublications = `-- name: ConfirmCachePublications :exec
+WITH serving AS MATERIALIZED (
+    SELECT n.name, o.boot_id, o.generation, o.response_cache_group_publication_boot, o.response_cache_prepared_publication_boot
+    FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+        AND o.response_cache_publication_boot = o.boot_id
+        AND o.reported_at BETWEEN now() - make_interval(secs => $1::double precision) AND now()
+    WHERE n.active AND n.role IN ('compute-only', 'compute-node')
+        AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
+)
 UPDATE response_cache_publications p SET state = 'active', confirmed_at = now()
-WHERE p.state = 'publishing' AND p.revision <= $1::bigint AND p.fresh_until > now()
-    AND ($2::boolean OR NOT EXISTS (
-        SELECT 1 FROM response_cache_preparations prep WHERE prep.publication_id = p.id
-    ))
+WHERE p.state = 'publishing' AND p.fresh_until > now() AND p.payload IS NOT NULL
+    AND EXISTS (SELECT 1 FROM serving)
+    AND NOT EXISTS (
+        SELECT 1 FROM serving g
+        WHERE NOT EXISTS (
+            SELECT 1 FROM response_cache_publication_gateways a WHERE a.publication_id = p.id
+                AND a.node_name = g.name AND a.boot_id = g.boot_id AND a.generation = g.generation
+        )
+        OR (p.additional_routes <> '[]'::jsonb AND g.response_cache_group_publication_boot IS DISTINCT FROM g.boot_id)
+        OR (g.response_cache_prepared_publication_boot IS DISTINCT FROM g.boot_id AND EXISTS (
+            SELECT 1 FROM response_cache_preparations prep WHERE prep.publication_id = p.id
+        ))
+    )
     AND (p.rollback_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM response_cache_deploy_targets t WHERE t.app_id = p.app_id
             AND t.deployment_id = p.target_deployment_id AND t.updated_at = p.deploy_plan_updated_at
             AND t.activated_at = p.cutover_at
     ))
-    AND p.payload IS NOT NULL
-    AND (p.additional_routes = '[]'::jsonb OR $3::boolean)
     AND NOT EXISTS (
         SELECT 1 FROM response_cache_publication_members m WHERE m.publication_id = p.id
         AND NOT EXISTS (SELECT 1 FROM response_cache_publication_current_members c
@@ -871,14 +923,8 @@ WHERE p.state = 'publishing' AND p.revision <= $1::bigint AND p.fresh_until > no
     )
 `
 
-type ConfirmCachePublicationsParams struct {
-	AppliedRevision int64
-	PreparedReady   bool
-	GroupReady      bool
-}
-
-func (q *Queries) ConfirmCachePublications(ctx context.Context, db DBTX, arg ConfirmCachePublicationsParams) error {
-	_, err := db.Exec(ctx, confirmCachePublications, arg.AppliedRevision, arg.PreparedReady, arg.GroupReady)
+func (q *Queries) ConfirmCachePublications(ctx context.Context, db DBTX, freshnessSeconds float64) error {
+	_, err := db.Exec(ctx, confirmCachePublications, freshnessSeconds)
 	return err
 }
 
@@ -1703,19 +1749,28 @@ func (q *Queries) ListCurrentCachePublicationRoutes(ctx context.Context, db DBTX
 	return items, nil
 }
 
-const listLiveCachePublications = `-- name: ListLiveCachePublications :many
-SELECT id, app_id, revision, payload, state, additional_routes FROM response_cache_publications
-WHERE revision > $1::bigint AND revision <= $2::bigint
-    AND payload IS NOT NULL AND retain_until > now()
-ORDER BY revision LIMIT 8
+const listPendingCachePublications = `-- name: ListPendingCachePublications :many
+SELECT p.id, p.app_id, p.revision, p.payload, p.state, p.additional_routes
+FROM response_cache_publications p
+WHERE p.revision > $1::bigint AND p.revision <= $2::bigint
+    AND p.payload IS NOT NULL AND p.retain_until > now()
+    AND NOT EXISTS (
+        SELECT 1 FROM response_cache_publication_gateways a
+        WHERE a.publication_id = p.id AND a.node_name = $3::text
+            AND a.generation = $4::bigint AND a.boot_id = $5::uuid
+    )
+ORDER BY p.revision LIMIT 8
 `
 
-type ListLiveCachePublicationsParams struct {
+type ListPendingCachePublicationsParams struct {
 	AfterRevision   int64
 	ThroughRevision int64
+	NodeName        string
+	Generation      int64
+	BootID          pgtype.UUID
 }
 
-type ListLiveCachePublicationsRow struct {
+type ListPendingCachePublicationsRow struct {
 	ID               pgtype.UUID
 	AppID            pgtype.UUID
 	Revision         pgtype.Int8
@@ -1724,15 +1779,21 @@ type ListLiveCachePublicationsRow struct {
 	AdditionalRoutes []byte
 }
 
-func (q *Queries) ListLiveCachePublications(ctx context.Context, db DBTX, arg ListLiveCachePublicationsParams) ([]ListLiveCachePublicationsRow, error) {
-	rows, err := db.Query(ctx, listLiveCachePublications, arg.AfterRevision, arg.ThroughRevision)
+func (q *Queries) ListPendingCachePublications(ctx context.Context, db DBTX, arg ListPendingCachePublicationsParams) ([]ListPendingCachePublicationsRow, error) {
+	rows, err := db.Query(ctx, listPendingCachePublications,
+		arg.AfterRevision,
+		arg.ThroughRevision,
+		arg.NodeName,
+		arg.Generation,
+		arg.BootID,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListLiveCachePublicationsRow{}
+	items := []ListPendingCachePublicationsRow{}
 	for rows.Next() {
-		var i ListLiveCachePublicationsRow
+		var i ListPendingCachePublicationsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.AppID,
@@ -2208,12 +2269,8 @@ SELECT coalesce(bool_and(coalesce(
         o.reported_at BETWEEN now() - make_interval(secs => $1::double precision) AND now(), false)), false)::boolean AS group_ready,
     coalesce(bool_and(coalesce(
         o.response_cache_prepared_publication_boot = o.boot_id AND
-        o.reported_at BETWEEN now() - make_interval(secs => $1::double precision) AND now(), false)), false)::boolean AS prepared_ready,
-    coalesce(min(CASE WHEN p.observed_at BETWEEN now() - make_interval(secs => $1::double precision)
-        AND now() THEN p.last_change_id ELSE 0 END), 0)::bigint AS applied
+        o.reported_at BETWEEN now() - make_interval(secs => $1::double precision) AND now(), false)), false)::boolean AS prepared_ready
 FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
-LEFT JOIN gateway_traffic_policy_observations p ON p.node_name = n.name AND p.policy_kind = 'cache_publication'
-    AND p.generation = o.generation AND p.boot_id = o.boot_id
 WHERE n.active AND n.role IN ('compute-only', 'compute-node')
     AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
 `
@@ -2222,18 +2279,45 @@ type ReadCachePublicationFleetProgressRow struct {
 	Ready         bool
 	GroupReady    bool
 	PreparedReady bool
-	Applied       int64
 }
 
 func (q *Queries) ReadCachePublicationFleetProgress(ctx context.Context, db DBTX, freshnessSeconds float64) (ReadCachePublicationFleetProgressRow, error) {
 	row := db.QueryRow(ctx, readCachePublicationFleetProgress, freshnessSeconds)
 	var i ReadCachePublicationFleetProgressRow
-	err := row.Scan(
-		&i.Ready,
-		&i.GroupReady,
-		&i.PreparedReady,
-		&i.Applied,
-	)
+	err := row.Scan(&i.Ready, &i.GroupReady, &i.PreparedReady)
+	return i, err
+}
+
+const readCachePublicationGatewayProgress = `-- name: ReadCachePublicationGatewayProgress :one
+SELECT count(*)::integer AS serving,
+    count(a.publication_id)::integer AS applied,
+    count(*) FILTER (WHERE o.node_name IS NULL)::integer AS stale
+FROM compute_nodes n
+LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+    AND o.response_cache_publication_boot = o.boot_id
+    AND o.reported_at BETWEEN now() - make_interval(secs => $1::double precision) AND now()
+LEFT JOIN response_cache_publications p ON p.revision = $2::bigint
+LEFT JOIN response_cache_publication_gateways a ON a.publication_id = p.id
+    AND a.node_name = o.node_name AND a.boot_id = o.boot_id AND a.generation = o.generation
+WHERE n.active AND n.role IN ('compute-only', 'compute-node')
+    AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
+`
+
+type ReadCachePublicationGatewayProgressParams struct {
+	FreshnessSeconds float64
+	Revision         int64
+}
+
+type ReadCachePublicationGatewayProgressRow struct {
+	Serving int32
+	Applied int32
+	Stale   int32
+}
+
+func (q *Queries) ReadCachePublicationGatewayProgress(ctx context.Context, db DBTX, arg ReadCachePublicationGatewayProgressParams) (ReadCachePublicationGatewayProgressRow, error) {
+	row := db.QueryRow(ctx, readCachePublicationGatewayProgress, arg.FreshnessSeconds, arg.Revision)
+	var i ReadCachePublicationGatewayProgressRow
+	err := row.Scan(&i.Serving, &i.Applied, &i.Stale)
 	return i, err
 }
 

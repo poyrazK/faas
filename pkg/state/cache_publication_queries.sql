@@ -440,11 +440,36 @@ WHERE p.app_id = sqlc.arg(app_id)::uuid AND p.host = sqlc.arg(host)::text
 SELECT id, app_id, revision, payload, state, additional_routes FROM response_cache_publications
 WHERE revision = sqlc.arg(revision)::bigint;
 
--- name: ListLiveCachePublications :many
-SELECT id, app_id, revision, payload, state, additional_routes FROM response_cache_publications
-WHERE revision > sqlc.arg(after_revision)::bigint AND revision <= sqlc.arg(through_revision)::bigint
-    AND payload IS NOT NULL AND retain_until > now()
-ORDER BY revision LIMIT 8;
+-- name: ListPendingCachePublications :many
+SELECT p.id, p.app_id, p.revision, p.payload, p.state, p.additional_routes
+FROM response_cache_publications p
+WHERE p.revision > sqlc.arg(after_revision)::bigint AND p.revision <= sqlc.arg(through_revision)::bigint
+    AND p.payload IS NOT NULL AND p.retain_until > now()
+    AND NOT EXISTS (
+        SELECT 1 FROM response_cache_publication_gateways a
+        WHERE a.publication_id = p.id AND a.node_name = sqlc.arg(node_name)::text
+            AND a.generation = sqlc.arg(generation)::bigint AND a.boot_id = sqlc.arg(boot_id)::uuid
+    )
+ORDER BY p.revision LIMIT 8;
+
+-- name: AcknowledgeCachePublication :exec
+WITH live_node AS MATERIALIZED (
+    SELECT n.name FROM compute_nodes n
+    WHERE n.name = sqlc.arg(node_name)::text AND n.active AND n.role IN ('compute-only', 'compute-node')
+        AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
+    FOR KEY SHARE
+), owned AS MATERIALIZED (
+    SELECT o.node_name, o.generation, o.boot_id
+    FROM gateway_traffic_runtime_observations o JOIN live_node n ON n.name = o.node_name
+    WHERE o.generation = sqlc.arg(generation)::bigint AND o.boot_id = sqlc.arg(boot_id)::uuid
+    FOR SHARE OF o
+)
+INSERT INTO response_cache_publication_gateways (publication_id, node_name, boot_id, generation)
+SELECT p.id, o.node_name, o.boot_id, o.generation
+FROM response_cache_publications p CROSS JOIN owned o
+WHERE p.revision = sqlc.arg(revision)::bigint AND p.state IN ('publishing', 'active')
+ON CONFLICT (publication_id, node_name) DO UPDATE SET
+    boot_id = EXCLUDED.boot_id, generation = EXCLUDED.generation;
 
 -- name: ReadCurrentCachePublication :one
 SELECT EXISTS (SELECT 1 FROM response_cache_publications p
@@ -491,28 +516,53 @@ SELECT coalesce(bool_and(coalesce(
         o.reported_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision) AND now(), false)), false)::boolean AS group_ready,
     coalesce(bool_and(coalesce(
         o.response_cache_prepared_publication_boot = o.boot_id AND
-        o.reported_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision) AND now(), false)), false)::boolean AS prepared_ready,
-    coalesce(min(CASE WHEN p.observed_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision)
-        AND now() THEN p.last_change_id ELSE 0 END), 0)::bigint AS applied
+        o.reported_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision) AND now(), false)), false)::boolean AS prepared_ready
 FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
-LEFT JOIN gateway_traffic_policy_observations p ON p.node_name = n.name AND p.policy_kind = 'cache_publication'
-    AND p.generation = o.generation AND p.boot_id = o.boot_id
+WHERE n.active AND n.role IN ('compute-only', 'compute-node')
+    AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> '';
+
+-- name: ReadCachePublicationGatewayProgress :one
+SELECT count(*)::integer AS serving,
+    count(a.publication_id)::integer AS applied,
+    count(*) FILTER (WHERE o.node_name IS NULL)::integer AS stale
+FROM compute_nodes n
+LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+    AND o.response_cache_publication_boot = o.boot_id
+    AND o.reported_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision) AND now()
+LEFT JOIN response_cache_publications p ON p.revision = sqlc.arg(revision)::bigint
+LEFT JOIN response_cache_publication_gateways a ON a.publication_id = p.id
+    AND a.node_name = o.node_name AND a.boot_id = o.boot_id AND a.generation = o.generation
 WHERE n.active AND n.role IN ('compute-only', 'compute-node')
     AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> '';
 
 -- name: ConfirmCachePublications :exec
+WITH serving AS MATERIALIZED (
+    SELECT n.name, o.boot_id, o.generation, o.response_cache_group_publication_boot, o.response_cache_prepared_publication_boot
+    FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+        AND o.response_cache_publication_boot = o.boot_id
+        AND o.reported_at BETWEEN now() - make_interval(secs => sqlc.arg(freshness_seconds)::double precision) AND now()
+    WHERE n.active AND n.role IN ('compute-only', 'compute-node')
+        AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
+)
 UPDATE response_cache_publications p SET state = 'active', confirmed_at = now()
-WHERE p.state = 'publishing' AND p.revision <= sqlc.arg(applied_revision)::bigint AND p.fresh_until > now()
-    AND (sqlc.arg(prepared_ready)::boolean OR NOT EXISTS (
-        SELECT 1 FROM response_cache_preparations prep WHERE prep.publication_id = p.id
-    ))
+WHERE p.state = 'publishing' AND p.fresh_until > now() AND p.payload IS NOT NULL
+    AND EXISTS (SELECT 1 FROM serving)
+    AND NOT EXISTS (
+        SELECT 1 FROM serving g
+        WHERE NOT EXISTS (
+            SELECT 1 FROM response_cache_publication_gateways a WHERE a.publication_id = p.id
+                AND a.node_name = g.name AND a.boot_id = g.boot_id AND a.generation = g.generation
+        )
+        OR (p.additional_routes <> '[]'::jsonb AND g.response_cache_group_publication_boot IS DISTINCT FROM g.boot_id)
+        OR (g.response_cache_prepared_publication_boot IS DISTINCT FROM g.boot_id AND EXISTS (
+            SELECT 1 FROM response_cache_preparations prep WHERE prep.publication_id = p.id
+        ))
+    )
     AND (p.rollback_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM response_cache_deploy_targets t WHERE t.app_id = p.app_id
             AND t.deployment_id = p.target_deployment_id AND t.updated_at = p.deploy_plan_updated_at
             AND t.activated_at = p.cutover_at
     ))
-    AND p.payload IS NOT NULL
-    AND (p.additional_routes = '[]'::jsonb OR sqlc.arg(group_ready)::boolean)
     AND NOT EXISTS (
         SELECT 1 FROM response_cache_publication_members m WHERE m.publication_id = p.id
         AND NOT EXISTS (SELECT 1 FROM response_cache_publication_current_members c

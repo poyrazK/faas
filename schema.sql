@@ -62334,6 +62334,18 @@ CREATE VIEW public.response_cache_publication_available_undo AS
 
 
 --
+-- Name: response_cache_publication_gateways; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.response_cache_publication_gateways (
+    publication_id uuid NOT NULL,
+    node_name text NOT NULL,
+    boot_id uuid NOT NULL,
+    generation bigint NOT NULL
+);
+
+
+--
 -- Name: response_cache_purge_change_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -80781,6 +80793,14 @@ ALTER TABLE ONLY public.response_cache_preparations
 
 ALTER TABLE ONLY public.response_cache_preparations
     ADD CONSTRAINT response_cache_preparations_publication_id_key UNIQUE (publication_id);
+
+
+--
+-- Name: response_cache_publication_gateways response_cache_publication_gateways_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_gateways
+    ADD CONSTRAINT response_cache_publication_gateways_pkey PRIMARY KEY (publication_id, node_name);
 
 
 --
@@ -119804,6 +119824,14 @@ ALTER TABLE ONLY public.response_cache_preparations
 
 ALTER TABLE ONLY public.response_cache_preparations
     ADD CONSTRAINT response_cache_preparations_scheduled_release_id_fkey FOREIGN KEY (scheduled_release_id) REFERENCES public.scheduled_releases(id) ON DELETE SET NULL;
+
+
+--
+-- Name: response_cache_publication_gateways response_cache_publication_gateways_publication_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.response_cache_publication_gateways
+    ADD CONSTRAINT response_cache_publication_gateways_publication_id_fkey FOREIGN KEY (publication_id) REFERENCES public.response_cache_publications(id) ON DELETE CASCADE;
 
 
 --

@@ -16559,6 +16559,13 @@ type ResponseCachePublicationCurrentMember struct {
 	RequestPath   string
 }
 
+type ResponseCachePublicationGateway struct {
+	PublicationID pgtype.UUID
+	NodeName      string
+	BootID        pgtype.UUID
+	Generation    int64
+}
+
 type ResponseCachePublicationMember struct {
 	PublicationID pgtype.UUID
 	RuleID        pgtype.UUID

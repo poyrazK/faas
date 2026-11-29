@@ -124,8 +124,39 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 	if err != nil || !found || string(payload) != "prepared" {
 		t.Fatalf("replay = %v %q %v", found, payload, err)
 	}
+	otherApp, err := store.CreateApp(ctx, state.App{AccountID: accountID, Slug: "catalog-fixture", Type: state.AppTypeApp, RAMMB: 128, MaxConcurrency: 1, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRule, err := store.CreateEdgeRule(ctx, state.CreateEdgeRuleParams{
+		AppID: otherApp.ID, AccountID: accountID, MatchHost: "@app", MatchPath: "/api/catalog", Enabled: true,
+		Kind: state.EdgeRuleKindCache, Action: state.EdgeRuleAction{Cache: &state.EdgeRuleCacheAction{MaxAgeSeconds: 60}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := store.CreateResponseCachePublication(ctx, state.ResponseCachePublication{
+		AppID: otherApp.ID, RuleID: otherRule.ID, RuleUpdatedAt: otherRule.UpdatedAt, Host: "catalog-fixture.apps.example.com", Path: otherRule.MatchPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.ClaimResponseCachePublication(ctx)
+	if err != nil || job.ID != later.ID {
+		t.Fatalf("claim independent publication = %+v, %v", job, err)
+	}
+	if err := store.CompleteResponseCachePublication(ctx, job, []byte("catalog"), until, until, false); err != nil {
+		t.Fatal(err)
+	}
+	later, err = store.GetResponseCachePublication(ctx, otherApp.ID, otherRule.ID, later.ID)
+	if err != nil || later.Revision <= published.Revision {
+		t.Fatalf("independent receipt = %+v, %v", later, err)
+	}
 	for _, gateway := range []state.GatewayTrafficEpoch{first, second} {
-		if err := store.ReportGatewayPolicyProgress(ctx, gateway, state.GatewayPolicyCachePurge, published.Revision); err != nil {
+		if err := store.ReportGatewayPolicyProgress(ctx, gateway, state.GatewayPolicyCachePurge, later.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AcknowledgeCachePublication(ctx, gateway, later.Revision); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ReportCachePublicationSupport(ctx, gateway); err != nil {
@@ -133,8 +164,24 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 		}
 	}
 	read("publishing")
+	if receipt, err := store.GetResponseCachePublication(ctx, otherApp.ID, otherRule.ID, later.ID); err != nil || receipt.State != "active" {
+		t.Fatalf("independent publication did not confirm: %+v, %v", receipt, err)
+	}
+	assertProgress := func(revision int64, applied int) {
+		t.Helper()
+		progress, err := store.CachePublicationGatewayProgress(ctx, revision)
+		if err != nil || progress.ServingGateways != 2 || progress.AppliedGateways != applied || progress.PendingGateways != 2-applied {
+			t.Fatalf("progress for %d = %+v, %v; want %d applied", revision, progress, err, applied)
+		}
+	}
+	assertProgress(published.Revision, 0)
+	assertProgress(later.Revision, 2)
+	if pending, err := store.ListPendingCachePublications(ctx, first, 0, later.Revision); err != nil ||
+		len(pending) != 1 || pending[0].Revision != published.Revision || pending[0].Err != nil {
+		t.Fatalf("gateway should retry only the unacknowledged publication: %+v, %v", pending, err)
+	}
 	for i, gateway := range []state.GatewayTrafficEpoch{first, second} {
-		if err := store.ReportGatewayPolicyProgress(ctx, gateway, state.GatewayPolicyCachePublication, published.Revision); err != nil {
+		if err := store.AcknowledgeCachePublication(ctx, gateway, published.Revision); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ReportCachePublicationSupport(ctx, gateway); err != nil {
@@ -142,10 +189,31 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 		}
 		if i == 0 {
 			read("publishing")
+			assertProgress(published.Revision, 1)
 		}
 	}
 	if receipt := read("active").Receipt(); receipt.ConfirmedAt == nil || receipt.ConfirmedAt.Before(receipt.CreatedAt) {
 		t.Fatalf("confirmation timestamp missing: %+v", receipt)
+	}
+	assertProgress(published.Revision, 2)
+	oldSecond := second
+	second, err = store.RegisterGatewayTrafficEpoch(ctx, oldSecond.NodeName, uuid.NewString(), oldSecond.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReportGatewayTrafficRuntime(ctx, second, state.GatewayTrafficFeatures{RateCounterMode: "local", RetryCounterMode: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReportCachePublicationSupport(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcknowledgeCachePublication(ctx, oldSecond, published.Revision); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress(published.Revision, 1)
+	if pending, err := store.ListPendingCachePublications(ctx, second, 0, later.Revision); err != nil ||
+		len(pending) != 2 || pending[0].Revision != published.Revision || pending[1].Revision != later.Revision {
+		t.Fatalf("restarted gateway should replay both live publications: %+v, %v", pending, err)
 	}
 	if _, err := store.CreateResponseCachePurge(ctx, appID, "/api/pricing", ""); err != nil {
 		t.Fatal(err)
@@ -225,7 +293,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 		if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, group.Revision); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, group.Revision); err != nil {
+		if err := store.AcknowledgeCachePublication(ctx, peer, group.Revision); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -318,7 +386,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, p.Revision); err != nil {
 					t.Fatal(err)
 				}
-				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, p.Revision); err != nil {
+				if err := store.AcknowledgeCachePublication(ctx, peer, p.Revision); err != nil {
 					t.Fatal(err)
 				}
 				if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -619,7 +687,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, receipt.Revision); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, receipt.Revision); err != nil {
+			if err := store.AcknowledgeCachePublication(ctx, peer, receipt.Revision); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -657,7 +725,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, replacementReceipt.Revision); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, replacementReceipt.Revision); err != nil {
+			if err := store.AcknowledgeCachePublication(ctx, peer, replacementReceipt.Revision); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -726,7 +794,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, prepared.Revision); err != nil {
 					t.Fatal(err)
 				}
-				if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, prepared.Revision); err != nil {
+				if err := store.AcknowledgeCachePublication(ctx, peer, prepared.Revision); err != nil {
 					t.Fatal(err)
 				}
 				if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {
@@ -1757,7 +1825,7 @@ func TestMigrations_CachePublicationQueueAndConfirmation(t *testing.T) {
 					if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePurge, revision); err != nil {
 						t.Fatal(err)
 					}
-					if err := store.ReportGatewayPolicyProgress(ctx, peer, state.GatewayPolicyCachePublication, revision); err != nil {
+					if err := store.AcknowledgeCachePublication(ctx, peer, revision); err != nil {
 						t.Fatal(err)
 					}
 					if err := store.ReportCachePublicationSupport(ctx, peer); err != nil {

@@ -127,43 +127,55 @@ func watchCachePublications(ctx context.Context, store cachePublicationWorkerSto
 }
 
 type cachePublicationReplayStore interface {
-	ListLiveCachePublications(context.Context, int64, int64) ([]state.CachePublicationReplay, error)
-	UpsertGatewayResponseCachePublicationWatermark(context.Context, string, int64) error
+	ListPendingCachePublications(context.Context, string, int64, int64) ([]state.CachePublicationReplay, error)
+	AcknowledgeCachePublication(context.Context, string, int64) error
+	ReportCachePublicationReplaySupport(context.Context, string) error
 }
 
 type cachePublicationApplier interface {
 	ApplyResponseCachePublication(string, int64, []byte) error
 }
 
-// Replay a bounded page only through the purge cursor. Failed publications stay
-// pending here, so unrelated invalidations can advance on subsequent ticks.
-func replayCachePublications(ctx context.Context, store cachePublicationReplayStore, applier cachePublicationApplier, lastID *int64, through int64) error {
-	if *lastID >= through {
+// Scan only through the purge cursor. Unacknowledged publications are retried
+// after the scan wraps, so a bad entry cannot monopolize the page.
+func replayCachePublications(ctx context.Context, store cachePublicationReplayStore, applier cachePublicationApplier, node string, cursor *int64, through int64) error {
+	if through <= 0 {
 		return nil
 	}
-	rows, err := store.ListLiveCachePublications(ctx, *lastID, through)
+	if *cursor >= through {
+		*cursor = 0
+	}
+	rows, err := store.ListPendingCachePublications(ctx, node, *cursor, through)
 	if err != nil {
 		return err
 	}
 	if len(rows) == 0 {
-		// Revisions through this snapshot have no replayable publication.
-		// Future publications allocate a newer revision.
-		*lastID = through
+		*cursor = 0
 		return nil
 	}
+	var failures error
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
-			return err
+			return errors.Join(failures, err)
 		}
-		if len(row.Payload) > 0 {
-			if applier == nil {
-				return fmt.Errorf("gateway cannot apply response cache publication %d", row.Revision)
-			}
-			if err := applier.ApplyResponseCachePublication(row.AppID, row.Revision, row.Payload); err != nil {
-				return fmt.Errorf("apply response cache publication %d: %w", row.Revision, err)
-			}
+		*cursor = row.Revision
+		if row.Err != nil {
+			failures = errors.Join(failures, fmt.Errorf("read response cache publication %d: %w", row.Revision, row.Err))
+			continue
 		}
-		*lastID = row.Revision
+		if len(row.Payload) == 0 {
+			continue
+		}
+		if applier == nil {
+			return fmt.Errorf("gateway cannot apply response cache publication %d", row.Revision)
+		}
+		if err := applier.ApplyResponseCachePublication(row.AppID, row.Revision, row.Payload); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("apply response cache publication %d: %w", row.Revision, err))
+			continue
+		}
+		if err := store.AcknowledgeCachePublication(ctx, node, row.Revision); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("acknowledge response cache publication %d: %w", row.Revision, err))
+		}
 	}
-	return nil
+	return failures
 }

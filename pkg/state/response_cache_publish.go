@@ -414,12 +414,21 @@ type CachePublicationReplay struct {
 	AppID    string
 	Revision int64
 	Payload  []byte
+	Err      error
 }
 
-func (s *PgStore) ListLiveCachePublications(ctx context.Context, after, through int64) ([]CachePublicationReplay, error) {
+func (s *PgStore) ListPendingCachePublications(ctx context.Context, epoch GatewayTrafficEpoch, after, through int64) ([]CachePublicationReplay, error) {
+	var bootID pgtype.UUID
+	if epoch.Generation > 0 {
+		var err error
+		bootID, err = parsePgUUID(epoch.BootID)
+		if err != nil || epoch.NodeName == "" {
+			return nil, ErrInvalidArgument
+		}
+	}
 	q := publishdb.New()
-	rows, err := q.ListLiveCachePublications(ctx, s.pool, publishdb.ListLiveCachePublicationsParams{
-		AfterRevision: after, ThroughRevision: through,
+	rows, err := q.ListPendingCachePublications(ctx, s.pool, publishdb.ListPendingCachePublicationsParams{
+		AfterRevision: after, ThroughRevision: through, NodeName: epoch.NodeName, BootID: bootID, Generation: epoch.Generation,
 	})
 	if err != nil {
 		return nil, err
@@ -427,12 +436,39 @@ func (s *PgStore) ListLiveCachePublications(ctx context.Context, after, through 
 	out := make([]CachePublicationReplay, len(rows))
 	for i, row := range rows {
 		payload, err := s.cachePublicationReplay(ctx, q, row.ID, row.Revision.Int64, row.Payload, row.State, row.AdditionalRoutes)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = CachePublicationReplay{AppID: uuidString(row.AppID), Revision: row.Revision.Int64, Payload: payload}
+		out[i] = CachePublicationReplay{AppID: uuidString(row.AppID), Revision: row.Revision.Int64, Payload: payload, Err: err}
 	}
 	return out, nil
+}
+
+func (s *PgStore) AcknowledgeCachePublication(ctx context.Context, epoch GatewayTrafficEpoch, revision int64) error {
+	bootID, err := parsePgUUID(epoch.BootID)
+	if err != nil || epoch.Generation <= 0 || epoch.NodeName == "" || revision <= 0 {
+		return ErrInvalidArgument
+	}
+	return publishdb.New().AcknowledgeCachePublication(ctx, s.pool, publishdb.AcknowledgeCachePublicationParams{
+		NodeName: epoch.NodeName, Generation: epoch.Generation, BootID: bootID, Revision: revision,
+	})
+}
+
+func (s *PgStore) CachePublicationGatewayProgress(ctx context.Context, revision int64) (api.RuntimePolicyComponentStatus, error) {
+	row, err := publishdb.New().ReadCachePublicationGatewayProgress(ctx, s.pool, publishdb.ReadCachePublicationGatewayProgressParams{
+		Revision: revision, FreshnessSeconds: api.TrafficRuntimeObservationFreshness.Seconds(),
+	})
+	if err != nil {
+		return api.RuntimePolicyComponentStatus{}, err
+	}
+	status := api.RuntimePolicyComponentStatus{
+		Scope: "app", DesiredRevision: revision, State: "pending",
+		ServingGateways: int(row.Serving), AppliedGateways: int(row.Applied),
+		PendingGateways: int(row.Serving - row.Applied), StaleGateways: int(row.Stale),
+	}
+	if status.ServingGateways == 0 {
+		status.State = "unverified"
+	} else if status.PendingGateways == 0 {
+		status.State = "active"
+	}
+	return status, nil
 }
 
 func (s *PgStore) ReportCachePublicationSupport(ctx context.Context, epoch GatewayTrafficEpoch) error {
@@ -446,11 +482,7 @@ func (s *PgStore) ReportCachePublicationSupport(ctx context.Context, epoch Gatew
 	}); err != nil {
 		return err
 	}
-	progress, err := readCachePublicationFleetProgress(ctx, q, s.pool)
-	if err != nil || !progress.Ready {
-		return err
-	}
-	return q.ConfirmCachePublications(ctx, s.pool, publishdb.ConfirmCachePublicationsParams{AppliedRevision: progress.Applied, GroupReady: progress.GroupReady, PreparedReady: progress.PreparedReady})
+	return q.ConfirmCachePublications(ctx, s.pool, api.TrafficRuntimeObservationFreshness.Seconds())
 }
 
 func (s *PgStore) CachePublicationFleetReady(ctx context.Context) (bool, error) {
@@ -465,10 +497,9 @@ func (s *PgStore) CachePublicationGroupFleetReady(ctx context.Context) (bool, er
 
 type cachePublicationFleetProgress struct {
 	Ready, GroupReady, PreparedReady bool
-	Applied                          int64
 }
 
 func readCachePublicationFleetProgress(ctx context.Context, q *publishdb.Queries, db publishdb.DBTX) (cachePublicationFleetProgress, error) {
 	row, err := q.ReadCachePublicationFleetProgress(ctx, db, api.TrafficRuntimeObservationFreshness.Seconds())
-	return cachePublicationFleetProgress{Ready: row.Ready, GroupReady: row.GroupReady, PreparedReady: row.PreparedReady, Applied: row.Applied}, err
+	return cachePublicationFleetProgress{Ready: row.Ready, GroupReady: row.GroupReady, PreparedReady: row.PreparedReady}, err
 }

@@ -19775,6 +19775,16 @@
     "kind": "operational"
   },
   {
+    "table": "response_cache_publication_gateways",
+    "columns": [
+      "boot_id",
+      "generation",
+      "node_name",
+      "publication_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_publication_undo",
     "columns": [
       "payload",

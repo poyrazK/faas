@@ -134,9 +134,8 @@ func watchDurableResponseCachePurges(
 		baselineReady = true
 	}
 
-	// Publication replay starts at zero for each process to restore live
-	// responses to a fresh L1, independent of the durable purge watermark.
-	var publicationID int64
+	// A new process scans live publications from the beginning to refill L1.
+	var publicationCursor int64
 	poll := time.NewTicker(responseCachePurgePollInterval)
 	defer poll.Stop()
 	lastPrune := time.Time{}
@@ -182,16 +181,16 @@ func watchDurableResponseCachePurges(
 			if reader, ok := store.(cachePublicationReplayStore); ok {
 				replayCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 				applier, _ := inv.(cachePublicationApplier)
-				if err := replayCachePublications(replayCtx, reader, applier, &publicationID, lastID); err != nil {
-					log.Warn("gatewayd: replay cache publications", "revision", publicationID, "err", err)
+				if err := replayCachePublications(replayCtx, reader, applier, nodeName, &publicationCursor, lastID); err != nil {
+					log.Warn("gatewayd: replay cache publications", "node", nodeName, "err", err)
 				}
 				stop()
 				if nodeName != "" {
 					ackCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-					err := reader.UpsertGatewayResponseCachePublicationWatermark(ackCtx, nodeName, publicationID)
+					err := reader.ReportCachePublicationReplaySupport(ackCtx, nodeName)
 					stop()
 					if err != nil {
-						log.Warn("gatewayd: publish cache publication watermark", "node", nodeName, "revision", publicationID, "err", err)
+						log.Warn("gatewayd: report cache publication support", "node", nodeName, "err", err)
 					}
 				}
 			}

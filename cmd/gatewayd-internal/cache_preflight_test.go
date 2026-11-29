@@ -218,3 +218,54 @@ func TestDeploymentCacheCandidateExplicitStart(t *testing.T) {
 		})
 	}
 }
+
+func TestCandidateCachePreflightFindsAppWideCacheRules(t *testing.T) {
+	ctx := t.Context()
+	store := state.NewMemStore()
+	app := seedApp(t, store, "cache-preflight", api.PlanPro)
+	const host, path = "shop.example.test", "/api/pricing"
+	rule, err := store.CreateEdgeRule(ctx, state.CreateEdgeRuleParams{
+		AccountID: app.AccountID, AppID: app.ID, Enabled: true, MatchHost: api.EdgeRuleAppHosts,
+		MatchPath: path, Kind: state.EdgeRuleKindCache,
+		Action: state.EdgeRuleAction{Cache: &state.EdgeRuleCacheAction{MaxAgeSeconds: 60}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "default",
+		Status: state.DeployLive, TrafficPercentExplicit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := store.CreateInstance(ctx, app.ID, dep.ID, string(state.StateRunning), 128, "probe-node", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := gateway.Target{AppID: app.ID, DeploymentID: dep.ID, InstanceID: instance.ID, NodeID: instance.NodeID, WakeID: instance.WakeID}
+	matcher := newGatewaydEdgeRules(store, testLogger(), nil, nil)
+	scoped := gateway.WithEdgeRuleScope(ctx, gateway.App{ID: app.ID, AccountID: app.AccountID})
+	if resolved := matcher.MatchCache(scoped, host, path, http.MethodGet); resolved == nil || resolved.ID != rule.ID {
+		t.Fatalf("public gateway failed to resolve app-wide rule: %+v", resolved)
+	}
+	h := (&gateway.Handler{}).WithEdgeRules(matcher, nil, nil).WithForwarding(func(gateway.Target) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("pricing"))
+		})
+	})
+	checker := deploymentResponseChecker{store: store, picker: &responseCheckPicker{ready: true, target: target}}
+	input := deploymentcheck.CachePreflightTarget{AppID: app.ID, Host: host,
+		Routes: []deploymentcheck.CachePreflightRoute{{Path: path, RuleID: rule.ID}}}
+	body, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost,
+		"/v1/internal/apps/"+app.Slug+"/cache-preflight?deployment_id="+dep.ID, bytes.NewReader(body))
+	checker.CachePreflight(w, r, h)
+	var result deploymentcheck.CachePreflightEvidence
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+		len(result.Routes) != 1 || result.Routes[0].Result != api.CachePreflightEligible {
+		t.Fatalf("app-wide cache rule preflight should be eligible: HTTP %d %s", w.Code, w.Body)
+	}
+}
