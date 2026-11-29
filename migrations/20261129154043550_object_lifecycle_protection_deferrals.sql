@@ -1,4 +1,4 @@
--- filename: 20261129111239900_object_lifecycle_protection_deferrals.sql
+-- filename: 20261129154043550_object_lifecycle_protection_deferrals.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

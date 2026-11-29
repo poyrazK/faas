@@ -1,4 +1,4 @@
--- filename: 20261129111239950_object_version_inventory_breakdown.sql
+-- filename: 20261129154043600_object_version_inventory_breakdown.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

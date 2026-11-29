@@ -1,4 +1,4 @@
--- filename: 20261129111239700_object_lifecycle_cleanup_history.sql
+-- filename: 20261129154043450_object_lifecycle_cleanup_history.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
