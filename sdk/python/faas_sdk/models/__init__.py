@@ -737,6 +737,7 @@ from .deployment_response_parked_reason_type_1 import DeploymentResponseParkedRe
 from .deployment_response_parked_reason_type_2_type_1 import DeploymentResponseParkedReasonType2Type1
 from .deployment_response_parked_reason_type_3_type_1 import DeploymentResponseParkedReasonType3Type1
 from .deployment_response_rollout_state import DeploymentResponseRolloutState
+from .deployment_response_status import DeploymentResponseStatus
 from .deployment_response_tag import DeploymentResponseTag
 from .deployment_retry_intent import DeploymentRetryIntent
 from .deployment_retry_intent_version import DeploymentRetryIntentVersion
@@ -4035,6 +4036,7 @@ __all__ = (
     "DeploymentResponseParkedReasonType2Type1",
     "DeploymentResponseParkedReasonType3Type1",
     "DeploymentResponseRolloutState",
+    "DeploymentResponseStatus",
     "DeploymentResponseTag",
     "DeploymentRetryIntent",
     "DeploymentRetryIntentVersion",
