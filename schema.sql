@@ -42125,6 +42125,7 @@ CREATE TABLE public.egress_flow_log (
     remote_port integer NOT NULL,
     blocked boolean DEFAULT false NOT NULL,
     protocol text DEFAULT 'tcp'::text NOT NULL,
+    source_ip inet,
     CONSTRAINT egress_flow_log_account_id_check CHECK ((length(account_id) <= 64)),
     CONSTRAINT egress_flow_log_app_id_check CHECK ((length(app_id) <= 64)),
     CONSTRAINT egress_flow_log_instance_id_check CHECK (((length(instance_id) >= 1) AND (length(instance_id) <= 128))),
@@ -71592,6 +71593,14 @@ ALTER TABLE public.egress_flow_log
 
 
 --
+-- Name: egress_flow_log egress_flow_log_source_ip_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.egress_flow_log
+    ADD CONSTRAINT egress_flow_log_source_ip_check CHECK (((source_ip IS NULL) OR ((family(source_ip) = 4) AND (masklen(source_ip) = 32)))) NOT VALID;
+
+
+--
 -- Name: egress_policy egress_policy_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86641,6 +86650,13 @@ CREATE INDEX egress_flow_log_observed_idx ON public.egress_flow_log USING btree 
 --
 
 CREATE INDEX egress_flow_log_remote_ip_idx ON public.egress_flow_log USING gist (remote_ip inet_ops);
+
+
+--
+-- Name: egress_flow_log_source_ip_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX egress_flow_log_source_ip_idx ON public.egress_flow_log USING btree (source_ip, observed_at DESC) WHERE (source_ip IS NOT NULL);
 
 
 --

@@ -13870,6 +13870,9 @@ type EgressFlowLogEntry struct {
 	RemotePort int       `json:"remote_port"`
 	Protocol   string    `json:"protocol"`
 	Blocked    bool      `json:"blocked"`
+	// SourceIP is the static egress address the flow left from; empty is
+	// the node's shared egress address.
+	SourceIP string `json:"source_ip,omitempty"`
 }
 
 // EgressFlowLogResponse is GET /v1/admin/egress-flows. Truncated is true
