@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -216,7 +217,7 @@ func TestConfigGuardNeverRestoresADeletedSecret(t *testing.T) {
 }
 
 // Rollback sets and deletes variables back to a revision as one guarded
-// change, and reports the secrets it cannot restore.
+// change, deletes secrets added since, and reports the ones it cannot restore.
 func TestConfigRollbackRestoresVariablesAndReportsSecrets(t *testing.T) {
 	f := newConfigGuardFixture(t, "cfg-rollback", true)
 	f.write(http.MethodPut, "/env/A?guard=false", api.PutAppEnvRequest{Value: "1"}, http.StatusOK)
@@ -234,11 +235,16 @@ func TestConfigRollbackRestoresVariablesAndReportsSecrets(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Set) != 2 || out.Set[0] != "A" || out.Set[1] != "B" || len(out.Deleted) != 1 || out.Deleted[0] != "C" {
-		t.Fatalf("rollback wrote set=%v deleted=%v, want set [A B] deleted [C]", out.Set, out.Deleted)
+	// Prod hunt r85: TOKEN did not exist at the target, so the rollback
+	// deletes it instead of reporting it as not restored.
+	if len(out.Set) != 2 || out.Set[0] != "A" || out.Set[1] != "B" || len(out.Deleted) != 2 || !slices.Contains(out.Deleted, "C") || !slices.Contains(out.Deleted, "TOKEN") {
+		t.Fatalf("rollback wrote set=%v deleted=%v, want set [A B] deleted [C TOKEN]", out.Set, out.Deleted)
 	}
-	if len(out.SecretsNotRestored) != 1 || out.SecretsNotRestored[0].Key != "TOKEN" || out.SecretsNotRestored[0].TargetVersion != 0 {
-		t.Fatalf("secrets not restored = %+v, want TOKEN (absent at the target)", out.SecretsNotRestored)
+	if len(out.SecretsNotRestored) != 0 {
+		t.Fatalf("secrets not restored = %+v, want none", out.SecretsNotRestored)
+	}
+	if f.secretExists("TOKEN") {
+		t.Fatal("TOKEN survived the rollback")
 	}
 	if out.Change == nil || out.Change.Guard == nil {
 		t.Fatalf("rollback change = %+v, want a guarded revision", out.Change)

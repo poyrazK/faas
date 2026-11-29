@@ -4,6 +4,7 @@ package apidserver
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -189,14 +190,23 @@ func (s *server) rollbackConfig(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
+	// Prod hunt r85: a secret added after the target revision was only
+	// reported as "not restored", though removing it is all the rollback
+	// needs and no old value is required. Such secrets are deleted; a
+	// secret whose value changed still cannot be restored (its old
+	// ciphertext is not kept outside a config guard).
+	added := secretsAddedSince(target.Secrets, secrets)
 	out := api.ConfigRollbackResponse{RestoredRevision: target.Revision, Set: []string{}, Deleted: []string{},
-		SecretsNotRestored: secretDifferences(target.Secrets, secrets)}
+		SecretsNotRestored: secretDifferences(target.Secrets, withoutSecrets(secrets, added))}
 	restore := state.ConfigRestore{Finish: state.ConfigChangeFinish{AccountID: acct.ID, AppID: app.ID, Scope: scope,
 		Source: state.ConfigSourceRollback, RestoredRevision: target.Revision},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if (len(restore.Variables) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
+	for _, key := range added {
+		restore.Secrets = append(restore.Secrets, state.ConfigGuardSecret{Key: key})
+	}
+	if (len(restore.Variables) > 0 || len(restore.Secrets) > 0 || req.ExpectedRevision != nil) && !s.applyConfigRollback(w, r, acct, app, restore, &out) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -275,6 +285,10 @@ func (s *server) applyConfigRollback(w http.ResponseWriter, r *http.Request, acc
 		}
 		return false
 	}
+	for _, secret := range restore.Secrets {
+		// The store queues the secret's delivery change with the restore.
+		out.Deleted = append(out.Deleted, secret.Key)
+	}
 	for _, write := range restore.Variables {
 		kind := "set"
 		if write.Delete {
@@ -286,7 +300,7 @@ func (s *server) applyConfigRollback(w http.ResponseWriter, r *http.Request, acc
 		s.notifyRuntimeConfigChange(r.Context(), db.NotifyAppEnvChanged, acct, app, kind, restore.Finish.Scope, write.Key)
 	}
 	if restore.ExpectedRevision != nil {
-		if len(restore.Variables) > 0 {
+		if len(restore.Variables) > 0 || len(restore.Secrets) > 0 {
 			out.Change = &api.ConfigChangeReceipt{Revision: revision.Revision, Guard: revision.RestoreGuard}
 		}
 	} else {
@@ -312,5 +326,26 @@ func secretDifferences(target, current map[string]state.ConfigSecretFingerprint)
 		out = append(out, api.ConfigSecretDifference{Key: key, TargetVersion: target[key].Version, CurrentVersion: current[key].Version})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// secretsAddedSince lists, sorted, the secrets current holds that target did
+// not.
+func secretsAddedSince(target, current map[string]state.ConfigSecretFingerprint) []string {
+	var out []string
+	for key := range current {
+		if _, ok := target[key]; !ok {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func withoutSecrets(secrets map[string]state.ConfigSecretFingerprint, keys []string) map[string]state.ConfigSecretFingerprint {
+	out := maps.Clone(secrets)
+	for _, key := range keys {
+		delete(out, key)
+	}
 	return out
 }
