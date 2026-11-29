@@ -1784,6 +1784,21 @@ sdk-check: ## CI gate: every OpenAPI route has a typed SDK method on pkg/api.Cli
 object-storage-qualify: ## Operator-only: run the opt-in live object-storage provider qualification
 	@FAAS_OBJECT_STORAGE_LIVE_TEST=1 $(GO) test ./pkg/objectstorage -run '^TestLiveProviderQualification$$' -count=1 -v
 
+.PHONY: object-storage-download-qualify
+object-storage-download-qualify: ## Operator-only: record live verified-download qualification for one backend
+	@python3 scripts/ops/s3_download_qualification.py record --go "$(GO)" \
+		--config "$${FAAS_OBJECT_STORAGE_CONFIG:?set the isolated qualification config}" \
+		--backend "$${FAAS_OBJECT_STORAGE_TEST_BACKEND:?set the backend ID}" \
+		--region "$${FAAS_OBJECT_STORAGE_TEST_REGION:?set the backend region}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
+
+.PHONY: object-storage-download-preflight
+object-storage-download-preflight: ## Read-only: check the candidate registry for matching live download qualification
+	@python3 scripts/ops/s3_download_qualification.py check \
+		--config "$${GREGALE_S3_RELEASE_CONFIG:?set the candidate storage registry}" \
+		--commit "$${GREGALE_S3_RELEASE_COMMIT:?set the candidate release commit}" \
+		--evidence-dir "$${GREGALE_S3_DOWNLOAD_EVIDENCE_DIR:?set the evidence directory}"
+
 .PHONY: object-storage-gateway-smoke
 object-storage-gateway-smoke: ## Operator-only: exercise s3.gregale.dev and delete all temporary data
 	@deploy/scripts/s3-gateway-smoke.sh

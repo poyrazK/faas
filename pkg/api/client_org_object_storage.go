@@ -17,6 +17,13 @@ func (c *Client) GetOrgObjectStorageUsage(ctx context.Context, organization stri
 	return out, err
 }
 
+func (c *Client) GetOrgObjectBucketUploadCapacity(ctx context.Context, organization, slug, bucket string) (ObjectBucketUploadCapacity, error) {
+	var out ObjectBucketUploadCapacity
+	path := orgObjectBucketsPath(organization, slug) + "/" + url.PathEscape(bucket) + "/upload-capacity"
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 func (c *Client) ListOrgObjectBuckets(ctx context.Context, organization, slug string) (ObjectBucketList, error) {
 	var out ObjectBucketList
 	err := c.do(ctx, http.MethodGet, orgObjectBucketsPath(organization, slug), nil, &out)

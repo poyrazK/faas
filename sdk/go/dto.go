@@ -120,6 +120,7 @@ type (
 	UsageSummaryResponse          = api.UsageSummaryResponse
 	ExecutionUsageSummaryResponse = api.ExecutionUsageSummaryResponse
 	AccountUsageResponse          = api.AccountUsageResponse
+	ObjectBucketUploadCapacity    = api.ObjectBucketUploadCapacity
 	ObjectStorageUsageResponse    = api.ObjectStorageUsageResponse
 	ManagedPostgresUsageResponse  = api.ManagedPostgresUsageResponse
 
