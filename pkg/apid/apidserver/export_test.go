@@ -88,6 +88,10 @@ import (
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
 
+var ValidateWebhookURL = validateWebhookURL
+
+var WebhookTargetProblem = webhookTargetProblem
+
 var CronResidentSecondsPerMonth = cronResidentSecondsPerMonth
 
 // SealNotificationChannel validates a channel create request (ADR-749).
@@ -2831,3 +2835,16 @@ func PlanWorkloadReleaseCommand(scanDir string, workloads []reposcan.Workload, w
 	s := &server{releasePhaseOff: releasePhaseOff}
 	return s.planWorkloadReleaseCommand(scanDir, workloads, workload)
 }
+
+// ValidateAlertFailureFilter exposes the ADR-045 amendment 1 filter check.
+func ValidateAlertFailureFilter(ctx context.Context, store interface {
+	JobGetByName(ctx context.Context, accountID, name string) (state.Job, error)
+	CronByID(ctx context.Context, id string) (state.Cron, error)
+}, rule state.AlertRule, lookup bool) *api.Problem {
+	return validateAlertFailureFilter(ctx, store, rule, lookup)
+}
+
+var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProblem
+var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
+
+var OverriddenEnvKeyProblem = overriddenEnvKeyProblem

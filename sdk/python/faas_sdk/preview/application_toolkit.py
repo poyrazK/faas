@@ -103,9 +103,7 @@ class ApplicationToolkit(Generic[A]):
         tools: dict[str, _Tool[A]] = {}
         resources: dict[str, _Resource] = {}
         resource_names: set[str] = set()
-        pipelines: dict[
-            str, tuple[JobContract[Any, Any], list[str], PipelineTaskRevision | None, dict[str, Any] | None]
-        ] = {}
+        pipelines: dict[str, tuple[JobContract[Any, Any], list[str], PipelineTaskRevision | None, dict[str, Any] | None]] = {}
         defaults: set[str] = set()
         for mount in mounts:
             descriptors = mount.adapter.tools
@@ -137,9 +135,8 @@ class ApplicationToolkit(Generic[A]):
                     contract = JobContract[Any, Any](metadata["spec"])
                     start = tools[tool + "_start"].descriptor["inputSchema"].get("properties", {})
                     result = tools[tool + "_result"].descriptor["outputSchema"].get("properties", {})
-                    if job_value_hash(start.get("input")) != job_value_hash(contract.spec["input"]) or job_value_hash(
-                        result.get("output")
-                    ) != job_value_hash(contract.spec["output"]):
+                    if (job_value_hash(start.get("input")) != job_value_hash(contract.spec["input"])
+                            or job_value_hash(result.get("output")) != job_value_hash(contract.spec["output"])):
                         raise ValueError("Pipeline contract does not match the mounted tool schemas")
                     revision = _revision(metadata["revision"]) if "revision" in metadata else None
                     if revision and revision["starts"] == "default":
@@ -192,18 +189,11 @@ class ApplicationToolkit(Generic[A]):
                 resource = self._resources[uri]
                 if _allowed(access, resource.scopes):
                     template = resource.template
-                    artifacts.append(
-                        PipelineTaskArtifactDescriptor(
-                            name=template["name"],
-                            description=template["description"],
-                            mimeType=template["mimeType"],
-                        )
-                    )
+                    artifacts.append(PipelineTaskArtifactDescriptor(
+                        name=template["name"], description=template["description"], mimeType=template["mimeType"],
+                    ))
             entry = _PipelineContractEntry(
-                tool=tool,
-                contract=contract.spec,
-                contract_sha256=contract.sha256,
-                artifacts=artifacts,
+                tool=tool, contract=contract.spec, contract_sha256=contract.sha256, artifacts=artifacts,
             )
             if revision:
                 entry["revision"] = copy.deepcopy(revision)

@@ -100,6 +100,7 @@ func (m *MemStore) LinkAPIConsumerIdentity(_ context.Context, in APIConsumerIden
 		if ok {
 			previous.ExternalRef = linkedConsumerRef(previous.ID)
 			m.apiConsumers[previous.ID] = previous
+			m.cascadeConsumerRevocationLocked(previous)
 		}
 		id.ConsumerID, id.UpdatedAt = target.ID, now
 		m.apiConsumerIdentities[key] = id

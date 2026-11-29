@@ -184,15 +184,7 @@ class PostgresPipelineTaskStore:
 
     @staticmethod
     def _args(namespace: str, owner: str, row: _NewBinding) -> list[object]:
-        return [
-            namespace,
-            owner,
-            row["tool_name"],
-            row["request_id"],
-            row["receipt_identity"],
-            row["task_id"],
-            row["ttl_ms"],
-        ]
+        return [namespace, owner, row["tool_name"], row["request_id"], row["receipt_identity"], row["task_id"], row["ttl_ms"]]
 
     async def bind(self, namespace: str, owner: str, row: _NewBinding) -> PipelineTaskBinding | None:
         return await self._one("task_bind", self._args(namespace, owner, row))
@@ -280,18 +272,11 @@ class PipelineTasks(Generic[A]):
         self._linked_store: _LinkedTaskStore | None = None
         self._recovery_scopes: tuple[str, ...] = ()
         if recovery is not None:
-            if (
-                not isinstance(recovery, PipelineTaskRecoveryPolicy)
-                or not callable(recovery.prepare)
-                or isinstance(recovery.scopes, str)
-                or not recovery.scopes
-                or any(
-                    not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope)
-                    for scope in recovery.scopes
-                )
+            if (not isinstance(recovery, PipelineTaskRecoveryPolicy) or not callable(recovery.prepare)
+                or isinstance(recovery.scopes, str) or not recovery.scopes
+                or any(not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope) for scope in recovery.scopes)
                 or len(set(recovery.scopes)) != len(recovery.scopes)
-                or any(not callable(getattr(store, method, None)) for method in ("load_linked", "bind_linked"))
-            ):
+                or any(not callable(getattr(store, method, None)) for method in ("load_linked", "bind_linked"))):
                 raise QueryToolError("invalid_input")
             self._linked_store = cast(_LinkedTaskStore, store)
             self._recovery_scopes = tuple(recovery.scopes)
@@ -300,22 +285,16 @@ class PipelineTasks(Generic[A]):
         if handoffs is not None:
             if (
                 not isinstance(handoffs, PipelineTaskHandoffSettings)
-                or isinstance(handoffs.scopes, str)
-                or not handoffs.scopes
-                or any(
-                    not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope)
-                    for scope in handoffs.scopes
-                )
+                or isinstance(handoffs.scopes, str) or not handoffs.scopes
+                or any(not isinstance(scope, str) or not re.fullmatch(r"[\x21\x23-\x5b\x5d-\x7e]{1,128}", scope) for scope in handoffs.scopes)
                 or len(set(handoffs.scopes)) != len(handoffs.scopes)
                 or any(not callable(getattr(handoffs.store, method, None)) for method in ("grant", "load", "revoke"))
             ):
                 raise QueryToolError("invalid_input")
             self._handoff_scopes = tuple(handoffs.scopes)
         self._approvals = dict(approval_handoffs or {})
-        if any(
-            not handoffs or tool + "_start" not in self._starts or not isinstance(approval, PipelineTaskApproval)
-            for tool, approval in self._approvals.items()
-        ):
+        if any(not handoffs or tool + "_start" not in self._starts or not isinstance(approval, PipelineTaskApproval)
+               for tool, approval in self._approvals.items()):
             raise QueryToolError("invalid_input")
         self._manifest_resource_uri = PIPELINE_TASK_MANIFEST_URI if publish_manifest is True else None
 
@@ -394,10 +373,9 @@ class PipelineTasks(Generic[A]):
             raise QueryToolError("not_found")
         if (
             not _task_id(row["task_id"])
-            or (
-                "replaces_task_id" in row
-                and (not _task_id(row["replaces_task_id"]) or row["replaces_task_id"] == row["task_id"])
-            )
+            or ("replaces_task_id" in row and (
+                not _task_id(row["replaces_task_id"]) or row["replaces_task_id"] == row["task_id"]
+            ))
             or row["tool_name"] not in self._starts
             or not _uuid(row["request_id"])
             or not _hash(row["receipt_identity"])
@@ -511,51 +489,33 @@ class PipelineTasks(Generic[A]):
                 raise
             if content["state"] != "failed" or content.get("source_failure") != "source_unavailable" or run_id is None:
                 return self._recovery_error("recovery_blocked")
-            entry = next(
-                (item for item in self._toolkit.list_pipeline_contracts(caller.access) if item["tool"] == tool), None
-            )
+            entry = next((item for item in self._toolkit.list_pipeline_contracts(caller.access) if item["tool"] == tool), None)
             if entry is None or entry["contract_sha256"] != args["expected_contract_sha256"]:
                 return self._recovery_error("revision_unavailable")
             contract_hash = entry["contract_sha256"]
             request_id = _recovery_request_id(self._key, owner, original["task_id"], args["recovery_request_id"])
             lookup = _TaskRequest(tool_name=tool + "_start", request_id=request_id)
             previous = await store.load_linked(self._namespace, owner, lookup)
-            existing = await self._toolkit.call(
-                tool + "_status", {"request_id": request_id}, caller.access, timeout=left()
-            )
+            existing = await self._toolkit.call(tool + "_status", {"request_id": request_id}, caller.access, timeout=left())
             if existing.get("isError"):
                 return self._recovery_error("not_found")
 
             async def link(receipt_identity: str, retained: PipelineTaskBinding | None = None) -> PipelineTaskHandle:
                 if retained is None:
                     left()
-                    retained = await store.bind_linked(
-                        self._namespace,
-                        owner,
-                        _NewLinkedBinding(
-                            **lookup,
-                            task_id=str(uuid.uuid4()),
-                            receipt_identity=receipt_identity,
-                            ttl_ms=self._ttl_ms,
-                            replaces_task_id=original["task_id"],
-                        ),
-                    )
+                    retained = await store.bind_linked(self._namespace, owner, _NewLinkedBinding(
+                        **lookup, task_id=str(uuid.uuid4()), receipt_identity=receipt_identity, ttl_ms=self._ttl_ms,
+                        replaces_task_id=original["task_id"],
+                    ))
                 row = self._bound(retained, lookup)
                 if row["receipt_identity"] != receipt_identity or row.get("replaces_task_id") != original["task_id"]:
                     raise QueryToolError("not_found")
                 return _LinkedTaskHandle(
-                    **self._frame(row, "Pipeline replacement accepted"),
-                    resultType="task",
-                    status="working",
-                    _meta={
-                        "io.gregale/pipeline-recovery": _PipelineReplacement(
-                            replaces_task_id=original["task_id"],
-                            request_id=request_id,
-                            tool=tool,
-                            contract_sha256=contract_hash,
-                            recovery_request_id=args["recovery_request_id"],
-                        )
-                    },
+                    **self._frame(row, "Pipeline replacement accepted"), resultType="task", status="working",
+                    _meta={"io.gregale/pipeline-recovery": _PipelineReplacement(
+                        replaces_task_id=original["task_id"], request_id=request_id, tool=tool, contract_sha256=contract_hash,
+                        recovery_request_id=args["recovery_request_id"],
+                    )},
                 )
 
             view = existing.get("structuredContent")
@@ -566,59 +526,30 @@ class PipelineTasks(Generic[A]):
                 return self._recovery_error("not_found")
             if ("revision" in entry and entry["revision"]["starts"] == "retained") or "preview" not in entry:
                 return self._recovery_error("recovery_blocked")
-            prepared = await recovery.prepare(
-                PipelineTaskRecoverySource(
-                    task_id=original["task_id"],
-                    tool=tool,
-                    request_id=original["request_id"],
-                    run_id=run_id,
-                    receipt_identity=identity,
-                    failure="source_unavailable",
-                ),
-                caller.access.principal,
-                left(),
-            )
-            if (
-                not isinstance(prepared, dict)
-                or "input" not in prepared
-                or not _hash(prepared.get("previous_source_sha256"))
-            ):
+            prepared = await recovery.prepare(PipelineTaskRecoverySource(
+                task_id=original["task_id"], tool=tool, request_id=original["request_id"],
+                run_id=run_id, receipt_identity=identity, failure="source_unavailable",
+            ), caller.access.principal, left())
+            if not isinstance(prepared, dict) or "input" not in prepared or not _hash(prepared.get("previous_source_sha256")):
                 return self._recovery_error("recovery_blocked")
-            arguments = {
-                "request_id": request_id,
-                "input": prepared["input"],
-                "expected_contract_sha256": contract_hash,
-            }
+            arguments = {"request_id": request_id, "input": prepared["input"], "expected_contract_sha256": contract_hash}
             if confirm:
                 arguments["preview_token"] = args["preview_token"]
             result = await self._toolkit.call(
-                lookup["tool_name"] if confirm else tool + "_preview",
-                arguments,
-                caller.access,
-                timeout=left(),
+                lookup["tool_name"] if confirm else tool + "_preview", arguments, caller.access, timeout=left(),
             )
             if result.get("isError"):
                 return result
             if not confirm:
                 preview = result.get("structuredContent")
                 token = preview.get("preview_token") if isinstance(preview, dict) else None
-                if (
-                    not isinstance(preview, dict)
-                    or "summary" not in preview
-                    or not isinstance(token, str)
-                    or not re.fullmatch(_TOKEN_PATTERN, token)
-                    or preview.get("expires_at") != int(token.split(".", 1)[0])
-                ):
+                if (not isinstance(preview, dict) or "summary" not in preview or not isinstance(token, str)
+                    or not re.fullmatch(_TOKEN_PATTERN, token) or preview.get("expires_at") != int(token.split(".", 1)[0])):
                     raise QueryToolError("invalid_output")
                 captured = {name: preview[name] for name in ("summary", "preview_token", "expires_at")} | {
-                    "replaces_task_id": original["task_id"],
-                    "previous_source_sha256": prepared["previous_source_sha256"],
+                    "replaces_task_id": original["task_id"], "previous_source_sha256": prepared["previous_source_sha256"],
                 }
-                return {
-                    "isError": False,
-                    "structuredContent": captured,
-                    "content": [{"type": "text", "text": _json(captured)}],
-                }
+                return {"isError": False, "structuredContent": captured, "content": [{"type": "text", "text": _json(captured)}]}
             started, receipt_identity, _ = _receipt(result, tool, request_id)
             if started["state"] not in ("started", "start_unknown"):
                 raise QueryToolError("invalid_output")
@@ -627,20 +558,12 @@ class PipelineTasks(Generic[A]):
         return await self._scoped(timeout, work)
 
     async def grant_handoff(
-        self,
-        task_id: str,
-        caller: PipelineTaskCaller[A],
-        *,
-        reviewer_subject: str,
-        ttl_ms: int,
-        timeout: float,
+        self, task_id: str, caller: PipelineTaskCaller[A], *, reviewer_subject: str, ttl_ms: int, timeout: float,
     ) -> PipelineTaskHandoff:
         settings = self._handoffs
         if (
-            settings is None
-            or not isinstance(reviewer_subject, str)
-            or not 1 <= len(reviewer_subject) <= 2048
-            or not _positive(ttl_ms, _MAX_TTL)
+            settings is None or not isinstance(reviewer_subject, str)
+            or not 1 <= len(reviewer_subject) <= 2048 or not _positive(ttl_ms, _MAX_TTL)
         ):
             raise QueryToolError("invalid_input")
 
@@ -649,29 +572,16 @@ class PipelineTasks(Generic[A]):
             row, tool, _, content, _, run_id = await self._read_task(task_id, caller, left)
             pending = content.get("approval")
             approval = content["state"] == "awaiting_approval"
-            provider = (
-                self._approvals.get(tool)
-                if approval
-                else self._forms.get(tool)
-                if content["state"] == "awaiting_input"
-                else None
-            )
+            provider = self._approvals.get(tool) if approval else self._forms.get(tool) if content["state"] == "awaiting_input" else None
             if (
-                not provider
-                or not run_id
-                or not isinstance(pending, dict)
-                or not _hash(pending.get("id"))
-                or not isinstance(pending.get("expires_at"), str)
+                not provider or not run_id or not isinstance(pending, dict)
+                or not _hash(pending.get("id")) or not isinstance(pending.get("expires_at"), str)
             ):
                 raise QueryToolError("not_found")
             gate = await provider.inspect(pending["id"], caller.access.principal, timeout=left())
             if (
-                gate is None
-                or gate.kind != ("approval" if approval else "input")
-                or gate.id != pending["id"]
-                or gate.run_id != run_id
-                or gate.decision is not None
-                or not _hash(gate.binding_sha256)
+                gate is None or gate.kind != ("approval" if approval else "input") or gate.id != pending["id"] or gate.run_id != run_id
+                or gate.decision is not None or not _hash(gate.binding_sha256)
             ):
                 raise QueryToolError("not_found")
             now = datetime.now(UTC)
@@ -686,14 +596,9 @@ class PipelineTasks(Generic[A]):
             if expires <= now:
                 raise QueryToolError("not_found")
             intent = PipelineTaskHandoffRecord(
-                id=str(uuid.uuid4()),
-                issuer_hash=issuer,
+                id=str(uuid.uuid4()), issuer_hash=issuer,
                 reviewer_hash=_reviewer(self._key, self._namespace, caller.resource, reviewer_subject),
-                task_id=task_id,
-                tool=tool,
-                run_id=run_id,
-                gate_id=gate.id,
-                binding_sha256=gate.binding_sha256,
+                task_id=task_id, tool=tool, run_id=run_id, gate_id=gate.id, binding_sha256=gate.binding_sha256,
                 expires_at=expires.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             )
             left()
@@ -731,31 +636,20 @@ class PipelineTasks(Generic[A]):
         if raw is None:
             return None
         row = _parse_handoff(raw)
-        if (
-            row["id"] != id
-            or row["reviewer_hash"] != reviewer
-            or datetime.fromisoformat(row["expires_at"]) <= datetime.now(UTC)
-        ):
+        if (row["id"] != id or row["reviewer_hash"] != reviewer
+            or datetime.fromisoformat(row["expires_at"]) <= datetime.now(UTC)):
             return None
         return row
 
     async def _handoff_gate(
-        self,
-        row: PipelineTaskHandoffRecord,
-        caller: PipelineTaskCaller[A],
-        left: Callable[[], float],
-        *,
-        retry: bool,
+        self, row: PipelineTaskHandoffRecord, caller: PipelineTaskCaller[A], left: Callable[[], float], *, retry: bool,
     ) -> tuple[_Gate, PipelineTaskInputForm[A]] | None:
         form = self._form_for(row["tool"], caller.access)
         if form is None:
             return None
         gate = await form.inspect(row["gate_id"], caller.access.principal, timeout=left())
         if (
-            gate is None
-            or gate.kind != "input"
-            or gate.id != row["gate_id"]
-            or gate.run_id != row["run_id"]
+            gate is None or gate.kind != "input" or gate.id != row["gate_id"] or gate.run_id != row["run_id"]
             or gate.binding_sha256 != row["binding_sha256"]
             or (not gate.can_decide and not (retry and gate.decision == "submitted"))
         ):
@@ -763,39 +657,25 @@ class PipelineTasks(Generic[A]):
         return gate, form
 
     async def _approval_gate(
-        self,
-        row: PipelineTaskHandoffRecord,
-        caller: PipelineTaskCaller[A],
-        left: Callable[[], float],
-        *,
-        retry: bool,
+        self, row: PipelineTaskHandoffRecord, caller: PipelineTaskCaller[A], left: Callable[[], float], *, retry: bool,
     ) -> tuple[PipelineGateView[Any, Any], PipelineTaskApproval[Any, Any, A]] | None:
         approval = self._approvals.get(row["tool"])
         if approval is None or not all(scope in caller.access.scopes for scope in approval.scopes):
             return None
         gate = await approval.inspect(row["gate_id"], caller.access.principal, timeout=left())
         if (
-            gate is None
-            or gate.kind != "approval"
-            or gate.id != row["gate_id"]
-            or gate.run_id != row["run_id"]
+            gate is None or gate.kind != "approval" or gate.id != row["gate_id"] or gate.run_id != row["run_id"]
             or gate.binding_sha256 != row["binding_sha256"]
             or not (gate.can_decide or (retry and gate.decision and gate.decision.state in ("approved", "rejected")))
         ):
             return None
         return gate, approval
 
-    async def _call_approval(
-        self, name: str, args: Any, caller: PipelineTaskCaller[A], timeout: float
-    ) -> dict[str, Any]:
+    async def _call_approval(self, name: str, args: Any, caller: PipelineTaskCaller[A], timeout: float) -> dict[str, Any]:
         decide = name == WIRE["task_handoff"]["decide"]["name"]
         expected = {"handoff_id", "state", "input", "decision_key"} if decide else {"handoff_id"}
-        if (
-            not isinstance(args, dict)
-            or set(args) != expected
-            or not _task_id(args["handoff_id"])
-            or (decide and (not _hash(args["decision_key"]) or args["state"] not in ("approved", "rejected")))
-        ):
+        if (not isinstance(args, dict) or set(args) != expected or not _task_id(args["handoff_id"])
+            or (decide and (not _hash(args["decision_key"]) or args["state"] not in ("approved", "rejected")))):
             raise QueryToolError("invalid_input")
         id = args["handoff_id"]
 
@@ -813,39 +693,19 @@ class PipelineTasks(Generic[A]):
                 if not hmac.compare_digest(args["decision_key"], key):
                     raise QueryToolError("invalid_input")
                 state: PipelineTaskApprovalChoice = args["state"]
-                decided_at = await approval.decide(
-                    gate.id,
-                    gate.binding_sha256,
-                    state,
-                    args["input"],
-                    caller.access.principal,
-                    {
-                        "namespace": self._namespace,
-                        "id": id,
-                        "reviewer_hash": reviewer,
-                        "run_id": row["run_id"],
-                    },
-                    timeout=left(),
-                )
+                decided_at = await approval.decide(gate.id, gate.binding_sha256, state, args["input"], caller.access.principal, {
+                    "namespace": self._namespace, "id": id, "reviewer_hash": reviewer, "run_id": row["run_id"],
+                }, timeout=left())
                 content = {"handoff_id": id, "state": state, "decided_at": decided_at}
             else:
                 if await self._active_handoff(id, reviewer, left) != row:
                     raise QueryToolError("not_found")
                 view = PipelineTaskApprovalView(
-                    handoff_id=id,
-                    expires_at=row["expires_at"],
-                    title=approval.title,
-                    review=gate.review,
-                    review_sha256=review_digest,
-                    contract_sha256=approval.contract_sha256,
-                    decision_key=key,
+                    handoff_id=id, expires_at=row["expires_at"], title=approval.title, review=gate.review,
+                    review_sha256=review_digest, contract_sha256=approval.contract_sha256, decision_key=key,
                 )
                 content = dict(view)
-            return {
-                "isError": False,
-                "structuredContent": content,
-                "content": [{"type": "text", "text": _json(content)}],
-            }
+            return {"isError": False, "structuredContent": content, "content": [{"type": "text", "text": _json(content)}]}
 
         return await self._scoped(timeout, work)
 
@@ -854,11 +714,8 @@ class PipelineTasks(Generic[A]):
         scan = getattr(settings.store, "scan", None) if settings is not None else None
         if not callable(scan):
             raise QueryToolError("not_found")
-        if (
-            not isinstance(args, dict)
-            or set(args) - {"cursor", "page_size", "include_approvals"}
-            or type(args.get("include_approvals", False)) is not bool
-        ):
+        if (not isinstance(args, dict) or set(args) - {"cursor", "page_size", "include_approvals"}
+            or type(args.get("include_approvals", False)) is not bool):
             raise QueryToolError("invalid_input")
         size = args.get("page_size", 20)
         if not _positive(size, _PAGE_LIMIT):
@@ -882,14 +739,8 @@ class PipelineTasks(Generic[A]):
                 after = position
                 scanned += 1
                 opened = await self._handoff_gate(row, caller, left, retry=False)
-                approved = (
-                    await self._approval_gate(row, caller, left, retry=False)
-                    if opened is None and include_approvals
-                    else None
-                )
-                if (opened is None and approved is None) or await self._active_handoff(
-                    row["id"], reviewer, left
-                ) != row:
+                approved = await self._approval_gate(row, caller, left, retry=False) if opened is None and include_approvals else None
+                if (opened is None and approved is None) or await self._active_handoff(row["id"], reviewer, left) != row:
                     continue
                 item = PipelineTaskHandoffSummary(handoff_id=row["id"], expires_at=row["expires_at"], question="")
                 if opened is not None:
@@ -899,15 +750,11 @@ class PipelineTasks(Generic[A]):
                 items.append(item)
                 if len(items) == size:
                     break
-            return PipelineTaskHandoffPage(
-                items=items, next_cursor=_cursor(self._key, cursor_binding, after) if scanned < len(rows) else None
-            )
+            return PipelineTaskHandoffPage(items=items, next_cursor=_cursor(self._key, cursor_binding, after) if scanned < len(rows) else None)
 
         return await self._scoped(timeout, work)
 
-    async def call_handoff(
-        self, name: str, args: Any, caller: PipelineTaskCaller[A], *, timeout: float
-    ) -> dict[str, Any]:
+    async def call_handoff(self, name: str, args: Any, caller: PipelineTaskCaller[A], *, timeout: float) -> dict[str, Any]:
         settings = self._handoffs
         tools = WIRE["task_handoff"]
         if name == tools["list"]["name"]:
@@ -935,45 +782,21 @@ class PipelineTasks(Generic[A]):
             if submit:
                 if not isinstance(args["request_key"], str):
                     raise QueryToolError("invalid_input")
-                gate_id, binding, value = _parse_form_reply(
-                    self._key,
-                    anchor,
-                    {
-                        args["request_key"]: {"action": "accept", "content": args["input"]},
-                    },
-                )
+                gate_id, binding, value = _parse_form_reply(self._key, anchor, {
+                    args["request_key"]: {"action": "accept", "content": args["input"]},
+                })
                 if gate_id != gate.id or binding != gate.binding_sha256:
                     raise QueryToolError("invalid_input")
-                await form.submit_handoff(
-                    gate_id,
-                    binding,
-                    value,
-                    caller.access.principal,
-                    {
-                        "namespace": self._namespace,
-                        "id": id,
-                        "reviewer_hash": reviewer,
-                        "run_id": row["run_id"],
-                    },
-                    timeout=left(),
-                )
+                await form.submit_handoff(gate_id, binding, value, caller.access.principal, {
+                    "namespace": self._namespace, "id": id, "reviewer_hash": reviewer, "run_id": row["run_id"],
+                }, timeout=left())
             elif await self._active_handoff(id, reviewer, left) != row:
                 raise QueryToolError("not_found")
-            content = (
-                {"handoff_id": id, "submitted": True}
-                if submit
-                else {
-                    "handoff_id": id,
-                    "expires_at": row["expires_at"],
-                    "form": form.request,
-                    "request_key": _form_key(self._key, anchor, gate.id, gate.binding_sha256),
-                }
-            )
-            return {
-                "isError": False,
-                "structuredContent": content,
-                "content": [{"type": "text", "text": _json(content)}],
+            content = {"handoff_id": id, "submitted": True} if submit else {
+                "handoff_id": id, "expires_at": row["expires_at"], "form": form.request,
+                "request_key": _form_key(self._key, anchor, gate.id, gate.binding_sha256),
             }
+            return {"isError": False, "structuredContent": content, "content": [{"type": "text", "text": _json(content)}]}
 
         return await self._scoped(timeout, work)
 

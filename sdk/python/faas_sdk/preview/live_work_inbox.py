@@ -190,13 +190,8 @@ def watch_work_inbox(
 ) -> AsyncIterator[LiveWorkInboxSnapshot]:
     """Each iterator owns its subscription and emits verified current snapshots."""
     return _watch_inbox_snapshots(
-        target=target,
-        source=source,
-        load_snapshot=load_snapshot,
-        timeout=timeout,
-        refresh_interval=refresh_interval,
-        max_snapshots=max_snapshots,
-        parse=parse_live_work_inbox_snapshot,
+        target=target, source=source, load_snapshot=load_snapshot, timeout=timeout,
+        refresh_interval=refresh_interval, max_snapshots=max_snapshots, parse=parse_live_work_inbox_snapshot,
     )
 
 

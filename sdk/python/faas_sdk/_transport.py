@@ -458,9 +458,7 @@ def build_async_chain(
     attempt = AsyncLoggingTransport(AsyncIdempotencyTransport(observed), logger=options.logger)
     default_retry = RetryPolicy(
         max_attempts=max(0, min(int(options.retry.max_attempts), 8)) + 1,
-        backoff=min(options.retry.backoff, 8.0)
-        if math.isfinite(options.retry.backoff) and options.retry.backoff > 0
-        else 0.1,
+        backoff=min(options.retry.backoff, 8.0) if math.isfinite(options.retry.backoff) and options.retry.backoff > 0 else 0.1,
     )
     return AsyncRequestTransport(chain, attempt, observed, default_retry)
 
@@ -502,7 +500,11 @@ def install_chain(
         )
         client.set_httpx_client(new_inner)
     # Async chain.
-    async_inner = client.get_async_httpx_client() if hasattr(client, "get_async_httpx_client") else None
+    async_inner = (
+        client.get_async_httpx_client()
+        if hasattr(client, "get_async_httpx_client")
+        else None
+    )
     if async_inner is not None and hasattr(client, "set_async_httpx_client"):
         user_async_transport = getattr(async_inner, "_transport", None)
         if not isinstance(user_async_transport, httpx.AsyncBaseTransport):

@@ -727,6 +727,7 @@ export type { MCPReadinessRole } from './models/MCPReadinessRole.js';
 export type { MCPReadinessSnapshot } from './models/MCPReadinessSnapshot.js';
 export type { MCPResourcePolicy } from './models/MCPResourcePolicy.js';
 export type { MCPToolLimit } from './models/MCPToolLimit.js';
+export type { MCPToolScanFinding } from './models/MCPToolScanFinding.js';
 export type { MemberListResponse } from './models/MemberListResponse.js';
 export type { MFAConfirmRequest } from './models/MFAConfirmRequest.js';
 export type { MFAConfirmResponse } from './models/MFAConfirmResponse.js';

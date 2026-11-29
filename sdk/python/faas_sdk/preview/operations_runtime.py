@@ -225,12 +225,8 @@ class GregaleOperations:
     async def _report(self, suffix: str, body: dict) -> OperationResponse:
         return OperationResponse.from_dict(await self._report_json(suffix, body))
 
-    async def validate_workflow_states(
-        self, batch: OperationWorkflowStateValidationRequest
-    ) -> OperationWorkflowStateValidationResponse:
-        return OperationWorkflowStateValidationResponse.from_dict(
-            await self._report_json("workflow-states/validate", batch.to_dict())
-        )
+    async def validate_workflow_states(self, batch: OperationWorkflowStateValidationRequest) -> OperationWorkflowStateValidationResponse:
+        return OperationWorkflowStateValidationResponse.from_dict(await self._report_json("workflow-states/validate", batch.to_dict()))
 
     async def control(self) -> OperationExecutionControlResponse:
         """Observe cancellation and time bounds without renewing or settling work.
@@ -252,10 +248,7 @@ class GregaleOperations:
             or type(control.cancellation_requested) is not bool
             or type(control.poll_after_ms) is not int
             or not 100 <= control.poll_after_ms <= 1000
-            or any(
-                value.utcoffset() is None
-                for value in (control.observed_at, control.deadline_at, control.lease_expires_at)
-            )
+            or any(value.utcoffset() is None for value in (control.observed_at, control.deadline_at, control.lease_expires_at))
             or control.lease_expires_at > control.deadline_at
         ):
             raise ValueError("Invalid operation control observation")

@@ -19,7 +19,7 @@ import time
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -55,14 +55,9 @@ def _valid_event_properties(properties: Any) -> bool:
     if not isinstance(properties, dict) or len(properties) > _EVENT_MAX_PROPERTIES:
         return False
     return all(
-        isinstance(k, str)
-        and _EVENT_PROPERTY_KEY.match(k)
-        and isinstance(v, str)
-        and len(v.encode()) <= _EVENT_PROPERTY_MAX_BYTES
+        isinstance(k, str) and _EVENT_PROPERTY_KEY.match(k) and isinstance(v, str) and len(v.encode()) <= _EVENT_PROPERTY_MAX_BYTES
         for k, v in properties.items()
     )
-
-
 GREGALE_FLAG_KILLS_HEADER = "X-Faas-Flag-Kills"
 GREGALE_FLAG_COHORTS_HEADER = "X-Faas-Flag-Cohorts"
 _APP_ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -76,14 +71,7 @@ _CUSTOMER_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 _FLAG_KEY = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _FALLBACK_REASONS = {"flag_missing", "configuration_stale", "type_mismatch", "killed"}
-_DECISION_REASONS = _FALLBACK_REASONS | {
-    "default",
-    "disabled",
-    "customer_missing",
-    "subject_missing",
-    "rule_match",
-    "holdout",
-}
+_DECISION_REASONS = _FALLBACK_REASONS | {"default", "disabled", "customer_missing", "subject_missing", "rule_match", "holdout"}
 _MAX_SAFE_INTEGER = 9_007_199_254_740_991
 _MAX_FLAGS = 100
 _MAX_GROUPS = 100
@@ -186,9 +174,7 @@ def flag_holdout_bucket(seed: str, customer: str) -> int:
     return _bucket_of(seed, "holdout", customer)
 
 
-def _experiment_gate(
-    bundle: Mapping[str, Any], experiment: Mapping[str, Any], customer: str, subject: str | None
-) -> tuple[bool, bool]:
+def _experiment_gate(bundle: Mapping[str, Any], experiment: Mapping[str, Any], customer: str, subject: str | None) -> tuple[bool, bool]:
     """Whether the unit is in the experiment's layer slice, and whether the holdout holds the customer out."""
     layer_key = experiment.get("layer")
     if layer_key:
@@ -199,11 +185,7 @@ def _experiment_gate(
         if bucket < experiment.get("from", 0) or bucket >= experiment.get("to", 0):
             return False, False
     holdout = bundle.get("holdout")
-    held = (
-        bool(holdout)
-        and holdout["basis_points"] > 0
-        and flag_holdout_bucket(holdout["seed"], customer) < holdout["basis_points"]
-    )
+    held = bool(holdout) and holdout["basis_points"] > 0 and flag_holdout_bucket(holdout["seed"], customer) < holdout["basis_points"]
     return True, held
 
 
@@ -544,15 +526,11 @@ def validate_bundle(raw: Any) -> dict[str, Any]:
         return isinstance(value, str) and 1 <= len(value) <= 128
 
     holdout = raw.get("holdout")
-    if (
-        "holdout" in raw
-        and holdout is not None
-        and (
-            not isinstance(holdout, Mapping)
-            or not valid_seed(holdout.get("seed"))
-            or not _is_int(holdout.get("basis_points"))
-            or not 0 <= holdout["basis_points"] <= 2000
-        )
+    if "holdout" in raw and holdout is not None and (
+        not isinstance(holdout, Mapping)
+        or not valid_seed(holdout.get("seed"))
+        or not _is_int(holdout.get("basis_points"))
+        or not 0 <= holdout["basis_points"] <= 2000
     ):
         raise ValueError("Invalid Flags holdout")
     layers = raw.get("layers") or []
@@ -660,9 +638,7 @@ def validate_bundle(raw: Any) -> dict[str, Any]:
             ):
                 raise ValueError("Invalid Flags rule")
             experiment = rule.get("experiment")
-            if "experiment" in rule and not _valid_rule_experiment(
-                experiment, is_variant, rule, variant_keys, layer_keys
-            ):
+            if "experiment" in rule and not _valid_rule_experiment(experiment, is_variant, rule, variant_keys, layer_keys):
                 raise ValueError("Invalid Flags rule experiment")
             rule_ids.add(rule_id)
         normalized_flags.append(flag)
@@ -683,9 +659,7 @@ def validate_bundle(raw: Any) -> dict[str, Any]:
 _EXPERIMENT_KEY = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$")
 
 
-def _valid_rule_experiment(
-    x: Any, is_variant: bool, rule: Mapping[str, Any], variant_keys: set[str], layer_keys: set[str]
-) -> bool:
+def _valid_rule_experiment(x: Any, is_variant: bool, rule: Mapping[str, Any], variant_keys: set[str], layer_keys: set[str]) -> bool:
     if not isinstance(x, Mapping) or not is_variant or "value" in rule:
         return False
     unit = x.get("unit")
@@ -1031,7 +1005,7 @@ class GregaleFlags:
         ):
             self._events_dropped += 1
             return False
-        at = datetime.fromtimestamp(self._now() / 1000, tz=UTC).isoformat().replace("+00:00", "Z")
+        at = datetime.fromtimestamp(self._now() / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
         event: dict[str, Any] = {"name": name, "customer_id": request.customer, "at": at}
         if value:
             event["value"] = value
@@ -1099,16 +1073,9 @@ class GregaleFlags:
             self._events_dropped += 1
             return
         self._exposed[dedupe_key] = now
-        at = datetime.fromtimestamp(now / 1000, tz=UTC).isoformat().replace("+00:00", "Z")
+        at = datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
         self._exposures.append(
-            {
-                "flag": decision.flag,
-                "rule_id": decision.rule_id or "",
-                "variant": decision.value,
-                "customer_id": customer,
-                "subject": subject,
-                "at": at,
-            }
+            {"flag": decision.flag, "rule_id": decision.rule_id or "", "variant": decision.value, "customer_id": customer, "subject": subject, "at": at}
         )
 
     async def _flush_loop(self) -> None:

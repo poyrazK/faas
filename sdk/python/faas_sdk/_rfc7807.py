@@ -68,7 +68,9 @@ class FaasProblemError(Exception):
         self.problem = problem
         self.status = problem.status
         self.tx_id = problem.tx_id
-        super().__init__(f"{problem.status} {problem.title}: {problem.detail or ''}".rstrip())
+        super().__init__(
+            f"{problem.status} {problem.title}: {problem.detail or ''}".rstrip()
+        )
 
 
 #: `code: "not_found"` -> `ErrNotFound` (resource 404).

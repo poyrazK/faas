@@ -35,36 +35,21 @@ class AsyncObjectStorageBinding(_AsyncClientBinding[T, ObjectStorageClientConfig
     shutdown. Leases neither extend credential validity nor retry requests.
     """
 
-    def __init__(
-        self,
-        prefix: str,
-        factory: Callable[[ObjectStorageClientConfig, AsyncSecretReloadCancellation], Awaitable[T]],
-        *,
-        validate: Callable[[T, str, AsyncSecretReloadCancellation], Awaitable[None]],
-        retire: Callable[[T], Awaitable[None]],
-        on_retire_error: Callable[[ObjectStorageBindingError], None] | None = None,
-    ):
-        if (
-            not isinstance(prefix, str)
-            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,47}", prefix)
-            or not all(callable(hook) for hook in (factory, validate, retire))
-            or on_retire_error is not None
-            and not callable(on_retire_error)
-        ):
+    def __init__(self, prefix: str,
+                 factory: Callable[[ObjectStorageClientConfig, AsyncSecretReloadCancellation], Awaitable[T]], *,
+                 validate: Callable[[T, str, AsyncSecretReloadCancellation], Awaitable[None]],
+                 retire: Callable[[T], Awaitable[None]],
+                 on_retire_error: Callable[[ObjectStorageBindingError], None] | None = None):
+        if (not isinstance(prefix, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,47}", prefix)
+                or not all(callable(hook) for hook in (factory, validate, retire))
+                or on_retire_error is not None and not callable(on_retire_error)):
             raise ObjectStorageBindingError("Invalid async object-storage binding")
-        super().__init__(
-            lambda values: _configuration(prefix, values),
-            factory,
-            lambda config: config.bucket,
-            lambda message: ObjectStorageBindingError(f"Object-storage {message}"),
-            validate=validate,
-            retire=retire,
-            on_retire_error=on_retire_error,
-        )
+        super().__init__(lambda values: _configuration(prefix, values), factory, lambda config: config.bucket,
+                         lambda message: ObjectStorageBindingError(f"Object-storage {message}"),
+                         validate=validate, retire=retire, on_retire_error=on_retire_error)
 
-    async def _validate_client(
-        self, client: T, config: ObjectStorageClientConfig, cancel: AsyncSecretReloadCancellation
-    ) -> None:
+    async def _validate_client(self, client: T, config: ObjectStorageClientConfig,
+                               cancel: AsyncSecretReloadCancellation) -> None:
         return await self._validate(client, config.bucket, cancel)
 
     def acquire(self) -> AsyncObjectStorageLease[T]:

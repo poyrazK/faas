@@ -106,34 +106,15 @@ def _after(key: bytes, reviewer: str, cursor: Any) -> str:
 
 
 def _approval_key(key: bytes, row: PipelineTaskHandoffRecord, review_digest: str) -> str:
-    digest = job_value_hash(
-        [
-            "gregale.pipeline-task-approval.v1",
-            row["id"],
-            row["reviewer_hash"],
-            row["gate_id"],
-            row["binding_sha256"],
-            review_digest,
-        ]
-    )
+    digest = job_value_hash(["gregale.pipeline-task-approval.v1", row["id"], row["reviewer_hash"],
+                             row["gate_id"], row["binding_sha256"], review_digest])
     return hmac.digest(key, digest.encode(), "sha256").hex()
 
 
 def _parse_handoff(value: Any) -> PipelineTaskHandoffRecord:
     if (
         not isinstance(value, dict)
-        or set(value)
-        != {
-            "id",
-            "issuer_hash",
-            "reviewer_hash",
-            "task_id",
-            "tool",
-            "run_id",
-            "gate_id",
-            "binding_sha256",
-            "expires_at",
-        }
+        or set(value) != {"id", "issuer_hash", "reviewer_hash", "task_id", "tool", "run_id", "gate_id", "binding_sha256", "expires_at"}
         or not all(_uuid(value[name]) for name in ("id", "task_id", "run_id"))
         or not all(_hash(value[name]) for name in ("issuer_hash", "reviewer_hash", "gate_id", "binding_sha256"))
         or not isinstance(value["tool"], str)
@@ -163,23 +144,10 @@ class PostgresPipelineTaskHandoffStore:
 
     async def grant(self, namespace: str, record: PipelineTaskHandoffRecord) -> PipelineTaskHandoffRecord:
         r = _parse_handoff(record)
-        return _parse_handoff(
-            await self._one(
-                "task_handoff_grant",
-                [
-                    namespace,
-                    r["id"],
-                    r["issuer_hash"],
-                    r["reviewer_hash"],
-                    r["task_id"],
-                    r["tool"],
-                    r["run_id"],
-                    r["gate_id"],
-                    r["binding_sha256"],
-                    r["expires_at"],
-                ],
-            )
-        )
+        return _parse_handoff(await self._one("task_handoff_grant", [
+            namespace, r["id"], r["issuer_hash"], r["reviewer_hash"], r["task_id"], r["tool"],
+            r["run_id"], r["gate_id"], r["binding_sha256"], r["expires_at"],
+        ]))
 
     async def load(self, namespace: str, id: str, reviewer: str) -> PipelineTaskHandoffRecord | None:
         raw = await self._one("task_handoff_read", [namespace, id, reviewer])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from .realtime_backpressure import RealtimeBackpressureStatus, RealtimeProcessingStatus
@@ -130,7 +130,7 @@ def export_realtime_diagnostics(
     last_connected = connection.last_connected_at
     result: dict[str, Any] = {
         "format_version": 1,
-        "captured_at": datetime.now(UTC).isoformat(),
+        "captured_at": datetime.now(timezone.utc).isoformat(),
         "identifiers_redacted": not include_identifiers,
         "health": {
             "state": health.state,
@@ -142,7 +142,7 @@ def export_realtime_diagnostics(
             "attempt_id": connection.attempt_id,
             "reconnect_attempts": connection.reconnect_attempts,
             "views_stale": connection.views_stale,
-            "last_connected_at": last_connected.astimezone(UTC).isoformat() if last_connected else None,
+            "last_connected_at": last_connected.astimezone(timezone.utc).isoformat() if last_connected else None,
         },
         "quality": None,
         "subscriptions": None,
@@ -262,7 +262,7 @@ def export_realtime_diagnostics(
             rows.append(
                 {
                     "event_id": event.event_id,
-                    "occurred_at": event.occurred_at.astimezone(UTC).isoformat(),
+                    "occurred_at": event.occurred_at.astimezone(timezone.utc).isoformat(),
                     "elapsed_seconds": _elapsed(event.elapsed_seconds),
                     "category": event.category,
                     "state": event.state,

@@ -485,10 +485,7 @@ class JobPipeline(Generic[PI, PO]):
             context._envelope = envelope | {"input": value}
             if "pinned_source" in envelope:
                 context.pinned_source = _parse_pinned_source(
-                    envelope["pinned_source"],
-                    scope.base_url,
-                    scope.app_slug,
-                    envelope["owner_id"],
+                    envelope["pinned_source"], scope.base_url, scope.app_slug, envelope["owner_id"],
                 )
             output = contract.output(await run(value, context))
             if context._pending_gates:

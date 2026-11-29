@@ -1694,6 +1694,9 @@ export type { MCPTaskHandlerDeploymentWorkers } from './MCPTaskHandlerDeployment
 export type { MCPToolInsight } from './MCPToolInsight.js';
 export type { MCPToolInsightsResponse } from './MCPToolInsightsResponse.js';
 export type { MCPToolLimit } from './MCPToolLimit.js';
+export type { MCPToolScan } from './MCPToolScan.js';
+export type { MCPToolScanBadge } from './MCPToolScanBadge.js';
+export type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 export type { MFAConfirmRequest } from './MFAConfirmRequest.js';
 export type { MFAConfirmResponse } from './MFAConfirmResponse.js';
 export type { MFADisableEmailCancelRequest } from './MFADisableEmailCancelRequest.js';

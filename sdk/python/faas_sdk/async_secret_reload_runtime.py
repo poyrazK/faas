@@ -23,11 +23,8 @@ class AsyncSecretReloadCancellation:
 
     def __init__(self, events: Sequence[asyncio.Event] = (), deadline: float | None = None):
         self._events = tuple(events)
-        if (
-            any(not isinstance(event, asyncio.Event) for event in self._events)
-            or deadline is not None
-            and (not isinstance(deadline, (float, int)) or not math.isfinite(deadline))
-        ):
+        if (any(not isinstance(event, asyncio.Event) for event in self._events)
+                or deadline is not None and (not isinstance(deadline, (float, int)) or not math.isfinite(deadline))):
             raise SecretReloadError("Async secret cancellation is invalid")
         self._deadline = deadline
 
@@ -44,9 +41,8 @@ class AsyncSecretReloadCancellation:
         if not isinstance(seconds, (float, int)) or not math.isfinite(seconds) or seconds < 0:
             raise SecretReloadError("Async secret cancellation deadline is invalid")
         deadline = time.monotonic() + seconds
-        return AsyncSecretReloadCancellation(
-            self._events, min(deadline, self._deadline) if self._deadline is not None else deadline
-        )
+        return AsyncSecretReloadCancellation(self._events, min(deadline, self._deadline)
+                                            if self._deadline is not None else deadline)
 
     def with_event(self, event: asyncio.Event) -> AsyncSecretReloadCancellation:
         return AsyncSecretReloadCancellation((*self._events, event), self._deadline)
@@ -97,9 +93,7 @@ async def _async_post(endpoint: str, body: bytes, cancel: AsyncSecretReloadCance
     cancel.check()
     # No proxy environment, redirects, API client, or response-body parsing.
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
-        async with client.stream(
-            "POST", endpoint, content=body, headers={"Content-Type": "application/json"}
-        ) as response:
+        async with client.stream("POST", endpoint, content=body, headers={"Content-Type": "application/json"}) as response:
             cancel.check()
             return response.status_code
 
@@ -133,19 +127,11 @@ class AsyncSecretReloadCoordinator:
     task cancellation. Callbacks that suppress cancellation still cannot ACK.
     """
 
-    def __init__(
-        self,
-        consumers: Sequence[AsyncSecretConsumer],
-        *,
-        env: Mapping[str, str] | None = None,
-        cancel: asyncio.Event | None = None,
-        startup_timeout: float = 30,
-        on_error: Callable[[SecretReloadError], None] | None = None,
-        io: AsyncSecretReloadIO | None = None,
-    ):
-        if not consumers or any(
-            not callable(getattr(c, "apply", None)) or not callable(getattr(c, "invalidate", None)) for c in consumers
-        ):
+    def __init__(self, consumers: Sequence[AsyncSecretConsumer], *, env: Mapping[str, str] | None = None,
+                 cancel: asyncio.Event | None = None, startup_timeout: float = 30,
+                 on_error: Callable[[SecretReloadError], None] | None = None, io: AsyncSecretReloadIO | None = None):
+        if not consumers or any(not callable(getattr(c, "apply", None))
+                                or not callable(getattr(c, "invalidate", None)) for c in consumers):
             raise SecretReloadError("Secret consumers are unavailable")
         if cancel is not None and not isinstance(cancel, asyncio.Event):
             raise SecretReloadError("Async secret cancellation requires asyncio.Event")
@@ -322,13 +308,10 @@ class AsyncSecretReloadCoordinator:
                     if attempt == 4:
                         raise SecretReloadError("Secret snapshot could not be read") from None
             parsed = json.loads(raw)
-            if (
-                not isinstance(parsed, dict)
-                or not isinstance(parsed.get("revision"), str)
-                or not (initial and parsed["revision"] == "" or re.fullmatch(r"[0-9a-f]{64}", parsed["revision"]))
-                or not isinstance(parsed.get("secrets"), dict)
-                or any(not key or not isinstance(value, str) for key, value in parsed["secrets"].items())
-            ):
+            if (not isinstance(parsed, dict) or not isinstance(parsed.get("revision"), str)
+                    or not (initial and parsed["revision"] == "" or re.fullmatch(r"[0-9a-f]{64}", parsed["revision"]))
+                    or not isinstance(parsed.get("secrets"), dict)
+                    or any(not key or not isinstance(value, str) for key, value in parsed["secrets"].items())):
                 raise SecretReloadError("Secret snapshot is invalid")
             snapshot = SecretSnapshot(parsed["revision"], parsed["secrets"])
             if snapshot.revision:

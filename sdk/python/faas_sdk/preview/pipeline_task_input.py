@@ -101,26 +101,13 @@ class PipelineTaskInputForm(Generic[A]):
         )
 
     async def submit_handoff(
-        self,
-        identity: str,
-        binding: str,
-        value: Any,
-        principal: A,
-        handoff: PipelineGateHandoff,
-        *,
-        timeout: float,
+        self, identity: str, binding: str, value: Any, principal: A, handoff: PipelineGateHandoff, *, timeout: float,
     ) -> None:
         await self.submit(identity, binding, value, principal, timeout=timeout, _handoff=handoff)
 
     async def submit(
-        self,
-        identity: str,
-        binding: str,
-        value: Any,
-        principal: A,
-        *,
-        timeout: float,
-        _handoff: PipelineGateHandoff | None = None,
+        self, identity: str, binding: str, value: Any, principal: A, *,
+        timeout: float, _handoff: PipelineGateHandoff | None = None,
     ) -> None:
         try:
             payload = self._contract.output(value)
@@ -131,21 +118,11 @@ class PipelineTaskInputForm(Generic[A]):
         try:
             if _handoff is None:
                 await self._service.decide(
-                    identity,
-                    binding_sha256=binding,
-                    state="submitted",
-                    payload=payload,
-                    auth=principal,
-                    timeout=timeout,
+                    identity, binding_sha256=binding, state="submitted", payload=payload, auth=principal, timeout=timeout,
                 )
             else:
                 await self._service.decide_handoff(
-                    identity,
-                    binding_sha256=binding,
-                    payload=payload,
-                    auth=principal,
-                    timeout=timeout,
-                    handoff=_handoff,
+                    identity, binding_sha256=binding, payload=payload, auth=principal, timeout=timeout, handoff=_handoff,
                 )
         except PipelineGateError as error:
             if error.code == "forbidden":

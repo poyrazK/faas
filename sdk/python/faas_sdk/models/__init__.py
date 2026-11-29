@@ -892,6 +892,8 @@ from .env_diff_kind import EnvDiffKind
 from .env_diff_response import EnvDiffResponse
 from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
+from .env_exec_response import EnvExecResponse
+from .env_exec_response_variables import EnvExecResponseVariables
 from .environment_git_ops_change import EnvironmentGitOpsChange
 from .environment_git_ops_changed_webhook_payload import EnvironmentGitOpsChangedWebhookPayload
 from .environment_git_ops_changed_webhook_payload_axis import EnvironmentGitOpsChangedWebhookPayloadAxis
@@ -1488,6 +1490,9 @@ from .mcp_resource_policy_resource_scopes_type_0 import MCPResourcePolicyResourc
 from .mcp_resource_policy_tool_limits import MCPResourcePolicyToolLimits
 from .mcp_resource_policy_tool_scopes_type_0 import MCPResourcePolicyToolScopesType0
 from .mcp_tool_limit import MCPToolLimit
+from .mcp_tool_scan_finding import MCPToolScanFinding
+from .mcp_tool_scan_finding_kind import MCPToolScanFindingKind
+from .mcp_tool_scan_finding_severity import MCPToolScanFindingSeverity
 from .member_list_response import MemberListResponse
 from .mfa_confirm_request import MFAConfirmRequest
 from .mfa_confirm_response import MFAConfirmResponse
@@ -4193,6 +4198,8 @@ __all__ = (
     "EnvDiffResponse",
     "EnvDiffRow",
     "EnvDiffRowCells",
+    "EnvExecResponse",
+    "EnvExecResponseVariables",
     "EnvironmentGitOpsChange",
     "EnvironmentGitOpsChangedWebhookPayload",
     "EnvironmentGitOpsChangedWebhookPayloadAxis",
@@ -4757,6 +4764,9 @@ __all__ = (
     "MCPResourcePolicyToolLimits",
     "MCPResourcePolicyToolScopesType0",
     "MCPToolLimit",
+    "MCPToolScanFinding",
+    "MCPToolScanFindingKind",
+    "MCPToolScanFindingSeverity",
     "MemberListResponse",
     "MFAConfirmRequest",
     "MFAConfirmResponse",

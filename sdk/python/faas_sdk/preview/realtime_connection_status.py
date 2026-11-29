@@ -7,7 +7,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 
@@ -111,7 +111,7 @@ class RealtimeConnectionStatusTracker:
             "connected",
             attempt_id=attempt_id,
             reconnect_attempts=0,
-            last_connected_at=datetime.now(UTC),
+            last_connected_at=datetime.now(timezone.utc),
         )
         return True
 

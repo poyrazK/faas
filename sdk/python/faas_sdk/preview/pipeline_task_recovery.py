@@ -57,11 +57,8 @@ def _recovery_request(value: Any, confirm: bool) -> _RecoveryRequest:
     if confirm:
         keys.add("preview_token")
     if (
-        not isinstance(value, dict)
-        or set(value) != keys
-        or not _uuid(value["task_id"])
-        or not _uuid(value["recovery_request_id"])
-        or not _hash(value["expected_contract_sha256"])
+        not isinstance(value, dict) or set(value) != keys or not _uuid(value["task_id"])
+        or not _uuid(value["recovery_request_id"]) or not _hash(value["expected_contract_sha256"])
     ):
         raise QueryToolError("invalid_input")
     if confirm:

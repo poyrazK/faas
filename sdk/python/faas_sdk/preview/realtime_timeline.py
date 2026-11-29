@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from .realtime_catch_up import RealtimeCatchUpStatus
@@ -90,7 +90,7 @@ class RealtimeIncidentTimeline:
         self._events.append(
             RealtimeIncidentEvent(
                 event_id=self._next_id,
-                occurred_at=datetime.now(UTC),
+                occurred_at=datetime.now(timezone.utc),
                 elapsed_seconds=max(0.0, time.monotonic() - self._started),
                 category=category,
                 state=state,

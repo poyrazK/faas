@@ -5,6 +5,57 @@ sessions, token refresh, sign-out, MFA and OAuth providers. It is separate from
 your Gregale account login (`gregale login`). The design is
 [ADR-1190](adr/1190-application-auth.md); this page covers what ships today.
 
+## Quickstart
+
+In your project's folder:
+
+```sh
+gregale auth init
+```
+
+`init` works out the framework from the project. It names the Auth app after
+the folder (`shop` becomes `shop-auth`), or takes a name: `gregale auth init
+shop-auth`. Then it:
+
+1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
+   database `--database` names or `NAME-db`, or creates `NAME-db` (a
+   development database that scales to zero). It shows what your plan
+   includes and asks first. Pass `--yes` in scripts and agents.
+2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
+   return to the framework's local dev URL unless you pass `--site-url`.
+3. Adds files to the project. It never overwrites one: a file already at the
+   same path, under any script extension (`page.js` for `page.tsx`), or
+   either Next.js edge file (`middleware` or `proxy`) is listed as `exists`.
+   When your project already has middleware, `init` says what to add to it
+   to protect `/dashboard`.
+
+| Framework | Detected by | What it adds |
+| --- | --- | --- |
+| Next.js (App Router) | `next` in package.json | A `/sign-in` page that uses the hosted pages. `lib/gregale-auth*`: the browser client, which copies the access token to a cookie, and `currentUser()` for server components. Middleware (`proxy` on Next.js 16) that sends visitors without a session from `/dashboard` to `/sign-in`, and an example `/dashboard` page. `NEXT_PUBLIC_GREGALE_AUTH_URL` in `.env.local`. |
+| React (Vite) | `vite` and `react` in package.json | `src/auth`, `src/RequireAuth` (sends signed-out people to the hosted sign-in page) and `src/UserBadge`. `VITE_GREGALE_AUTH_URL` in `.env.local`. Wrap the app in `<AuthProvider client={auth}>`. |
+| Plain HTML | `index.html` | `gregale-auth.js`, which loads the SDK from esm.sh. Mark elements with `data-gregale-sign-in`, `data-gregale-sign-out`, `data-gregale-user`, `data-gregale-signed-in` and `data-gregale-signed-out`. |
+| Node backend | package.json without either | `gregale-auth` with `verifyRequest(request)` and Express middleware `requireUser`. `GREGALE_AUTH_URL` in `.env`. |
+| Python backend | pyproject.toml, requirements.txt or setup.py | `gregale_auth.py` with `verify_header()` (and `current_user` for FastAPI). `GREGALE_AUTH_URL` in `.env`. |
+
+It also adds `@gregale/auth` to package.json, or `gregale-sdk[auth]` to
+requirements.txt; install them as `init` says. `--framework` overrides the
+detection. React without Vite (Create React App) is not wired. `--typescript`,
+`--src`, `--next-major N`, `--fastapi` and `--esm` override what `init` reads
+from the project. An existing Auth app keeps its database, so `--database` and
+`--region` are refused with one. `--dry-run` shows what would be created and written and changes
+nothing. `--no-write` sets Auth up and prints the files (with `--json`, their
+contents) instead of writing them.
+
+Agents use the MCP tool `gregale_auth_setup`. It runs the same steps and
+returns the files for the agent to write. Called with `confirm=false`, it
+returns the plan and its cost to show the user first. The CLI may not see the
+project, so the agent passes `typescript`, `src`, `next_major`, `fastapi` and
+`esm`, and skips any returned file the project already has.
+
+If the Auth app's keys cannot be fetched (it is waking), the generated Next.js
+middleware answers 503 instead of sending a signed-in visitor to `/sign-in`. `gregale_auth_status`
+and `gregale_get_auth_config` read an Auth app's status and running settings.
+
 ## Create it
 
 Start with a ready managed database whose backend advertises the `auth`
@@ -245,6 +296,7 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--brand-name`, `--brand-color`, `--brand-logo-url` | The hosted pages' name, accent colour and logo (see Hosted pages); `none` removes one. |
 | `--captcha turnstile\|hcaptcha\|off`, `--captcha-site-key`, `--captcha-secret-stdin` | A CAPTCHA on sign-up, sign-in and password reset (see CAPTCHA). |
 | `--activity-retention DAYS\|forever` | How long sign-in activity is kept (see Manage users). |
+| `--security-log-days N\|default` | How long security events are kept, 30 days by default (see Security events). |
 | `--sms PROVIDER\|off`, `--sms-account`, `--sms-sender`, `--sms-secret-stdin` | Phone sign-in by text message (see Phone sign-in). |
 | `--sms-countries CODES\|all` | The countries phone sign-in may text (see Phone sign-in). |
 | `--sso on\|off` | Organization single sign-on with SAML (see Organization single sign-on). |
@@ -586,6 +638,78 @@ gregale auth config shop-auth --new-device-alerts off
 The Auth app remembers networks and devices as digests per user (a device
 is its browser's user agent without version numbers), never as addresses,
 and forgets them after 90 days.
+
+### Security events
+
+GoTrue's activity log shows sign-ins, but not what the protections above
+did. The Auth app records that itself, so you can tell someone guessing
+passwords from a user who forgot theirs:
+
+| Event | When |
+| --- | --- |
+| `password_failed` | A wrong password |
+| `code_failed` | A wrong second-step code (authenticator, SMS or recovery code) |
+| `held` | An attempt refused because a budget is spent (`429 too_many_attempts`) |
+| `captcha_pass` | A sign-in past a spent account budget because the app checks a CAPTCHA |
+| `trusted_pass` | A sign-in, or a message, past a spent budget from a network the account trusts |
+| `message_limited` | A message refused because a budget is spent (`429 too_many_messages`) |
+| `new_device_alert` | A sign-in from a network and a device the account had not used in 90 days (`emailed` says whether the new-device email went out) |
+| `released` | An administrator released the user's holds (`budgets` cleared, `admin_key`) |
+
+Alike events share one entry with a count: wrong passwords for one account
+from one network in one minute, or every attempt one spent budget refused
+for one account from one network until it reopened. `captcha_pass` is
+recorded only when GoTrue accepted the CAPTCHA and went on to check the
+password. An entry names the network (an IPv4 /24 or IPv6 /48),
+never the address, and keeps a digest of the first address it saw (the
+same address always gives the same digest); it does not count how many
+addresses in the network took part. A wrong password for an address no account has
+is recorded without a user.
+
+On the dashboard's **Security** tab, search for a kind such as `held` or a
+network such as `203.0.113.0/24` (an address, an IPv4 /24 or an IPv6 /48). A user's panel shows their recent events
+and, while a budget still holds them, what holds them and until when. From
+a terminal:
+
+```sh
+printf '%s' "$ADMIN_KEY" | gregale auth activity shop-auth --security --kind held --admin-key-stdin
+```
+
+`--user ID` and `--network NET` narrow it, and `--json` prints the entries.
+The admin API serves them at `GET /admin/v1/security-events` (scope
+`users:read`; `user`, `kind`, `network`, `page`, `per_page`), and
+`GET /admin/v1/users/ID` lists `holds`.
+
+To let a held user sign in again at once, release their holds: the user
+panel's **Release holds**, or
+
+```sh
+gregale auth users release shop-auth ada@example.com
+```
+
+(`POST /admin/v1/users/ID/release-holds`, scope `users:write`). It clears
+every budget that may hold them: wrong passwords for their email address
+and phone number, from every network their security events name, wrong
+second-step codes, and messages to them, but never a limit a whole network
+shares. The release is recorded as a `released` event with the admin key's
+ID. If someone is still guessing,
+the next wrong passwords hold the account again.
+
+Entries are kept 30 days after their last event, and go with their user.
+Keep them longer or shorter:
+
+```sh
+gregale auth config shop-auth --security-log-days 90   # 1-365, or default
+```
+
+Recording never slows or fails a sign-in: if the database cannot take an
+entry, the Auth app logs `security_event_failed` and carries on. Entries
+are written one at a time from a queue in which alike events merge into
+one count; if more than 1,000 different entries are waiting, new ones are
+dropped and the app logs `security_events_dropped` with how many, at most
+once a minute. Address
+digests are keyed from the app's JWT secret, so rotating that secret
+starts new digests.
 
 ### Rate limits
 
@@ -1330,6 +1454,8 @@ The Auth app then publishes these events from its source (`app.<auth app id>`):
 | `auth.user.banned` | A ban starts | `until` |
 | `auth.user.unbanned` | A ban is lifted | |
 | `auth.user.deleted` | A user is deleted | |
+| `auth.user.locked` | Wrong passwords for the account, or wrong second-step codes, from anywhere spend its budget, so sign-ins are held (once per hold; one address's holds raise none) | `budget` (`password_account` or `second_step`), `until` |
+| `auth.user.new_device` | A sign-in from a network and a device the account had not used in 90 days (whether or not the new-device email is on; once per device kind in 90 days, and once more if you turn the email on) | `device`, such as `Firefox on macOS` |
 
 Events carry the user ID and these facts only, never an address, a phone number or metadata,
 because Gregale stores published events. Look the user up in your own
@@ -1392,6 +1518,7 @@ terminal:
 gregale auth users list shop-auth --search example.com
 gregale auth users get shop-auth ada@example.com
 gregale auth users sign-out shop-auth ada@example.com
+gregale auth users release shop-auth ada@example.com   # lift sign-in holds
 gregale auth users ban shop-auth ada@example.com --for 7d
 gregale auth users unban shop-auth ada@example.com
 gregale auth users claims shop-auth ada@example.com --set plan=pro

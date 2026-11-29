@@ -851,11 +851,24 @@ type LiveEgressInstance struct {
 	AppID     string
 	AccountID string
 	Netns     string
+	// StaticEgressIP is the static egress address the instance's flows
+	// leave from (ADR-20261128090000); zero is the node's shared egress
+	// address. It follows the same rule as the host SNAT render.
+	StaticEgressIP netip.Addr
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
 // copy lets callers perform namespace I/O without holding Manager.mu.
 func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
+	// Same lock order as the host policy render: the pin map, then m.mu.
+	m.perAppStaticIPMu.RLock()
+	pins := make(map[string]netip.Addr, len(m.perAppStaticIP))
+	for appID, ip := range m.perAppStaticIP {
+		if ip != nil && !m.perAppStaticBlocked[appID] {
+			pins[appID] = *ip
+		}
+	}
+	m.perAppStaticIPMu.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]LiveEgressInstance, len(m.live))
@@ -863,7 +876,12 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		out[instance] = LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
+			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
+			entry.StaticEgressIP = ip
+		}
+		out[instance] = entry
 	}
 	return out
 }
@@ -4127,6 +4145,10 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxSessionCapture marks Snapshot as a persistent session's own
+	// pause capture (SandboxWakeRequest.SessionCapture); its restore tracks
+	// dirty pages for diff captures (ADR-20261122132055).
+	sandboxSessionCapture bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
@@ -6287,15 +6309,16 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:          buildWorkloadsForRestore(req),
-			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-			APIEnvJSON:         req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.networkless(),
-			KeepPaused:         req.KeepPaused,
-			AgentInput:         req.agentRunOnly,
-			InputKey:           req.agentRunInputKey,
-			SandboxVolume:      req.sandboxVolume,
+			Workloads:             buildWorkloadsForRestore(req),
+			SecretsEnvJSON:        req.preparedSecretsEnvJSON,
+			APIEnvJSON:            req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP:    serviceDiscoveryIP,
+			Networkless:           req.networkless(),
+			KeepPaused:            req.KeepPaused,
+			AgentInput:            req.agentRunOnly,
+			InputKey:              req.agentRunInputKey,
+			SandboxVolume:         req.sandboxVolume,
+			sandboxSessionCapture: req.sandboxSessionCapture,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so

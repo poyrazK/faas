@@ -195,11 +195,11 @@ class JobSubmitOptions(JobRunOptions):
         super(JobSubmitOptions, self).__post_init__()
         _key(self.idempotency_key)
         if self.expected_account_id is not None and not _uuid(self.expected_account_id):
-            raise JobError("invalid_input")
+            raise JobError('invalid_input')
         if self.expected_base_url is not None:
             _base(self.expected_base_url)
         if self.expected_contract_sha256 is not None and not _hash(self.expected_contract_sha256):
-            raise JobError("invalid_input")
+            raise JobError('invalid_input')
         if (
             any(v is not None and not _nonnegative(v) for v in (self.parallelism, self.retry_max))
             or self.parallelism == 0
@@ -690,9 +690,9 @@ class TypedJob(Generic[Input, Output]):
             raise JobError("invalid_input")
         base = _base(str(self._owner.async_httpx_client.base_url))
         if options.expected_base_url is not None and base != _base(options.expected_base_url):
-            raise JobError("invalid_receipt")
+            raise JobError('invalid_receipt')
         if options.expected_contract_sha256 is not None and options.expected_contract_sha256 != self._contract.sha256:
-            raise JobError("invalid_receipt")
+            raise JobError('invalid_receipt')
 
         async def work(op: _Operation) -> TypedJobRun[Input, Output]:
             job = await op.request(_path(self._contract.spec["name"]))
@@ -700,8 +700,7 @@ class TypedJob(Generic[Input, Output]):
                 not _uuid(job.get("id"))
                 or not _uuid(job.get("account_id"))
                 or job.get("name") != self._contract.spec["name"]
-                or options.expected_account_id is not None
-                and job.get("account_id") != options.expected_account_id
+                or options.expected_account_id is not None and job.get('account_id') != options.expected_account_id
             ):
                 raise JobError("invalid_response")
             refs = []

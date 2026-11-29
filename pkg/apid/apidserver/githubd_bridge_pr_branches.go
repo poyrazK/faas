@@ -162,6 +162,12 @@ func (s *server) createPullRequestBranch(ctx context.Context, store state.Projec
 	ttl := time.Until(req.expiresAt)
 	ttl = max(ttl, api.EnvironmentBranchMinTTL)
 	ttl = min(ttl, api.EnvironmentBranchMaxTTL)
+	// No branch holds the pull request's scope, so bindings there to its
+	// empty databases are a deleted branch's leftovers (a branch deleted
+	// before 2026-11-29 never released them); they would reserve the scope.
+	if err := s.freeDeletedEnvironmentBranchPreviewScope(ctx, acct, project, req.pullRequest); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "release a deleted branch's empty database bindings: %v", err)
+	}
 	response, problem := s.branchProjectEnvironment(ctx, store, acct, project, environmentBranchSpec{
 		parent: "production", slug: pullRequestBranchSlug(req.pullRequest), ttl: ttl,
 		egress: api.EnvironmentBranchEgressLive, pullRequest: req.pullRequest,
@@ -177,6 +183,17 @@ func (s *server) createPullRequestBranch(ctx context.Context, store state.Projec
 		return nil, status.Errorf(codes.Unavailable, "branch lookup: %v", err)
 	}
 	return s.pullRequestBranchReady(ctx, store, acct, project, branch, true)
+}
+
+// freeDeletedEnvironmentBranchPreviewScope removes the bindings a deleted
+// branch of the pull request left in its scope to the pull request's empty
+// databases, and purges the databases nothing binds any more.
+func (s *server) freeDeletedEnvironmentBranchPreviewScope(ctx context.Context, acct state.Account, project state.Project, pullRequest int) error {
+	branch := state.ProjectEnvironmentBranch{AccountID: acct.ID, ProjectID: project.ID, Slug: pullRequestBranchSlug(pullRequest), PullRequestNumber: pullRequest}
+	if err := s.releaseEnvironmentBranchPreviewDatabases(ctx, branch); err != nil && !errors.Is(err, managedpostgres.ErrUnavailable) {
+		return err
+	}
+	return s.purgeEnvironmentBranchPreviewDatabases(ctx, branch)
 }
 
 // pullRequestBranchProblemReason is a create refusal as a check run line;
@@ -291,7 +308,7 @@ func (s *server) reopenPullRequestBranchData(ctx context.Context, app state.App,
 // pullRequestBranchMissesBinding reports whether app has a production
 // binding of a database its pull requests get whose environment key branch's
 // scope does not bind. A pull request gets a database with previews copy that
-// existed at the branch point (a later one has nothing to copy as of then), or
+// existed when the branch was made (a later one has nothing to copy), or
 // one with previews empty while app has the preview databases capability; the
 // branch data reconciler would otherwise fail on every reopen.
 func (s *server) pullRequestBranchMissesBinding(ctx context.Context, acct state.Account, app state.App, branch state.ProjectEnvironmentBranch) (bool, error) {
@@ -311,7 +328,7 @@ func (s *server) pullRequestBranchMissesBinding(ctx context.Context, acct state.
 	for _, database := range databases {
 		switch database.Previews {
 		case managedpostgres.PreviewsCopy:
-			previewed[database.Name] = !database.CreatedAt.After(branch.BranchPoint)
+			_, previewed[database.Name] = environmentBranchCopyPoint(branch, database)
 		case managedpostgres.PreviewsEmpty:
 			previewed[database.Name] = empties
 		}

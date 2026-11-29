@@ -62,7 +62,9 @@ def _decode(raw: SseEvent) -> ExecutionEvent:
         try:
             parsed = json.loads(raw.data)
         except json.JSONDecodeError as exc:
-            raise ExecutionEventParseError(f"execution event {raw.event} contains invalid JSON") from exc
+            raise ExecutionEventParseError(
+                f"execution event {raw.event} contains invalid JSON"
+            ) from exc
         if isinstance(parsed, dict):
             data = parsed
         else:
@@ -241,7 +243,7 @@ def run_execution(
     created = _require_execution_response(
         _admission_api(body).sync(
             client=client.inner,
-            body=body.to_dict() if hasattr(body, "to_dict") else body,
+            body=body.to_dict() if hasattr(body,"to_dict") else body,
             idempotency_key=idempotency_key,
         ),
         "create_execution",
@@ -286,7 +288,7 @@ async def arun_execution(
     created = _require_execution_response(
         await _admission_api(body).asyncio(
             client=client.inner,
-            body=body.to_dict() if hasattr(body, "to_dict") else body,
+            body=body.to_dict() if hasattr(body,"to_dict") else body,
             idempotency_key=idempotency_key,
         ),
         "create_execution",
@@ -328,11 +330,7 @@ def decode_execution_artifact(artifact: ExecutionArtifact) -> bytes:
     import base64
     import hashlib
 
-    if (
-        getattr(artifact, "file_id", None)
-        and not isinstance(getattr(artifact, "file_id", None), Unset)
-        or not isinstance(artifact.content, str)
-    ):
+    if getattr(artifact,"file_id",None) and not isinstance(getattr(artifact,"file_id",None),Unset) or not isinstance(artifact.content,str):
         raise ValueError("stored artifact bytes require authenticated download_execution_file")
     content = base64.b64decode(artifact.content, validate=True)
     if len(content) != artifact.size_bytes or "sha256:" + hashlib.sha256(content).hexdigest() != artifact.sha256:
@@ -342,14 +340,7 @@ def decode_execution_artifact(artifact: ExecutionArtifact) -> bytes:
 
 def _admission_api(body: Any) -> Any:
     data = body.to_dict() if hasattr(body, "to_dict") else body
-    extended = isinstance(data, dict) and (
-        bool(data.get("environment_id"))
-        or (data.get("limits") or {}).get("execution_class") == "extended"
-        or "input_schema" in data
-        or "result_schema" in data
-        or data.get("input_files")
-        or data.get("artifact_storage") == "stored"
-    )
+    extended = isinstance(data, dict) and (bool(data.get("environment_id")) or (data.get("limits") or {}).get("execution_class") == "extended" or "input_schema" in data or "result_schema" in data or data.get("input_files") or data.get("artifact_storage") == "stored")
     return create_execution_v2 if extended else create_execution
 
 
@@ -361,7 +352,6 @@ def prepare_execution_file(client: FaaSClient, source: Any) -> Any:
     so an existing admission key can replay without using new storage quota.
     """
     import hashlib
-
     from .models.execution_file_response import ExecutionFileResponse
 
     position = source.tell()
@@ -375,9 +365,7 @@ def prepare_execution_file(client: FaaSClient, source: Any) -> Any:
             digest.update(chunk)
     finally:
         source.seek(position)
-    response = client.inner.get_httpx_client().post(
-        "/v1/execution-files", json={"size_bytes": size, "sha256": "sha256:" + digest.hexdigest()}
-    )
+    response = client.inner.get_httpx_client().post("/v1/execution-files", json={"size_bytes": size, "sha256": "sha256:" + digest.hexdigest()})
     response.raise_for_status()
     return ExecutionFileResponse.from_dict(response.json())
 
@@ -389,7 +377,6 @@ def upload_execution_file(client: FaaSClient, metadata: Any, source: Any) -> Any
     size = metadata.size_bytes
     if not isinstance(size, int) or size < 0 or size > 64 * 1024 * 1024:
         raise ValueError("Invalid Run file size")
-
     def chunks() -> Iterator[bytes]:
         remaining = size
         while remaining:
@@ -398,17 +385,7 @@ def upload_execution_file(client: FaaSClient, metadata: Any, source: Any) -> Any
                 raise ValueError("Run file source ended before its declared size")
             remaining -= len(chunk)
             yield chunk
-
-    response = client.inner.get_httpx_client().put(
-        f"/v1/execution-files/{quote(str(metadata.id), safe='')}/content",
-        content=chunks(),
-        headers={
-            "Content-Type": "application/octet-stream",
-            "Content-Length": str(size),
-            "X-Content-SHA256": metadata.sha256,
-        },
-        timeout=120.0,
-    )
+    response = client.inner.get_httpx_client().put(f"/v1/execution-files/{quote(str(metadata.id), safe='')}/content", content=chunks(), headers={"Content-Type": "application/octet-stream", "Content-Length": str(size), "X-Content-SHA256": metadata.sha256}, timeout=120.0)
     response.raise_for_status()
     return ExecutionFileResponse.from_dict(response.json())
 
@@ -416,7 +393,6 @@ def upload_execution_file(client: FaaSClient, metadata: Any, source: Any) -> Any
 def download_execution_file(client: FaaSClient, file_id: ExecutionID, destination: Any) -> Any:
     """Stream retained data and verify it before the caller publishes its file."""
     import hashlib
-
     from .models.execution_file_response import ExecutionFileResponse
 
     path = f"/v1/execution-files/{quote(str(file_id), safe='')}"

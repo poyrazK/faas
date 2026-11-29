@@ -743,10 +743,10 @@ export class ConsumersService {
    * With `environment` set to a stage, the consumer and its keys belong
    * to that stage: the stage's hosts accept only its own consumers once it
    * has any, and production's until then. Plan assignments follow the
-   * consumer; trials and billing apply to production consumers only. Until
-   * the release after this one, a stage consumer's `external_ref` and key
-   * names must differ from production's. Creating a stage's consumer
-   * answers 501 `not_implemented` until the platform enables it.
+   * consumer; trials and billing apply to production consumers only. A
+   * stage consumer may reuse a production `external_ref` and key names.
+   * Creating a stage's consumer answers 501 `not_implemented` until the
+   * platform enables it.
    *
    * @returns APIConsumerResponse The created consumer identity.
    * @throws ApiError
@@ -2449,7 +2449,10 @@ export class ConsumersService {
    * now; the page shows this snapshot until the next publish, which bumps
    * version. The endpoint must be https on the app's own host. The page
    * serves while the app takes sign-ups. With registry_name set, the
-   * listing also serves an MCP registry server.json.
+   * listing also serves an MCP registry server.json. The tools are
+   * scanned for prompt injection; high-severity findings refuse the
+   * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
+   * unless scan_review_reason says why they are safe.
    *
    * @returns MCPListingResponse The published listing.
    * @throws ApiError

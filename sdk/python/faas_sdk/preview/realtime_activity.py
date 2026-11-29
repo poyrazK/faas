@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 _WINDOW_NS = 30_000_000_000
@@ -30,7 +30,7 @@ def _timestamp(value: str) -> int:
     if not isinstance(value, str) or (match := _TIMESTAMP.fullmatch(value)) is None:
         raise ValueError("Activity timestamps must be RFC3339")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
     except ValueError:
         raise ValueError("Activity timestamps must be RFC3339") from None
     return calendar.timegm(parsed.replace(microsecond=0).timetuple()) * 1_000_000_000 + int(

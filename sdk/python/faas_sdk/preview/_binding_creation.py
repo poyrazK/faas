@@ -2,25 +2,24 @@
 
 import asyncio
 import copy
-import re
 import time
+import re
 from urllib.parse import quote
 from uuid import UUID
 
-from attrs import fields, has
-
 from ._binding_runner import (
-    BindingVerificationProgress,
     _date,
-    _inspect,
-    _members,
     _response,
-    _status_retry_count,
-    _status_retry_delay,
-    _status_retryable,
     _uuid,
     _validate,
+    _inspect,
+    _members,
+    _status_retryable,
+    _status_retry_count,
+    _status_retry_delay,
+    BindingVerificationProgress,
 )
+from attrs import fields, has
 from .models.binding_verification_run import BindingVerificationRun
 from .models.project_binding_verification_run import ProjectBindingVerificationRun
 

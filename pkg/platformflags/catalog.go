@@ -144,9 +144,12 @@ const (
 	// block rules check the wider CRS rule set.
 	EdgeWAFStrictInspection = "edge_waf_strict_inspection"
 	// EdgeWAFInlineBody releases ADR-831 amendment 22: under strict
-	// inspection, warn and block rules also score the body's first 6 fields
+	// inspection, warn and block rules also score the body's first 12 fields
 	// (within 2 KiB) in-path.
 	EdgeWAFInlineBody = "edge_waf_inline_body"
+	// EdgeWAFSampledPenalty releases ADR-831 amendment 24: a block rule's
+	// off-path detections count toward its penalty box like its refusals.
+	EdgeWAFSampledPenalty = "edge_waf_sampled_penalty"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -564,9 +567,20 @@ var catalog = []Spec{
 	{
 		Key:   EdgeWAFInlineBody,
 		Label: "Edge WAF in-path body checks",
-		Description: "Release ADR-831 amendment 22 to accounts that also have edge_waf_strict_inspection: warn and block rules score the first 6 JSON values or form fields (within 2 KiB) of an uncompressed request body in-path, " +
+		Description: "Release ADR-831 amendment 22 to accounts that also have edge_waf_strict_inspection: warn and block rules score the first 12 JSON values or form fields (within 2 KiB) of an uncompressed request body in-path, " +
 			"so block refuses a body attack with 403 before the app wakes. Off by default because rules already in block then start refusing bodies observe only reported " +
 			"(GraphQL bodies 932235/942290, prose with SQL 942350). While it is off, bodies are sampled and reported only.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFSampledPenalty,
+		Label: "Edge WAF penalties from sampled detections",
+		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking, edge_penalty_box, edge_waf_strict_inspection and edge_waf_inline_body: when a block-mode waf rule with a penalty lets a request through " +
+			"(an attack past the in-path body bound, in a compressed body, or a skipped check) and the off-path check then detects it, the detection counts toward the rule's penalty box " +
+			"like a refusal, so the client's next requests are refused. Cookie-only and oversized detections never count. Off by default because existing penalties start boxing clients they did not box before.",
 		ADR:        "ADR-831",
 		Consumers:  []string{"gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},

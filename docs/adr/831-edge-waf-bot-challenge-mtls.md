@@ -1614,9 +1614,8 @@ let padding hide a URL attack. Measured p95 by field cap at 100 / 250 /
 With 6 fields W1 passes with no check skipped; gatewayd-internal CPU per
 request rises from about 2.3 to 3.5 ms at 100 req/s. An attack past the
 sixth field (or past 2 KiB) passes the in-path check and is still scored
-and reported by the sampled check. Caching Coraza's argument lists per
-phase would cut about 30% of a body check's CPU and could raise the cap
-later.
+and reported by the sampled check. Amendment 23 raises the cap to 12 with
+a patched Coraza.
 
 Tests: `TestCheckInline` (XSS and SQLi in a JSON body, a benign body, body
 headers without bytes), `TestCheckInlineBoundsBody`,
@@ -1630,3 +1629,111 @@ scored), `TestApplyEdgeRuleWAFInlineBodyBlocks`,
 `TestApplyEdgeRuleWAFInlineBodyNotReadWithoutChecker`,
 `TestApplyEdgeRuleWAFWarnDetectionWithBodyIsSampled` and
 `TestApplyEdgeRuleWAFInlineBodyDoesNotWaitOnStreams`.
+
+## Amendment 23 (2026-11-28): a patched Coraza checks 12 body fields in-path
+
+**Context.** Amendment 22 caps the in-path body check at 6 fields because
+Coraza 3.8.1 rebuilds every argument's match for every CRS rule
+(`collections.Map.FindAll` and the `ARGS`/`ARGS_NAMES` concatenations): a
+check costs rules × fields allocations. An attacker can put a payload in the
+seventh field and pass the in-path check. The code is in Coraza's
+`internal/collections` package, so it cannot be changed from outside the
+module.
+
+**Decision.** Gregale builds against a vendored Coraza v3.8.1 in
+`third_party/coraza`, through a `replace` in `go.mod`, with one patch:
+collections count their writes and `FindAll` reuses the matches it built
+for the current count, handing each caller its own slice of pointers
+(`Transaction.GetField` filters it in place). `ConcatKeyed` caches while
+its parts report counts, and `replaceVariable` copies matches instead of
+renaming them in place, so a part's cached matches keep their own variable.
+`third_party/coraza/PATCHES.md` lists every local change and how to
+upgrade. The same patch is offered upstream
+(corazawaf/coraza#1889); when a Coraza release includes it, the `replace`
+and the directory go.
+
+`api.EdgeWAFMaxInlineBodyFields` rises from 6 to 12.
+
+**Evidence.** `BenchmarkInlineBody` (M3, interleaved, median of 5): 12
+fields 2.76 → 1.65 ms, 16 fields 4.33 → 1.91 ms, 32 fields 7.86 → 4.27 ms,
+with 23-25% fewer allocations. Criterion W1 on the 4-vCPU EC2 test host
+(same harness as amendment 22, two clean interleaved passes), in-path p95 at
+100 / 250 / 500 req/s:
+
+| Build | 100 req/s | 250 req/s | 500 req/s |
+|---|---|---|---|
+| Stock Coraza, 6 fields (control) | 1.48 ms | 1.47-1.48 ms | 1.82-1.93 ms |
+| Patched, 12 fields | 1.63 ms | 1.58 ms | 1.90-1.91 ms |
+| Patched, 16 fields | 1.88-1.90 ms | 1.92-1.94 ms | 1.99-2.19 ms |
+
+12 fields passes with no check skipped and the same gatewayd-internal CPU
+per request as the control (2.4-3.4 ms); 16 fields does not hold 2 ms at
+500 req/s. Coraza's own unit tests and its CRS regression suite
+(`testing/coreruleset`, go-ftw) pass with the patch, and its CRS benchmarks
+on the same host improve too (`SimpleGET` −8%, `SimplePOST` −11%,
+`LargePOST` −1%).
+
+**Consequences.** We carry a fork until upstream ships the change: a
+Coraza upgrade means replacing the directory and re-applying
+`PATCHES.md`. An attack past the twelfth field (or past 2 KiB) still passes
+the in-path check and is scored and reported by the sampled check.
+
+Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
+(cache follows every write, caller-owned slices, concatenation does not
+rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, and whether the request was cross-site. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The event is built only when a box is made, from
+the request's match context (the country is looked up then), and stamped
+with the time of the box, so a request that never boxes costs no GeoIP
+lookup or event. The request itself was already served; the box refuses the
+client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+that only an oversized URI made (amendment 21), which never box in-path
+either. `Result.Oversized` now means the URI's length alone made the
+detection: an attack scored in the URI prefix, headers or body of a request
+with an oversized URI counts, in-path as well; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking`, `edge_penalty_box`,
+`edge_waf_strict_inspection` and `edge_waf_inline_body`. Without the last
+two the in-path check reads no body and leaves out rule families the sampled
+check runs, so a sample could box a client for what the rule never refuses.
+Off by default because existing penalties start boxing clients they did not
+box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts, and a
+backed-up queue counts a hit when it is inspected, not when the request
+arrived. A rule's off-path false positives, past what the in-path check
+reads, can now box a client: review a rule's sampled detections before
+turning the flag on for its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each of the five flags off),
+`TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
+(including an oversized URI alone and with a body attack).

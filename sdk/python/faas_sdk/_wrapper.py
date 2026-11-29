@@ -146,10 +146,7 @@ class FaaSClient:
         self._request_timeout = 0.0 if timeout is None else timeout
 
     def arequest(
-        self,
-        operation: Callable[[], Coroutine[Any, Any, _T]],
-        *,
-        options: RequestOptions | None = None,
+        self, operation: Callable[[], Coroutine[Any, Any, _T]], *, options: RequestOptions | None = None,
     ) -> Coroutine[Any, Any, _T]:
         """Run a fresh generated async operation with isolated request policy.
 
@@ -163,189 +160,107 @@ class FaaSClient:
         return run_request(transport.owner, operation, options or RequestOptions(), self._request_timeout)
 
     def aiter_app_deployments(
-        self,
-        slug: str,
-        *,
-        limit: int = 50,
-        before: str | None = None,
+        self, slug: str, *, limit: int = 50, before: str | None = None,
         options: PaginationOptions | None = None,
     ) -> AsyncPagination[DeploymentResponse]:
         """Lazily yield typed app deployments; before is an opaque cursor."""
         return _deployments(self, slug, lambda page: iter(page.items), limit=limit, before=before, options=options)
 
     def aiter_app_deployment_pages(
-        self,
-        slug: str,
-        *,
-        limit: int = 50,
-        before: str | None = None,
+        self, slug: str, *, limit: int = 50, before: str | None = None,
         options: PaginationOptions | None = None,
     ) -> AsyncPagination[PaginationPage[DeploymentResponse]]:
         """Lazily yield app pages with exact, resumable cursor text."""
         return _deployments(self, slug, lambda page: iter((page,)), limit=limit, before=before, options=options)
 
     def aiter_deployments(
-        self,
-        *,
-        limit: int = 50,
-        before: str | None = None,
-        options: PaginationOptions | None = None,
+        self, *, limit: int = 50, before: str | None = None, options: PaginationOptions | None = None,
     ) -> AsyncPagination[DeploymentResponse]:
         """Lazily yield typed account deployments."""
         return _deployments(self, None, lambda page: iter(page.items), limit=limit, before=before, options=options)
 
     def aiter_deployment_pages(
-        self,
-        *,
-        limit: int = 50,
-        before: str | None = None,
-        options: PaginationOptions | None = None,
+        self, *, limit: int = 50, before: str | None = None, options: PaginationOptions | None = None,
     ) -> AsyncPagination[PaginationPage[DeploymentResponse]]:
         """Lazily yield account deployment pages with exact cursor text."""
         return _deployments(self, None, lambda page: iter((page,)), limit=limit, before=before, options=options)
 
     def aiter_builds(
-        self,
-        *,
-        app: str | Unset = UNSET,
-        status: GetBuildsStatus | Unset = UNSET,
-        limit: int = 50,
-        before: str | None = None,
-        options: PaginationOptions | None = None,
+        self, *, app: str | Unset = UNSET, status: GetBuildsStatus | Unset = UNSET,
+        limit: int = 50, before: str | None = None, options: PaginationOptions | None = None,
     ) -> AsyncPagination[BuildResponse]:
         """Lazily yield typed builds, retaining app and status filters."""
-        return _builds(
-            self, lambda page: iter(page.items), app=app, status=status, limit=limit, before=before, options=options
-        )
+        return _builds(self, lambda page: iter(page.items), app=app, status=status,
+                       limit=limit, before=before, options=options)
 
     def aiter_build_pages(
-        self,
-        *,
-        app: str | Unset = UNSET,
-        status: GetBuildsStatus | Unset = UNSET,
-        limit: int = 50,
-        before: str | None = None,
-        options: PaginationOptions | None = None,
+        self, *, app: str | Unset = UNSET, status: GetBuildsStatus | Unset = UNSET,
+        limit: int = 50, before: str | None = None, options: PaginationOptions | None = None,
     ) -> AsyncPagination[PaginationPage[BuildResponse]]:
         """Lazily yield build pages with exact cursor text."""
-        return _builds(
-            self, lambda page: iter((page,)), app=app, status=status, limit=limit, before=before, options=options
-        )
+        return _builds(self, lambda page: iter((page,)), app=app, status=status,
+                       limit=limit, before=before, options=options)
 
     def wait_for_build(
-        self,
-        id: str,
-        *,
-        options: BuildWaitOptions,
+        self, id: str, *, options: BuildWaitOptions,
     ) -> Coroutine[Any, Any, BuildResponse]:
         """Observe an existing build ID until success, a typed stop, or cancellation."""
         return wait_for_build(self, id, options)
 
     def wait_for_deployment(
-        self,
-        id: str,
-        *,
-        options: DeploymentWaitOptions,
+        self, id: str, *, options: DeploymentWaitOptions,
     ) -> Coroutine[Any, Any, ReleaseTimeline]:
         """Observe the release timeline; resume by calling again with the same ID."""
         return wait_for_deployment(self, id, options)
 
     def upload_source(
-        self,
-        path: str | PathLike[str],
-        app_slug: str,
-        *,
-        options: SourceUploadOptions,
-        checkpoint: SourceUploadCheckpoint | None = None,
-        deploy_options: UploadDeployOptions | None = None,
+        self, path: str | PathLike[str], app_slug: str, *, options: SourceUploadOptions,
+        checkpoint: SourceUploadCheckpoint | None = None, deploy_options: UploadDeployOptions | None = None,
     ) -> Coroutine[Any, Any, SourceUploadCheckpoint]:
         """Upload a prebuilt archive, saving checkpoints before writes. Does not commit."""
-        return upload_source(
-            self, path, app_slug, options=options, checkpoint=checkpoint, deploy_options=deploy_options
-        )
+        return upload_source(self, path, app_slug, options=options, checkpoint=checkpoint, deploy_options=deploy_options)
 
     def commit_source(
-        self,
-        checkpoint: SourceUploadCheckpoint,
-        *,
-        options: SourceUploadOptions,
+        self, checkpoint: SourceUploadCheckpoint, *, options: SourceUploadOptions,
     ) -> Coroutine[Any, Any, DeploymentSubmissionReceipt]:
         """Commit once or recover an existing acceptance receipt; never resubmit unknown work."""
         return commit_source(self, checkpoint, options=options)
 
     def deploy_source(
-        self,
-        directory: str | PathLike[str],
-        app_slug: str,
-        *,
-        options: SourceDeploymentOptions,
+        self, directory: str | PathLike[str], app_slug: str, *, options: SourceDeploymentOptions,
         deploy_options: UploadDeployOptions | None = None,
     ) -> Coroutine[Any, Any, SourceDeploymentResult]:
         """Prepare, transfer, commit and observe an existing app with a durable local journal."""
         return deploy_source(self, directory, app_slug, options=options, deploy_options=deploy_options)
 
     def resume_source_deployment(
-        self,
-        app_slug: str,
-        *,
-        options: SourceDeploymentOptions,
+        self, app_slug: str, *, options: SourceDeploymentOptions,
         deploy_options: UploadDeployOptions | None = None,
     ) -> Coroutine[Any, Any, SourceDeploymentResult]:
         """Resume the saved workflow; uncertain acceptance never starts another attempt."""
         return resume_source_deployment(self, app_slug, options=options, deploy_options=deploy_options)
 
-    def deploy_project(
-        self, project: ProjectPlan, *, options: SourceDeploymentOptions
-    ) -> Coroutine[Any, Any, SourceDeploymentResult]:
+    def deploy_project(self, project: ProjectPlan, *, options: SourceDeploymentOptions) -> Coroutine[Any, Any, SourceDeploymentResult]:
         """Deploy the inspected project intent with a bound configuration fingerprint."""
         return deploy_project(self, project, options=options)
 
-    def resume_project_deployment(
-        self, project: ProjectPlan, *, options: SourceDeploymentOptions
-    ) -> Coroutine[Any, Any, SourceDeploymentResult]:
+    def resume_project_deployment(self, project: ProjectPlan, *, options: SourceDeploymentOptions) -> Coroutine[Any, Any, SourceDeploymentResult]:
         """Resume the same inspected project; prepared source need not still exist."""
         return resume_project_deployment(self, project, options=options)
 
-    def define_job(
-        self, contract: JobContract[_JobInput, _JobOutput], *, store: JobStore | None = None
-    ) -> TypedJob[_JobInput, _JobOutput]:
+    def define_job(self, contract: JobContract[_JobInput, _JobOutput], *, store: JobStore | None = None) -> TypedJob[_JobInput, _JobOutput]:
         return TypedJob(self, contract, store)
 
-    def verify_project_application(
-        self, input: ProjectVerificationTarget | ProjectApplicationResult, *, options: ProjectVerificationOptions
-    ) -> Coroutine[Any, Any, ProjectVerificationReport]:
+    def verify_project_application(self, input: ProjectVerificationTarget | ProjectApplicationResult, *, options: ProjectVerificationOptions) -> Coroutine[Any, Any, ProjectVerificationReport]:
         return verify_project_application(self, input, options=options)
 
-    def preview_project(
-        self,
-        directory: str | PathLike[str],
-        project_slug: str,
-        *,
-        options: ProjectPreviewOptions,
-        environment: str | None = None,
-        only: tuple[str, ...] = (),
-        no_triggers: bool | None = None,
-        app_slugs: dict[str, str] | None = None,
-    ) -> Coroutine[Any, Any, ReviewedProjectPlan]:
-        return preview_project(
-            self,
-            directory,
-            project_slug,
-            options=options,
-            environment=environment,
-            only=only,
-            no_triggers=no_triggers,
-            app_slugs=app_slugs,
-        )
+    def preview_project(self, directory: str | PathLike[str], project_slug: str, *, options: ProjectPreviewOptions, environment: str | None = None, only: tuple[str, ...] = (), no_triggers: bool | None = None, app_slugs: dict[str, str] | None = None) -> Coroutine[Any, Any, ReviewedProjectPlan]:
+        return preview_project(self, directory, project_slug, options=options, environment=environment, only=only, no_triggers=no_triggers, app_slugs=app_slugs)
 
-    def apply_project_plan(
-        self, plan: ReviewedProjectPlan, *, options: ProjectApplyOptions
-    ) -> Coroutine[Any, Any, ProjectApplicationResult]:
+    def apply_project_plan(self, plan: ReviewedProjectPlan, *, options: ProjectApplyOptions) -> Coroutine[Any, Any, ProjectApplicationResult]:
         return apply_project_plan(self, plan, options=options)
 
-    def resume_project_application(
-        self, plan: ReviewedProjectPlan, *, options: ProjectApplyOptions
-    ) -> Coroutine[Any, Any, ProjectApplicationResult]:
+    def resume_project_application(self, plan: ReviewedProjectPlan, *, options: ProjectApplyOptions) -> Coroutine[Any, Any, ProjectApplicationResult]:
         return apply_project_plan(self, plan, options=options, resume=True)
 
     @property

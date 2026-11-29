@@ -535,6 +535,7 @@ var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
+var SandboxSessionPoll = &sandboxSessionPoll
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -3324,4 +3325,28 @@ func RunDeployBootCheck(ctx context.Context, image string) int {
 	return runDeployBootCheck(ctx, deployBootFlags{image: image, app: "demo"})
 }
 
+// RetainedLineMatches applies `logs --grep` to an archived log frame.
+var RetainedLineMatches = retainedLineMatches
+
 var CmdAppTasks = cmdAppTasks
+
+// gregale auth init (ADR-1190 amendment "Quickstart").
+type AuthProject = authProject
+type AuthFile = authFile
+type AuthInitResult = authInitResult
+
+var (
+	DetectAuthProject     = detectAuthProject
+	AuthProjectFiles      = authProjectFiles
+	AddPackageDependency  = addPackageDependency
+	AuthDatabaseCost      = authDatabaseCost
+	WireAuthProject       = wireAuthProject
+	DefaultAuthAppName    = defaultAuthAppName
+	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
+	}
+	AuthPathTaken         = authPathTaken
+	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
+		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
+	}
+)

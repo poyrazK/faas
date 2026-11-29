@@ -32,32 +32,18 @@ class AsyncPostgresPoolBinding(_AsyncClientBinding[T, PostgresPoolConfig, None, 
     Bound driver I/O and drain before closing the loop. No transaction replay.
     """
 
-    def __init__(
-        self,
-        key: str,
-        factory: Callable[[PostgresPoolConfig, AsyncSecretReloadCancellation], Awaitable[T]],
-        *,
-        validate: Callable[[T, AsyncSecretReloadCancellation], Awaitable[None]],
-        retire: Callable[[T], Awaitable[None]],
-        on_retire_error: Callable[[PostgresPoolBindingError], None] | None = None,
-    ):
-        if (
-            not isinstance(key, str)
-            or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
-            or not all(callable(hook) for hook in (factory, validate, retire))
-            or on_retire_error is not None
-            and not callable(on_retire_error)
-        ):
+    def __init__(self, key: str,
+                 factory: Callable[[PostgresPoolConfig, AsyncSecretReloadCancellation], Awaitable[T]], *,
+                 validate: Callable[[T, AsyncSecretReloadCancellation], Awaitable[None]],
+                 retire: Callable[[T], Awaitable[None]],
+                 on_retire_error: Callable[[PostgresPoolBindingError], None] | None = None):
+        if (not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
+                or not all(callable(hook) for hook in (factory, validate, retire))
+                or on_retire_error is not None and not callable(on_retire_error)):
             raise PostgresPoolBindingError("Invalid async postgres pool binding")
-        super().__init__(
-            lambda values: _configuration(key, values),
-            factory,
-            lambda _config: None,
-            lambda message: PostgresPoolBindingError(f"Postgres {message.replace('client', 'pool')}"),
-            validate=validate,
-            retire=retire,
-            on_retire_error=on_retire_error,
-        )
+        super().__init__(lambda values: _configuration(key, values), factory, lambda _config: None,
+                         lambda message: PostgresPoolBindingError(f"Postgres {message.replace('client', 'pool')}"),
+                         validate=validate, retire=retire, on_retire_error=on_retire_error)
 
     def acquire(self) -> AsyncPostgresPoolLease[T]:
         return AsyncPostgresPoolLease(self._acquire())

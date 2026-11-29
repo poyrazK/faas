@@ -150,6 +150,17 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 	release := sharedRuntimeSplit{
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
+		plan:           in.Plan,
+	}
+	if info, err := os.Stat(h.guestInitPath); err == nil {
+		release.guestInitBytes = info.Size()
+	} else {
+		// Count a typical guest-init rather than none, so the estimate
+		// does not call a too-large /app one that fits.
+		release.guestInitBytes = sharedruntime.NextInitBytesDefault
+		if h.log != nil {
+			h.log.Warn("imaged: guest-init size for the app layer estimate", "err", err)
+		}
 	}
 	reuseKey := ""
 	if source == nil {
@@ -390,6 +401,23 @@ type appLayerReport struct {
 	// YarnPnP records Yarn Plug'n'Play's loader at the root of /app
 	// (ADR-20261125170000): the app runs only through yarn.
 	YarnPnP bool
+	// NitroServer records a Nitro server at /app/.output/server/index.mjs
+	// and NitroJSON the output's nitro.json (ADR-20261129100000).
+	NitroServer bool
+	NitroJSON   []byte
+	// trackSizes fills keptSizes: the size of every file the filtered layers
+	// keep, by name, with later layers, whiteouts and hardlinks applied, as
+	// the staged tree will hold them. Only the Nitro choice reads it.
+	trackSizes bool
+	keptSizes  map[string]keptFile
+	// layer is the index of the layer being filtered.
+	layer int
+}
+
+// keptFile is a kept file's size and the layer that wrote it.
+type keptFile struct {
+	size  int64
+	layer int
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app
@@ -413,11 +441,14 @@ func (r *appLayerReport) noteKept(hdr *tar.Header) {
 	if r == nil {
 		return
 	}
+	r.noteSize(hdr)
 	switch {
 	case hdr.Name == sharedruntime.NextStandaloneMarker && hdr.Typeflag == tar.TypeReg:
 		r.NextStandalone = true
 	case sharedruntime.YarnPnPLoader(hdr.Name):
 		r.YarnPnP = true
+	case hdr.Name == sharedruntime.NitroServer && hdr.Typeflag == tar.TypeReg:
+		r.NitroServer = true
 	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
 		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
 	}
@@ -589,6 +620,9 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 			}
 			copyHeader := *hdr
 			copyHeader.Name = name
+			if report != nil {
+				report.layer = i
+			}
 			report.noteKept(&copyHeader)
 			var content io.Reader = tr
 			if report != nil && report.PythonInterpreter != "" {
@@ -628,7 +662,7 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("write function layer %d header: %w", i, err))
 			}
 			var packageJSON bytes.Buffer
-			capture := report != nil && name == "app/package.json" && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
+			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
 			if capture {
 				content = io.TeeReader(content, &packageJSON)
 			}
@@ -645,7 +679,9 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				_ = zr.Close()
 				return fail(fmt.Errorf("write function layer %d content: %w", i, err))
 			}
-			if capture {
+			if capture && name == sharedruntime.NitroBuildInfo {
+				report.NitroJSON = packageJSON.Bytes()
+			} else if capture {
 				report.PackageJSON = packageJSON.Bytes()
 			}
 			if inlineScan != nil {
@@ -933,6 +969,16 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
+	// schedd boots the runner base as drive0, so it must be staged before the
+	// deployment is recorded against it. Staging depends only on the runtime,
+	// not on the app layer, so it runs while the layer is built and is
+	// joined before the stamp below (0.5–18 s of each deploy on prod,
+	// 2026-11-29, which used to follow the layer build).
+	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
+		selected := app
+		selected.Runtime = runtime
+		return h.ensureDeploymentRuntimeBase(ctx, selected)
+	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
 	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
@@ -947,12 +993,10 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// schedd boots the runner base as drive0, so stage it before the
-		// deployment is recorded against it. The caller's own staging pass
-		// reads the deployment from before this stamp and stages minimal.
-		selected := app
-		selected.Runtime = runtime
-		if err := h.ensureDeploymentRuntimeBase(ctx, selected); err != nil {
+		// The caller's own staging pass reads the deployment from before
+		// this stamp and stages minimal. runtime_base_ms is now only the
+		// wait left after the layer build.
+		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
 		markLayerPhase(ctx, "runtime_base")
@@ -994,4 +1038,28 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// stageRuntimeBaseAsync starts staging the runner base an app layer boots on
+// (empty runtime: nothing to stage) and returns a wait for its result, which
+// may be called more than once. The staging is detached from ctx's
+// cancellation: the base is node-wide and other deploys boot on it, staging
+// waits on runtimeBaseMu without watching ctx, and stopping it between its
+// pull, publish and digest steps would only leave work for the next deploy.
+// A deploy whose layer build fails returns at once and leaves it to finish.
+func stageRuntimeBaseAsync(ctx context.Context, runtime string, stage func(context.Context) error) (wait func() error) {
+	if runtime == "" {
+		return func() error { return nil }
+	}
+	ctx = context.WithoutCancel(ctx)
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		err = stage(ctx)
+	}()
+	return func() error {
+		<-done
+		return err
+	}
 }

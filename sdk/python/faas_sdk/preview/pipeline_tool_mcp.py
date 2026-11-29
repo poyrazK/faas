@@ -67,8 +67,7 @@ class PipelineToolMCP(Generic[I, O, A]):
             "start": (
                 "Replay an existing start with its original request_id and input. Unknown starts require reconciliation."
                 if self._retained
-                else "Confirm a pipeline preview using the same request_id and input."
-                if self._preview
+                else "Confirm a pipeline preview using the same request_id and input." if self._preview
                 else "Start once using a stable request_id; retain it for recovery. Unknown starts require reconciliation; never invent a new ID to retry."
             ),
             "preview": "Preview the current source and expected actions for this request.",
@@ -91,16 +90,11 @@ class PipelineToolMCP(Generic[I, O, A]):
                 properties["preview_token"] = token_schema.copy()
             output = copy.deepcopy(WIRE["result_schema"])
             if op == "preview" and self._preview:
-                output = dict(
-                    type="object",
-                    properties={
-                        "summary": self._preview.contract.spec["output"],
-                        "preview_token": token_schema.copy(),
-                        "expires_at": {"type": "integer", "minimum": 1},
-                    },
-                    required=["summary", "preview_token", "expires_at"],
-                    additionalProperties=False,
-                )
+                output = dict(type="object", properties={
+                    "summary": self._preview.contract.spec["output"],
+                    "preview_token": token_schema.copy(),
+                    "expires_at": {"type": "integer", "minimum": 1},
+                }, required=["summary", "preview_token", "expires_at"], additionalProperties=False)
             if op == "result":
                 output["properties"]["output"] = tool.contract.spec["output"]
             tools.append(
@@ -192,11 +186,7 @@ class PipelineToolMCP(Generic[I, O, A]):
             if op == "reconcile"
             else {"request_id"}
         )
-        if (
-            (op == "preview" or op == "start" and (self._revision or self._preview))
-            and isinstance(args, dict)
-            and "expected_contract_sha256" in args
-        ):
+        if (op == "preview" or op == "start" and (self._revision or self._preview)) and isinstance(args, dict) and "expected_contract_sha256" in args:
             if not _hash(args["expected_contract_sha256"]):
                 raise PipelineToolMCPError(-32602)
             expected.add("expected_contract_sha256")
@@ -235,12 +225,7 @@ class PipelineToolMCP(Generic[I, O, A]):
                             result = await self._tool.preview_start(value, id, access, self._preview, timeout=left())
                             return self._pack(dict(result))
                         started = await self._tool.start_previewed(
-                            value,
-                            id,
-                            access,
-                            self._preview,
-                            token=args.get("preview_token"),
-                            timeout=left(),
+                            value, id, access, self._preview, token=args.get("preview_token"), timeout=left(),
                         )
                     else:
                         start = self._tool.replay_start if self._retained else self._tool.start

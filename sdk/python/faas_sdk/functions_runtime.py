@@ -61,14 +61,8 @@ _MAX_WAIT_SECONDS = 30
 class FunctionInvocation:
     """An accepted async invocation; only the function that sent it can read it."""
 
-    def __init__(
-        self,
-        function: str,
-        invocation_id: str,
-        platform_url: str = GREGALE_PLATFORM_API_URL,
-        sync_client: httpx.Client | None = None,
-        async_client: httpx.AsyncClient | None = None,
-    ) -> None:
+    def __init__(self, function: str, invocation_id: str, platform_url: str = GREGALE_PLATFORM_API_URL,
+                 sync_client: httpx.Client | None = None, async_client: httpx.AsyncClient | None = None) -> None:
         self.function = function
         self.invocation_id = invocation_id
         self._url = platform_url.rstrip("/") + "/v1/invocations/" + invocation_id
@@ -95,27 +89,13 @@ class FunctionInvocation:
         if status.get("done"):
             if status.get("state") == "completed":
                 return True, status.get("result")
-            raise FunctionCallError(
-                self.function,
-                500,
-                {
-                    "code": "function_invocation_failed",
-                    "detail": status.get("error") or status.get("state"),
-                    "invocation": status,
-                },
-                str(status.get("error") or ""),
-            )
+            raise FunctionCallError(self.function, 500, {"code": "function_invocation_failed",
+                                                         "detail": status.get("error") or status.get("state"), "invocation": status},
+                                    str(status.get("error") or ""))
         if time.monotonic() >= deadline:
-            raise FunctionCallError(
-                self.function,
-                408,
-                {
-                    "code": "function_invocation_pending",
-                    "detail": f"invocation {self.invocation_id} is still {status.get('state')}",
-                    "invocation": status,
-                },
-                "",
-            )
+            raise FunctionCallError(self.function, 408, {"code": "function_invocation_pending",
+                                                         "detail": f"invocation {self.invocation_id} is still {status.get('state')}",
+                                                         "invocation": status}, "")
         return False, None
 
     @staticmethod
@@ -145,9 +125,7 @@ class FunctionInvocation:
             raise RuntimeError("this invocation has no client; use Functions.send")
         deadline = time.monotonic() + timeout
         while True:
-            response = await self._async.get(
-                self._url, params=self._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5
-            )
+            response = await self._async.get(self._url, params=self._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5)
             done, result = self._settle(self._status_from(response), deadline)
             if done:
                 return result
@@ -167,14 +145,8 @@ class FunctionInvocation:
 class WorkflowRun:
     """A workflow run this function started with start(); only it can read or signal the run."""
 
-    def __init__(
-        self,
-        function: str,
-        run_id: str,
-        platform_url: str = GREGALE_PLATFORM_API_URL,
-        sync_client: httpx.Client | None = None,
-        async_client: httpx.AsyncClient | None = None,
-    ) -> None:
+    def __init__(self, function: str, run_id: str, platform_url: str = GREGALE_PLATFORM_API_URL,
+                 sync_client: httpx.Client | None = None, async_client: httpx.AsyncClient | None = None) -> None:
         self.function = function
         self.run_id = run_id
         self._url = platform_url.rstrip("/") + "/v1/workflow-runs/" + run_id
@@ -195,23 +167,13 @@ class WorkflowRun:
         if status.get("done"):
             if status.get("status") == "succeeded":
                 return True, status.get("output")
-            raise FunctionCallError(
-                self.function,
-                500,
-                {"code": "workflow_run_failed", "detail": status.get("error") or status.get("status"), "run": status},
-                str(status.get("error") or ""),
-            )
+            raise FunctionCallError(self.function, 500, {"code": "workflow_run_failed",
+                                                         "detail": status.get("error") or status.get("status"), "run": status},
+                                    str(status.get("error") or ""))
         if time.monotonic() >= deadline:
-            raise FunctionCallError(
-                self.function,
-                408,
-                {
-                    "code": "workflow_run_pending",
-                    "detail": f"workflow run {self.run_id} is still {status.get('status')}",
-                    "run": status,
-                },
-                "",
-            )
+            raise FunctionCallError(self.function, 408, {"code": "workflow_run_pending",
+                                                         "detail": f"workflow run {self.run_id} is still {status.get('status')}",
+                                                         "run": status}, "")
         return False, None
 
     def _client(self, sync: bool) -> Any:
@@ -236,9 +198,7 @@ class WorkflowRun:
         """
         deadline = time.monotonic() + timeout
         while True:
-            response = await self._client(False).get(
-                self._url, params=FunctionInvocation._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5
-            )
+            response = await self._client(False).get(self._url, params=FunctionInvocation._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5)
             done, output = self._settle(self._status_from(response), deadline)
             if done:
                 return output
@@ -247,25 +207,19 @@ class WorkflowRun:
         """wait for synchronous handlers."""
         deadline = time.monotonic() + timeout
         while True:
-            response = self._client(True).get(
-                self._url, params=FunctionInvocation._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5
-            )
+            response = self._client(True).get(self._url, params=FunctionInvocation._wait_param(deadline), timeout=_MAX_WAIT_SECONDS + 5)
             done, output = self._settle(self._status_from(response), deadline)
             if done:
                 return output
 
     async def signal(self, event: str, payload: Any = None) -> None:
         """Send the run an event its wf.wait_for_event may take."""
-        response = await self._client(False).post(
-            self._url + "/events", json={"event": event, "payload": payload if payload is not None else {}}
-        )
+        response = await self._client(False).post(self._url + "/events", json={"event": event, "payload": payload if payload is not None else {}})
         _raise_for(self.function, response)
 
     def signal_sync(self, event: str, payload: Any = None) -> None:
         """signal for synchronous handlers."""
-        response = self._client(True).post(
-            self._url + "/events", json={"event": event, "payload": payload if payload is not None else {}}
-        )
+        response = self._client(True).post(self._url + "/events", json={"event": event, "payload": payload if payload is not None else {}})
         _raise_for(self.function, response)
 
 
@@ -312,51 +266,33 @@ def _output(response: httpx.Response) -> Any:
     return response.text
 
 
-def _invocation(
-    function: str,
-    response: httpx.Response,
-    platform_url: str = GREGALE_PLATFORM_API_URL,
-    sync_client: httpx.Client | None = None,
-    async_client: httpx.AsyncClient | None = None,
-) -> FunctionInvocation:
+def _invocation(function: str, response: httpx.Response, platform_url: str = GREGALE_PLATFORM_API_URL,
+                sync_client: httpx.Client | None = None, async_client: httpx.AsyncClient | None = None) -> FunctionInvocation:
     try:
         body = response.json()
     except ValueError:
         body = {}
     invocation_id = body.get("invocation_id") or body.get("id") if isinstance(body, dict) else None
     if not isinstance(invocation_id, str) or not invocation_id:
-        raise FunctionCallError(
-            function, response.status_code, body if isinstance(body, dict) else None, "async invocation id missing"
-        )
+        raise FunctionCallError(function, response.status_code, body if isinstance(body, dict) else None, "async invocation id missing")
     return FunctionInvocation(function, invocation_id, platform_url, sync_client, async_client)
 
 
 class FunctionClient:
     """One callable function."""
 
-    def __init__(
-        self,
-        name: str,
-        url: str,
-        sync_client: httpx.Client,
-        async_client: httpx.AsyncClient,
-        platform_url: str = GREGALE_PLATFORM_API_URL,
-    ) -> None:
+    def __init__(self, name: str, url: str, sync_client: httpx.Client, async_client: httpx.AsyncClient,
+                 platform_url: str = GREGALE_PLATFORM_API_URL) -> None:
         self._name = name
         self._url = url
         self._sync = sync_client
         self._async = async_client
         self._platform_url = platform_url
 
-    def _request(
-        self, input: Any, path: str, headers: Mapping[str, str] | None, send: bool, on_complete: str | None = None
-    ) -> dict[str, Any]:
-        all_headers = {
-            "content-type": "application/json",
-            "accept": "application/json",
-            **(headers or {}),
-            GREGALE_FUNCTION_CALL_HEADER: "1",
-        }
+    def _request(self, input: Any, path: str, headers: Mapping[str, str] | None, send: bool,
+                 on_complete: str | None = None) -> dict[str, Any]:
+        all_headers = {"content-type": "application/json", "accept": "application/json", **(headers or {}),
+                       GREGALE_FUNCTION_CALL_HEADER: "1"}
         if send:
             all_headers[GREGALE_INVOKE_HEADER] = "async"
             if on_complete:
@@ -379,14 +315,8 @@ class FunctionClient:
         _raise_for(self._name, response)
         return _output(response)
 
-    async def send(
-        self,
-        input: Any = None,
-        *,
-        path: str = "/",
-        headers: Mapping[str, str] | None = None,
-        on_complete: str | None = None,
-    ) -> FunctionInvocation:
+    async def send(self, input: Any = None, *, path: str = "/", headers: Mapping[str, str] | None = None,
+                   on_complete: str | None = None) -> FunctionInvocation:
         """Enqueue a durable async invocation and return at once.
 
         on_complete names a function that receives the completion when it
@@ -396,14 +326,8 @@ class FunctionClient:
         _raise_for(self._name, response)
         return _invocation(self._name, response, self._platform_url, self._sync, self._async)
 
-    def send_sync(
-        self,
-        input: Any = None,
-        *,
-        path: str = "/",
-        headers: Mapping[str, str] | None = None,
-        on_complete: str | None = None,
-    ) -> FunctionInvocation:
+    def send_sync(self, input: Any = None, *, path: str = "/", headers: Mapping[str, str] | None = None,
+                  on_complete: str | None = None) -> FunctionInvocation:
         """send for synchronous handlers."""
         response = self._sync.post(**self._request(input, path, headers, True, on_complete))
         _raise_for(self._name, response)
@@ -413,11 +337,8 @@ class FunctionClient:
         headers = {"content-type": "application/json", "accept": "application/json"}
         if idempotency_key:
             headers["idempotency-key"] = idempotency_key
-        return {
-            "url": self._platform_url.rstrip("/") + "/v1/workflow-runs",
-            "content": json.dumps({"function": self._name, "input": input}),
-            "headers": headers,
-        }
+        return {"url": self._platform_url.rstrip("/") + "/v1/workflow-runs",
+                "content": json.dumps({"function": self._name, "input": input}), "headers": headers}
 
     def _run(self, response: httpx.Response) -> WorkflowRun:
         _raise_for(self._name, response)
@@ -427,9 +348,7 @@ class FunctionClient:
             body = {}
         run_id = body.get("id") if isinstance(body, dict) else None
         if not isinstance(run_id, str) or not run_id:
-            raise FunctionCallError(
-                self._name, response.status_code, body if isinstance(body, dict) else None, "workflow run id missing"
-            )
+            raise FunctionCallError(self._name, response.status_code, body if isinstance(body, dict) else None, "workflow run id missing")
         return WorkflowRun(self._name, run_id, self._platform_url, self._sync, self._async)
 
     async def start(self, input: Any = None, *, idempotency_key: str | None = None) -> WorkflowRun:
@@ -467,12 +386,8 @@ class Functions:
         if not slug:
             known = ", ".join(sorted(self._names))
             hint = f"callable: {known}" if known else "GREGALE_FUNCTIONS is not set"
-            raise KeyError(
-                f"function {name} is not callable from here; {hint} (deploy the functions project, or add the app to calls:)"
-            )
-        platform_url = (self._env if self._env is not None else os.environ).get(
-            "GREGALE_PLATFORM_API_URL"
-        ) or GREGALE_PLATFORM_API_URL
+            raise KeyError(f"function {name} is not callable from here; {hint} (deploy the functions project, or add the app to calls:)")
+        platform_url = (self._env if self._env is not None else os.environ).get("GREGALE_PLATFORM_API_URL") or GREGALE_PLATFORM_API_URL
         client = FunctionClient(name, function_base_url(slug, self._env), self._sync, self._async, platform_url)
         self._clients[name] = client
         return client

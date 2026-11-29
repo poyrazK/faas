@@ -178,9 +178,7 @@ class WorkflowContext:
         self._seq += 1
         entry = self._journal[seq] if seq < len(self._journal) else None
         conflict = entry is not None and (
-            entry.get("name") != op_name
-            or entry.get("kind") != kind
-            or (kind == "event" and entry.get("event") != event)
+            entry.get("name") != op_name or entry.get("kind") != kind or (kind == "event" and entry.get("event") != event)
         )
         return seq, op_name, None if conflict else entry, conflict
 
@@ -214,9 +212,7 @@ class WorkflowContext:
         self.pending.append(asyncio.ensure_future(self._run_step(seq, op_name, fn, context, retry)))
         return await self._suspend()
 
-    async def _run_step(
-        self, seq: int, name: str, fn: Callable[[StepContext], Any], context: StepContext, retry: RetryPolicy | None
-    ) -> None:
+    async def _run_step(self, seq: int, name: str, fn: Callable[[StepContext], Any], context: StepContext, retry: RetryPolicy | None) -> None:
         op: dict[str, Any] = {"seq": seq, "name": name, "kind": "step"}
         if retry is not None:
             op["retry"] = retry.wire()
@@ -247,19 +243,10 @@ class WorkflowContext:
         if entry is not None and entry.get("status") == "succeeded":
             return
         if entry is None:
-            self._report(
-                {
-                    "seq": seq,
-                    "name": op_name,
-                    "kind": "sleep",
-                    "duration_ms": 1_000 if conflict else parse_duration_ms(duration),
-                }
-            )
+            self._report({"seq": seq, "name": op_name, "kind": "sleep", "duration_ms": 1_000 if conflict else parse_duration_ms(duration)})
         await self._suspend()
 
-    async def wait_for_event(
-        self, name: str, *, event: str | None = None, timeout: Duration | None = None
-    ) -> Any | None:
+    async def wait_for_event(self, name: str, *, event: str | None = None, timeout: Duration | None = None) -> Any | None:
         """Returns the next event of that name sent to the run, or None on timeout."""
         event_name = event or name
         seq, op_name, entry, conflict = self._claim(name, "event", event_name)
@@ -297,18 +284,12 @@ def _parse_request(body: Any) -> Mapping[str, Any]:
     value = json.loads(body) if isinstance(body, (str, bytes, bytearray)) else body
     if not isinstance(value, Mapping) or value.get("protocol") != WORKFLOW_CODE_PROTOCOL:
         raise ValueError(f"expected a {WORKFLOW_CODE_PROTOCOL} request")
-    if (
-        not isinstance(value.get("workflow"), str)
-        or not isinstance(value.get("run_id"), str)
-        or not isinstance(value.get("journal"), list)
-    ):
+    if not isinstance(value.get("workflow"), str) or not isinstance(value.get("run_id"), str) or not isinstance(value.get("journal"), list):
         raise ValueError("workflow request is missing workflow, run_id or journal")
     return value
 
 
-async def run_workflow_invocation(
-    definitions: WorkflowDefinition | Sequence[WorkflowDefinition], body: Any
-) -> dict[str, Any]:
+async def run_workflow_invocation(definitions: WorkflowDefinition | Sequence[WorkflowDefinition], body: Any) -> dict[str, Any]:
     """Runs one invocation against its journal and returns the response envelope."""
     request = _parse_request(body)
     items = [definitions] if isinstance(definitions, WorkflowDefinition) else list(definitions)
@@ -343,14 +324,8 @@ async def run_workflow_invocation(
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-    return _fit_response(
-        {
-            "protocol": WORKFLOW_CODE_PROTOCOL,
-            "ops": sorted(wf.ops, key=lambda op: op["seq"]),
-            "result": result,
-            "replayed_ops": min(wf._seq, len(wf._journal)),
-        }
-    )
+    return _fit_response({"protocol": WORKFLOW_CODE_PROTOCOL, "ops": sorted(wf.ops, key=lambda op: op["seq"]), "result": result,
+                          "replayed_ops": min(wf._seq, len(wf._journal))})
 
 
 def _durably_suspended(future: asyncio.Future[Any], suspensions: set[asyncio.Future[Any]]) -> bool:
@@ -363,9 +338,7 @@ def _durably_suspended(future: asyncio.Future[Any], suspensions: set[asyncio.Fut
     # is treated as runnable, never as evidence that work may be cancelled.
     children = getattr(future, "_children", None)
     if children is not None:
-        return any(not child.done() for child in children) and all(
-            child.done() or _durably_suspended(child, suspensions) for child in children
-        )
+        return any(not child.done() for child in children) and all(child.done() or _durably_suspended(child, suspensions) for child in children)
     waiter = getattr(future, "_fut_waiter", None)
     return waiter is not None and _durably_suspended(waiter, suspensions)
 
@@ -405,10 +378,7 @@ def _fit_response(response: dict[str, Any]) -> dict[str, Any]:
         fitted.append(op)
     response["ops"] = fitted
     if response["result"]["status"] == "succeeded" and used + _byte_length(response["result"]) > budget:
-        response["result"] = {
-            "status": "failed",
-            "error": f"workflow output does not fit in one call's {WORKFLOW_RESPONSE_MAX_BYTES} byte answer",
-        }
+        response["result"] = {"status": "failed", "error": f"workflow output does not fit in one call's {WORKFLOW_RESPONSE_MAX_BYTES} byte answer"}
     if _byte_length(response) > WORKFLOW_RESPONSE_MAX_BYTES:
         response["ops"] = []
         response["result"] = {"status": "failed", "error": "workflow response metadata exceeds the response limit"}
@@ -429,9 +399,7 @@ def _minimal_op_size(op: Mapping[str, Any]) -> int:
     return _byte_length(minimal) + 2
 
 
-def serve_workflows(
-    definitions: WorkflowDefinition | Sequence[WorkflowDefinition], *, allow_unverified_callers: bool = False
-) -> Callable[..., Awaitable[None]]:
+def serve_workflows(definitions: WorkflowDefinition | Sequence[WorkflowDefinition], *, allow_unverified_callers: bool = False) -> Callable[..., Awaitable[None]]:
     """Returns an ASGI app serving the workflows' entry protocol.
 
     Gregale strips ``x-faas-*`` headers from public requests, so by default the
@@ -439,11 +407,7 @@ def serve_workflows(
     is for local testing only.
     """
 
-    async def app(
-        scope: Mapping[str, Any],
-        receive: Callable[[], Awaitable[Mapping[str, Any]]],
-        send: Callable[[Mapping[str, Any]], Awaitable[None]],
-    ) -> None:
+    async def app(scope: Mapping[str, Any], receive: Callable[[], Awaitable[Mapping[str, Any]]], send: Callable[[Mapping[str, Any]], Awaitable[None]]) -> None:
         if scope["type"] == "lifespan":
             while True:
                 message = await receive()
@@ -455,18 +419,14 @@ def serve_workflows(
         if scope["type"] != "http":
             return
         status, payload = await _handle(scope, receive)
-        await send(
-            {"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]}
-        )
+        await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
         await send({"type": "http.response.body", "body": json.dumps(payload).encode()})
 
     async def _handle(scope: Mapping[str, Any], receive: Callable[[], Awaitable[Mapping[str, Any]]]) -> tuple[int, Any]:
         if scope.get("method") != "POST":
             return 405, {"error": "method not allowed"}
         headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
-        if not allow_unverified_callers and (
-            headers.get("x-faas-workflow-mode") != "code" or not headers.get("x-faas-workflow-run-id")
-        ):
+        if not allow_unverified_callers and (headers.get("x-faas-workflow-mode") != "code" or not headers.get("x-faas-workflow-run-id")):
             return 403, {"error": "workflow entry handlers only accept Gregale workflow calls"}
         body = bytearray()
         while True:
@@ -519,29 +479,15 @@ async def run_workflow_locally(
     consumed: dict[str, int] = {}
     default_attempts = (retry or RetryPolicy(max_attempts=3)).max_attempts
     for invocation in range(1, max_invocations + 1):
-        response = await run_workflow_invocation(
-            definition,
-            {
-                "protocol": WORKFLOW_CODE_PROTOCOL,
-                "run_id": run_id,
-                "workflow": definition.name,
-                "input": input,
-                "invocation": invocation,
-                "journal": [dict(entry) for entry in journal],
-            },
-        )
+        response = await run_workflow_invocation(definition, {
+            "protocol": WORKFLOW_CODE_PROTOCOL, "run_id": run_id, "workflow": definition.name,
+            "input": input, "invocation": invocation, "journal": [dict(entry) for entry in journal],
+        })
         for op in response["ops"]:
             seq = op["seq"]
             recorded = journal[seq] if seq < len(journal) else None
-            if (recorded is not None and (recorded["name"] != op["name"] or recorded["kind"] != op["kind"])) or (
-                recorded is None and seq != len(journal)
-            ):
-                return LocalRunResult(
-                    "failed",
-                    error=f'nondeterministic workflow: operation {seq} "{op["name"]}"',
-                    journal=journal,
-                    invocations=invocation,
-                )
+            if (recorded is not None and (recorded["name"] != op["name"] or recorded["kind"] != op["kind"])) or (recorded is None and seq != len(journal)):
+                return LocalRunResult("failed", error=f'nondeterministic workflow: operation {seq} "{op["name"]}"', journal=journal, invocations=invocation)
             entry: dict[str, Any] = {"seq": seq, "name": op["name"], "kind": op["kind"]}
             if op["kind"] == "step":
                 attempt = int((recorded or {}).get("attempt") or 0) + 1
@@ -559,9 +505,7 @@ async def run_workflow_locally(
             elif op["kind"] == "call":
                 stand_in = (functions or {}).get(op.get("function") or "")
                 if stand_in is None:
-                    entry.update(
-                        status="failed", error=f'function "{op.get("function")}" is not callable from this workflow'
-                    )
+                    entry.update(status="failed", error=f'function "{op.get("function")}" is not callable from this workflow')
                 else:
                     try:
                         value = stand_in(op.get("input"))
@@ -588,17 +532,7 @@ async def run_workflow_locally(
         if result["status"] == "succeeded":
             return LocalRunResult("succeeded", output=result.get("output"), journal=journal, invocations=invocation)
         if result["status"] == "failed":
-            return LocalRunResult(
-                "failed",
-                error=result.get("error") or "workflow function failed",
-                journal=journal,
-                invocations=invocation,
-            )
+            return LocalRunResult("failed", error=result.get("error") or "workflow function failed", journal=journal, invocations=invocation)
         if not response["ops"]:
             return LocalRunResult("failed", error="workflow made no progress", journal=journal, invocations=invocation)
-    return LocalRunResult(
-        "failed",
-        error=f"workflow did not finish within {max_invocations} invocations",
-        journal=journal,
-        invocations=max_invocations,
-    )
+    return LocalRunResult("failed", error=f"workflow did not finish within {max_invocations} invocations", journal=journal, invocations=max_invocations)

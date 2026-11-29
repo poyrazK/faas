@@ -7,7 +7,7 @@ import hmac
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 WEBHOOK_SIGNATURE_HEADER = "X-Faas-Webhook-Signature"
@@ -76,7 +76,7 @@ def verify_webhook(
     if timestamp_tolerance < timedelta(0):
         raise WebhookVerificationError("invalid_options")
     tolerance = timestamp_tolerance or DEFAULT_WEBHOOK_TIMESTAMP_TOLERANCE
-    current = now or datetime.now(UTC)
+    current = now or datetime.now(timezone.utc)
     if current.tzinfo is None or current.utcoffset() is None:
         raise WebhookVerificationError("invalid_options")
 
@@ -109,7 +109,7 @@ def verify_webhook(
 
     return VerifiedWebhook(
         delivery_id=delivery_id,
-        timestamp=datetime.fromtimestamp(timestamp_seconds, UTC),
+        timestamp=datetime.fromtimestamp(timestamp_seconds, timezone.utc),
     )
 
 

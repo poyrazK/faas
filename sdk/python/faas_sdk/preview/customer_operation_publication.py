@@ -33,8 +33,8 @@ def _tuple_row(_cursor: Any):
 
 def _utc(value: dt.datetime) -> dt.datetime:
     if value.tzinfo is None:
-        return value.replace(tzinfo=dt.UTC)
-    return value.astimezone(dt.UTC)
+        return value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -82,7 +82,9 @@ async def apublish_customer_operation_milestones(
         decoded = json.loads(payload, parse_constant=_reject_json_constant)
         if not isinstance(occurred_at, dt.datetime):
             raise ValueError("invalid saved Customer Operation milestone timestamp")
-        report = OperationMilestoneRequest(id=UUID(identity), name=name, payload=decoded, occurred_at=_utc(occurred_at))
+        report = OperationMilestoneRequest(
+            id=UUID(identity), name=name, payload=decoded, occurred_at=_utc(occurred_at)
+        )
         receipt: OperationMilestone = await publish(report)
         if str(receipt.id) != identity or str(receipt.operation_id) != request.operation_id or receipt.name != name:
             raise ValueError("Customer Operation milestone publication identity was not confirmed")
@@ -134,28 +136,7 @@ async def apublish_customer_operation_workflow_states(
         raise ValueError("saved workflow state count exceeds its bound")
 
     for row in pending:
-        (
-            identity,
-            workflow,
-            instance_id,
-            from_state,
-            state,
-            revision,
-            evidence,
-            occurred_at,
-            blockers,
-            blockers_only,
-            resolutions,
-            deadline_at,
-            deadline_only,
-            outcome_code,
-            outcome_description,
-            outcome_only,
-            dependencies,
-            dependencies_only,
-            selected_paths,
-            change_reason,
-        ) = row
+        identity, workflow, instance_id, from_state, state, revision, evidence, occurred_at, blockers, blockers_only, resolutions, deadline_at, deadline_only, outcome_code, outcome_description, outcome_only, dependencies, dependencies_only, selected_paths, change_reason = row
         if (
             not isinstance(identity, str)
             or not _UUID.fullmatch(identity)
@@ -189,17 +170,12 @@ async def apublish_customer_operation_workflow_states(
                 raise ValueError("invalid saved workflow state evidence")
             evidence_models.append(OperationWorkflowEvidenceMilestone(id=UUID(item["id"]), name=item["name"]))
 
-        from .customer_operations import _canonical_workflow_change_reason, _canonical_workflow_paths
+        from .customer_operations import _canonical_workflow_paths, _canonical_workflow_change_reason
         from .models.operation_workflow_change_reason import OperationWorkflowChangeReason
         from .models.operation_workflow_path_selection import OperationWorkflowPathSelection
-
-        if isinstance(selected_paths, str):
-            selected_paths = json.loads(selected_paths)
-        if not isinstance(selected_paths, list):
-            raise ValueError("invalid saved selected paths")
-        selected_models = _canonical_workflow_paths(
-            [OperationWorkflowPathSelection.from_dict(p) for p in selected_paths]
-        )
+        if isinstance(selected_paths, str): selected_paths = json.loads(selected_paths)
+        if not isinstance(selected_paths, list): raise ValueError("invalid saved selected paths")
+        selected_models = _canonical_workflow_paths([OperationWorkflowPathSelection.from_dict(p) for p in selected_paths])
         report_data: dict[str, Any] = {
             "selected_paths": [p.to_dict() for p in selected_models],
             "id": identity,
@@ -213,16 +189,9 @@ async def apublish_customer_operation_workflow_states(
             report_data["from_state"] = from_state
         if evidence_models:
             report_data["evidence_milestones"] = [item.to_dict() for item in evidence_models]
-        from .customer_operations import (
-            _canonical_workflow_blockers,
-            _canonical_workflow_deadline,
-            _canonical_workflow_dependencies,
-            _canonical_workflow_resolutions,
-            _validate_workflow_outcome,
-        )
-        from .models.operation_workflow_blocker import OperationWorkflowBlocker
+        from .customer_operations import _canonical_workflow_blockers, _canonical_workflow_resolutions, _canonical_workflow_deadline, _validate_workflow_outcome, _canonical_workflow_dependencies
         from .models.operation_workflow_blocker_resolution import OperationWorkflowBlockerResolution
-
+        from .models.operation_workflow_blocker import OperationWorkflowBlocker
         if isinstance(blockers, str):
             blockers = json.loads(blockers)
         if not isinstance(blockers, list):
@@ -233,37 +202,24 @@ async def apublish_customer_operation_workflow_states(
             resolutions = json.loads(resolutions)
         if not isinstance(resolutions, list):
             raise ValueError("invalid saved workflow resolutions")
-        resolution_models = _canonical_workflow_resolutions(
-            [OperationWorkflowBlockerResolution.from_dict(v) for v in resolutions], blocker_models
-        )
+        resolution_models = _canonical_workflow_resolutions([OperationWorkflowBlockerResolution.from_dict(v) for v in resolutions], blocker_models)
         report_data["blocker_resolutions"] = [v.to_dict() for v in resolution_models]
         from .models.operation_workflow_dependency import OperationWorkflowDependency
-
-        if isinstance(dependencies, str):
-            dependencies = json.loads(dependencies)
-        dependency_models = _canonical_workflow_dependencies(
-            [OperationWorkflowDependency.from_dict(d) for d in dependencies]
-        )
-        report_data["depends_on"] = [d.to_dict() for d in dependency_models]
-        if dependencies_only:
-            report_data["dependencies_only"] = True
+        if isinstance(dependencies,str): dependencies=json.loads(dependencies)
+        dependency_models=_canonical_workflow_dependencies([OperationWorkflowDependency.from_dict(d) for d in dependencies])
+        report_data["depends_on"]=[d.to_dict() for d in dependency_models]
+        if dependencies_only: report_data["dependencies_only"]=True
         if outcome_code or outcome_description:
             _validate_workflow_outcome(outcome_code, outcome_description)
             report_data["outcome_code"], report_data["outcome_description"] = outcome_code, outcome_description
-        if outcome_only:
-            report_data["outcome_only"] = True
-        if deadline_at:
-            report_data["deadline_at"] = _canonical_workflow_deadline(deadline_at)
-        if deadline_only:
-            report_data["deadline_only"] = True
+        if outcome_only: report_data["outcome_only"] = True
+        if deadline_at: report_data["deadline_at"] = _canonical_workflow_deadline(deadline_at)
+        if deadline_only: report_data["deadline_only"] = True
         if blockers_only:
             report_data["blockers_only"] = True
-        if isinstance(change_reason, str):
-            change_reason = json.loads(change_reason)
+        if isinstance(change_reason,str): change_reason=json.loads(change_reason)
         if change_reason is not None:
-            report_data["change_reason"] = _canonical_workflow_change_reason(
-                OperationWorkflowChangeReason.from_dict(change_reason)
-            ).to_dict()
+            report_data["change_reason"] = _canonical_workflow_change_reason(OperationWorkflowChangeReason.from_dict(change_reason)).to_dict()
         report = OperationWorkflowStateReport.from_dict(report_data)
         receipt: OperationWorkflowStateReportResponse = await publish(report)
         report_from = report.from_state if report.from_state is not UNSET else UNSET
@@ -271,35 +227,17 @@ async def apublish_customer_operation_workflow_states(
         report_evidence = [] if report.evidence_milestones is UNSET else report.evidence_milestones
         receipt_evidence = [] if receipt.evidence_milestones is UNSET else receipt.evidence_milestones
         receipt_blockers = _canonical_workflow_blockers([] if receipt.blockers is UNSET else receipt.blockers)
-        receipt_resolutions = _canonical_workflow_resolutions(
-            [] if receipt.blocker_resolutions is UNSET else receipt.blocker_resolutions, receipt_blockers
-        )
+        receipt_resolutions = _canonical_workflow_resolutions([] if receipt.blocker_resolutions is UNSET else receipt.blocker_resolutions, receipt_blockers)
         if (
-            (
-                None
-                if receipt.change_reason is UNSET
-                else _canonical_workflow_change_reason(receipt.change_reason).to_dict()
-            )
-            != report_data.get("change_reason")
-            or [
-                p.to_dict()
-                for p in _canonical_workflow_paths([] if receipt.selected_paths is UNSET else receipt.selected_paths)
-            ]
-            != [p.to_dict() for p in selected_models]
+            (None if receipt.change_reason is UNSET else _canonical_workflow_change_reason(receipt.change_reason).to_dict()) != report_data.get("change_reason")
+            or [p.to_dict() for p in _canonical_workflow_paths([] if receipt.selected_paths is UNSET else receipt.selected_paths)] != [p.to_dict() for p in selected_models]
             or [v.to_dict() for v in receipt_resolutions] != [v.to_dict() for v in resolution_models]
-            or [
-                d.to_dict()
-                for d in _canonical_workflow_dependencies([] if receipt.depends_on is UNSET else receipt.depends_on)
-            ]
-            != [d.to_dict() for d in dependency_models]
-            or (receipt.dependencies_only is True) != (report.dependencies_only is True)
-            or ("" if receipt.outcome_code is UNSET else receipt.outcome_code)
-            != ("" if report.outcome_code is UNSET else report.outcome_code)
-            or ("" if receipt.outcome_description is UNSET else receipt.outcome_description)
-            != ("" if report.outcome_description is UNSET else report.outcome_description)
+            or [d.to_dict() for d in _canonical_workflow_dependencies([] if receipt.depends_on is UNSET else receipt.depends_on)] != [d.to_dict() for d in dependency_models]
+            or (receipt.dependencies_only is True)!=(report.dependencies_only is True)
+            or ("" if receipt.outcome_code is UNSET else receipt.outcome_code) != ("" if report.outcome_code is UNSET else report.outcome_code)
+            or ("" if receipt.outcome_description is UNSET else receipt.outcome_description) != ("" if report.outcome_description is UNSET else report.outcome_description)
             or (receipt.outcome_only is True) != (report.outcome_only is True)
-            or _canonical_workflow_deadline("" if receipt.deadline_at is UNSET else receipt.deadline_at)
-            != _canonical_workflow_deadline("" if report.deadline_at is UNSET else report.deadline_at)
+            or _canonical_workflow_deadline("" if receipt.deadline_at is UNSET else receipt.deadline_at) != _canonical_workflow_deadline("" if report.deadline_at is UNSET else report.deadline_at)
             or (receipt.deadline_only is True) != (report.deadline_only is True)
             or (receipt.blockers_only is True) != (report.blockers_only is True)
             or [b.to_dict() for b in receipt_blockers] != [b.to_dict() for b in blocker_models]

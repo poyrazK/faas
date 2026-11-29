@@ -322,8 +322,8 @@ The rule's `mode` decides what happens to a detection:
 | Mode | Headers and URL | Request body |
 |---|---|---|
 | `observe` (default) | sampled and reported | sampled and reported |
-| `warn` | checked on every request; a detection adds `X-WAF-Warning: <rule id>` to the response | sampled and reported; with in-path body checks, the first 6 fields are checked like headers |
-| `block` | checked on every request; a detection is answered with `403` before your app wakes | sampled and reported; with in-path body checks, an attack in the first 6 fields is answered with `403` |
+| `warn` | checked on every request; a detection adds `X-WAF-Warning: <rule id>` to the response | sampled and reported; with in-path body checks, the first 12 fields are checked like headers |
+| `block` | checked on every request; a detection is answered with `403` before your app wakes | sampled and reported; with in-path body checks, an attack in the first 12 fields is answered with `403` |
 
 Checks include cookies. Apps on a `gregale.app` host share that domain with
 every other customer's app, and any of their pages can set a cookie your
@@ -355,19 +355,20 @@ refused: `block` answers
 a penalty box. If your app legitimately receives larger headers (very large
 cookies or tokens), keep the rule in `observe` for those paths.
 
-**`block` protects at most the first 6 fields of a request body.** In-path
+**`block` protects at most the first 12 fields of a request body.** In-path
 body checks reach accounts one by one, after strict inspection. Until they
 reach yours, an attack sent in a JSON or form body (how most API injection
 arrives) reaches your app even under `block`: bodies are inspected off the
 request path, after the request is served, and only a sample of them under
 load, and body detections are reported, never blocked. Once they reach
 yours, `warn` and `block` also check the body before your app wakes: its
-first 6 JSON values or form fields, within its first 2 KiB. Your app still
-receives the whole body. Each checked field costs about 0.1 ms, so the
-bound keeps the check within about 2 ms. Fields past the sixth, content past
+first 12 JSON values or form fields, within its first 2 KiB. Your app still
+receives the whole body. Each checked field costs about 0.05 ms, so the
+bound keeps the check within about 2 ms. Fields past the twelfth, content past
 2 KiB, compressed bodies (`Content-Encoding`),
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
-reported. Either way, protect body fields
+reported. A `block` rule with a penalty can box a client those sampled
+detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
 in your app (parameterized queries, output encoding) and declare their shape
 with a `kind=validate` rule, which the edge enforces on the whole body. In
 `warn` and `block`, a request without a body is checked in-path only; it is
@@ -674,6 +675,16 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
+  fields, in a compressed body, or when the check was skipped under load)
+  that the sampled check finds later also counts as a refusal, so a client
+  that keeps sending one is boxed. Its request was already served; the box
+  refuses the ones after it. Only sampled requests are checked, so under
+  load this can take more attempts. Detections only in cookies or in an
+  oversized URL never count.
 - The edge protection summary shows how many clients were boxed and how many
   of their requests were refused.
 - Each box is also an event, from the request that tipped the client in:
