@@ -50,6 +50,7 @@ func TestValidateAlertFailureFilter(t *testing.T) {
 	lookups := failureFilterLookups{cronID: cron, stageCronID: stageCron}
 	jobRule := state.AlertRule{AccountID: "acct-1", AppID: "app-1", Metric: state.AlertMetricJobFailures}
 	cronRule := state.AlertRule{AccountID: "acct-1", AppID: "app-1", Metric: state.AlertMetricFailedInvocs, FailureSource: state.AlertFailureCron}
+	missedRule := state.AlertRule{AccountID: "acct-1", AppID: "app-1", Metric: state.AlertMetricCronMissedRuns}
 	for _, tc := range []struct {
 		name   string
 		rule   func() state.AlertRule
@@ -82,6 +83,9 @@ func TestValidateAlertFailureFilter(t *testing.T) {
 			r.EnvironmentID, r.CronID = "env-staging", cron
 			return r
 		}, 400, false},
+		{"missed runs of the app's cron", func() state.AlertRule { r := missedRule; r.CronID = cron; return r }, 0, false},
+		{"missed runs of another app's cron", func() state.AlertRule { r := missedRule; r.AppID, r.CronID = "app-2", cron; return r }, 400, false},
+		{"missed runs without an app", func() state.AlertRule { r := missedRule; r.AppID, r.CronID = "", cron; return r }, 400, false},
 		{"edit after the job is gone", func() state.AlertRule { r := jobRule; r.JobName = "nope"; return r }, 0, true},
 		{"edit after the cron is gone", func() state.AlertRule { r := cronRule; r.CronID = uuid.NewString(); return r }, 0, true},
 		{"edit keeps the shape check", func() state.AlertRule { r := cronRule; r.JobName = "nightly"; return r }, 400, true},
