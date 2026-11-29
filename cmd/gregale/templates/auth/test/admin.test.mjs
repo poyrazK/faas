@@ -76,11 +76,16 @@ test('validates import records and refuses plain-text passwords', () => {
   assert.deepEqual(importRecord({ email: 'a@example.test', password_hash: bcrypt, email_confirmed: true, id: user, user_metadata: { name: 'A' } }),
     { email: 'a@example.test', email_confirm: true, id: user, password_hash: bcrypt, user_metadata: { name: 'A' } })
   assert.deepEqual(importRecord({ email: 'b@example.test' }), { email: 'b@example.test', email_confirm: false })
+  assert.deepEqual(importRecord({ phone: '+12025550123', phone_confirmed: true }), { phone: '+12025550123', phone_confirm: true })
+  assert.deepEqual(importRecord({ email: 'e@example.test', phone: '+442071838750' }), { email: 'e@example.test', email_confirm: false, phone: '+442071838750', phone_confirm: false })
   assert.doesNotThrow(() => importRecord({ email: 'c@example.test', password_hash: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2g' }))
   assert.doesNotThrow(() => importRecord({ email: 'd@example.test', password_hash: '$fbscrypt$v=1,n=14,r=8,p=1,ss=Bw==,sk=a2V5$c2FsdA==$aGFzaA==' }))
   for (const [record, code] of [
     [{ email: 'a@example.test', password: 'hunter2' }, 'unknown_field'],
     [{ email: 'not-an-email' }, 'invalid_email'],
+    [{ user_metadata: { name: 'A' } }, 'missing_email_or_phone'],
+    [{ phone: '2025550123' }, 'invalid_phone'],
+    [{ phone: '+12025550123', phone_confirmed: 1 }, 'invalid_phone_confirmed'],
     [{ email: 'a@example.test', password_hash: 'md5:abc' }, 'unsupported_password_hash'],
     [{ email: 'a@example.test', id: 'x' }, 'invalid_id'],
     [{ email: 'a@example.test', email_confirmed: 'yes' }, 'invalid_email_confirmed'],
@@ -216,7 +221,7 @@ test('signs out, bans and deletes users with organization safety', async t => {
 
 test('imports in bounded batches and reports skipped rows by index', async t => {
   const { key, hash } = newAdminKey()
-  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, body => body.email.startsWith('dup') ? { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'A user with this email address has already been registered' } } : { status: 200, headers: {}, data: { id: user } }]])
+  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, body => body.email?.startsWith('dup') ? { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'A user with this email address has already been registered' } } : { status: 200, headers: {}, data: { id: user } }]])
   const call = await serve(t, { admin, pool: fakePool(() => ({ rows: [] })), keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
   const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [
     { email: 'a@example.test', password_hash: bcrypt, email_confirmed: true },
@@ -224,9 +229,11 @@ test('imports in bounded batches and reports skipped rows by index', async t => 
     { email: 'c@example.test', password: 'plain' },
     { email: 'd@example.test' },
     { email: 'A@Example.test' },
+    { phone: '+12025550123' },
+    { phone: '+12025550123' },
   ] } })
-  assert.deepEqual(result.body, { created: 2, skipped: [{ index: 1, code: 'email_exists' }, { index: 2, code: 'unknown_field' }, { index: 4, code: 'duplicate_in_batch' }] })
-  assert.equal(calls.length, 3)
+  assert.deepEqual(result.body, { created: 3, skipped: [{ index: 1, code: 'email_exists' }, { index: 2, code: 'unknown_field' }, { index: 4, code: 'duplicate_in_batch' }, { index: 6, code: 'duplicate_in_batch' }] })
+  assert.equal(calls.length, 4)
   assert.equal(JSON.stringify(result.body).includes('@'), false)
   assert.equal((await call('POST', '/admin/v1/users/import', { key, body: { users: Array.from({ length: 101 }, (_, i) => ({ email: `u${i}@example.test` })) } })).body.code, 'invalid_batch')
 })

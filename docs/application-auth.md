@@ -1663,7 +1663,44 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --file users.jsonl --ad
 passwords; users without one sign in with a magic link, OAuth or a password
 reset. Keeping `id` keeps foreign keys in your tables valid. Plain-text
 passwords are refused. Re-running a file is safe: users that already exist are
-reported as `email_exists`.
+reported as `email_exists` (or `phone_exists`). A user may have `phone` (E.164,
+such as `+12025550123`) and `phone_confirmed` instead of, or as well as, an
+email.
+
+### From Auth0, Clerk or Cognito
+
+`--from` reads a provider's own export, so you don't convert it yourself:
+
+| `--from` | File | Passwords |
+| --- | --- | --- |
+| `auth0` | the bulk user export (JSON Lines or a JSON array) | bcrypt, from Auth0's password hash export (a support request), passed with `--hashes` |
+| `clerk` | the dashboard user export (CSV) | `bcrypt` and `argon2` digests |
+| `cognito` | `aws cognito-idp list-users` output, as printed or several pages as JSON Lines | none: Cognito does not export them |
+
+```sh
+gregale auth import shop-auth --from clerk --file clerk-users.csv --dry-run
+printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file users.ndjson --hashes hashes.ndjson --admin-key-stdin
+```
+
+- **IDs.** Each user gets an ID derived from the old one (a UUIDv5 of
+  `<provider>:<old id>`), so a re-run gives the same IDs. Cognito's `sub` is
+  already a UUID and is kept. The old ID is kept in `app_metadata.legacy_id`,
+  with `app_metadata.legacy_provider`.
+- **Mapping file.** A real import first writes `provider,legacy_id,id,email,phone`
+  for every user to `FILE.gregale-ids.csv`, or to `--map-out`. Use it to update
+  the user IDs in your own tables.
+- **Profile fields.** Auth0 `user_metadata` and profile fields, Clerk names,
+  username and `unsafe_metadata`, and Cognito standard attributes go to
+  `user_metadata`. Auth0 `app_metadata`, Clerk `public_metadata` and Cognito
+  `custom:` attributes (without the prefix) go to `app_metadata`.
+- **Skipped.** Blocked Auth0 users and disabled Cognito users are skipped.
+- **Left out, and listed by `--dry-run`:**
+  - other password hashes (such as Clerk's PBKDF2), whose users sign in with
+    a code, a link or a password reset;
+  - authenticator-app secrets;
+  - social sign-ins, which link again by verified email the first time the
+    user signs in with that provider;
+  - Clerk `private_metadata`.
 
 ## Current limits
 

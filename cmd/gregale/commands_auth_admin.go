@@ -296,11 +296,16 @@ func restartAuthApp(ctx context.Context, client *api.Client, app string) {
 }
 
 type authImportResult struct {
-	Created int                  `json:"created"`
-	Skipped []authImportSkipped  `json:"skipped"`
-	Records int                  `json:"records"`
-	DryRun  bool                 `json:"dry_run,omitempty"`
-	Failed  *authImportBatchFail `json:"failed,omitempty"`
+	Created      int                  `json:"created"`
+	Skipped      []authImportSkipped  `json:"skipped"`
+	Records      int                  `json:"records"`
+	DryRun       bool                 `json:"dry_run,omitempty"`
+	Failed       *authImportBatchFail `json:"failed,omitempty"`
+	Provider     string               `json:"provider,omitempty"`
+	WithPassword *int                 `json:"with_password,omitempty"`
+	Dropped      []authImportDropped  `json:"dropped,omitempty"`
+	MapFile      string               `json:"map_file,omitempty"`
+	converted    []authImportConverted
 }
 
 type authImportSkipped struct {
@@ -315,55 +320,108 @@ type authImportBatchFail struct {
 
 func cmdAuthImport(args []string) int {
 	fs := newFlagSet("auth import", flag.ContinueOnError)
-	file := fs.String("file", "", "JSON array or JSON Lines file of users")
+	file := fs.String("file", "", "JSON array or JSON Lines file of users, or the --from provider's export")
+	from := fs.String("from", "", "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)")
+	hashes := fs.String("hashes", "", "Auth0's password hash export, with --from auth0")
+	mapOut := fs.String("map-out", "", "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)")
 	dryRun := fs.Bool("dry-run", false, "validate the file without importing")
 	keyStdin := fs.Bool("admin-key-stdin", false, "read the admin key from stdin (prompted on a terminal)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *file == "" || *file == "-" {
-		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--dry-run] [--admin-key-stdin]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--from auth0|clerk|cognito] [--hashes FILE] [--map-out FILE] [--dry-run] [--admin-key-stdin]", "auth")
 		return 1
 	}
-	records, err := readAuthImportFile(*file)
+	records, result, err := loadAuthImport(*file, *from, *hashes)
 	if err != nil {
 		return printErr("Invalid import file", err)
 	}
-	result := authImportResult{Records: len(records), DryRun: *dryRun, Skipped: []authImportSkipped{}}
+	result.DryRun = *dryRun
 	valid := make([]int, 0, len(records))
 	seen := map[string]bool{}
 	for i, record := range records {
+		if record == nil {
+			continue // skipped while converting
+		}
 		if code := validateAuthImportRecord(record, seen); code != "" {
 			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: code})
 			continue
 		}
 		valid = append(valid, i)
 	}
+	if *from != "" && (*mapOut != "" || !*dryRun) {
+		if *mapOut == "" {
+			*mapOut = *file + ".gregale-ids.csv"
+		}
+		if err := writeAuthImportMap(*mapOut, result.converted); err != nil {
+			return printErr("Could not write the ID mapping", err)
+		}
+		result.MapFile = *mapOut
+	}
 	if !*dryRun && len(valid) > 0 {
-		key, _, err := readRealtimeEndpointSecret("", *keyStdin, "admin-key", "Auth admin key: ", 128, true)
-		if err != nil {
-			return printErr("Could not read the admin key", err)
+		if code := sendAuthImport(fs.Arg(0), *keyStdin, records, valid, &result); code != 0 {
+			return code
 		}
-		if !authAdminKeyFormat.MatchString(key) {
-			return printErr("Invalid admin key", errors.New("expected a key from `gregale auth admin-key create`"))
-		}
-		client, err := authedClient()
-		if err != nil {
-			return printErr("Not logged in", err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		app, err := client.GetApp(ctx, fs.Arg(0))
-		cancel()
-		if err != nil {
-			return printErr("Could not find the Auth app", err)
-		}
-		origin, err := authExternalOrigin(app)
-		if err != nil {
-			return printErr("Could not resolve the Auth app", err)
-		}
-		importAuthBatches(origin, key, records, valid, &result)
 	}
 	return renderAuthImport(result)
+}
+
+// loadAuthImport reads Gregale's own format, or converts a provider's export
+// into it. A record skipped while converting is nil in records.
+func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportResult, error) {
+	result := authImportResult{Skipped: []authImportSkipped{}, Provider: from}
+	if from == "" {
+		if hashes != "" {
+			return nil, result, errors.New("--hashes needs --from auth0")
+		}
+		records, err := readAuthImportFile(file)
+		result.Records = len(records)
+		return records, result, err
+	}
+	converted, err := convertAuthImport(from, file, hashes)
+	if err != nil {
+		return nil, result, err
+	}
+	records := make([]json.RawMessage, len(converted))
+	withPassword := 0
+	for i, c := range converted {
+		records[i] = c.Record
+		result.Dropped = append(result.Dropped, c.Dropped...)
+		if c.Skip != "" {
+			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: c.Skip})
+		} else if bytes.Contains(c.Record, []byte(`"password_hash"`)) {
+			withPassword++
+		}
+	}
+	result.Records, result.WithPassword, result.converted = len(records), &withPassword, converted
+	return records, result, nil
+}
+
+func sendAuthImport(name string, keyStdin bool, records []json.RawMessage, valid []int, result *authImportResult) int {
+	key, _, err := readRealtimeEndpointSecret("", keyStdin, "admin-key", "Auth admin key: ", 128, true)
+	if err != nil {
+		return printErr("Could not read the admin key", err)
+	}
+	if !authAdminKeyFormat.MatchString(key) {
+		return printErr("Invalid admin key", errors.New("expected a key from `gregale auth admin-key create`"))
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	app, err := client.GetApp(ctx, name)
+	cancel()
+	if err != nil {
+		return printErr("Could not find the Auth app", err)
+	}
+	origin, err := authExternalOrigin(app)
+	if err != nil {
+		return printErr("Could not resolve the Auth app", err)
+	}
+	importAuthBatches(origin, key, records, valid, result)
+	return 0
 }
 
 // importAuthBatches stops at the first failed request. Re-running the same
@@ -457,7 +515,7 @@ func renderAuthImport(result authImportResult) int {
 	sort.Slice(result.Skipped, func(i, j int) bool { return result.Skipped[i].Record < result.Skipped[j].Record })
 	failed := result.Failed != nil
 	for _, skipped := range result.Skipped {
-		if skipped.Code != "email_exists" {
+		if skipped.Code != "email_exists" && skipped.Code != "phone_exists" {
 			failed = true
 		}
 	}
@@ -474,6 +532,7 @@ func renderAuthImport(result authImportResult) int {
 		for _, skipped := range result.Skipped {
 			_, _ = fmt.Fprintf(osStdout, "  record %d: %s\n", skipped.Record, skipped.Code)
 		}
+		renderAuthImportConversion(result)
 		if result.Failed != nil {
 			PrintWarn(osStderr, "stopped at record %d: %s; re-run the same file to continue", result.Failed.FirstRecord, result.Failed.Error)
 		}
@@ -482,6 +541,31 @@ func renderAuthImport(result authImportResult) int {
 		return 1
 	}
 	return 0
+}
+
+// renderAuthImportConversion summarizes what a --from conversion kept and
+// left out, one line per kind of dropped field.
+func renderAuthImportConversion(result authImportResult) {
+	if result.WithPassword != nil {
+		_, _ = fmt.Fprintf(osStdout, "  %d users with a password from %s\n", *result.WithPassword, result.Provider)
+	}
+	var codes []string
+	records := map[string][]int{}
+	for _, d := range result.Dropped {
+		key := d.Field + " (" + d.Code + ")"
+		if records[key] == nil {
+			codes = append(codes, key)
+		}
+		records[key] = append(records[key], d.Record)
+	}
+	sort.Strings(codes)
+	for _, key := range codes {
+		first := records[key][:min(5, len(records[key]))]
+		_, _ = fmt.Fprintf(osStdout, "  left out %s: %d records, first %s\n", key, len(records[key]), strings.Trim(fmt.Sprint(first), "[]"))
+	}
+	if result.MapFile != "" {
+		_, _ = fmt.Fprintf(osStdout, "  ID mapping: %s\n", result.MapFile)
+	}
 }
 
 // readAuthImportFile accepts a JSON array or JSON Lines.
@@ -549,14 +633,22 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	}
 	for field := range record {
 		switch field {
-		case "id", "email", "password_hash", "email_confirmed", "user_metadata", "app_metadata":
+		case "id", "email", "phone", "password_hash", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
 		default:
 			return "unknown_field"
 		}
 	}
-	var email, id, hash string
-	if json.Unmarshal(record["email"], &email) != nil || len(email) > 320 || !authImportEmail.MatchString(email) {
+	var email, phone, id, hash string
+	_, hasEmail := record["email"]
+	_, hasPhone := record["phone"]
+	if !hasEmail && !hasPhone {
+		return "missing_email_or_phone"
+	}
+	if hasEmail && (json.Unmarshal(record["email"], &email) != nil || len(email) > 320 || !authImportEmail.MatchString(email)) {
 		return "invalid_email"
+	}
+	if hasPhone && (json.Unmarshal(record["phone"], &phone) != nil || !authImportPhone.MatchString(phone)) {
+		return "invalid_phone"
 	}
 	if value, ok := record["id"]; ok && (json.Unmarshal(value, &id) != nil || !authImportUUID.MatchString(id)) {
 		return "invalid_id"
@@ -566,10 +658,12 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 			return "unsupported_password_hash"
 		}
 	}
-	if value, ok := record["email_confirmed"]; ok {
-		var confirmed bool
-		if json.Unmarshal(value, &confirmed) != nil {
-			return "invalid_email_confirmed"
+	for _, field := range []string{"email_confirmed", "phone_confirmed"} {
+		if value, ok := record[field]; ok {
+			var confirmed bool
+			if json.Unmarshal(value, &confirmed) != nil {
+				return "invalid_" + field
+			}
 		}
 	}
 	for _, field := range []string{"user_metadata", "app_metadata"} {
@@ -580,7 +674,13 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 			}
 		}
 	}
-	keys := []string{"email:" + strings.ToLower(email)}
+	var keys []string
+	if email != "" {
+		keys = append(keys, "email:"+strings.ToLower(email))
+	}
+	if phone != "" {
+		keys = append(keys, "phone:"+phone)
+	}
 	if id != "" {
 		keys = append(keys, "id:"+strings.ToLower(id))
 	}

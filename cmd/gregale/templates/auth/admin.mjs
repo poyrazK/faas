@@ -227,24 +227,38 @@ export async function deleteOwnAccount({ pool, admin }, claims) {
 const hashFormats = [/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/, /^\$argon2(id|i|d)\$v=(16|19)\$m=\d+,t=\d+,p=\d+(,[^$]*)?\$[^$]*\$[^$]+$/, /^\$fbscrypt\$v=\d+,n=\d+,r=\d+,p=\d+(,[^$]*)?\$[^$]+\$[^$]+$/]
 
 // importRecord validates one user before it reaches GoTrue. Plain-text
-// passwords are refused: an export file should never hold them.
+// passwords are refused: an export file should never hold them. A user needs
+// an email, an E.164 phone number, or both.
 export function importRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) throw new HTTPError(400, 'invalid_record')
-  const allowed = new Set(['id', 'email', 'password_hash', 'email_confirmed', 'user_metadata', 'app_metadata'])
+  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
   if (Object.keys(record).some(k => !allowed.has(k))) throw new HTTPError(400, 'unknown_field')
-  const { id, email, password_hash: hash, email_confirmed: confirmed, user_metadata: userMetadata, app_metadata: appMetadata } = record
-  if (typeof email !== 'string' || email.length > 320 || !/^[^\s@]+@[^\s@]+$/.test(email)) throw new HTTPError(400, 'invalid_email')
+  const { id, email, phone, password_hash: hash, email_confirmed: confirmed, phone_confirmed: phoneConfirmed, user_metadata: userMetadata, app_metadata: appMetadata } = record
+  if (email === undefined && phone === undefined) throw new HTTPError(400, 'missing_email_or_phone')
+  if (email !== undefined && (typeof email !== 'string' || email.length > 320 || !/^[^\s@]+@[^\s@]+$/.test(email))) throw new HTTPError(400, 'invalid_email')
+  if (phone !== undefined && (typeof phone !== 'string' || !/^\+[1-9][0-9]{6,14}$/.test(phone))) throw new HTTPError(400, 'invalid_phone')
   if (id !== undefined && (typeof id !== 'string' || !uuid.test(id))) throw new HTTPError(400, 'invalid_id')
   if (hash !== undefined && (typeof hash !== 'string' || hash.length > 512 || !hashFormats.some(f => f.test(hash)))) throw new HTTPError(400, 'unsupported_password_hash')
   if (confirmed !== undefined && typeof confirmed !== 'boolean') throw new HTTPError(400, 'invalid_email_confirmed')
+  if (phoneConfirmed !== undefined && typeof phoneConfirmed !== 'boolean') throw new HTTPError(400, 'invalid_phone_confirmed')
   for (const [name, value] of [['user_metadata', userMetadata], ['app_metadata', appMetadata]]) {
     if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value) || JSON.stringify(value).length > 16384)) throw new HTTPError(400, `invalid_${name}`)
   }
   return {
-    email, email_confirm: confirmed === true,
+    ...(email !== undefined ? { email, email_confirm: confirmed === true } : {}),
+    ...(phone !== undefined ? { phone, phone_confirm: phoneConfirmed === true } : {}),
     ...(id ? { id } : {}), ...(hash ? { password_hash: hash } : {}),
     ...(userMetadata ? { user_metadata: userMetadata } : {}), ...(appMetadata ? { app_metadata: appMetadata } : {}),
   }
+}
+
+// importKeys are the values two records of one batch must not share.
+function importKeys(record) {
+  return [
+    ...(record.email ? [`email:${record.email.toLowerCase()}`] : []),
+    ...(record.phone ? [`phone:${record.phone}`] : []),
+    ...(record.id ? [`id:${record.id.toLowerCase()}`] : []),
+  ]
 }
 
 async function importUsers(admin, users) {
@@ -257,7 +271,7 @@ async function importUsers(admin, users) {
   const records = users.map((user, index) => {
     try {
       const record = importRecord(user)
-      const keys = [`email:${record.email.toLowerCase()}`, ...(record.id ? [`id:${record.id.toLowerCase()}`] : [])]
+      const keys = importKeys(record)
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
       return { index, record }
