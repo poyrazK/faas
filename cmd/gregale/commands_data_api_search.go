@@ -59,7 +59,7 @@ func cmdDataAPISearch(args []string) int {
 	}
 	sql := renderDataAPISearch(spec)
 	if *printOnly {
-		fmt.Fprint(osStdout, sql)
+		_, _ = fmt.Fprint(osStdout, sql)
 		return 0
 	}
 	path, err := writeDataAPIMigration(*migrations, "search_"+spec.table, sql)

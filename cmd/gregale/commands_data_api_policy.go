@@ -66,7 +66,7 @@ func cmdDataAPIPolicyAdd(args []string) int {
 	}
 	sql := renderDataAPIPolicy(spec)
 	if *printOnly {
-		fmt.Fprint(osStdout, sql)
+		_, _ = fmt.Fprint(osStdout, sql)
 		return 0
 	}
 	path, err := writeDataAPIMigration(*migrations, "rls_"+spec.table, sql)

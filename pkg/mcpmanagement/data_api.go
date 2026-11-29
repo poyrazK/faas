@@ -135,9 +135,11 @@ func (m *management) getDataSchema(ctx context.Context, a dataSchemaArgs) (any, 
 		} `json:"definitions"`
 		Paths map[string]json.RawMessage `json:"paths"`
 	}
+	// A refusal or a body that is not an OpenAPI document goes back as the
+	// problem, so the agent sees why (for example data_api_mcp_disabled).
 	if out.Status != 200 || json.Unmarshal(out.Body, &doc) != nil {
 		result.Problem = out.Body
-		return result, nil
+		return result, nil //nolint:nilerr // reported to the agent as the problem
 	}
 	for name, definition := range doc.Definitions {
 		relation := dataRelation{Name: name, Columns: []dataColumn{}}
