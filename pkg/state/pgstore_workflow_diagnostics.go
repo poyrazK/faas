@@ -83,7 +83,7 @@ func workflowRunDiagnosticsRead(ctx context.Context, q *sqlc.Queries, db sqlc.DB
 	counts := workflowDispatchOccupancy{
 		apps:        map[string]int{run.AppID: int(target.AppRunning)},
 		tenants:     map[workflowDispatchScope]int{{run.AppID, run.PlatformTenantID}: int(target.TenantRunning)},
-		definitions: map[workflowDefinitionScope]int{{run.AppID, run.WorkflowName}: int(target.WorkflowActive)},
+		definitions: map[workflowDefinitionScope]int{{run.AppID, run.WorkflowName, ""}: int(target.WorkflowActive)},
 	}
 	deadline := run.UpdatedAt.Add(WorkflowRunStaleAfter)
 	if row.LeaseUntil.Valid {
