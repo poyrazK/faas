@@ -1761,16 +1761,19 @@ cannot say that this traffic is real. A catalog group is
   networks,
 - none sending more than half of the group's detections,
 - spread over at least `api.EdgeWAFReviewMinSpan` (2 hours),
-- and fewer than half of its clients flagged by a CRS rule outside the
-  catalog in the review window (GraphQL trips 932235 and 942290 together,
-  both in the catalog; an attacker's probes usually trip others).
+- and fewer than half of its clients flagged, in the review window, by a
+  CRS rule outside the catalog or by catalog rules of more than one kind.
+  The kinds are GraphQL (942190 in URLs, 932235 and 942290 in bodies, one
+  client trips all three), SQL text (942100, 942350) and HTML (941160).
+  Real users send one kind of legitimate content; an attacker's probes
+  usually trip other rules, or mix SQL injection with XSS.
 
-Otherwise the group is `review`, and its reason names the catalog entry and
-what is missing. The response gains `networks` and
-`other_signature_clients` per group. The dashboard shows the Exclude button
-on `likely_false_positive` groups only, as the CLI already printed its
-command; any CRS rule can still be excluded with `gregale edge rule waf
-update`.
+Otherwise the group is `review`, and its reason names the catalog entry,
+what is missing and the `gregale edge rule waf update <rule> --add <crs>`
+command that excludes it once the owner has read the examples. The response
+gains `networks` and `other_signature_clients` per group. The dashboard
+shows the Exclude button on `likely_false_positive` groups only (the view's
+`CanExclude`), as the CLI already printed its command only for them.
 
 **Consequences.** A real false positive from a small app (one office, one
 afternoon) stays `review` until more traffic arrives, so its owner reads the
