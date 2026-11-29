@@ -47,8 +47,8 @@ func openMigrationRehearsalTest(t *testing.T) (*pgxpool.Pool, testMigrationDatab
 		t.Fatal(err)
 	}
 	t.Cleanup(catalog.Close)
-	applyRehearsalTestMigration(t, catalog, "20261129125255100_managed_postgres_migration_rehearsals.sql")
-	applyRehearsalTestMigration(t, catalog, "20261129144734290_postgres_rehearsal_tested_major.sql")
+	applyRehearsalTestMigration(t, catalog, "20261129154042100_managed_postgres_migration_rehearsals.sql")
+	applyRehearsalTestMigration(t, catalog, "20261129154042600_postgres_rehearsal_tested_major.sql")
 	return catalog, testMigrationDatabases{admin, cfg.ConnConfig.Host, cfg.ConnConfig.Port}
 }
 

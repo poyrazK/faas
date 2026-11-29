@@ -390,9 +390,11 @@ gregale app exec my-api --count 4 --detach -- bin/backfill --shard {index}/{coun
 The CLI waits for all of them, prints each task's output under an `[index]`
 header, and exits 0 only when every task succeeded, otherwise with the first
 failing task's exit code. Ctrl-C cancels the unfinished ones. Each task counts
-toward the account's limit on tasks queued or running at once; when a
-submission hits it, the CLI stops, lists the tasks it already started and
-exits non-zero, so choose a `--count` that fits your plan.
+toward the account's task limits (see the end of [Task history](#task-history)):
+tasks past the number that may run at once wait queued and start as earlier
+ones finish. If a submission also finds the queue full, the CLI stops, lists
+the tasks it already started and exits non-zero, so choose a `--count` that
+fits your plan.
 
 ### Task history
 
@@ -429,10 +431,19 @@ after 7 days on Free, 30 on Hobby, 90 on Pro and 180 on Scale. Release
 commands and `bindings verify` results are kept, since a deployment's
 history refers to them.
 
-Each task runs in its own VM of the app's size, so an account can have only
-so many queued or running at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on
-Scale, counted across all its apps. `app exec`, interactive sessions,
-`app cp` and `app port-forward` count; release commands, command crons and
-`bindings verify` probes do not. A task over the cap is refused with
-`429 plan_limit_app_tasks`, which names the limit and how many are active;
-wait for one to finish or cancel one with `gregale app tasks cancel`.
+Each task runs in its own VM of the app's size, so an account can run only
+so many at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on Scale, counted
+across all its apps. `app exec`, interactive sessions, `app cp` and
+`app port-forward` count; release commands, command crons and
+`bindings verify` probes do not.
+
+Past that number, a batch `app exec` (without `-i`/`-t`) waits with status
+`queued` and starts by itself when one of the account's running tasks
+finishes, oldest first. A queued task holds no VM and is not billed until it
+starts. Up to 10 more can wait on Free, 25 on Hobby, 100 on Pro and 250 on
+Scale. Interactive sessions, `app cp` and `app port-forward` never wait:
+someone is attached to them, so at the limit they are refused instead.
+
+A task over its limit is refused with `429 plan_limit_app_tasks`, which names
+the limit and how many tasks are running or queued; wait for one to finish or
+cancel one with `gregale app tasks cancel`.
