@@ -289,6 +289,10 @@ func nextMajor(spec string) int {
 // every layer above the runner base.
 const ReasonNextStandaloneReread = "next_standalone_reread"
 
+// ReasonNitroOutputReread: imaged could neither select a Nitro output tree
+// nor re-read the app layer it filtered (ADR-20261129100000).
+const ReasonNitroOutputReread = "nitro_output_reread"
+
 // ErrNotNextStandalone reports a plan or package the standalone build does
 // not apply to.
 var ErrNotNextStandalone = errors.New("not a next start app")
