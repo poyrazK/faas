@@ -34,7 +34,11 @@ func (h *Handler) boundURLRequest(w http.ResponseWriter, r *http.Request, c stat
 	} else {
 		valid = valid && r.ContentLength == 0
 	}
-	expected, e := objectstorage.PublicSignedObjectHeaders(objectstorage.SignRequest(u.Request))
+	var checksum string
+	if u.Multipart != nil {
+		checksum = u.Multipart.ChecksumSHA256
+	}
+	expected, e := objectstorage.PublicSignedRequestHeaders(objectstorage.SignRequest(u.Request), checksum)
 	valid = valid && e == nil && fixedURLHeaders(r, expected)
 	if !valid {
 		writeS3Error(w, http.StatusForbidden, "AccessDenied", "The signed URL is bound to its original object request.", r.URL.Path, requestID)
@@ -55,10 +59,14 @@ func boundURLQuery(r *http.Request, u *state.ObjectURLCapability) bool {
 
 func fixedURLHeaders(r *http.Request, expected http.Header) bool {
 	seen := map[string]bool{}
+	verifiedRead := expected.Get("X-Amz-Checksum-Mode") == "ENABLED"
+	boundRange := expected.Get("Range") != ""
 	for name, values := range r.Header {
 		lower := strings.ToLower(name)
-		bound := strings.HasPrefix(lower, "x-amz-") && lower != "x-amz-content-sha256" || slices.Contains([]string{"content-type", "cache-control", "content-disposition", "content-encoding", "content-language"}, lower) || r.Method == http.MethodPut && slices.Contains([]string{"if-match", "if-none-match"}, lower)
-		if r.Method == http.MethodPut && slices.Contains([]string{"if-modified-since", "if-unmodified-since", "range"}, lower) {
+		bound := strings.HasPrefix(lower, "x-amz-") && lower != "x-amz-content-sha256" || slices.Contains([]string{"content-type", "cache-control", "content-disposition", "content-encoding", "content-language"}, lower) || (r.Method == http.MethodPut || verifiedRead) && slices.Contains([]string{"if-match", "if-none-match"}, lower)
+		bound = bound || boundRange && lower == "range"
+		if verifiedRead && lower == "if-range" || (r.Method == http.MethodPut || verifiedRead) &&
+			(slices.Contains([]string{"if-modified-since", "if-unmodified-since"}, lower) || lower == "range" && !boundRange) {
 			return false
 		}
 		if !bound {
@@ -86,7 +94,7 @@ func (h *Handler) loadURLPutReceipt(w http.ResponseWriter, r *http.Request, req 
 		return state.ObjectUploadCompletion{}, false
 	}
 	c, err := st.GetObjectUploadReceipt(r.Context(), req.bucket.AccountID, req.bucket.AppID, "", req.credential.ID, req.credential.URL.ReceiptID)
-	if err != nil || c.BucketID != req.bucket.ID || c.Key != req.credential.URL.Request.Key || !sameURLProtectionSelection(c.Protection, req.protection) || !c.Encryption.Equal(req.encryption) {
+	if err != nil || c.BucketID != req.bucket.ID || c.Key != req.credential.URL.Request.Key || c.ChecksumSHA256 != req.credential.URL.Request.ChecksumSHA256 || !sameURLProtectionSelection(c.Protection, req.protection) || !c.Encryption.Equal(req.encryption) {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, req.credential.URL.Request.Key)
 		return c, false
 	}
@@ -98,6 +106,9 @@ func (h *Handler) loadURLPutReceipt(w http.ResponseWriter, r *http.Request, req 
 		}
 		writeEncryptionHeaders(w.Header(), c.Encryption.Selection)
 		w.Header().Set("ETag", c.ETag)
+		if c.ChecksumVerified {
+			w.Header().Set("X-Amz-Checksum-Sha256", c.ChecksumSHA256)
+		}
 		if c.VersionID != "" {
 			w.Header().Set("X-Amz-Version-Id", c.VersionID)
 		}

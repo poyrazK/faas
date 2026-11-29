@@ -33,6 +33,18 @@ class ObjectBucket:
     retry: ObjectBucketRetry | Unset = UNSET
     """Set while a bucket create or delete has failed and Gregale is retrying it. Reason is a bounded code, never a
     provider message."""
+    conditional_multipart: bool | Unset = UNSET
+    """Whether this bucket supports guarded management multipart uploads."""
+    multipart_checksum_sha256: bool | Unset = UNSET
+    """Whether this bucket supports SHA-256 checksums on managed multipart uploads."""
+    signed_put_checksum_sha256: bool | Unset = UNSET
+    """Whether this bucket supports SHA-256 checksums on managed single-request uploads."""
+    verified_download_sha256: bool | Unset = UNSET
+    """Whether this bucket supports verified downloads with full-object SHA-256."""
+    verified_multipart_download_sha256: bool | Unset = UNSET
+    """Whether verified downloads also support composite SHA-256 from multipart uploads."""
+    resumable_verified_downloads: bool | Unset = UNSET
+    """Whether verified multipart downloads can request signed retries from a verified part boundary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +68,18 @@ class ObjectBucket:
         if not isinstance(self.retry, Unset):
             retry = self.retry.to_dict()
 
+        conditional_multipart = self.conditional_multipart
+
+        multipart_checksum_sha256 = self.multipart_checksum_sha256
+
+        signed_put_checksum_sha256 = self.signed_put_checksum_sha256
+
+        verified_download_sha256 = self.verified_download_sha256
+
+        verified_multipart_download_sha256 = self.verified_multipart_download_sha256
+
+        resumable_verified_downloads = self.resumable_verified_downloads
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -73,6 +97,18 @@ class ObjectBucket:
             field_dict["serve_at"] = serve_at
         if retry is not UNSET:
             field_dict["retry"] = retry
+        if conditional_multipart is not UNSET:
+            field_dict["conditional_multipart"] = conditional_multipart
+        if multipart_checksum_sha256 is not UNSET:
+            field_dict["multipart_checksum_sha256"] = multipart_checksum_sha256
+        if signed_put_checksum_sha256 is not UNSET:
+            field_dict["signed_put_checksum_sha256"] = signed_put_checksum_sha256
+        if verified_download_sha256 is not UNSET:
+            field_dict["verified_download_sha256"] = verified_download_sha256
+        if verified_multipart_download_sha256 is not UNSET:
+            field_dict["verified_multipart_download_sha256"] = verified_multipart_download_sha256
+        if resumable_verified_downloads is not UNSET:
+            field_dict["resumable_verified_downloads"] = resumable_verified_downloads
 
         return field_dict
 
@@ -104,6 +140,18 @@ class ObjectBucket:
         else:
             retry = ObjectBucketRetry.from_dict(_retry)
 
+        conditional_multipart = d.pop("conditional_multipart", UNSET)
+
+        multipart_checksum_sha256 = d.pop("multipart_checksum_sha256", UNSET)
+
+        signed_put_checksum_sha256 = d.pop("signed_put_checksum_sha256", UNSET)
+
+        verified_download_sha256 = d.pop("verified_download_sha256", UNSET)
+
+        verified_multipart_download_sha256 = d.pop("verified_multipart_download_sha256", UNSET)
+
+        resumable_verified_downloads = d.pop("resumable_verified_downloads", UNSET)
+
         object_bucket = cls(
             id=id,
             name=name,
@@ -114,6 +162,12 @@ class ObjectBucket:
             created_at=created_at,
             serve_at=serve_at,
             retry=retry,
+            conditional_multipart=conditional_multipart,
+            multipart_checksum_sha256=multipart_checksum_sha256,
+            signed_put_checksum_sha256=signed_put_checksum_sha256,
+            verified_download_sha256=verified_download_sha256,
+            verified_multipart_download_sha256=verified_multipart_download_sha256,
+            resumable_verified_downloads=resumable_verified_downloads,
         )
 
         object_bucket.additional_properties = d
