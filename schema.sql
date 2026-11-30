@@ -25004,6 +25004,9 @@ BEGIN
     UPDATE release_freezes SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS NOT NULL;
     UPDATE app_envs SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     UPDATE app_secrets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE crons SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE custom_domains SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE alert_rules SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     -- A restored database must share its source's organization, so sources
     -- move first.
     LOOP
@@ -25027,15 +25030,12 @@ CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_proj
     LANGUAGE sql STABLE
     AS $$
  WITH dbs AS (SELECT unnest(org_resource_move_databases(p_apps)) AS id)
- SELECT 'cron', a.slug || ' ' || c.path FROM crons c JOIN apps a ON a.id = c.app_id WHERE c.app_id = ANY (p_apps)
- UNION ALL
- SELECT 'domain', d.domain FROM custom_domains d WHERE d.app_id = ANY (p_apps) OR d.app_id_redirect = ANY (p_apps)
+ SELECT 'domain_redirect', d.domain FROM custom_domains d
+  WHERE d.app_id_redirect IS NOT NULL AND (d.app_id = ANY (p_apps)) <> (d.app_id_redirect = ANY (p_apps))
  UNION ALL
  SELECT 'bucket', b.name FROM object_buckets b WHERE b.app_id = ANY (p_apps) AND b.state <> 'deleted'
  UNION ALL
  SELECT 'queue', q.name FROM queue_bindings q WHERE q.app_id = ANY (p_apps) AND q.retired_at IS NULL
- UNION ALL
- SELECT 'alert_rule', r.name FROM alert_rules r WHERE r.app_id = ANY (p_apps)
  UNION ALL
  SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
   JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL

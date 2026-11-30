@@ -96,6 +96,70 @@ func (q *Queries) LiveDatabases(ctx context.Context, db DBTX, orgID pgtype.UUID)
 	return count, err
 }
 
+const lockMoveAccount = `-- name: LockMoveAccount :many
+SELECT id FROM accounts WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockMoveAccount(ctx context.Context, db DBTX, id pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, lockMoveAccount, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMoveNamespaces = `-- name: LockMoveNamespaces :many
+SELECT id FROM resource_namespaces WHERE id = ANY ($1::uuid[]) ORDER BY id FOR UPDATE
+`
+
+// The moving apps' storage namespaces, locked first, as every cron write and
+// project apply lock a namespace before its organization (LockCronAccountForApp).
+func (q *Queries) LockMoveNamespaces(ctx context.Context, db DBTX, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, lockMoveNamespaces, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMoveTargetOrg = `-- name: LockMoveTargetOrg :one
+SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted FROM orgs WHERE id = $1 FOR UPDATE
+`
+
+// The target organization, locked as alert rule admission locks an app's
+// organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
+// subject; otherwise the namespace is.
+func (q *Queries) LockMoveTargetOrg(ctx context.Context, db DBTX, id pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, lockMoveTargetOrg, id)
+	var adopted bool
+	err := row.Scan(&adopted)
+	return adopted, err
+}
+
 const moveBlockers = `-- name: MoveBlockers :many
 SELECT b.kind::text AS kind, b.name::text AS name
 FROM org_resource_move_blockers($1::uuid, $2::uuid,
@@ -216,6 +280,68 @@ func (q *Queries) MoveSubject(ctx context.Context, db DBTX, arg MoveSubjectParam
 	return items, nil
 }
 
+const movedAppAlertRules = `-- name: MovedAppAlertRules :many
+SELECT a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE r.app_id = ANY ($1::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1
+`
+
+type MovedAppAlertRulesRow struct {
+	Slug  string
+	Rules int32
+}
+
+// Alert rules per moving app with any.
+func (q *Queries) MovedAppAlertRules(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]MovedAppAlertRulesRow, error) {
+	rows, err := db.Query(ctx, movedAppAlertRules, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MovedAppAlertRulesRow
+	for rows.Next() {
+		var i MovedAppAlertRulesRow
+		if err := rows.Scan(&i.Slug, &i.Rules); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const movedAppCrons = `-- name: MovedAppCrons :many
+SELECT a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY ($1::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1
+`
+
+type MovedAppCronsRow struct {
+	Slug  string
+	Crons int32
+}
+
+// Crons per moving app with any.
+func (q *Queries) MovedAppCrons(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]MovedAppCronsRow, error) {
+	rows, err := db.Query(ctx, movedAppCrons, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MovedAppCronsRow
+	for rows.Next() {
+		var i MovedAppCronsRow
+		if err := rows.Scan(&i.Slug, &i.Crons); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const movingDatabases = `-- name: MovingDatabases :many
 SELECT d.id, d.name, d.service_class
 FROM managed_postgres_databases d
@@ -249,4 +375,22 @@ func (q *Queries) MovingDatabases(ctx context.Context, db DBTX, appIds []pgtype.
 		return nil, err
 	}
 	return items, nil
+}
+
+const subjectAlertRules = `-- name: SubjectAlertRules :one
+SELECT count(*)::integer FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = $1::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = $1::uuid)
+`
+
+// A billing subject's alert rules: its account-wide rules and the rules of its
+// live apps, as CreateAlertRuleIfUnderQuota counts them.
+func (q *Queries) SubjectAlertRules(ctx context.Context, db DBTX, subject pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, subjectAlertRules, subject)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }

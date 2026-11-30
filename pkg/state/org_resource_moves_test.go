@@ -139,13 +139,34 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		}
 	})
 
-	t.Run("a bound resource blocks the move", func(t *testing.T) {
+	t.Run("crons, domains and alert rules move with their app", func(t *testing.T) {
 		if _, err := store.CreateCron(ctx, api1.ID, "*/5 * * * *", "/tick", true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateCustomDomain(ctx, "shop.example.com", api1.ID, "token"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateAlertRule(ctx, memSampleRule(f.alice.ID, api1.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := move(state.OrgResourceMoveProject, project.ID, f.alicePersonal, f.company.ID); err != nil {
+			t.Fatal(err)
+		}
+		if org := appOrg("shop-api"); org != f.company.ID {
+			t.Fatalf("app org = %s", org)
+		}
+		if _, err := move(state.OrgResourceMoveProject, project.ID, f.company.ID, f.alicePersonal); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a bound resource blocks the move", func(t *testing.T) {
+		if _, err := store.CreateProject(ctx, state.Project{AccountID: f.bob.ID, OrgID: f.company.ID, Slug: "shop"}); err != nil {
 			t.Fatal(err)
 		}
 		_, err := move(state.OrgResourceMoveProject, project.ID, f.alicePersonal, f.company.ID)
 		var blocked *state.OrgResourceMoveBlockedError
-		if !errors.As(err, &blocked) || len(blocked.Blockers) != 1 || blocked.Blockers[0].Kind != "cron" {
+		if !errors.As(err, &blocked) || len(blocked.Blockers) != 1 || blocked.Blockers[0].Kind != "project_slug" {
 			t.Fatalf("err = %v", err)
 		}
 		if org := appOrg("shop-api"); org != f.alicePersonal {
@@ -205,6 +226,21 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		_, err = move(state.OrgResourceMoveApp, small.ID, f.alicePersonal, free.ID)
 		var quota *state.QuotaError
 		if !errors.As(err, &quota) || quota.Limit != 1 || quota.Observed != 2 {
+			t.Fatalf("err = %v", err)
+		}
+		if org := appOrg("small-worker"); org != f.alicePersonal {
+			t.Fatalf("a refused move changed the app's org to %s", org)
+		}
+		empty, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-empty", Name: "Free", Plan: api.PlanFree})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateCron(ctx, small.ID, "0 * * * *", "/hourly", true); err != nil {
+			t.Fatal(err)
+		}
+		_, err = move(state.OrgResourceMoveApp, small.ID, f.alicePersonal, empty.ID)
+		var crons *state.CronQuotaError
+		if !errors.As(err, &crons) || crons.Limit != 0 || crons.Observed != 1 {
 			t.Fatalf("err = %v", err)
 		}
 		if org := appOrg("small-worker"); org != f.alicePersonal {

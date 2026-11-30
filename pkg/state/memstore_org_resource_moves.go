@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // MoveOrgResources mirrors PgStore.MoveOrgResources over the resources the
@@ -77,6 +79,12 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		m.apps[app.ID] = app
 		ids = append(ids, app.ID)
 	}
+	if err := m.checkOrgResourceMoveSchedulesLocked(limits, ids); err != nil {
+		for _, app := range moving {
+			m.apps[app.ID] = app
+		}
+		return OrgResourceMove{}, err
+	}
 	if project != nil {
 		project.OrgID = req.ToOrgID
 		m.projects[project.ID] = *project
@@ -104,14 +112,9 @@ func (m *MemStore) orgResourceMoveBlockersLocked(req OrgResourceMoveRequest, pro
 		ids[app.ID] = app
 	}
 	has := func(id string) bool { _, ok := ids[id]; return ok }
-	for _, c := range m.crons {
-		if app, ok := ids[c.AppID]; ok {
-			add("cron", app.Slug+" "+c.Path)
-		}
-	}
 	for _, d := range m.domains {
-		if has(d.AppID) || has(d.RedirectAppID) {
-			add("domain", d.Domain)
+		if d.RedirectAppID != "" && has(d.AppID) != has(d.RedirectAppID) {
+			add("domain_redirect", d.Domain)
 		}
 	}
 	for _, b := range m.objectBuckets {
@@ -122,11 +125,6 @@ func (m *MemStore) orgResourceMoveBlockersLocked(req OrgResourceMoveRequest, pro
 	for _, q := range m.queueBindings {
 		if has(q.AppID) && q.RetiredAt == nil {
 			add("queue", q.Name)
-		}
-	}
-	for _, r := range m.alertRules {
-		if has(r.AppID) {
-			add("alert_rule", r.Name)
 		}
 	}
 	for _, app := range moving {
@@ -196,4 +194,57 @@ func (m *MemStore) ListOrgResourceMoves(_ context.Context, orgID string, limit i
 		}
 	}
 	return out, nil
+}
+
+// checkOrgResourceMoveSchedulesLocked mirrors checkOrgResourceMoveSchedulesTx
+// over the apps already moved to the target.
+func (m *MemStore) checkOrgResourceMoveSchedulesLocked(limits api.Limits, ids []string) error {
+	crons, rules := map[string]int{}, map[string]int{}
+	for _, c := range m.crons {
+		if slices.Contains(ids, c.AppID) {
+			crons[c.AppID]++
+		}
+	}
+	for _, r := range m.alertRules {
+		if r.AppID != "" && slices.Contains(ids, r.AppID) {
+			rules[r.AppID]++
+		}
+	}
+	subjects := map[string]bool{}
+	for _, id := range ids {
+		app := m.apps[id]
+		subjects[m.billingSubjectLocked(app.AccountID, app.OrgID)] = true
+	}
+	if len(crons) > 0 {
+		for _, n := range crons {
+			if n > limits.CronLimitPerApp {
+				return &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: n}
+			}
+		}
+		for subject := range subjects {
+			if n := m.quotaSubjectCronsLocked(subject); n > limits.CronLimitPerAccount {
+				return &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limits.CronLimitPerAccount, Observed: n}
+			}
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	for _, n := range rules {
+		if n > limits.AlertRuleLimitPerApp {
+			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limits.AlertRuleLimitPerApp, Observed: n}
+		}
+	}
+	for subject := range subjects {
+		n := 0
+		for _, r := range m.alertRules {
+			if m.countsTowardQuotaSubjectLocked(r.AccountID, r.AppID, subject) {
+				n++
+			}
+		}
+		if n > limits.AlertRuleLimitPerAccount {
+			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limits.AlertRuleLimitPerAccount, Observed: n}
+		}
+	}
+	return nil
 }

@@ -83,7 +83,12 @@ resources.
    database's class, and the databases within its limit, checked in the
    move's transaction; pooled storage over the target's ceiling is handled
    as for any plan change.
-3. Domains, crons, queues, object buckets, alert rules.
+3. (a) Crons, custom domains and alert rules follow their app; a domain that
+   redirects between a moving and a staying app refuses the move. The move
+   locks the apps' namespaces before the target organization, as cron
+   admission does, and checks crons and alert rules per app and per billing
+   subject against the target plan after the rows move. (b) Queues and
+   object buckets.
 4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`,
    `gregale app move --to-org` for a standalone app),
    docs, journey.

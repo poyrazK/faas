@@ -12646,6 +12646,7 @@ type OrgResourceMove struct {
 	ToOrgID        pgtype.UUID
 	ActorAccountID pgtype.UUID
 	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
 	CreatedAt      pgtype.Timestamptz
 }
 

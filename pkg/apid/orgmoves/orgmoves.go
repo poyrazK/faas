@@ -63,7 +63,7 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit(targetPlan),
 	})
 	if err != nil {
-		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target)
+		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target, targetPlan)
 	}
 	return api.OrgMoveResponse{
 		ID: move.ID, Kind: req.Kind, Name: name, FromOrg: from.Slug, ToOrg: target.Slug,
@@ -138,7 +138,9 @@ func resolveSubject(ctx context.Context, store Store, from state.Org, kind, name
 }
 
 // Problem maps a refused move to its answer.
-func Problem(err error, kind, name string, target state.Org) *api.Problem {
+func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api.Problem {
+	var crons *state.CronQuotaError
+	var rules *state.AlertRuleQuotaError
 	var blocked *state.OrgResourceMoveBlockedError
 	var ram *state.OrgResourceMoveRAMError
 	var quota *state.QuotaError
@@ -155,6 +157,16 @@ func Problem(err error, kind, name string, target state.Org) *api.Problem {
 		limits, _ := api.LimitsFor(quota.Plan)
 		return api.ErrPlanLimitApps(limits, quota.Observed).
 			WithHint(fmt.Sprintf("%s would have %d apps; upgrade it or delete apps there first.", target.Slug, quota.Observed))
+	case errors.As(err, &crons) && crons.Limit == 0:
+		return api.ErrPlanCronsNotAllowed(plan).WithHint(fmt.Sprintf("Delete the crons of %s %s, or move it to an organization whose plan includes crons.", kind, name))
+	case errors.As(err, &crons):
+		return api.ErrPlanCronQuota(plan, string(crons.Scope), crons.Limit, crons.Observed).
+			WithHint(fmt.Sprintf("%s would have %d crons there; delete some first or upgrade %s.", kind+" "+name, crons.Observed, target.Slug))
+	case errors.As(err, &rules) && rules.Limit == 0:
+		return api.ErrPlanAlertRulesNotAllowed(plan).WithHint(fmt.Sprintf("Delete the alert rules of %s %s, or move it to an organization whose plan includes alert rules.", kind, name))
+	case errors.As(err, &rules):
+		return api.ErrPlanAlertRuleQuota(plan, string(rules.Scope), rules.Limit, rules.Observed).
+			WithHint(fmt.Sprintf("%s would have %d alert rules there; delete some first or upgrade %s.", kind+" "+name, rules.Observed, target.Slug))
 	case errors.Is(err, state.ErrOrgResourceMoveSameOrg):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Already there",
 			fmt.Sprintf("%s %s is already in %s.", kind, name, target.Slug))
@@ -169,8 +181,8 @@ func Problem(err error, kind, name string, target state.Org) *api.Problem {
 }
 
 var blockerLabels = map[string]string{
-	"cron": "cron job", "domain": "custom domain", "bucket": "object bucket", "queue": "queue binding",
-	"alert_rule": "alert rule", "shared_database": "managed PostgreSQL database also bound to an app that is not moving",
+	"domain_redirect": "custom domain redirecting between a moving and a staying app:",
+	"bucket": "object bucket", "queue": "queue binding", "shared_database": "managed PostgreSQL database also bound to an app that is not moving",
 	"database_restore": "managed PostgreSQL database restored from, or restored into, one that is not moving",
 	"restore_drill":    "running restore drill on database",
 	"backup_bucket":    "backup schedule writing to a bucket that is not moving, for database",

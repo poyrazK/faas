@@ -179,6 +179,10 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err := checkOrgResourceMoveBlockersTx(ctx, tx, req, projectID, rows); err != nil {
 		return OrgResourceMove{}, err
 	}
+	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.ToOrgID, namespace, rows)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
 	// The target's quota fence before any project or app row lock: app
 	// creation takes the fence first and then locks the project.
 	probe := App{OrgID: req.ToOrgID, AccountID: namespace}
@@ -214,6 +218,9 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}); err != nil {
 		return OrgResourceMove{}, err
 	}
+	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, limits, subjects, moved); err != nil {
+		return OrgResourceMove{}, err
+	}
 	ids := make([]string, 0, len(moved))
 	for _, id := range moved {
 		ids = append(ids, pgUUIDString(id))
@@ -222,6 +229,90 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
 		ActorAccountID: req.ActorAccountID, AppIDs: ids, DatabaseIDs: databases, CreatedAt: time.Now().UTC(),
 	}, nil
+}
+
+// lockOrgResourceMoveSubjectsTx takes the locks cron and alert rule admission
+// take, in their order: the moving apps' namespaces, then the target
+// organization, then each namespace's account when the target has not adopted
+// billing. It returns the billing subjects whose cron and alert rule
+// allowances the moved apps join.
+func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, namespace string, rows []movesql.MoveSubjectRow) ([]string, error) {
+	q := movesql.New()
+	seen := map[string]bool{namespace: true}
+	ids := []pgtype.UUID{mustPgUUID(namespace)}
+	for _, row := range rows {
+		if id := pgUUIDString(row.AccountID); !seen[id] {
+			seen[id] = true
+			ids = append(ids, row.AccountID)
+		}
+	}
+	if _, err := q.LockMoveNamespaces(ctx, tx, ids); err != nil {
+		return nil, fmt.Errorf("state: lock moving namespaces: %w", err)
+	}
+	adopted, err := q.LockMoveTargetOrg(ctx, tx, mustPgUUID(toOrgID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state: lock target organization: %w", err)
+	}
+	if adopted {
+		return []string{toOrgID}, nil
+	}
+	subjects := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, err := q.LockMoveAccount(ctx, tx, id); err != nil {
+			return nil, fmt.Errorf("state: lock namespace account: %w", err)
+		}
+		subjects = append(subjects, pgUUIDString(id))
+	}
+	sort.Strings(subjects)
+	return subjects, nil
+}
+
+// checkOrgResourceMoveSchedulesTx refuses a move whose crons or alert rules
+// do not fit the target plan once moved: per app, and per billing subject.
+// It runs after the rows moved, so the subject counts include them.
+func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, limits api.Limits, subjects []string, apps []pgtype.UUID) error {
+	q := movesql.New()
+	crons, err := q.MovedAppCrons(ctx, tx, apps)
+	if err != nil {
+		return fmt.Errorf("state: count moving crons: %w", err)
+	}
+	if len(crons) > 0 {
+		if int(crons[0].Crons) > limits.CronLimitPerApp {
+			return &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: int(crons[0].Crons)}
+		}
+		for _, subject := range subjects {
+			n, err := countQuotaSubjectCronsTx(ctx, tx, subject)
+			if err != nil {
+				return err
+			}
+			if n > limits.CronLimitPerAccount {
+				return &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limits.CronLimitPerAccount, Observed: n}
+			}
+		}
+	}
+	rules, err := q.MovedAppAlertRules(ctx, tx, apps)
+	if err != nil {
+		return fmt.Errorf("state: count moving alert rules: %w", err)
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	if int(rules[0].Rules) > limits.AlertRuleLimitPerApp {
+		return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limits.AlertRuleLimitPerApp, Observed: int(rules[0].Rules)}
+	}
+	for _, subject := range subjects {
+		n, err := q.SubjectAlertRules(ctx, tx, mustPgUUID(subject))
+		if err != nil {
+			return fmt.Errorf("state: count alert rules of %s: %w", subject, err)
+		}
+		if int(n) > limits.AlertRuleLimitPerAccount {
+			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limits.AlertRuleLimitPerAccount, Observed: int(n)}
+		}
+	}
+	return nil
 }
 
 // checkOrgResourceMoveDatabasesTx runs req.DatabaseFit over the databases

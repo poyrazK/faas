@@ -41,3 +41,37 @@ ORDER BY d.name, d.id;
 -- The databases an organization's plan counts: every one not being deleted.
 SELECT count(*) FROM managed_postgres_databases
 WHERE org_id = sqlc.arg(org_id)::uuid AND state NOT IN ('deleting', 'deleted');
+
+-- name: LockMoveNamespaces :many
+-- The moving apps' storage namespaces, locked first, as every cron write and
+-- project apply lock a namespace before its organization (LockCronAccountForApp).
+SELECT id FROM resource_namespaces WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR UPDATE;
+
+-- name: LockMoveTargetOrg :one
+-- The target organization, locked as alert rule admission locks an app's
+-- organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
+-- subject; otherwise the namespace is.
+SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted FROM orgs WHERE id = $1 FOR UPDATE;
+
+-- name: LockMoveAccount :many
+SELECT id FROM accounts WHERE id = $1 FOR UPDATE;
+
+-- name: MovedAppCrons :many
+-- Crons per moving app with any.
+SELECT a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1;
+
+-- name: MovedAppAlertRules :many
+-- Alert rules per moving app with any.
+SELECT a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE r.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1;
+
+-- name: SubjectAlertRules :one
+-- A billing subject's alert rules: its account-wide rules and the rules of its
+-- live apps, as CreateAlertRuleIfUnderQuota counts them.
+SELECT count(*)::integer FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = sqlc.arg(subject)::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid);
