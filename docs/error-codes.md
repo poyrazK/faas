@@ -1350,6 +1350,12 @@ The response's `title` and `detail` describe the failure.
 
 See [Security](security.md).
 
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
+
 ### `image_egress_denied`
 
 HTTP 403 Forbidden · Egress denied
