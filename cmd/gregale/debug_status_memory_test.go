@@ -52,7 +52,7 @@ func TestCmdDebugStatusShowsMemoryPressureAndSuggestion(t *testing.T) {
 		"available fell to 40 of 480 MB (8%), 3 episodes in the last day, newest 2026-11-05 10:00 UTC\n",
 		"Memory:\n  • upgrade from a 512 MB plan\n  Raise ram_mb from 512 MB: about 704 MB would have kept 30% free, and the pro plan allows up to 1024 MB.\n",
 		"97% of the last 24h; kept awake by its own CPU use\n",
-		"  Awake 97% of the last 24 h, mostly idle but using CPU.\n",
+		"\nSleep:\n  Awake 97% of the last 24 h, mostly idle but using CPU.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("status output missing %q:\n%s", want, got)

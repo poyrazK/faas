@@ -105,6 +105,15 @@ func newResourceMinutes(resolve func(string) (resourceIdentity, bool), client re
 }
 
 // observe folds one slot received at recv.
+// sampleAwake is the idle ladder's awake reason for instance, or "" without
+// a sampler.
+func (m *resourceMinutes) sampleAwake(instance string) string {
+	if m.awake == nil {
+		return ""
+	}
+	return m.awake(instance)
+}
+
 func (m *resourceMinutes) observe(instance string, w resourceSlotWire, recv time.Time) {
 	if m == nil || !w.valid() {
 		return
@@ -115,10 +124,6 @@ func (m *resourceMinutes) observe(instance string, w resourceSlotWire, recv time
 	}
 	peakAt := recv.Add(-time.Duration(w.PeakAgeMS) * time.Millisecond)
 	k := resourceMinuteKey{instance: instance, minute: peakAt.UTC().Truncate(time.Minute).Unix()}
-	reason := ""
-	if m.awake != nil {
-		reason = m.awake(instance)
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if until, off := m.disabled[id.AppID]; off {
@@ -146,11 +151,13 @@ func (m *resourceMinutes) observe(instance string, w resourceSlotWire, recv time
 	row.CpuMs += w.CPUUsec / 1000
 	row.CpuPeakMillicores = max(row.CpuPeakMillicores, int32(w.CPUPeakMillicores))
 	row.CpuLimitMillicores = max(row.CpuLimitMillicores, int32(w.CPULimitMillis))
-	if reason != "" {
+	// Sampled only for a slot that is kept; idleMu is a leaf lock, so
+	// taking it under m.mu is safe. A slot weighs by its samples.
+	if reason := m.sampleAwake(instance); reason != "" {
 		if m.reasons[k] == nil {
 			m.reasons[k] = map[string]int{}
 		}
-		m.reasons[k][reason]++
+		m.reasons[k][reason] += w.Samples
 	}
 }
 

@@ -172,9 +172,9 @@ type DebugStatusMemorySize struct {
 }
 
 // DebugStatusAwake is the share of the last WindowHours an app had an
-// instance awake. Reasons counts instance-minutes by awake reason
-// (api.AwakeReason*); Reason and Advice name what kept an app awake at least
-// AwakeShareNeverSleepsPercent of the window.
+// instance awake. Reasons sums instance awake seconds by awake reason
+// (api.AwakeReason*), each instance counted on its own; Reason and Advice name
+// what kept an app awake at least AwakeShareNeverSleepsPercent of the window.
 type DebugStatusAwake struct {
 	Percent     int            `json:"percent"`
 	WindowHours int            `json:"window_hours"`

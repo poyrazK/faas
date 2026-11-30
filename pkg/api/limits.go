@@ -18049,14 +18049,16 @@ const (
 	// for at least MemoryDownsizeMinCoverageHours, fits in a smaller ram_mb
 	// with MemoryDownsizeHeadroomPercent of that peak gets a suggestion:
 	// the guest kernel's share plus the headroom, rounded up to
-	// MemoryRightSizeStepMB, never below MemoryDownsizeFloorMB (small guests
+	// MemoryRightSizeStepMB, never below MemoryDownsizeFloorMB (the peak is
+	// mostly measured on snapshot restores and never sees a cold boot, which
+	// must always work, ADR-005; small guests
 	// have OOM-killed on cold boot) and only when it saves at least
 	// MemoryDownsizeMinSavingMB. MemoryDownsizeMaxRows bounds the minutes
 	// read per app; newest first, so a busier app is judged on fewer days.
 	MemoryDownsizeWindowHours      = 7 * 24
 	MemoryDownsizeMinCoverageHours = 24
 	MemoryDownsizeHeadroomPercent  = 200
-	MemoryDownsizeFloorMB          = 128
+	MemoryDownsizeFloorMB          = 256
 	MemoryDownsizeMinSavingMB      = 64
 	MemoryDownsizeMaxRows          = 20000
 	// A guest limit further below ram_mb than the larger of

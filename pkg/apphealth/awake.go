@@ -57,7 +57,9 @@ func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidenc
 	// Without a minute from before the window, its start is not covered: the
 	// app or its measurement may be younger, or the read stopped at its row
 	// cap (rows come newest first, so a cut past the window loses nothing).
-	if !oldest.Before(from) {
+	// Without one inside it, recording may have stopped (the flag turned off,
+	// an older vmmd): a day without rows is not a day asleep.
+	if !oldest.Before(from) || len(perMinute) == 0 {
 		return AwakeEvidence{}
 	}
 	return AwakeEvidence{Known: true, AwakeSeconds: min(seconds, awakeWindowSeconds), Reasons: reasons}

@@ -140,14 +140,14 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 	if m := resp.MemorySize; m != nil && m.Advice != "" {
 		memory = append(memory, m.Advice)
 	}
-	if a := resp.Awake; a != nil && a.Advice != "" {
-		memory = append(memory, a.Advice)
-	}
 	if len(memory) > 0 {
 		_, _ = fmt.Fprintln(w, "\nMemory:")
 		for _, line := range memory {
 			_, _ = fmt.Fprintf(w, "  %s\n", line)
 		}
+	}
+	if a := resp.Awake; a != nil && a.Advice != "" {
+		_, _ = fmt.Fprintf(w, "\nSleep:\n  %s\n", a.Advice)
 	}
 	next := debugStatusNext(slug, resp)
 	if len(next) > 0 {

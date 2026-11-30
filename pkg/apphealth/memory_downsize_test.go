@@ -83,8 +83,8 @@ func TestMemorySizeHealth(t *testing.T) {
 	out := Evaluate(base())
 	c := find(out)
 	if c == nil || c.Status != Pass || c.Reason != "memory_oversized" || c.Action != "configuration" ||
-		!strings.Contains(c.Detail, "ram_mb 128 MB") {
-		t.Fatalf("memory_size = %+v, want a passing suggestion of 128 MB", c)
+		!strings.Contains(c.Detail, "ram_mb 256 MB") {
+		t.Fatalf("memory_size = %+v, want a passing suggestion of 256 MB", c)
 	}
 
 	off := base()
@@ -113,7 +113,7 @@ func TestMemorySizeHealth(t *testing.T) {
 func TestDebugMemorySize(t *testing.T) {
 	peak := MemoryPeakEvidence{Known: true, PeakMB: 16, GuestLimitMB: 984, CoveredHours: 168}
 	got := DebugMemorySize(peak, false, 1024)
-	if got == nil || got.SuggestedMB != 128 || got.PeakMB != 16 || got.WindowHours != 168 || got.SavingPercent != 87 || got.Advice == "" {
+	if got == nil || got.SuggestedMB != 256 || got.PeakMB != 16 || got.WindowHours != 168 || got.SavingPercent != 74 || got.Advice == "" {
 		t.Fatalf("debug memory size = %+v", got)
 	}
 	if got := DebugMemorySize(peak, true, 1024); got != nil {

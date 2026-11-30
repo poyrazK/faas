@@ -50,6 +50,12 @@ func TestAwakeFrom(t *testing.T) {
 	if got := awakeFrom(rows, now); !got.Known || got.AwakeSeconds != 90 || got.Reasons[api.AwakeReasonNet] != 80 || len(got.Reasons) != 1 {
 		t.Fatalf("shared minute = %+v", got)
 	}
+	// Minutes that stopped before the window are not a day asleep: recording
+	// may have stopped.
+	stale := []routeresources.InstanceMinute{{InstanceID: "i1", Minute: now.Add(-72 * time.Hour), Samples: 60}}
+	if got := awakeFrom(stale, now); got.Known {
+		t.Fatalf("no minute in the window = %+v, want unknown", got)
+	}
 	// Minutes that do not reach back past the window are not evidence.
 	if got := awakeFrom(awakeRows(now, 10, 60, "")[:10], now); got.Known {
 		t.Fatalf("young evidence = %+v, want unknown", got)

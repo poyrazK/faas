@@ -41,13 +41,13 @@ func RightSizeMemoryDown(appRAMMB, peakMB, guestLimitMB, coveredHours int) (Memo
 		WindowHours: min(coveredHours, MemoryDownsizeWindowHours)}, true
 }
 
-// SavingPercent is how much less RAM, and so billed GB-hours, the suggested
-// size holds.
+// SavingPercent is how much less a running second bills at the suggested
+// size: billing charges ram_mb + PerVMOverheadMB (§4.7).
 func (d MemoryDownsizing) SavingPercent() int {
 	if d.CurrentMB <= 0 {
 		return 0
 	}
-	return (d.CurrentMB - d.SuggestedMB) * 100 / d.CurrentMB
+	return (d.CurrentMB - d.SuggestedMB) * 100 / (d.CurrentMB + PerVMOverheadMB)
 }
 
 // Advice says what the app used and what the smaller size saves. App health

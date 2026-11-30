@@ -126,6 +126,19 @@ func TestResourceMinutesTagAwakeReason(t *testing.T) {
 	if got["i1"] != "cpu" || got["i2"] != "cpu" {
 		t.Fatalf("awake reasons = %v, want i1 cpu, i2 cpu", got)
 	}
+	// A slot weighs by its samples: one long pausable slot outweighs two
+	// short cpu ones.
+	weighed := testResourceMinutes(client)
+	order := []string{"pausable", "cpu", "cpu"}
+	weighed.awake = func(string) string { r := order[0]; order = order[1:]; return r }
+	long, short := slot(100, 120, 110, 0, 0), slot(100, 120, 110, 0, 0)
+	long.Samples, short.Samples = 50, 2
+	weighed.observe("i1", long, base.Add(10*time.Second))
+	weighed.observe("i1", short, base.Add(20*time.Second))
+	weighed.observe("i1", short, base.Add(30*time.Second))
+	if rows := weighed.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false); len(rows) != 1 || rows[0].GetAwakeReason() != "pausable" {
+		t.Fatalf("weighed rows = %+v, want pausable", rows)
+	}
 	if len(m.reasons) != 0 {
 		t.Fatalf("reason tallies left after take: %v", m.reasons)
 	}
