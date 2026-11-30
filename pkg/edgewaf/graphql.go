@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -30,7 +31,11 @@ func graphqlValues(s gateway.WAFSample) gateway.WAFSample {
 		return s
 	}
 	if !api.EdgeWAFURIExceedsInspection(s.URI) {
-		s.URI = graphqlURI(s.URI)
+		// Re-escaping can lengthen the URI; keep it as sent rather than
+		// report a URI the gateway accepted as uninspected.
+		if uri := graphqlURI(s.URI); !api.EdgeWAFURIExceedsInspection(uri) {
+			s.URI = uri
+		}
 	}
 	if len(s.Body) == 0 {
 		return s
@@ -57,7 +62,8 @@ func graphqlValues(s gateway.WAFSample) gateway.WAFSample {
 	}
 	s.Header = s.Header.Clone()
 	s.Header.Set("Content-Type", "application/json")
-	s.Header.Del("Content-Length")
+	// Keep the length header: CRS 920180 scores a POST without one.
+	s.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	s.Body = body
 	return s
 }
@@ -185,10 +191,30 @@ var errNotGraphQL = errors.New("not a GraphQL request")
 // the query string replaced by its literals, and closes it. It reports
 // whether the object held a query string, and the error that stopped it
 // before the object's end.
+//
+// The query's literals are written after the other members: the in-path
+// check scores a bounded number of fields in order (amendment 22), and a
+// query with many literals must not push variables past that bound.
 func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found bool, err error) {
+	members := 0
+	member := func(key string) {
+		if members > 0 {
+			out.WriteByte(',')
+		}
+		members++
+		writeJSONString(out, key)
+		out.WriteByte(':')
+	}
+	var query []byte
 	out.WriteByte('{')
-	defer out.WriteByte('}')
-	for n := 0; ; n++ {
+	defer func() {
+		if query != nil {
+			member("query")
+			out.Write(query)
+		}
+		out.WriteByte('}')
+	}()
+	for {
 		keyTok, err := dec.Token()
 		if err != nil {
 			return found, err
@@ -200,20 +226,20 @@ func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found boo
 		if !ok {
 			return found, errNotGraphQL
 		}
-		if n > 0 {
-			out.WriteByte(',')
-		}
-		writeJSONString(out, key)
-		out.WriteByte(':')
 		valueAt := dec.InputOffset()
+		if key == "query" && found {
+			// A second query: a parser keeping either one must find it
+			// scored, so the body is scored as sent.
+			return found, errNotGraphQL
+		}
 		if key == "query" {
 			text, isString, err := nextString(dec, body, valueAt)
 			if isString {
 				found = true
 				if literals, ok := graphqlLiterals(text); ok {
-					out.Write(literalsJSON(literals))
+					query = literalsJSON(literals)
 				} else {
-					writeJSONString(out, text)
+					query = marshalRaw(text)
 				}
 				if err != nil {
 					return found, err
@@ -221,10 +247,11 @@ func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found boo
 				continue
 			}
 		}
+		member(key)
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
 			// Cut inside the value: keep its raw bytes as a string.
-			writeJSONString(out, strings.TrimLeft(string(body[valueAt:]), " \t\r\n:"))
+			writeJSONString(out, string(bytes.TrimLeft(body[valueAt:], " \t\r\n:")))
 			return found, err
 		}
 		out.Write(raw)
@@ -235,13 +262,13 @@ func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found boo
 // short by the end of the body is returned as far as it goes, with the
 // decoder's error.
 func nextString(dec *json.Decoder, body []byte, at int64) (text string, isString bool, err error) {
-	rest := strings.TrimLeft(string(body[at:]), " \t\r\n:")
-	if !strings.HasPrefix(rest, `"`) {
+	rest := bytes.TrimLeft(body[at:], " \t\r\n:")
+	if len(rest) == 0 || rest[0] != '"' {
 		return "", false, nil
 	}
 	tok, err := dec.Token()
 	if err != nil {
-		return partialJSONString(rest), true, err
+		return partialJSONString(string(rest)), true, err
 	}
 	s, ok := tok.(string)
 	return s, ok, nil

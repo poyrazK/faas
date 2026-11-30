@@ -130,7 +130,9 @@ func EdgeWAFGraphQLPath(path string, configured []string) bool {
 }
 
 func edgeWAFGraphQLPathKey(p string) string {
-	if k := strings.TrimRight(p, "/"); k != "" {
+	// Requests reach the gateway's rules normalized (dot segments resolved,
+	// duplicate slashes collapsed); configured paths are compared that way.
+	if k := strings.TrimRight(NormalizeEdgeRequestPath(p), "/"); k != "" {
 		return k
 	}
 	return "/"

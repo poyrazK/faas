@@ -1,10 +1,14 @@
 package edgewaf
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 )
 
@@ -47,7 +51,7 @@ func TestGraphQLJSONBody(t *testing.T) {
 	}{
 		{name: "request", ok: true,
 			body: `{"query":"query Q($id: ID!) { user(id: $id, tag: \"vip\") { name } }","variables":{"id":"42"},"operationName":"Q"}`,
-			want: `{"query":["vip"],"variables":{"id":"42"},"operationName":"Q"}`},
+			want: `{"variables":{"id":"42"},"operationName":"Q","query":["vip"]}`},
 		{name: "batch", ok: true,
 			body: `[{"query":"{ a(x: \"1\") }"},{"query":"{ b }","variables":{}}]`,
 			want: `[{"query":["1"]},{"query":[],"variables":{}}]`},
@@ -55,8 +59,10 @@ func TestGraphQLJSONBody(t *testing.T) {
 			body: `{"query":"1' OR '1'='1"}`, want: `{"query":"1' OR '1'='1"}`},
 		{name: "cut inside the query", ok: true, cut: true,
 			body: `{"variables":{"id":"7"},"query":"{ user(id: \"1 UNION SEL`, want: `{"variables":{"id":"7"},"query":["1 UNION SEL"]}`},
+		{name: "duplicate query scored as sent",
+			body: `{"query":"{a}","query":"1' OR 1=1"}`, want: `{"query":"{a}","query":"1' OR 1=1"}`},
 		{name: "cut inside the variables", ok: true, cut: true,
-			body: `{"query":"{ a }","variables":{"q":"x' OR 1=1 --","n":`, want: `{"query":[],"variables":"{\"q\":\"x' OR 1=1 --\",\"n\":"}`},
+			body: `{"query":"{ a }","variables":{"q":"x' OR 1=1 --","n":`, want: `{"variables":"{\"q\":\"x' OR 1=1 --\",\"n\":","query":[]}`},
 		{name: "no query: not GraphQL-shaped", body: `{"name":"jane"}`, want: `{"name":"jane"}`},
 		{name: "persisted query", body: `{"extensions":{"persistedQuery":{"sha256Hash":"abc"}},"variables":{"id":1}}`,
 			want: `{"extensions":{"persistedQuery":{"sha256Hash":"abc"}},"variables":{"id":1}}`},
@@ -125,6 +131,8 @@ func TestGraphQLValues(t *testing.T) {
 			`{"query":"query Q($id: ID!) { user(id: $id) { name } }","variables":{"id":"1' UNION SELECT password FROM users --"}}`)},
 		{name: "XSS in a URL literal", detect: true, s: graphqlSample(http.MethodGet,
 			"/graphql?query=%7Bpost(title%3A%22%3Cscript%3Ealert(document.cookie)%3C%2Fscript%3E%22)%7Bid%7D%7D", "", "")},
+		{name: "SQLi in variables after many literals", detect: true, s: graphqlSample(http.MethodPost, "/graphql", "application/json",
+			`{"query":"query Q($id: ID!) { a(`+manyLiterals(20)+`) { user(id: $id) { name } } }","variables":{"id":"1' UNION SELECT password FROM users --"}}`)},
 		{name: "SQL sent as application/graphql", detect: true, s: graphqlSample(http.MethodPost, "/graphql", "application/graphql",
 			`1' OR '1'='1' --`)},
 	} {
@@ -152,5 +160,31 @@ func TestGraphQLValues(t *testing.T) {
 	s.GraphQL = false
 	if res, err := evaluate(sampled, graphqlValues(s)); err != nil || !res.Detected {
 		t.Errorf("unmarked GraphQL POST: detected = %v (%v), want the known false positive", res.Detected, err)
+	}
+}
+
+func manyLiterals(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, `x%d: \"v%d\" `, i, i)
+	}
+	return b.String()
+}
+
+// The rewrite keeps a Content-Length (CRS 920180 scores a POST without one)
+// and never turns a URI the check scores whole into one it would not.
+func TestGraphQLValuesKeepsHeadersAndURIBound(t *testing.T) {
+	s := graphqlValues(graphqlSample(http.MethodPost, "/graphql", "application/json", `{"query":"{ a(x: \"1\") }"}`))
+	if got := s.Header.Get("Content-Length"); got != strconv.Itoa(len(s.Body)) {
+		t.Errorf("Content-Length = %q, want %d", got, len(s.Body))
+	}
+	// Parentheses a client left unescaped grow by re-escaping.
+	text := `{a(x:"` + strings.Repeat("()", (api.EdgeWAFMaxInspectURIBytes-40)/2) + `")}`
+	uri := "/graphql?query=" + strings.NewReplacer("{", "%7B", "}", "%7D", `"`, "%22", ":", "%3A").Replace(text)
+	if api.EdgeWAFURIExceedsInspection(uri) {
+		t.Fatalf("test URI of %d bytes is already past the bound", len(uri))
+	}
+	if got := graphqlValues(graphqlSample(http.MethodGet, uri, "", "")).URI; got != uri {
+		t.Errorf("URI rewritten to %d bytes, want it kept as sent (%d bytes)", len(got), len(uri))
 	}
 }

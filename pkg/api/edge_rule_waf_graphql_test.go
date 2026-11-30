@@ -16,6 +16,7 @@ func TestEdgeRuleWAFActionGraphQLPaths(t *testing.T) {
 		bad   bool
 	}{
 		{name: "normalized", paths: []string{"/query/", "/gql", "/query", "/q//"}, want: []string{"/gql", "/q", "/query"}},
+		{name: "normalized like request paths", paths: []string{"/api//gql", "/api/./v1/../gql"}, want: []string{"/api/gql"}},
 		{name: "percent-escape", paths: []string{"/my%20gql"}, bad: true},
 		{name: "white space", paths: []string{"/my gql"}, bad: true},
 		{name: "root kept", paths: []string{"/"}, want: []string{"/"}},
