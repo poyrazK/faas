@@ -1074,16 +1074,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
 	resultLimit := invocationResultLimit(inv)
 	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
