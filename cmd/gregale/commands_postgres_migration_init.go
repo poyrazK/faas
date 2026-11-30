@@ -88,22 +88,22 @@ func cmdPostgresMigrationInit(args []string) int {
 }
 
 func printPostgresMigrationInit(report postgresMigrationInitReport) {
-	fmt.Fprintf(osStdout, "PostgreSQL rehearsal setup for %s: %s\nSource directory: %q\n", report.App, report.Status, report.Root)
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL rehearsal setup for %s: %s\nSource directory: %q\n", report.App, report.Status, report.Root)
 	if report.Database != nil {
-		fmt.Fprintf(osStdout, "Database: %q (%s)\n", report.Database.Name, report.Database.ID)
+		_, _ = fmt.Fprintf(osStdout, "Database: %q (%s)\n", report.Database.Name, report.Database.ID)
 	}
 	for _, candidate := range report.Candidates {
-		fmt.Fprintf(osStdout, "  Database option: %q (%s)\n", candidate.Name, candidate.ID)
+		_, _ = fmt.Fprintf(osStdout, "  Database option: %q (%s)\n", candidate.Name, candidate.ID)
 	}
 	for _, file := range report.Files {
-		fmt.Fprintf(osStdout, "  %s %q\n", file.Action, file.Path)
+		_, _ = fmt.Fprintf(osStdout, "  %s %q\n", file.Action, file.Path)
 	}
 	for _, finding := range report.Findings {
-		fmt.Fprintf(osStdout, "%s", finding.Code)
+		_, _ = fmt.Fprintf(osStdout, "%s", finding.Code)
 		if finding.Path != "" {
-			fmt.Fprintf(osStdout, " (%q)", finding.Path)
+			_, _ = fmt.Fprintf(osStdout, " (%q)", finding.Path)
 		}
-		fmt.Fprintf(osStdout, ": %s\n", finding.NextAction)
+		_, _ = fmt.Fprintf(osStdout, ": %s\n", finding.NextAction)
 	}
 	_, _ = fmt.Fprintln(osStdout, report.NextAction)
 }
