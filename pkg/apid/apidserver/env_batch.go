@@ -29,6 +29,7 @@ func (s *server) envBatchHandler() httpkit.AccountHandler {
 		Guard: func(r *http.Request, app state.App, scope string) bool {
 			return configGuardRequested(r) && s.configGuardHasTraffic(r.Context(), app.ID, scope)
 		},
+		Check: s.envBatchKindCheck,
 		After: s.afterEnvBatch,
 	})
 }
