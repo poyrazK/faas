@@ -1505,6 +1505,8 @@
       "label",
       "last_used_at",
       "org_id",
+      "org_role",
+      "org_role_chosen",
       "parent_key_id",
       "revoked_at",
       "rotated_from_id",

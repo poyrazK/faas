@@ -11847,13 +11847,14 @@ List org API keys
 
 Create an org API key; the plaintext is shown once
 
-`gregale org key create --org <SLUG> [--label <TEXT>] [--scopes <SCOPES>] [--projects <SLUG,...>] [--approvals <LIST>] <label>`
+`gregale org key create --org <SLUG> [--label <TEXT>] [--scopes <SCOPES>] [--role <ROLE>] [--projects <SLUG,...>] [--approvals <LIST>] <label>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--label <TEXT>` | key label (same as the positional label; kept for scripts) |  |
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
+| `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
 | `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
 
@@ -11908,19 +11909,24 @@ Change a member&#39;s role
 
 List org members
 
-`gregale org members list <slug>`
+`gregale org members list [--org <SLUG>] [slug]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug |  |
 
 #### org members invite
 
 Invite a member by email
 
-`gregale org members invite --org <SLUG> --email <ADDR> [--role <ROLE>]`
+`gregale org members invite --org <SLUG> --email <ADDR> [--role <ROLE>] [--no-email]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--org <SLUG>` | organization slug | required |
 | `--email <ADDR>` | invitee email | required |
 | `--role <ROLE>` | role (default developer; owner is rejected) | one of `admin` · `developer` · `viewer` · `billing` |
+| `--no-email` | do not email the invitee; send them the printed token yourself |  |
 
 #### org members delete
 
@@ -11935,11 +11941,11 @@ Remove a member
 
 ### org owner
 
-Transfer org ownership
+Transfer org ownership in your signed-in browser
 
 #### org owner set
 
-Transfer org ownership
+Transfer org ownership in your signed-in browser
 
 `gregale org owner set --org <SLUG> --to <USER-ID>`
 
@@ -12004,13 +12010,13 @@ Show the global infrastructure timeline
 
 ### org delete
 
-Delete one org
+Delete one org in your signed-in browser
 
 `gregale org delete [--yes] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--yes` | skip the confirmation prompt (aliases: -q, --quiet) |  |
+| `--yes` | accepted for compatibility; the browser page confirms (aliases: -q, --quiet) |  |
 
 ### org leave
 

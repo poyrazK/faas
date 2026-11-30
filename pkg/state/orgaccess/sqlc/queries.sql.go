@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkOrgKey = `-- name: CheckOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+`
+
+type CheckOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// CheckOrgKey is LockOrgKey for a read-only transaction.
+func (q *Queries) CheckOrgKey(ctx context.Context, db DBTX, arg CheckOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, checkOrgKey, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const checkSupportGrant = `-- name: CheckSupportGrant :one
 SELECT g.id FROM support_grants g
 JOIN orgs o ON o.id = g.org_id
@@ -122,6 +141,28 @@ func (q *Queries) LockOIDCBearer(ctx context.Context, db DBTX, arg LockOIDCBeare
 	return id, err
 }
 
+const lockOrgKey = `-- name: LockOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+FOR SHARE
+`
+
+type LockOrgKeyParams struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// An organization-owned key fences its own requests instead of its
+// minter's membership: it stays authorized while it is unrevoked and
+// unexpired, whoever minted it (ADR-20261129100000).
+func (q *Queries) LockOrgKey(ctx context.Context, db DBTX, arg LockOrgKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockOrgKey, arg.ID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockSupportGrant = `-- name: LockSupportGrant :one
 SELECT g.id FROM support_grants g
 JOIN orgs o ON o.id = g.org_id
@@ -149,6 +190,26 @@ func (q *Queries) LockSupportGrant(ctx context.Context, db DBTX, arg LockSupport
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const memberIsActive = `-- name: MemberIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM org_memberships
+    WHERE org_id = $1 AND account_id = $2 AND removed_at IS NULL
+)
+`
+
+type MemberIsActiveParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// MemberIsActive tells a minter who left from one held out by a policy.
+func (q *Queries) MemberIsActive(ctx context.Context, db DBTX, arg MemberIsActiveParams) (bool, error) {
+	row := db.QueryRow(ctx, memberIsActive, arg.OrgID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const notifyIntent = `-- name: NotifyIntent :exec

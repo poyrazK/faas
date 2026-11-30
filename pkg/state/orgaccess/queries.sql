@@ -7,6 +7,13 @@ WHERE m.org_id = $1 AND m.account_id = $2 AND m.removed_at IS NULL
     SELECT 1 FROM org_security_policies p JOIN accounts a ON a.id = m.account_id
     WHERE p.org_id = m.org_id AND p.require_mfa AND a.mfa_enrolled_at IS NULL);
 
+-- MemberIsActive tells a minter who left from one held out by a policy.
+-- name: MemberIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM org_memberships
+    WHERE org_id = $1 AND account_id = $2 AND removed_at IS NULL
+);
+
 -- name: LockMembership :one
 SELECT m.role, m.access_revision FROM org_memberships m
 WHERE m.org_id = $1 AND m.account_id = $2 AND m.removed_at IS NULL
@@ -20,6 +27,21 @@ SELECT id FROM api_keys
 WHERE id = $1 AND account_id = $2 AND org_id = $3
   AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
 FOR SHARE;
+
+-- An organization-owned key fences its own requests instead of its
+-- minter's membership: it stays authorized while it is unrevoked and
+-- unexpired, whoever minted it (ADR-20261129100000).
+-- name: LockOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now())
+FOR SHARE;
+
+-- CheckOrgKey is LockOrgKey for a read-only transaction.
+-- name: CheckOrgKey :one
+SELECT id FROM api_keys
+WHERE id = $1 AND org_id = $2 AND org_role IS NOT NULL
+  AND status IN ('active', 'grace') AND (expires_at IS NULL OR expires_at > now());
 
 -- A token authenticates as its minter when it has one (ADR 20261110190500).
 -- name: LockDeployToken :one

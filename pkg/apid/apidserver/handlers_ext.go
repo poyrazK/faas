@@ -5709,6 +5709,9 @@ func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.A
 			"Bad plan", "plan must be free|hobby|pro|scale"))
 		return
 	}
+	if s.refuseOrgPlanThatDoesNotFit(w, r, acct, plan) {
+		return
+	}
 	if !s.prepareSalesCheckout(w, r, acct, plan, req.SalespersonCode) {
 		return
 	}
