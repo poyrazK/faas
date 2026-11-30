@@ -276,7 +276,7 @@ test('the admin API pages security events and checks its filters', async () => {
   }
   assert.equal(requiredScope('GET', ['security-events']), 'users:read')
   assert.deepEqual(await activeHolds(async (sql, args) => { assert.match(sql, /window_ends_at > now\(\)/); return [{ budget: 'password_account', args }] }, user), [{ budget: 'password_account', args: [user] }])
-  assert.equal(securityKinds.length, 8)
+  assert.equal(securityKinds.length, 9)
 })
 
 test('reads how long security events are kept, with bounds', () => {

@@ -10,22 +10,33 @@ import (
 var (
 	ErrBindingPromotionChanged = errors.New("binding promotion observations changed")
 	ErrBindingPromotionExpired = errors.New("binding promotion evidence expired")
+	ErrPreparedCachePromotion  = errors.New("prepared cache cannot be published for this promotion")
 )
 
 // These tokens are internal and cannot be supplied by a public API caller.
 type BindingPromotionFence struct {
-	AccountID                 string            `json:"account_id"`
-	AppID                     string            `json:"app_id"`
-	DeploymentID              string            `json:"deployment_id"`
-	Scope                     string            `json:"scope"`
-	Revision                  string            `json:"revision"`
-	ValidUntil                time.Time         `json:"valid_until"`
-	PolicyRevision            int64             `json:"policy_revision"`
-	MaxVerificationAge        time.Duration     `json:"max_verification_age_ns"`
-	AllowUnsupported          bool              `json:"allow_unsupported"`
-	RequireApplicationAck     bool              `json:"require_application_ack"`
-	ObjectStorageRequirements map[string]string `json:"object_storage_requirements,omitempty"`
-	QueueRequirements         map[string]string `json:"queue_requirements,omitempty"`
+	PreparedCache             *PreparedCacheFence `json:"-"`
+	UseRegularCacheRefresh    bool                `json:"-"`
+	AccountID                 string              `json:"account_id"`
+	AppID                     string              `json:"app_id"`
+	DeploymentID              string              `json:"deployment_id"`
+	Scope                     string              `json:"scope"`
+	Revision                  string              `json:"revision"`
+	ValidUntil                time.Time           `json:"valid_until"`
+	PolicyRevision            int64               `json:"policy_revision"`
+	MaxVerificationAge        time.Duration       `json:"max_verification_age_ns"`
+	AllowUnsupported          bool                `json:"allow_unsupported"`
+	RequireApplicationAck     bool                `json:"require_application_ack"`
+	ObjectStorageRequirements map[string]string   `json:"object_storage_requirements,omitempty"`
+	QueueRequirements         map[string]string   `json:"queue_requirements,omitempty"`
+}
+
+// PreparedCacheFence pins the saved plan and the snapshot the gateway captured
+// during this action. It is never decoded from a public request.
+type PreparedCacheFence struct {
+	StageID     string
+	PlanVersion string
+	ExpiresAt   time.Time
 }
 
 type BindingPromotionResult struct {

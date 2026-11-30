@@ -1737,3 +1737,53 @@ in-path checks, cross-site, cookie-only, oversized, warn, observe, no
 penalty, each of the five flags off),
 `TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
 (including an oversized URI alone and with a body attack).
+
+## Amendment 25 (2026-11-29): a documented false positive needs evidence before the review offers to exclude it
+
+**Context.** Amendment 21 stopped the review from calling a group a likely
+false positive just because several clients sent it. One path remained: a
+CRS rule in the documented false-positive catalog
+(`api.EdgeWAFKnownFalsePositive`) made its group `likely_false_positive`
+whatever sent it, unless most of it came from scanners (clients flagged on
+`EdgeWAFReviewScannerPaths` or more paths). The CLI then printed an
+`exclude` command and the dashboard showed an Exclude button. The catalog
+includes 942100 (libinjection SQLi) and 941160 (XSS): one attacker sending
+SQL injection to one endpoint got the owner told to switch off SQL-injection
+detection for the whole rule. The dashboard also showed the Exclude button
+on every group, `likely_attack` included.
+
+**Decision.** The catalog says which signatures real traffic trips; it
+cannot say that this traffic is real. A catalog group is
+`likely_false_positive` only when its traffic also looks like real users:
+
+- at least `api.EdgeWAFReviewMinClients` (3) clients,
+- on at least `api.EdgeWAFReviewMinNetworks` (3) distinct /24 (IPv6 /48)
+  networks,
+- none sending more than half of the group's detections,
+- spread over at least `api.EdgeWAFReviewMinSpan` (2 hours),
+- and fewer than half of its clients flagged, in the review window, by a
+  CRS rule outside the catalog or by catalog rules of more than one kind.
+  The kinds are GraphQL (942190 in URLs, 932235 and 942290 in bodies, one
+  client trips all three), SQL text (942100, 942350) and HTML (941160).
+  Real users send one kind of legitimate content; an attacker's probes
+  usually trip other rules, or mix SQL injection with XSS.
+
+Otherwise the group is `review`, and its reason names the catalog entry,
+what is missing and the `gregale edge rule waf update <rule> --add <crs>`
+command that excludes it once the owner has read the examples. The response
+gains `networks` and `other_signature_clients` per group. The dashboard
+shows the Exclude button on `likely_false_positive` groups only (the view's
+`CanExclude`), as the CLI already printed its command only for them.
+
+**Consequences.** A real false positive from a small app (one office, one
+afternoon) stays `review` until more traffic arrives, so its owner reads the
+example requests and excludes it by hand. An attacker who wants a signature
+excluded must now look like several unrelated users over hours, and still
+only gets the owner shown the evidence; nothing is excluded without the
+owner.
+
+Tests: `TestWAFReviewFalsePositiveNeedsEvidence` (real users; IPv6 /48s; one
+attacker; one /24; one IPv6 /48; one burst; one dominant client; clients
+tripping other signatures; GraphQL's two catalog rules),
+`TestWAFReviewGroupsAndAssesses`, `TestWAFReviewSpreadIsNotAFalsePositive`,
+`TestEdgeWAFReviewAndExclusionsAPI`, `TestDashboardEdgeWAFReview`.

@@ -10,10 +10,29 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func (e *Evaluator) routeMonitorAlertPath(ctx context.Context, rule state.AlertRule, slug string, firedAt time.Time) string {
+	store, ok := e.store.(state.RouteMonitorIncidentLinkStore)
+	if !ok || firedAt.IsZero() {
+		return ""
+	}
+	// Bounded by firedAt in the query, so incidents opened after the alert
+	// fired cannot push the one it fired on out of the read.
+	id, err := store.RouteMonitorIncidentOpenedBy(ctx, rule.AppID, e.windowStart(rule.WindowSpec, firedAt), firedAt)
+	if err != nil {
+		e.log.Warn("alerts: read route monitor investigation link", "rule", rule.ID, "err", err)
+		return ""
+	}
+	if id == "" {
+		return ""
+	}
+	return api.RouteMonitorDashboardPath(slug, id)
+}
 
 func (e *Evaluator) observeRouteAlert(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
 	total, _, err := e.readRouteAlert(ctx, rule, 1)

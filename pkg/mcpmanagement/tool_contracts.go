@@ -86,6 +86,96 @@ func toolSuccessSchema(name string) map[string]any {
 		}
 	}
 	switch {
+	case name == postgresCapacityTool:
+		required = []string{"app", "app_id", "scope", "database_id", "database", "status", "code", "detail", "next_action", "checked_at", "extra_instances", "pool_max", "additional_connections", "connection_budget"}
+		add("string", "app", "app_id", "scope", "organization", "database_id", "database", "status", "code", "detail", "next_action", "checked_at")
+		add("integer", "extra_instances", "pool_max", "additional_connections", "projected_connections", "projected_headroom_connections", "shortfall_connections")
+		add("object", "connection_budget")
+	case name == postgresIncidentTool:
+		required = []string{"app", "app_id", "scope", "database_id", "database", "since", "checked_at", "status", "code", "detail", "next_action", "release", "health", "activity", "dependencies", "connection_budget"}
+		add("string", "app", "app_id", "scope", "organization", "database_id", "database", "since", "checked_at", "status", "code", "detail", "next_action")
+		add("object", "release", "health", "activity", "dependencies", "connection_budget")
+	case name == postgresRestoreDrillsTool:
+		required = []string{"source_database_id", "items"}
+		add("string", "source_database_id", "next_cursor")
+		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+	case name == postgresRestoreDrillCheckTool:
+		required = []string{"source_database_id", "passed", "status", "code", "detail", "evaluated_at", "max_age_seconds"}
+		add("string", "source_database_id", "code", "detail")
+		add("boolean", "passed")
+		add("number", "max_age_seconds", "check_age_seconds", "last_success_age_seconds")
+		add("object", "latest_attempt", "last_success")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"passed", "missing", "stale", "pending", "failed", "unavailable"}}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == postgresRestoreDrillPlanTool:
+		required = []string{"source_database_id", "status", "code", "detail", "evaluated_at", "copy_ttl_seconds", "billing", "next_action"}
+		add("string", "source_database_id", "code", "detail", "expect_table", "billing", "next_action")
+		add("integer", "copy_ttl_seconds")
+		add("object", "restore_readiness", "branch_capacity")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "blocked", "unknown"}}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["point_in_time"] = map[string]any{"type": "string", "format": "date-time"}
+		props["command_args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	case name == diagnosePostgresTool:
+		required = []string{"healthy", "app", "app_id", "scope", "runtime_key", "database", "bindings", "serving_deployment_ids", "checks"}
+		add("boolean", "healthy")
+		add("string", "app", "app_id", "scope", "runtime_key", "deployment_id", "deployment_status", "release_status")
+		add("object", "database")
+		add("object", "latest_restore_drill", "latest_restore_drill_attempt")
+		props["restore_readiness"] = map[string]any{
+			"type": "object", "required": []string{"status", "code", "detail", "configured_window_seconds"},
+			"properties": map[string]any{
+				"status":                    map[string]any{"type": "string", "enum": []string{"available", "limited", "unknown", "unavailable"}},
+				"code":                      map[string]any{"type": "string"},
+				"detail":                    map[string]any{"type": "string"},
+				"configured_window_seconds": map[string]any{"type": "integer"},
+				"effective_window_seconds":  map[string]any{"type": "integer"},
+				"range":                     map[string]any{"type": "object"},
+				"observed_at":               map[string]any{"type": "string", "format": "date-time"},
+			},
+		}
+		props["latest_restore_verification"] = map[string]any{
+			"type": "object", "required": []string{"status", "code", "detail"},
+			"properties": map[string]any{
+				"status":             map[string]any{"type": "string", "enum": []string{"verified", "no_evidence", "unknown"}},
+				"code":               map[string]any{"type": "string"},
+				"detail":             map[string]any{"type": "string"},
+				"point_in_time":      map[string]any{"type": "string", "format": "date-time"},
+				"verified_at":        map[string]any{"type": "string", "format": "date-time"},
+				"target_database_id": map[string]any{"type": "string"},
+				"target_state":       map[string]any{"type": "string", "enum": []string{"provisioning", "ready", "updating", "deleting", "failed", "deleted"}},
+			},
+		}
+		props["serving_deployment_ids"] = map[string]any{"type": []string{"array", "null"}, "items": map[string]any{"type": "string"}}
+		for _, field := range []string{"bindings", "checks", "connectivity_probes"} {
+			props[field] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		}
+	case name == getPostgresMigrationStatusTool:
+		required = []string{"schema_version", "run_id", "base_sha", "head_sha", "status", "runtime_checks", "schema_diff"}
+		add("integer", "schema_version")
+		add("string", "run_id", "base_sha", "head_sha", "status", "failed_step", "failed_log", "error_type")
+		add("object", "runtime_checks")
+		props["schema_diff"] = map[string]any{"type": []string{"array", "null"}, "items": map[string]any{"type": "object"}}
+		for _, field := range []string{"base_migrations", "head_migrations"} {
+			props[field] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		}
+	case name == getPostgresMigrationPullRequestTool:
+		required = []string{"app", "pr", "status"}
+		add("string", "app", "base_sha", "head_sha", "status", "code")
+		add("integer", "pr")
+		props["run"] = toolSuccessSchema(getManagedPostgresMigrationRunTool)
+		props["readiness"] = map[string]any{
+			"type": "object", "required": []string{"passed", "status", "code"},
+			"properties": map[string]any{
+				"passed": map[string]any{"type": "boolean"},
+				"status": map[string]any{"type": "string"},
+				"code":   map[string]any{"type": "string"},
+			},
+		}
+	case name == getManagedPostgresMigrationRunTool:
+		required = []string{"run_id", "app_id", "source_database_id", "database_id", "status", "step", "base_sha", "head_sha", "created_at", "expires_at"}
+		add("string", "run_id", "app_id", "source_database_id", "database_id", "status", "step", "base_sha", "head_sha", "created_at", "expires_at", "cleaned_at", "code", "sqlstate")
+		add("object", "base_smoke", "head_smoke")
 	case strings.HasPrefix(name, "gregale_plan_"):
 		required = []string{"plan_id", "action", "expires_at"}
 		add("string", "plan_id", "action", "account_id", "app", "app_id", "scope", "reason", "traffic_effect", "expires_at")

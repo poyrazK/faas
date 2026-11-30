@@ -428,7 +428,12 @@ type authPublicSettings struct {
 	SelfDeletion       bool `json:"self_deletion"`
 	OrganizationClaims bool `json:"organization_claims"`
 	Impersonation      bool `json:"impersonation"`
-	Web3               struct {
+	// TestUsers is absent from Auth apps that predate test users.
+	TestUsers struct {
+		Enabled bool `json:"enabled"`
+		TestApp bool `json:"test_app"`
+	} `json:"test_users"`
+	Web3 struct {
 		Ethereum bool `json:"ethereum"`
 		Solana   bool `json:"solana"`
 	} `json:"web3"`

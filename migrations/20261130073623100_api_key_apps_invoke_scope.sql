@@ -1,4 +1,4 @@
--- filename: 20261129213030100_api_key_apps_invoke_scope.sql
+-- filename: 20261130073623100_api_key_apps_invoke_scope.sql
 -- migration-compat: expand
 -- apps:invoke lets a key call POST /v1/apps/{slug}/invoke and /invoke/async
 -- without deploy:write (2026-11-29 async review).

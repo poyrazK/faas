@@ -687,7 +687,19 @@ func TestLeaveOrg(t *testing.T) {
 	if r := e.Do(t, http.MethodPost, "/v1/orgs/"+org.Slug+"/leave", nil, nil); r.Code != http.StatusConflict {
 		t.Fatalf("owner leave = %d %s, want 409", r.Code, r.Body)
 	}
-	if r := e.Do(t, http.MethodPost, "/v1/orgs/"+org.Slug+"/leave", nil, asDev); r.Code != http.StatusNoContent {
+	// The developer's organization key acts for the organization, not for
+	// them (ADR-20261129100000); they leave with their own key.
+	if r := e.Do(t, http.MethodPost, "/v1/orgs/"+org.Slug+"/leave", nil, asDev); r.Code != http.StatusForbidden {
+		t.Fatalf("developer leave through an organization key = %d %s, want 403", r.Code, r.Body)
+	}
+	plain, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateAPIKey(t.Context(), dev.ID, hash, "personal", api.ScopesAdminOnly); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.Do(t, http.MethodPost, "/v1/orgs/"+org.Slug+"/leave", nil, map[string]string{"Authorization": "Bearer " + plain}); r.Code != http.StatusNoContent {
 		t.Fatalf("developer leave = %d %s, want 204", r.Code, r.Body)
 	}
 	members, err := store.ListOrgMembers(t.Context(), org.ID)

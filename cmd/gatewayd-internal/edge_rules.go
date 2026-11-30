@@ -2389,7 +2389,7 @@ func compileCacheRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleCacheReso
 			maxAge = api.ResponseCacheMaxAgeMaxSeconds
 		}
 		stale := r.Action.Cache.StaleIfErrorSeconds
-		if stale < 0 {
+		if stale < 0 || r.Action.Cache.RefreshOnlyWhenAwake {
 			stale = 0
 		}
 		if stale > api.ResponseCacheStaleIfErrorMaxSeconds {
@@ -2413,6 +2413,7 @@ func compileCacheRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleCacheReso
 			Methods:                     buildCacheMethodsMap(r.MatchMethods, r.Action.Cache.Methods),
 			MatchHeaders:                buildMatchHeadersMap(r.MatchHeaders),
 			MaxAgeSeconds:               maxAge,
+			RefreshOnlyWhenAwake:        r.Action.Cache.RefreshOnlyWhenAwake,
 			StaleWhileRevalidateSeconds: staleWhileRevalidate,
 			StaleIfErrorSeconds:         stale,
 			VaryOn:                      r.Action.Cache.VaryOn,

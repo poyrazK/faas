@@ -34,15 +34,19 @@ func (s *server) listOrgApps(w http.ResponseWriter, r *http.Request, _ state.Acc
 	if _, key, _ := authmw.AccountFromContext(r); key != nil && key.ProjectLimited {
 		apps = slices.DeleteFunc(apps, func(app state.App) bool { return authmw.AppOutsideKeyProjects(key, app) })
 	}
-	writeOrgAppList(w, apps)
+	s.writeOrgAppList(r, w, apps)
 }
 
-func writeOrgAppList(w http.ResponseWriter, apps []state.App) {
+// writeOrgAppList also carries each app's public URL, so `gregale --org X
+// apps` can show the team's apps the way `apps` shows the caller's own.
+func (s *server) writeOrgAppList(r *http.Request, w http.ResponseWriter, apps []state.App) {
+	domains, _ := s.defaultCustomDomains(r.Context(), apps)
 	response := api.OrgAppListResponse{Apps: make([]api.OrgAppSummary, 0, len(apps))}
 	for _, app := range apps {
 		response.Apps = append(response.Apps, api.OrgAppSummary{
 			ID: app.ID, Slug: app.Slug, Type: string(app.Type), Runtime: app.Runtime,
 			ProjectID: app.ProjectID, Status: string(app.Status), CreatedAt: api.FormatAlertTime(app.CreatedAt),
+			URL: s.appResponseWithDomain(app, api.PlanFree, domains[app.ID]).URL,
 		})
 	}
 	writeJSON(w, http.StatusOK, response)

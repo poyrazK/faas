@@ -336,6 +336,9 @@ func (p *Progression) Once(ctx context.Context) (Stats, error) {
 			case api.CodeRouteGateBlocked, api.CodeRouteHealthBlocked, api.CodeProfileGateBlocked:
 				stats.SkippedRouteGate++
 				continue
+			case api.CodeCanaryCachePreparing, api.CodeCanaryCacheHeld:
+				stats.SkippedCachePreparation++
+				continue
 			case api.CodeReleaseApprovalRequired, api.CodeReleaseApprovalRejected:
 				// ADR-20261020085706: apid recorded why the release waits,
 				// and aborts it at the approval timeout.
@@ -802,14 +805,15 @@ type Stats struct {
 	ProbeEvidenceAdvanced int
 	// EarlyAdvanced counts advances taken before the stage's timer
 	// (ADR-1321); each is also counted in Advanced.
-	EarlyAdvanced          int
-	SkippedUnknownPreset   int
-	SkippedOutOfBounds     int
-	SkippedAlreadyTerminal int
-	SkippedNotElapsed      int
-	SkippedMirrorNotReady  int
-	SkippedHealthGate      int
-	SkippedRouteGate       int
+	EarlyAdvanced           int
+	SkippedUnknownPreset    int
+	SkippedOutOfBounds      int
+	SkippedAlreadyTerminal  int
+	SkippedNotElapsed       int
+	SkippedMirrorNotReady   int
+	SkippedHealthGate       int
+	SkippedRouteGate        int
+	SkippedCachePreparation int
 	// SkippedAwaitingApproval counts releases waiting for people
 	// (ADR-20261020085706).
 	SkippedAwaitingApproval int

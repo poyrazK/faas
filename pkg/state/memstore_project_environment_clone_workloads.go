@@ -125,6 +125,9 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 			return nil, err
 		}
 		snapshot.AlertRules = &rules
+		if snapshot.StoredWorkflows, err = m.captureCloneStoredWorkflowsLocked(appID, identityEnvironment); err != nil {
+			return nil, err
+		}
 		for _, layer := range m.deploymentSidecarLayers {
 			if layer.DeploymentID == source.ID {
 				snapshot.Layers = append(snapshot.Layers, layer)
@@ -163,6 +166,9 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 		return nil, err
 	}
 	if err := m.requireCloneAlertRulesCapturedLocked(projectID, identityEnvironment, captured); err != nil {
+		return nil, err
+	}
+	if err := m.requireCloneStoredWorkflowsCapturedLocked(projectID, identityEnvironment, captured); err != nil {
 		return nil, err
 	}
 	notificationRecords := make([]projectCloneWorkloadRecord, 0, len(records))

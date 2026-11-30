@@ -39,6 +39,10 @@ export type APIKeyResponse = {
    */
   rotated_from_id?: string | null;
   /**
+   * Organization role an organization-owned key acts with. Absent on personal keys.
+   */
+  role?: 'admin' | 'developer' | 'viewer' | 'billing';
+  /**
    * PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
    */
   plaintext?: string | null;

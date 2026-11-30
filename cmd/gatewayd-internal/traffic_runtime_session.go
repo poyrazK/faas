@@ -83,6 +83,7 @@ var (
 	_ edgeRuleRepairStore           = (*gatewayPolicyRepairStore)(nil)
 	_ corsPresetRepairStore         = (*gatewayPolicyRepairStore)(nil)
 	_ responseCachePurgeRepairStore = (*gatewayPolicyRepairStore)(nil)
+	_ cachePublicationReplayStore   = (*gatewayPolicyRepairStore)(nil)
 )
 
 func (s *gatewayPolicyRepairStore) publish(ctx context.Context, node string, kind state.GatewayPolicyKind, cursor int64) error {
@@ -117,4 +118,42 @@ func (s *gatewayPolicyRepairStore) UpsertGatewayCorsPresetWatermark(ctx context.
 }
 func (s *gatewayPolicyRepairStore) UpsertGatewayResponseCachePurgeWatermark(ctx context.Context, node string, cursor int64) error {
 	return s.publish(ctx, node, state.GatewayPolicyCachePurge, cursor)
+}
+
+func (s *gatewayPolicyRepairStore) cachePublicationEpoch(node string) (state.GatewayTrafficEpoch, error) {
+	if s.session == nil {
+		return state.GatewayTrafficEpoch{}, nil
+	}
+	if node != s.session.node {
+		return state.GatewayTrafficEpoch{}, errors.New("gateway publication node differs from process")
+	}
+	epoch, lost := s.session.current()
+	if lost {
+		return state.GatewayTrafficEpoch{}, state.ErrGatewayTrafficEpochLost
+	}
+	return epoch, nil
+}
+
+func (s *gatewayPolicyRepairStore) ListPendingCachePublications(ctx context.Context, node string, after, through int64) ([]state.CachePublicationReplay, error) {
+	epoch, err := s.cachePublicationEpoch(node)
+	if err != nil || node != "" && epoch.Generation == 0 {
+		return nil, err
+	}
+	return s.PgStore.ListPendingCachePublications(ctx, epoch, after, through)
+}
+
+func (s *gatewayPolicyRepairStore) AcknowledgeCachePublication(ctx context.Context, node string, revision int64) error {
+	epoch, err := s.cachePublicationEpoch(node)
+	if err != nil || epoch.Generation == 0 {
+		return err
+	}
+	return s.PgStore.AcknowledgeCachePublication(ctx, epoch, revision)
+}
+
+func (s *gatewayPolicyRepairStore) ReportCachePublicationReplaySupport(ctx context.Context, node string) error {
+	epoch, err := s.cachePublicationEpoch(node)
+	if err != nil || epoch.Generation == 0 {
+		return err
+	}
+	return s.ReportCachePublicationSupport(ctx, epoch)
 }

@@ -74,6 +74,11 @@ type StoredWorkflowMutation struct {
 	// EnvironmentID names the stage the caller addresses; "" is production.
 	// A workflow is reached only through its own environment.
 	EnvironmentID string
+	// ReuseName lets the mutation create a workflow under a name another
+	// environment of the app holds. apid sets it from the runtime key
+	// stage_workflow_name_reuse_enabled, which waits until every apid and
+	// schedd reads workflows per environment.
+	ReuseName bool
 }
 
 type StoredWorkflowStore interface {
@@ -85,9 +90,11 @@ type StoredWorkflowStore interface {
 	// ListStageStoredWorkflows reads one stage's workflows; ListStoredWorkflows
 	// reads production's.
 	ListStageStoredWorkflows(ctx context.Context, appID, environmentID string) ([]StoredWorkflow, error)
-	// StoredWorkflowEnvironment reports which environment holds the app's
-	// workflow name ("" is production), or ErrNotFound.
-	StoredWorkflowEnvironment(ctx context.Context, appID, name string) (string, error)
+	// StoredWorkflowEnvironments lists the environments holding the app's
+	// workflow name ("" is production), sorted; none is an empty list. A
+	// stage may reuse a production name (ADR-20261104120000 amendment
+	// 2026-11-29).
+	StoredWorkflowEnvironments(ctx context.Context, appID, name string) ([]string, error)
 }
 
 var (
@@ -96,8 +103,8 @@ var (
 	ErrStoredWorkflowInvalid           = errors.New("stored workflow: invalid definition")
 	ErrStoredWorkflowRevisionNotFound  = errors.New("stored workflow: revision not found")
 	// ErrStoredWorkflowNameInOtherEnvironment refuses a name another
-	// environment of the app holds: names stay unique per app until the
-	// contract release (ADR-20261104120000).
+	// environment of the app holds while name reuse is off
+	// (ADR-20261104120000).
 	ErrStoredWorkflowNameInOtherEnvironment = errors.New("stored workflow: another environment of the app uses this name")
 	// ErrStoredWorkflowStageDisabled refuses enabling a stage's workflow
 	// whose trigger a stage does not run yet (only manual and schedule).
@@ -165,8 +172,9 @@ func mergeStoredWorkflowDefinitions(manifest json.RawMessage, records []StoredWo
 	return json.Marshal(definitions)
 }
 
-// otherNames are the app's stored workflows in its other environments: the
-// plan's per-app limit counts every environment (ADR-20261104120000).
+// otherNames are the app's stored workflows in its other environments, one
+// entry per workflow: the plan's per-app limit counts every environment
+// (ADR-20261104120000).
 func mutateStoredWorkflow(appID, name string, mutation StoredWorkflowMutation, previous *StoredWorkflow, manifest json.RawMessage, records []StoredWorkflow, otherNames []string, plan api.Plan, hasDeployment bool) (StoredWorkflow, error) {
 	if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/\\\x00") || len(name) > api.StoredWorkflowNameMaxBytes || mutation.ExpectedVersion < 0 {
 		return StoredWorkflow{}, ErrStoredWorkflowInvalid
@@ -196,11 +204,11 @@ func mutateStoredWorkflow(appID, name string, mutation StoredWorkflowMutation, p
 	for _, record := range records {
 		names[record.Name] = true
 	}
-	for _, other := range otherNames {
-		names[other] = true
-	}
-	if mutation.Action == "save" && len(names) > plan.WorkflowMaxPerApp() {
-		return StoredWorkflow{}, &StoredWorkflowQuotaError{plan, plan.WorkflowMaxPerApp(), len(names)}
+	// Each other environment's workflow counts on its own, even under a name
+	// this environment also uses (amendment 2026-11-29).
+	count := len(names) + len(otherNames)
+	if mutation.Action == "save" && count > plan.WorkflowMaxPerApp() {
+		return StoredWorkflow{}, &StoredWorkflowQuotaError{plan, plan.WorkflowMaxPerApp(), count}
 	}
 	switch mutation.Action {
 	case "tests":

@@ -39,6 +39,8 @@ class RouteMonitorWebhookPayload:
     incident_path: str
     transition_id: UUID | Unset = UNSET
     """Stable identifier for one escalation transition; omitted for incident open and recovery events."""
+    dashboard_path: str | Unset = UNSET
+    """Dashboard path opening this saved incident in Analytics. Shared by opening and recovery notifications."""
     customer_impact: RouteMonitorCustomerImpact | Unset = UNSET
     """Aggregate observed request-time identity counts; never includes customer IDs."""
     escalation: RouteMonitorWebhookEscalation | Unset = UNSET
@@ -66,6 +68,8 @@ class RouteMonitorWebhookPayload:
         if not isinstance(self.transition_id, Unset):
             transition_id = str(self.transition_id)
 
+        dashboard_path = self.dashboard_path
+
         customer_impact: dict[str, Any] | Unset = UNSET
         if not isinstance(self.customer_impact, Unset):
             customer_impact = self.customer_impact.to_dict()
@@ -90,6 +94,8 @@ class RouteMonitorWebhookPayload:
         )
         if transition_id is not UNSET:
             field_dict["transition_id"] = transition_id
+        if dashboard_path is not UNSET:
+            field_dict["dashboard_path"] = dashboard_path
         if customer_impact is not UNSET:
             field_dict["customer_impact"] = customer_impact
         if escalation is not UNSET:
@@ -126,6 +132,8 @@ class RouteMonitorWebhookPayload:
         else:
             transition_id = UUID(_transition_id)
 
+        dashboard_path = d.pop("dashboard_path", UNSET)
+
         _customer_impact = d.pop("customer_impact", UNSET)
         customer_impact: RouteMonitorCustomerImpact | Unset
         if isinstance(_customer_impact, Unset):
@@ -150,6 +158,7 @@ class RouteMonitorWebhookPayload:
             checked_at=checked_at,
             incident_path=incident_path,
             transition_id=transition_id,
+            dashboard_path=dashboard_path,
             customer_impact=customer_impact,
             escalation=escalation,
         )

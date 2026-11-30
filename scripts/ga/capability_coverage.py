@@ -190,7 +190,7 @@ RULES = [
     # app_memory_pressure is app health's memory-pressure rollup (ADR-20261102124306).
     (r"apphealth|^app-memory-pressure$", "App health assessment"),
     (r"appstandards", "Org application standards"),
-    (r"authsettings", "Application Auth"),
+    (r"authsettings|^authdev$", "Application Auth"),
     (r"^authz$", "Orgs:"),
     (r"oauthmetadata|oauthpkce", "Gregale management MCP server"),
     (r"^browser$|whycopy", "`gregale` CLI"),
@@ -382,7 +382,7 @@ RULES = [
     (r"deploy-token", "Per-app deploy tokens"),
     (r"source-ref", "Source-ref deploys"),
     (r"manifest|gregalemanifest|config$|deploy-override", "`gregale.yaml` deploy overrides"),
-    (r"framework|profile-catalog", "Framework profiles"),
+    (r"framework|profile-catalog|^stacks$", "Framework profiles"),
     (r"template", "Starter templates"),
     (r"decompos|^kubernetes$", "Repo decomposition"),
     (r"migration-(verif|cutover)|project-migration|service-migration|preflight|migrate-from", "Service migration"),
