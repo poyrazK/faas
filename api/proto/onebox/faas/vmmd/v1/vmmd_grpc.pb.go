@@ -62,6 +62,7 @@ const (
 	Vmmd_RunSandbox_FullMethodName                              = "/onebox.faas.vmmd.v1.Vmmd/RunSandbox"
 	Vmmd_DeleteSandboxVolume_FullMethodName                     = "/onebox.faas.vmmd.v1.Vmmd/DeleteSandboxVolume"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
+	Vmmd_SaveSandboxBrowserProfile_FullMethodName               = "/onebox.faas.vmmd.v1.Vmmd/SaveSandboxBrowserProfile"
 	Vmmd_WaitJobExit_FullMethodName                             = "/onebox.faas.vmmd.v1.Vmmd/WaitJobExit"
 	Vmmd_PauseAndSnapshot_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/PauseAndSnapshot"
 	Vmmd_WarmSnapshot_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/WarmSnapshot"
@@ -282,6 +283,9 @@ type VmmdClient interface {
 	// agentd has recorded the snapshot. A refused reservation is
 	// FailedPrecondition carrying the limit problem.
 	PersistSandboxWorkspace(ctx context.Context, in *PersistSandboxWorkspaceRequest, opts ...grpc.CallOption) (*PersistSandboxWorkspaceResponse, error)
+	// SaveSandboxBrowserProfile saves a browser session's profile now
+	// (ADR-20261128180713 §2).
+	SaveSandboxBrowserProfile(ctx context.Context, in *SaveSandboxBrowserProfileRequest, opts ...grpc.CallOption) (*SaveSandboxBrowserProfileResponse, error)
 	// WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
 	// The caller supplies the deadline on the gRPC context.
 	WaitJobExit(ctx context.Context, in *WaitJobExitRequest, opts ...grpc.CallOption) (*JobExitResponse, error)
@@ -1261,6 +1265,16 @@ func (c *vmmdClient) PersistSandboxWorkspace(ctx context.Context, in *PersistSan
 	return out, nil
 }
 
+func (c *vmmdClient) SaveSandboxBrowserProfile(ctx context.Context, in *SaveSandboxBrowserProfileRequest, opts ...grpc.CallOption) (*SaveSandboxBrowserProfileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveSandboxBrowserProfileResponse)
+	err := c.cc.Invoke(ctx, Vmmd_SaveSandboxBrowserProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *vmmdClient) WaitJobExit(ctx context.Context, in *WaitJobExitRequest, opts ...grpc.CallOption) (*JobExitResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(JobExitResponse)
@@ -2226,6 +2240,9 @@ type VmmdServer interface {
 	// agentd has recorded the snapshot. A refused reservation is
 	// FailedPrecondition carrying the limit problem.
 	PersistSandboxWorkspace(context.Context, *PersistSandboxWorkspaceRequest) (*PersistSandboxWorkspaceResponse, error)
+	// SaveSandboxBrowserProfile saves a browser session's profile now
+	// (ADR-20261128180713 §2).
+	SaveSandboxBrowserProfile(context.Context, *SaveSandboxBrowserProfileRequest) (*SaveSandboxBrowserProfileResponse, error)
 	// WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
 	// The caller supplies the deadline on the gRPC context.
 	WaitJobExit(context.Context, *WaitJobExitRequest) (*JobExitResponse, error)
@@ -2893,6 +2910,9 @@ func (UnimplementedVmmdServer) DeleteSandboxVolume(context.Context, *DeleteSandb
 }
 func (UnimplementedVmmdServer) PersistSandboxWorkspace(context.Context, *PersistSandboxWorkspaceRequest) (*PersistSandboxWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PersistSandboxWorkspace not implemented")
+}
+func (UnimplementedVmmdServer) SaveSandboxBrowserProfile(context.Context, *SaveSandboxBrowserProfileRequest) (*SaveSandboxBrowserProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveSandboxBrowserProfile not implemented")
 }
 func (UnimplementedVmmdServer) WaitJobExit(context.Context, *WaitJobExitRequest) (*JobExitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WaitJobExit not implemented")
@@ -3739,6 +3759,24 @@ func _Vmmd_PersistSandboxWorkspace_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).PersistSandboxWorkspace(ctx, req.(*PersistSandboxWorkspaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_SaveSandboxBrowserProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveSandboxBrowserProfileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).SaveSandboxBrowserProfile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_SaveSandboxBrowserProfile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).SaveSandboxBrowserProfile(ctx, req.(*SaveSandboxBrowserProfileRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5131,6 +5169,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PersistSandboxWorkspace",
 			Handler:    _Vmmd_PersistSandboxWorkspace_Handler,
+		},
+		{
+			MethodName: "SaveSandboxBrowserProfile",
+			Handler:    _Vmmd_SaveSandboxBrowserProfile_Handler,
 		},
 		{
 			MethodName: "WaitJobExit",

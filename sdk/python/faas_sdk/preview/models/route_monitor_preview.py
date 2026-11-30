@@ -24,8 +24,8 @@ class RouteMonitorPreview:
     preview_only: bool
     config_change_resets_observation_anchor: bool
     report: RouteMonitorReport
-    """Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited
-    to stored telemetry."""
+    """Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored
+    telemetry."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

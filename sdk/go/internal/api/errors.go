@@ -71,6 +71,7 @@ type Problem struct {
 	// Limit and Observed are set on quota/limit errors (spec §Conventions).
 	Limit         *int64 `json:"limit,omitempty"`
 	Observed      *int64 `json:"observed,omitempty"`
+	LimitKind     string `json:"limit_kind,omitempty"`
 	LimitBytes    *int64 `json:"limit_bytes,omitempty"`
 	ObservedBytes *int64 `json:"observed_bytes,omitempty"`
 	// DocsURL points the user at the single next action.

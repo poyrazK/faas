@@ -509,6 +509,7 @@ const requestTelemetryExactPerBucket = 5
 func exactTelemetryRow(original, bucketed RequestTelemetryRow) RequestTelemetryRow {
 	original.EventID = bucketed.EventID
 	original.Count = bucketed.Count
+	original.LatencySumMS, original.LatencyMaxMS, original.latencyExact = bucketed.LatencySumMS, bucketed.LatencyMaxMS, bucketed.latencyExact
 	return original
 }
 
@@ -623,10 +624,15 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		row.EventID = uuid.New()
 	}
 	row.Count = normalizedRequestTelemetryCount(row.Count)
+	if !row.latencyExact {
+		latency := max(row.LatencyMS, 0)
+		row.LatencySumMS, row.LatencyMaxMS, row.latencyExact = int64(latency)*int64(row.Count), latency, true
+	}
 	if row.preserveExact {
 		return row, ""
 	}
 	row.LatencyMS = requestTelemetryLatencyBucketUpperBound(row.LatencyMS)
+	row.WakeWaitMS = requestTelemetryLatencyBucketUpperBound(row.WakeWaitMS)
 	row.GuestDurationMS = requestTelemetryLatencyBucketUpperBound(row.GuestDurationMS)
 	row.GuestCPUTimeMS = requestTelemetryCPUTimeBucketUpperBound(row.GuestCPUTimeMS)
 	row.GuestPeakRSSMB = requestTelemetryMemoryBucketUpperBound(row.GuestPeakRSSMB)
@@ -643,6 +649,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		ReferrerHost:                         row.ReferrerHost,
 		Country:                              row.Country,
 		WakeID:                               row.WakeID,
+		ExecutionPath:                        row.ExecutionPath,
+		ExecutionWakeID:                      row.ExecutionWakeID,
+		WakeWaitMS:                           row.WakeWaitMS,
 		TraceInferred:                        row.TraceInferred,
 		PlatformRefusal:                      row.PlatformRefusal,
 		DeploymentPinned:                     row.DeploymentPinned,
@@ -678,6 +687,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 // mergeRequestTelemetry folds row into agg, a row of the same bucket.
 func mergeRequestTelemetry(agg *RequestTelemetryRow, row RequestTelemetryRow) {
 	agg.Count += row.Count
+	agg.LatencySumMS += row.LatencySumMS
+	agg.LatencyMaxMS = max(agg.LatencyMaxMS, row.LatencyMaxMS)
+	agg.latencyExact = agg.latencyExact && row.latencyExact
 	// First non-empty TraceID wins.
 	if agg.TraceID == "" && row.TraceID != "" {
 		agg.TraceID = row.TraceID
@@ -705,6 +717,9 @@ type bucketKey struct {
 	ReferrerHost                         string
 	Country                              string
 	WakeID                               string
+	ExecutionPath                        string
+	ExecutionWakeID                      string
+	WakeWaitMS                           int
 	TraceInferred                        bool
 	PlatformRefusal                      bool
 	DeploymentPinned                     bool
@@ -776,43 +791,8 @@ func requestTelemetryCPUTimeBucketUpperBound(cpuMS int) int {
 	return ((cpuMS + width - 1) / width) * width
 }
 
-// requestTelemetryLatencyBucketUpperBound quantizes a request latency to a
-// bounded histogram representative. The SQL percentile queries treat each
-// stored row as Count requests at this representative value. Narrow buckets
-// cover normal request latencies; wider buckets keep pathological outliers
-// from creating unbounded row cardinality.
-//
-// The function is monotonic and idempotent at bucket boundaries, which is
-// important during rolling upgrades when an already-collapsed row is received
-// by a newer gateway publisher.
 func requestTelemetryLatencyBucketUpperBound(latencyMS int) int {
-	if latencyMS <= 0 {
-		return 0
-	}
-	width := 5_000
-	switch {
-	case latencyMS <= 1_000:
-		width = 10
-	case latencyMS <= 5_000:
-		width = 50
-	case latencyMS <= 10_000:
-		width = 250
-	case latencyMS <= 30_000:
-		width = 1_000
-	}
-	rem := latencyMS % width
-	if rem == 0 {
-		return latencyMS
-	}
-	// Protect the addition for the theoretical int overflow case. The
-	// database/protobuf path already bounds values to int32; returning the
-	// original value is least surprising if an int-sized value reaches this
-	// helper in a unit test.
-	maxInt := int(^uint(0) >> 1)
-	if latencyMS > maxInt-(width-rem) {
-		return latencyMS
-	}
-	return latencyMS + (width - rem)
+	return api.RequestTelemetryLatencyBucketUpperBound(latencyMS)
 }
 
 // RequestTelemetryAppGap is a loss delta plus a complete backlog snapshot.

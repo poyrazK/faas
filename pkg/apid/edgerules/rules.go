@@ -841,6 +841,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 			// the customer ask for stale-on-error" by reading
 			// the row.
 			out.Cache = &state.EdgeRuleCacheAction{
+				RefreshOnlyWhenAwake:        a.RefreshOnlyWhenAwake,
 				MaxAgeSeconds:               a.MaxAgeSeconds,
 				StaleWhileRevalidateSeconds: a.StaleWhileRevalidateSeconds,
 				StaleIfErrorSeconds:         a.StaleIfErrorSeconds,
@@ -907,6 +908,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				AnomalyThreshold: a.AnomalyThreshold,
 				ExcludeRuleIDs:   a.ExcludeRuleIDs,
 				InspectBodyBytes: a.InspectBodyBytes,
+				GraphQLPaths:     a.GraphQLPaths,
 			}
 		}
 	case state.EdgeRuleKindChallenge:

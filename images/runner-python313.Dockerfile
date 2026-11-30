@@ -26,7 +26,10 @@ RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4
 # Issue #197 B3.6 (extension): mutable tag pinned via images/Dockerfile.lock.
-RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt apk add --no-cache bash ca-certificates python-3.13 && \
+# tzdata: Wolfi's Python has no system zoneinfo database, and apps such as
+# Django (USE_TZ) fail with ZoneInfoNotFoundError("UTC") without it. The
+# Debian-based runner-python312 already carries it.
+RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt apk add --no-cache bash ca-certificates python-3.13 tzdata && \
     mkdir -p /usr/local/bin && \
     ln -sf /usr/bin/python3.13 /usr/local/bin/python3 && \
     ln -sf /usr/bin/python3.13 /usr/local/bin/python

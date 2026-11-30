@@ -98,6 +98,17 @@ func testProvider(t *testing.T, handler http.Handler) *Provider {
 	return p
 }
 
+// timestampForkProvider is testProvider without a historical reader, so a
+// restore forks at the requested timestamp, as a provider without one still
+// does. Tests of LSN forks (ADR-1259 amendment 2026-11-29) use testProvider
+// with a fakeHistoricalPointReader.
+func timestampForkProvider(t *testing.T, handler http.Handler) *Provider {
+	t.Helper()
+	p := testProvider(t, handler)
+	p.historicalPoints = nil
+	return p
+}
+
 func writeResponse(t *testing.T, writer http.ResponseWriter, status int, value any) {
 	t.Helper()
 	writer.Header().Set("Content-Type", "application/json")

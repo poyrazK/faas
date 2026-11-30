@@ -161,14 +161,14 @@ func TestLifecycleProtectionHTTP(t *testing.T) {
 	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
 	for _, pg := range []bool{false, true} {
 		for _, tc := range []struct {
-			name, retention, hold, code string
+			name, retention, hold, code, deferral string
 		}{
 			{name: "no retention"},
 			{name: "expired compliance", retention: `<Retention><Mode>COMPLIANCE</Mode><RetainUntilDate>` + past + `</RetainUntilDate></Retention>`},
-			{name: "fixed compliance", retention: `<Retention><Mode>COMPLIANCE</Mode><RetainUntilDate>` + future + `</RetainUntilDate></Retention>`, code: "object_protected"},
-			{name: "fixed governance", retention: `<Retention><Mode>GOVERNANCE</Mode><RetainUntilDate>` + future + `</RetainUntilDate></Retention>`, code: "object_protected"},
-			{name: "legal hold", hold: `<LegalHold><Status>ON</Status></LegalHold>`, code: "object_protected"},
-			{name: "event hold", retention: `<Retention><Mode>COMPLIANCE</Mode><EventHold>ON</EventHold><EventHoldDuration><Days>1</Days></EventHoldDuration></Retention>`, code: "object_protected"},
+			{name: "fixed compliance", retention: `<Retention><Mode>COMPLIANCE</Mode><RetainUntilDate>` + future + `</RetainUntilDate></Retention>`, code: "object_protected", deferral: "retention"},
+			{name: "fixed governance", retention: `<Retention><Mode>GOVERNANCE</Mode><RetainUntilDate>` + future + `</RetainUntilDate></Retention>`, code: "object_protected", deferral: "retention"},
+			{name: "legal hold", hold: `<LegalHold><Status>ON</Status></LegalHold>`, code: "object_protected", deferral: "legal_hold"},
+			{name: "event hold", retention: `<Retention><Mode>COMPLIANCE</Mode><EventHold>ON</EventHold><EventHoldDuration><Days>1</Days></EventHoldDuration></Retention>`, code: "object_protected", deferral: "event_hold"},
 			{name: "released event", retention: `<Retention><Mode>COMPLIANCE</Mode><EventHold>OFF</EventHold><RetainUntilDate>` + past + `</RetainUntilDate></Retention>`},
 			{name: "release missing date", retention: `<Retention><Mode>COMPLIANCE</Mode><EventHold>OFF</EventHold></Retention>`, code: "preparation_failed"},
 			{name: "malformed hold", hold: `<LegalHold/>`, code: "preparation_failed"},
@@ -194,7 +194,9 @@ func TestLifecycleProtectionHTTP(t *testing.T) {
 				scan, selector, decision := lifecycleProtectionPlan(t, f, n)
 				var metered atomic.Int32
 				s := DeletionService{Store: f.st, Provider: p, BeforeRequest: func(_ context.Context) error { metered.Add(1); return nil }}
+				before := time.Now().Truncate(time.Microsecond)
 				j, err := s.StartLifecycle(t.Context(), f.bucket, scan, n.target, selector, decision, f.policy)
+				after := time.Now()
 				if tc.code == "" {
 					if err != nil || j.State != "completed" || !j.ProtectionRequired || !j.ProtectionVerified || !j.DeletionVerified || j.DeleteMarker != n.target.DeleteMarker || n.deletes.Load() != 1 {
 						t.Fatal(j, n.deletes.Load(), err)
@@ -218,6 +220,29 @@ func TestLifecycleProtectionHTTP(t *testing.T) {
 				stored, err := f.reopen().GetObjectDeletion(t.Context(), f.bucket.AccountID, f.bucket.ID, j.ID)
 				if err != nil || stored.ProtectionRequired != j.ProtectionRequired || stored.DeletionVerified != j.DeletionVerified {
 					t.Fatal("proof lost on reconstruction", stored, err)
+				}
+				page, err := f.reopen().(state.ObjectLifecycleDeletionHistoryStore).ListObjectLifecycleDeletions(t.Context(), f.bucket, scan.ID, state.ObjectLifecycleDeletionFilter{Limit: 1})
+				if err != nil || len(page.Items) != 1 || page.Items[0].ID != j.ID {
+					t.Fatalf("deletion history: %+v %v", page, err)
+				}
+				for _, deferral := range []*api.ObjectLifecycleProtectionDeferral{j.ProtectionDeferral, stored.ProtectionDeferral, page.Items[0].ProtectionDeferral} {
+					if tc.deferral == "" {
+						if deferral != nil {
+							t.Fatalf("unexpected protection observation: %+v", deferral)
+						}
+						continue
+					}
+					if deferral == nil || deferral.Reason != tc.deferral || deferral.ObservedAt.Before(before) || deferral.ObservedAt.After(after) {
+						t.Fatalf("missing or incorrect protection observation: %+v", deferral)
+					}
+					if tc.deferral == "retention" {
+						want, parseErr := time.Parse(time.RFC3339Nano, future)
+						if parseErr != nil || deferral.RetainUntil == nil || !deferral.RetainUntil.Truncate(time.Microsecond).Equal(want.Truncate(time.Microsecond)) {
+							t.Fatalf("retention deadline: %+v", deferral)
+						}
+					} else if deferral.RetainUntil != nil {
+						t.Fatalf("hold acquired a retention deadline: %+v", deferral)
+					}
 				}
 			})
 		}

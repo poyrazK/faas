@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func TestSharedAppLogsRequireCurrentOrganizationAccess(t *testing.T) {
+func TestSharedAppLogsAfterOrganizationMemberRemoval(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live", true: "archive"}[archive], func(t *testing.T) {
 			store := state.NewMemStore()
@@ -41,13 +41,20 @@ func TestSharedAppLogsRequireCurrentOrganizationAccess(t *testing.T) {
 			if _, err := store.CreateApp(t.Context(), state.App{AccountID: owner.ID, OrgID: org.ID, Slug: "team-api"}); err != nil {
 				t.Fatal(err)
 			}
-			plain, hash, err := api.GenerateAPIKey()
-			if err != nil {
-				t.Fatal(err)
+			mint := func(label string) (string, state.APIKey) {
+				t.Helper()
+				plain, hash, err := api.GenerateAPIKey()
+				if err != nil {
+					t.Fatal(err)
+				}
+				key, err := store.CreateOrgAPIKey(t.Context(), org.ID, viewer.ID, hash, label, []string{api.ScopeAppsRead}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return plain, key
 			}
-			if _, err := store.CreateOrgAPIKey(t.Context(), org.ID, viewer.ID, hash, "viewer", []string{api.ScopeAppsRead}, nil); err != nil {
-				t.Fatal(err)
-			}
+			memberToken, _ := mint(api.MCPLoginKeyLabel)
+			orgToken, orgKey := mint("logs-ci")
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 			auth := authmw.New(store, nil, nil, nil, log, middleware.NewLimiter(middleware.AuthLimitConfig{}), nil)
 			mux := http.NewServeMux()
@@ -58,26 +65,30 @@ func TestSharedAppLogsRequireCurrentOrganizationAccess(t *testing.T) {
 				path += "&archive=1"
 				want = http.StatusServiceUnavailable // authorization passes; no archive provider in this fixture
 			} else {
-				stream := newControllableScheddStream()
-				stream.closeStream()
+				stream := &replayLogStream{}
 				mux.Handle("GET /v1/apps/{slug}/logs", &AppLogsHandler{Auth: auth, Store: store, Log: log, ScheddFor: &fixedScheddResolver{c: &controllableScheddClient{stream: stream}}})
 			}
-			read := func() *httptest.ResponseRecorder {
-				r := httptest.NewRequest("GET", path, nil)
-				r.Header.Set("Authorization", "Bearer "+plain)
+			check := func(token, description string, status int) {
+				t.Helper()
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+				r.Header.Set("Authorization", "Bearer "+token)
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, r)
-				return w
+				if w.Code != status {
+					t.Fatalf("%s: status=%d body=%s; want %d", description, w.Code, w.Body, status)
+				}
 			}
-			if w := read(); w.Code != want {
-				t.Fatalf("viewer: status=%d body=%s; want %d", w.Code, w.Body, want)
-			}
+			check(memberToken, "member sign-in key", want)
+			check(orgToken, "organization key", want)
 			if err := store.RemoveOrgMember(t.Context(), org.ID, viewer.ID); err != nil {
 				t.Fatal(err)
 			}
-			if w := read(); w.Code != 401 {
-				t.Fatalf("removed viewer: status=%d body=%s", w.Code, w.Body)
+			check(memberToken, "removed member's sign-in key", http.StatusUnauthorized)
+			check(orgToken, "organization key after member removal", want)
+			if _, err := store.RevokeOrgAPIKey(t.Context(), org.ID, orgKey.ID); err != nil {
+				t.Fatal(err)
 			}
+			check(orgToken, "revoked organization key", http.StatusUnauthorized)
 		})
 	}
 }

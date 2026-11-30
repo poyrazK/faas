@@ -53,9 +53,10 @@ const (
 
 // Client sends probes to the public origin with the app's tenant Host.
 type Client struct {
-	BaseURL    string
-	AppsDomain string
-	HTTP       *http.Client
+	BaseURL             string
+	AppsDomain          string
+	HTTP                *http.Client
+	AuthorizeCacheCheck func(context.Context, string, string, string, string, string) error
 }
 
 // Configured reports whether probes can be sent at all.

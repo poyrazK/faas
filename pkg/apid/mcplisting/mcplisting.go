@@ -225,7 +225,8 @@ func Response(l state.MCPListing, slug, origin string) api.MCPListingResponse {
 	out := api.MCPListingResponse{App: slug, Title: l.Title, Summary: l.Summary, Endpoint: l.Endpoint, Tools: Tools(l.Tools),
 		RegistryName: l.RegistryName, ShowUsage: l.ShowUsage, Version: l.Version, PublishedAt: l.PublishedAt,
 		PageURL: PageURL(origin, slug), ContractSHA256: l.ContractSHA256, ProbeSecret: l.ProbeSecret,
-		ToolScan: ToolScanView(l.ToolScan, l.ToolScanAt, l.ToolScanReview)}
+		ToolScan: ToolScanView(l.ToolScan, l.ToolScanAt, l.ToolScanReview), BehaviorChecks: l.BehaviorChecks,
+		BehaviorChecksSHA256: l.BehaviorChecksSHA256}
 	if l.RegistryName != "" {
 		out.ServerJSONURL = ServerJSONURL(origin, slug)
 	}

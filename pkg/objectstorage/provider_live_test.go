@@ -335,7 +335,7 @@ func TestLiveProviderQualification(t *testing.T) {
 	}
 
 	t.Run("conditional writes", func(t *testing.T) { qualifyConditionalWrites(t, ctx, backend) })
-	t.Run("multipart checksums", func(t *testing.T) { qualifyMultipartChecksums(t, ctx, backend) })
+	t.Run("multipart checksums", func(t *testing.T) { qualifyMultipartChecksums(t, ctx, backend, backend.Provider) })
 	t.Run("versioning", func(t *testing.T) { qualifyVersioning(t, ctx, backend) })
 	t.Run("bucket encryption", func(t *testing.T) { qualifyBucketEncryption(t, ctx, backend) })
 	t.Run("object lock", func(t *testing.T) { qualifyObjectLock(t, ctx, backend) })

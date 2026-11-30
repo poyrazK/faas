@@ -273,9 +273,21 @@ const (
 )
 
 // sandboxBrowserCommands is req with the browser's commands.
+// The start command names the plan's live view limits (ADR-20261128180713
+// §1); a plan without a live view starts no live server.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCmd, sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
+}
+
+// sandboxBrowserStartCommand is the browser's start command on plan.
+func sandboxBrowserStartCommand(plan api.Plan) string {
+	i := plan.PlanIndex()
+	if api.SandboxLiveViewersMax[i] < 1 {
+		// Explicit: the guest's own default starts a live server.
+		return sandboxBrowserStartCmd + " --live-viewers 0"
+	}
+	return fmt.Sprintf("%s --live-viewers %d --live-fps %d", sandboxBrowserStartCmd, api.SandboxLiveViewersMax[i], api.SandboxLiveViewFPS[i])
 }
 
 // prewarmSandboxBrowser runs gregale-browser --prewarm in a capture's VM:

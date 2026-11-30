@@ -82,6 +82,7 @@ func TestManagedPostgres(t *testing.T) {
 	s.check("resize", j.resize)
 	s.check("idle_wake", j.idleWake)
 	s.step("restore_point_in_time", j.restoreBetweenWrites)
+	s.check("restore_drill", j.restoreDrill)
 	s.step("purge_restored", func(t *testing.T) {
 		if j.restore == "" {
 			t.Skip("no restore ran")
@@ -308,6 +309,45 @@ func (j *postgresJourney) restoreBetweenWrites(t *testing.T) {
 	}
 	j.attach(t, j.restored, "RESTORED_DATABASE_URL")
 	j.expectRows(t, "RESTORED_DATABASE_URL", "first")
+	j.expectRows(t, "DATABASE_URL", "first", "second")
+}
+
+func (j *postgresJourney) restoreDrill(t *testing.T) {
+	if j.restore == "" {
+		t.Skip("no restore point was established")
+	}
+	plan := object(t, j.tg.ok(t, time.Minute, "postgres", "restore-drill-plan", j.db, "--point-in-time", j.restore,
+		"--expect-table", "public.journey_notes").stdout)
+	if str(plan, "status") == "ready" {
+		requested, _ := time.Parse(time.RFC3339Nano, j.restore)
+		reported, err := time.Parse(time.RFC3339Nano, str(plan, "point_in_time"))
+		if err != nil || !reported.Equal(requested.Truncate(time.Microsecond)) || str(plan, "next_action") != "start_restore_drill" {
+			t.Fatalf("restore drill plan did not preserve the requested point: %s", compact(plan))
+		}
+	}
+	result := j.tg.run(t, 6*time.Minute, "postgres", "restore-drill-run", j.db, "--point-in-time", j.restore,
+		"--expect-table", "public.journey_notes", "--wait", "--timeout", "5m")
+	if result.exit != 0 {
+		if result.problemCode() == "managed_postgres_unsupported" {
+			t.Skip("backend does not offer managed read-only queries")
+		}
+		t.Fatalf("restore drill failed: %s\n%s", result.stdout, result.stderr)
+	}
+	run := object(t, result.stdout)
+	id := str(run, "run_id")
+	if id == "" || str(run, "status") != "passed" || str(run, "step") != "complete" ||
+		str(run, "checked_at") == "" || str(run, "cleaned_at") == "" {
+		t.Fatalf("incomplete drill evidence: %s", compact(run))
+	}
+	status := object(t, j.tg.ok(t, time.Minute, "postgres", "restore-drill-status", j.db, id).stdout)
+	database := object(t, j.tg.ok(t, time.Minute, "postgres", "get", j.db).stdout)
+	if str(status, "run_id") != id || str(field(database, "latest_restore_drill"), "run_id") != id {
+		t.Fatalf("drill history unavailable after cleanup: %s, %s", compact(status), compact(database))
+	}
+	freshness := object(t, j.tg.ok(t, time.Minute, "postgres", "restore-drill-check", j.db, "--max-age", "1h").stdout)
+	if str(freshness, "status") != "passed" || str(field(freshness, "latest_attempt"), "run_id") != id {
+		t.Fatalf("freshness gate did not use the completed run: %s", compact(freshness))
+	}
 	j.expectRows(t, "DATABASE_URL", "first", "second")
 }
 

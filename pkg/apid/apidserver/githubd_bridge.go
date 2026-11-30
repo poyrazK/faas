@@ -114,7 +114,8 @@ type githubdBridge struct {
 	// prBranches serves branch-backed PR previews (ADR-20261113121342); nil
 	// answers their RPCs Unimplemented, so githubd falls back to app
 	// previews.
-	prBranches pullRequestBranches
+	prBranches           pullRequestBranches
+	postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error
 }
 
 // bridgeSettingsApplier is server.applyBridgeSourceSettings. push names the
@@ -978,7 +979,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -993,8 +994,9 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		applySettings:    applySettings,
 		previewDatabases: previewDatabases,
 
-		githubSubscriptions: githubSubscriptions,
-		prBranches:          prBranches,
+		githubSubscriptions:  githubSubscriptions,
+		prBranches:           prBranches,
+		postgresMigrationPRs: postgresMigrationPRs,
 	})
 }
 

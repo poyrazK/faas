@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +45,21 @@ func (e *Evaluator) deliverReleaseApprovalEvents(ctx context.Context, now time.T
 		if ctx.Err() != nil {
 			return delivered
 		}
+		if ev.CachePublicationID != "" || strings.HasPrefix(ev.Event, "canary_cache_held:") {
+			claimer, ok := e.store.(interface {
+				ClaimCacheRefreshFailureNotice(context.Context, string) (bool, error)
+			})
+			if !ok {
+				continue
+			}
+			claimed, err := claimer.ClaimCacheRefreshFailureNotice(ctx, ev.ID)
+			if err != nil {
+				e.log.Warn("alerts: claim cache release notice", "event", ev.ID, "err", err)
+			}
+			if !claimed || err != nil {
+				continue
+			}
+		}
 		attempt := e.deliverReleaseApprovalEvent(ctx, ev, now)
 		switch attempt.State {
 		case state.ReleaseApprovalEventDelivered:
@@ -64,6 +81,16 @@ func (e *Evaluator) deliverReleaseApprovalEvent(ctx context.Context, ev state.Re
 	var notice alertchannels.ReleaseNotice
 	if err := json.Unmarshal(ev.Payload, &notice); err != nil || notice.Event == "" {
 		return state.ReleaseApprovalEventAttempt{State: state.ReleaseApprovalEventFailed, LastError: "the event's message could not be read", NextAttemptAt: now, At: now}
+	}
+	if ev.CachePublicationID != "" && e.dashboardBaseURL != "" {
+		notice.ReviewURL = strings.TrimRight(e.dashboardBaseURL, "/") +
+			"/dashboard/apps/" + url.PathEscape(notice.App) + "/releases/" + url.PathEscape(ev.DeploymentID) +
+			"?cacheReceipt=" + url.QueryEscape(ev.CachePublicationID) + "#production-cache-refresh"
+	}
+	if notice.Event == alertchannels.EventCanaryCacheHeld && e.dashboardBaseURL != "" {
+		notice.ReviewURL = strings.TrimRight(e.dashboardBaseURL, "/") +
+			"/dashboard/apps/" + url.PathEscape(notice.App) + "/releases/" + url.PathEscape(ev.DeploymentID) +
+			"?panel=rollout#rollout-now"
 	}
 	chans := e.releaseApprovalChannels(ctx, ev)
 	if len(chans) == 0 {

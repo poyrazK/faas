@@ -43,6 +43,7 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .advance_canary_request import AdvanceCanaryRequest
+from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
 from .after_restore_hook import AfterRestoreHook
 from .after_restore_hook_identity import AfterRestoreHookIdentity
@@ -111,6 +112,7 @@ from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
 from .api_key_response_approval_categories_item import APIKeyResponseApprovalCategoriesItem
+from .api_key_response_role import APIKeyResponseRole
 from .api_key_response_scopes_item import APIKeyResponseScopesItem
 from .api_key_response_status import APIKeyResponseStatus
 from .api_sandbox_comparison_baseline import APISandboxComparisonBaseline
@@ -173,6 +175,9 @@ from .app_binding_inventory_item import AppBindingInventoryItem
 from .app_binding_inventory_item_type import AppBindingInventoryItemType
 from .app_binding_inventory_service_binding_source import AppBindingInventoryServiceBindingSource
 from .app_binding_inventory_service_targets import AppBindingInventoryServiceTargets
+from .app_blocked_egress_destination import AppBlockedEgressDestination
+from .app_blocked_egress_destination_reason import AppBlockedEgressDestinationReason
+from .app_blocked_egress_response import AppBlockedEgressResponse
 from .app_configured_resources import AppConfiguredResources
 from .app_configured_resources_cpu_millicores import AppConfiguredResourcesCpuMillicores
 from .app_cost_coverage import AppCostCoverage
@@ -426,7 +431,35 @@ from .build_response_cache_status import BuildResponseCacheStatus
 from .build_response_failure_class import BuildResponseFailureClass
 from .build_response_kind import BuildResponseKind
 from .build_response_status import BuildResponseStatus
+from .cache_check_request import CacheCheckRequest
+from .cache_check_request_method import CacheCheckRequestMethod
+from .cache_check_result import CacheCheckResult
+from .cache_check_result_outcome import CacheCheckResultOutcome
+from .cache_check_result_reason import CacheCheckResultReason
+from .cache_cutover_activity import CacheCutoverActivity
+from .cache_cutover_activity_state import CacheCutoverActivityState
+from .cache_deploy_plan import CacheDeployPlan
+from .cache_deploy_plan_canary_preparation_policy import CacheDeployPlanCanaryPreparationPolicy
+from .cache_deploy_plan_wake_refill_controls import CacheDeployPlanWakeRefillControls
+from .cache_deploy_plan_wake_refill_evidence import CacheDeployPlanWakeRefillEvidence
+from .cache_refresh_receipt import CacheRefreshReceipt
+from .cache_refresh_receipt_state import CacheRefreshReceiptState
+from .cache_refresh_request import CacheRefreshRequest
+from .cache_refresh_undo import CacheRefreshUndo
+from .cache_staging_progress import CacheStagingProgress
+from .cache_wake_refill_control import CacheWakeRefillControl
+from .cache_wake_refill_evidence import CacheWakeRefillEvidence
+from .cache_wake_refill_impact import CacheWakeRefillImpact
+from .cache_wake_refill_impact_state import CacheWakeRefillImpactState
+from .cache_wake_refill_pause import CacheWakeRefillPause
+from .cache_wake_refill_window import CacheWakeRefillWindow
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_cache_preparation import CanaryCachePreparation
+from .canary_cache_preparation_policy import CanaryCachePreparationPolicy
+from .canary_cache_preparation_recovery_action import CanaryCachePreparationRecoveryAction
+from .canary_cache_preparation_state import CanaryCachePreparationState
+from .canary_cache_recovery import CanaryCacheRecovery
+from .canary_cache_recovery_action import CanaryCacheRecoveryAction
 from .canary_preset_spec import CanaryPresetSpec
 from .canary_preset_spec_preset import CanaryPresetSpecPreset
 from .canary_profile_signal import CanaryProfileSignal
@@ -588,6 +621,10 @@ from .create_notification_channel_request_kind import CreateNotificationChannelR
 from .create_notification_channel_request_pagerduty_region import CreateNotificationChannelRequestPagerdutyRegion
 from .create_object_bucket_body import CreateObjectBucketBody
 from .create_object_multipart_upload_request import CreateObjectMultipartUploadRequest
+from .create_object_multipart_upload_request_checksum_algorithm import (
+    CreateObjectMultipartUploadRequestChecksumAlgorithm,
+)
+from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
 from .create_object_storage_compute_binding_request import CreateObjectStorageComputeBindingRequest
@@ -595,6 +632,7 @@ from .create_object_storage_compute_binding_request_permission import CreateObje
 from .create_object_upload_route_request import CreateObjectUploadRouteRequest
 from .create_org_api_key_request import CreateOrgAPIKeyRequest
 from .create_org_api_key_request_approval_categories_item import CreateOrgAPIKeyRequestApprovalCategoriesItem
+from .create_org_api_key_request_role import CreateOrgAPIKeyRequestRole
 from .create_org_api_key_request_scopes_item import CreateOrgAPIKeyRequestScopesItem
 from .create_org_object_bucket_body import CreateOrgObjectBucketBody
 from .create_org_request import CreateOrgRequest
@@ -693,6 +731,10 @@ from .deployment_audit_response import DeploymentAuditResponse
 from .deployment_audit_response_kind import DeploymentAuditResponseKind
 from .deployment_build_dependency_gate import DeploymentBuildDependencyGate
 from .deployment_build_dependency_gate_status import DeploymentBuildDependencyGateStatus
+from .deployment_cache_preflight import DeploymentCachePreflight
+from .deployment_cache_preflight_route import DeploymentCachePreflightRoute
+from .deployment_cache_preflight_route_reason import DeploymentCachePreflightRouteReason
+from .deployment_cache_preflight_route_result import DeploymentCachePreflightRouteResult
 from .deployment_change import DeploymentChange
 from .deployment_change_after_type_3 import DeploymentChangeAfterType3
 from .deployment_change_before_type_3 import DeploymentChangeBeforeType3
@@ -815,6 +857,8 @@ from .edge_rule_budget_action import EdgeRuleBudgetAction
 from .edge_rule_cache_action import EdgeRuleCacheAction
 from .edge_rule_cache_action_methods_item import EdgeRuleCacheActionMethodsItem
 from .edge_rule_cache_action_vary_on_item import EdgeRuleCacheActionVaryOnItem
+from .edge_rule_cache_activity import EdgeRuleCacheActivity
+from .edge_rule_cache_activity_row import EdgeRuleCacheActivityRow
 from .edge_rule_challenge_action import EdgeRuleChallengeAction
 from .edge_rule_circuit_breaker_action import EdgeRuleCircuitBreakerAction
 from .edge_rule_cors_action import EdgeRuleCORSAction
@@ -952,6 +996,11 @@ from .execution_limit_request_execution_class import ExecutionLimitRequestExecut
 from .execution_limit_request_memory_mb import ExecutionLimitRequestMemoryMb
 from .execution_network_policy import ExecutionNetworkPolicy
 from .execution_network_policy_mode import ExecutionNetworkPolicyMode
+from .execution_path_history_cohort import ExecutionPathHistoryCohort
+from .execution_path_history_cohort_path import ExecutionPathHistoryCohortPath
+from .execution_path_history_response import ExecutionPathHistoryResponse
+from .execution_path_history_stats import ExecutionPathHistoryStats
+from .execution_path_history_window import ExecutionPathHistoryWindow
 from .execution_pipeline_artifact_ref import ExecutionPipelineArtifactRef
 from .execution_pipeline_attempt_response import ExecutionPipelineAttemptResponse
 from .execution_pipeline_attempt_response_status import ExecutionPipelineAttemptResponseStatus
@@ -1062,13 +1111,16 @@ from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
+from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
 from .get_app_metrics_range import GetAppMetricsRange
 from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
+from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
+from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
 from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
 from .get_apps_metrics_range import GetAppsMetricsRange
@@ -1080,6 +1132,7 @@ from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
 )
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .git_hub_account_connection import GitHubAccountConnection
 from .git_hub_account_connection_health import GitHubAccountConnectionHealth
@@ -1116,6 +1169,8 @@ from .hosting_route_check_result_status import HostingRouteCheckResultStatus
 from .hosting_route_check_set import HostingRouteCheckSet
 from .hosting_route_check_set_source import HostingRouteCheckSetSource
 from .hosting_route_check_set_status import HostingRouteCheckSetStatus
+from .image_base import ImageBase
+from .image_base_layers_item import ImageBaseLayersItem
 from .inbound_webhook_endpoint_response import InboundWebhookEndpointResponse
 from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointResponseProvider
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
@@ -1333,7 +1388,23 @@ from .managed_postgres_resize import ManagedPostgresResize
 from .managed_postgres_resize_from_class import ManagedPostgresResizeFromClass
 from .managed_postgres_resize_state import ManagedPostgresResizeState
 from .managed_postgres_resize_target_class import ManagedPostgresResizeTargetClass
+from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
+from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
+from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
+from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
+from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
+from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
+from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
+from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
+from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
+from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
+from .managed_postgres_restore_verification import ManagedPostgresRestoreVerification
+from .managed_postgres_restore_verification_status import ManagedPostgresRestoreVerificationStatus
+from .managed_postgres_restore_verification_target_state import ManagedPostgresRestoreVerificationTargetState
 from .managed_postgres_suspend_timeout import ManagedPostgresSuspendTimeout
 from .managed_postgres_usage_response import ManagedPostgresUsageResponse
 from .managed_postgres_usage_response_compute_cap_state import ManagedPostgresUsageResponseComputeCapState
@@ -1533,6 +1604,8 @@ from .object_bucket_notifications_request import ObjectBucketNotificationsReques
 from .object_bucket_retry import ObjectBucketRetry
 from .object_bucket_retry_reason import ObjectBucketRetryReason
 from .object_bucket_state import ObjectBucketState
+from .object_bucket_upload_capacity import ObjectBucketUploadCapacity
+from .object_bucket_upload_capacity_billing_scope import ObjectBucketUploadCapacityBillingScope
 from .object_capacity_reconciliation import ObjectCapacityReconciliation
 from .object_capacity_reconciliation_inventory_scope import ObjectCapacityReconciliationInventoryScope
 from .object_capacity_reconciliation_state import ObjectCapacityReconciliationState
@@ -1540,13 +1613,17 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_resume_range import ObjectDownloadResumeRange
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_multipart_completed_part import ObjectMultipartCompletedPart
+from .object_multipart_download_checksum import ObjectMultipartDownloadChecksum
+from .object_multipart_download_part import ObjectMultipartDownloadPart
 from .object_multipart_part import ObjectMultipartPart
 from .object_multipart_part_list import ObjectMultipartPartList
 from .object_multipart_part_sign_request import ObjectMultipartPartSignRequest
 from .object_multipart_upload import ObjectMultipartUpload
+from .object_multipart_upload_if_none_match import ObjectMultipartUploadIfNoneMatch
 from .object_multipart_upload_list import ObjectMultipartUploadList
 from .object_multipart_upload_state import ObjectMultipartUploadState
 from .object_notification_rule import ObjectNotificationRule
@@ -1561,6 +1638,7 @@ from .object_s3_credential_secret import ObjectS3CredentialSecret
 from .object_s3_credential_secret_addressing_style import ObjectS3CredentialSecretAddressingStyle
 from .object_s3_credential_status import ObjectS3CredentialStatus
 from .object_sign_request import ObjectSignRequest
+from .object_sign_request_checksum_mode import ObjectSignRequestChecksumMode
 from .object_sign_request_if_none_match import ObjectSignRequestIfNoneMatch
 from .object_sign_request_metadata import ObjectSignRequestMetadata
 from .object_sign_request_method import ObjectSignRequestMethod
@@ -1590,6 +1668,7 @@ from .object_tagging_result import ObjectTaggingResult
 from .object_tagging_result_tags import ObjectTaggingResultTags
 from .object_upload_route import ObjectUploadRoute
 from .object_upload_route_list import ObjectUploadRouteList
+from .object_version_inventory_breakdown import ObjectVersionInventoryBreakdown
 from .object_version_legal_hold import ObjectVersionLegalHold
 from .object_version_legal_hold_status import ObjectVersionLegalHoldStatus
 from .object_version_retention import ObjectVersionRetention
@@ -2288,6 +2367,7 @@ from .pre_auth_rate_limit_config_mode import PreAuthRateLimitConfigMode
 from .pre_auth_route_limit import PreAuthRouteLimit
 from .pre_auth_route_limit_coordination import PreAuthRouteLimitCoordination
 from .pre_auth_route_limit_method import PreAuthRouteLimitMethod
+from .prepared_cache_promotion_request import PreparedCachePromotionRequest
 from .preview import Preview
 from .preview_account_workflow_actions_body import PreviewAccountWorkflowActionsBody
 from .preview_artifact_response import PreviewArtifactResponse
@@ -2513,6 +2593,10 @@ from .record_release_outcome_check_request import RecordReleaseOutcomeCheckReque
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
+from .regression_impact_response import RegressionImpactResponse
+from .regression_impact_route import RegressionImpactRoute
+from .regression_impact_route_method import RegressionImpactRouteMethod
+from .regression_impact_route_status import RegressionImpactRouteStatus
 from .release_approval_decision import ReleaseApprovalDecision
 from .release_approval_decision_decision import ReleaseApprovalDecisionDecision
 from .release_approval_decision_role import ReleaseApprovalDecisionRole
@@ -2530,6 +2614,10 @@ from .release_diff_key import ReleaseDiffKey
 from .release_diff_key_change import ReleaseDiffKeyChange
 from .release_diff_package import ReleaseDiffPackage
 from .release_diff_side import ReleaseDiffSide
+from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
+from .release_efficiency_response import ReleaseEfficiencyResponse
+from .release_efficiency_response_status import ReleaseEfficiencyResponseStatus
+from .release_efficiency_window import ReleaseEfficiencyWindow
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -2574,8 +2662,13 @@ from .request_analytics_timeseries_response_group_by import RequestAnalyticsTime
 from .request_analytics_timeseries_response_method import RequestAnalyticsTimeseriesResponseMethod
 from .request_analytics_timeseries_series import RequestAnalyticsTimeseriesSeries
 from .request_analytics_timeseries_series_method import RequestAnalyticsTimeseriesSeriesMethod
+from .request_analytics_window_totals import RequestAnalyticsWindowTotals
 from .request_audit_list_response import RequestAuditListResponse
 from .request_audit_record import RequestAuditRecord
+from .request_execution_cohort import RequestExecutionCohort
+from .request_execution_cohort_path import RequestExecutionCohortPath
+from .request_execution_paths_response import RequestExecutionPathsResponse
+from .request_execution_timing import RequestExecutionTiming
 from .resize_managed_postgres_database_request import ResizeManagedPostgresDatabaseRequest
 from .resize_managed_postgres_database_request_service_class import ResizeManagedPostgresDatabaseRequestServiceClass
 from .resource_profile import ResourceProfile
@@ -2587,11 +2680,15 @@ from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevis
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
+from .retry_deployment_cache_refresh_request import RetryDeploymentCacheRefreshRequest
 from .retry_deployment_request import RetryDeploymentRequest
 from .retry_deployment_request_from_stage import RetryDeploymentRequestFromStage
 from .retry_policy_dto import RetryPolicyDTO
 from .review_binding_verification_request import ReviewBindingVerificationRequest
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
+from .rollback_cache_status import RollbackCacheStatus
+from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
+from .rollback_cache_status_status import RollbackCacheStatusStatus
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
 from .rollback_operation import RollbackOperation
@@ -2705,7 +2802,14 @@ from .schedule_policy import SchedulePolicy
 from .schedule_policy_missed_runs import SchedulePolicyMissedRuns
 from .schedule_policy_overlap import SchedulePolicyOverlap
 from .schedule_policy_version import SchedulePolicyVersion
+from .scheduled_cache_preparation import ScheduledCachePreparation
+from .scheduled_cache_preparation_failure_policy import ScheduledCachePreparationFailurePolicy
+from .scheduled_cache_staging import ScheduledCacheStaging
+from .scheduled_cache_staging_state import ScheduledCacheStagingState
 from .scheduled_release import ScheduledRelease
+from .scheduled_release_cache_candidate_start import ScheduledReleaseCacheCandidateStart
+from .scheduled_release_cache_cutover_delay_reason import ScheduledReleaseCacheCutoverDelayReason
+from .scheduled_release_cache_outcome import ScheduledReleaseCacheOutcome
 from .scheduled_release_state import ScheduledReleaseState
 from .scoped_app_env_response import ScopedAppEnvResponse
 from .scoped_app_secret_response import ScopedAppSecretResponse
@@ -2834,6 +2938,9 @@ from .simulate_stored_workflow_request_mock_item_attempts_additional_property im
 from .simulate_stored_workflow_request_mock_item_outputs import SimulateStoredWorkflowRequestMockItemOutputs
 from .simulate_stored_workflow_request_mock_outputs import SimulateStoredWorkflowRequestMockOutputs
 from .simulate_stored_workflow_response import SimulateStoredWorkflowResponse
+from .slow_route import SlowRoute
+from .slow_route_method import SlowRouteMethod
+from .slow_routes_response import SlowRoutesResponse
 from .source_ref_deploy_request import SourceRefDeployRequest
 from .source_ref_deploy_request_format import SourceRefDeployRequestFormat
 from .source_ref_deploy_request_native_rollout import SourceRefDeployRequestNativeRollout
@@ -2842,6 +2949,8 @@ from .source_review_request import SourceReviewRequest
 from .source_review_response import SourceReviewResponse
 from .source_tarball_deploy_request import SourceTarballDeployRequest
 from .source_tarball_deploy_request_tag import SourceTarballDeployRequestTag
+from .start_deployment_cache_candidate_request import StartDeploymentCacheCandidateRequest
+from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .status_incident import StatusIncident
@@ -3355,6 +3464,7 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AdvanceCanaryRequest",
+    "AdvanceDeploymentCanaryResponse202",
     "AdvanceStoredWorkflowLiveSuiteRequest",
     "AfterRestoreHook",
     "AfterRestoreHookIdentity",
@@ -3423,6 +3533,7 @@ __all__ = (
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
     "APIKeyResponseApprovalCategoriesItem",
+    "APIKeyResponseRole",
     "APIKeyResponseScopesItem",
     "APIKeyResponseStatus",
     "APISandboxComparisonBaseline",
@@ -3485,6 +3596,9 @@ __all__ = (
     "AppBindingInventoryItemType",
     "AppBindingInventoryServiceBindingSource",
     "AppBindingInventoryServiceTargets",
+    "AppBlockedEgressDestination",
+    "AppBlockedEgressDestinationReason",
+    "AppBlockedEgressResponse",
     "AppConfiguredResources",
     "AppConfiguredResourcesCpuMillicores",
     "AppCostCoverage",
@@ -3736,7 +3850,35 @@ __all__ = (
     "BuildResponseFailureClass",
     "BuildResponseKind",
     "BuildResponseStatus",
+    "CacheCheckRequest",
+    "CacheCheckRequestMethod",
+    "CacheCheckResult",
+    "CacheCheckResultOutcome",
+    "CacheCheckResultReason",
+    "CacheCutoverActivity",
+    "CacheCutoverActivityState",
+    "CacheDeployPlan",
+    "CacheDeployPlanCanaryPreparationPolicy",
+    "CacheDeployPlanWakeRefillControls",
+    "CacheDeployPlanWakeRefillEvidence",
+    "CacheRefreshReceipt",
+    "CacheRefreshReceiptState",
+    "CacheRefreshRequest",
+    "CacheRefreshUndo",
+    "CacheStagingProgress",
+    "CacheWakeRefillControl",
+    "CacheWakeRefillEvidence",
+    "CacheWakeRefillImpact",
+    "CacheWakeRefillImpactState",
+    "CacheWakeRefillPause",
+    "CacheWakeRefillWindow",
     "CanaryAdvanceResponse",
+    "CanaryCachePreparation",
+    "CanaryCachePreparationPolicy",
+    "CanaryCachePreparationRecoveryAction",
+    "CanaryCachePreparationState",
+    "CanaryCacheRecovery",
+    "CanaryCacheRecoveryAction",
     "CanaryPresetSpec",
     "CanaryPresetSpecPreset",
     "CanaryProfileSignal",
@@ -3892,6 +4034,8 @@ __all__ = (
     "CreateNotificationChannelRequestPagerdutyRegion",
     "CreateObjectBucketBody",
     "CreateObjectMultipartUploadRequest",
+    "CreateObjectMultipartUploadRequestChecksumAlgorithm",
+    "CreateObjectMultipartUploadRequestIfNoneMatch",
     "CreateObjectS3CredentialRequest",
     "CreateObjectS3CredentialRequestPermission",
     "CreateObjectStorageComputeBindingRequest",
@@ -3899,6 +4043,7 @@ __all__ = (
     "CreateObjectUploadRouteRequest",
     "CreateOrgAPIKeyRequest",
     "CreateOrgAPIKeyRequestApprovalCategoriesItem",
+    "CreateOrgAPIKeyRequestRole",
     "CreateOrgAPIKeyRequestScopesItem",
     "CreateOrgObjectBucketBody",
     "CreateOrgRequest",
@@ -3994,6 +4139,10 @@ __all__ = (
     "DeploymentAuditResponseKind",
     "DeploymentBuildDependencyGate",
     "DeploymentBuildDependencyGateStatus",
+    "DeploymentCachePreflight",
+    "DeploymentCachePreflightRoute",
+    "DeploymentCachePreflightRouteReason",
+    "DeploymentCachePreflightRouteResult",
     "DeploymentChange",
     "DeploymentChangeAfterType3",
     "DeploymentChangeBeforeType3",
@@ -4119,6 +4268,8 @@ __all__ = (
     "EdgeRuleCacheAction",
     "EdgeRuleCacheActionMethodsItem",
     "EdgeRuleCacheActionVaryOnItem",
+    "EdgeRuleCacheActivity",
+    "EdgeRuleCacheActivityRow",
     "EdgeRuleChallengeAction",
     "EdgeRuleCircuitBreakerAction",
     "EdgeRuleCORSAction",
@@ -4244,6 +4395,11 @@ __all__ = (
     "ExecutionLimitRequestMemoryMb",
     "ExecutionNetworkPolicy",
     "ExecutionNetworkPolicyMode",
+    "ExecutionPathHistoryCohort",
+    "ExecutionPathHistoryCohortPath",
+    "ExecutionPathHistoryResponse",
+    "ExecutionPathHistoryStats",
+    "ExecutionPathHistoryWindow",
     "ExecutionPipelineArtifactRef",
     "ExecutionPipelineAttemptResponse",
     "ExecutionPipelineAttemptResponseStatus",
@@ -4354,13 +4510,16 @@ __all__ = (
     "GdprAuditExportResponseData",
     "GdprAuditExportResponseSource",
     "GetAppEdgeProtectionRange",
+    "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
     "GetAppMetricsRange",
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
     "GetAppRequestAnalyticsGroupBy",
+    "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
     "GetAppRequestAnalyticsTimeseriesMethod",
+    "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
     "GetAppsMetricsRange",
     "GetAppWakeTimelinePagination",
@@ -4370,6 +4529,7 @@ __all__ = (
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
     "GitHubAccountConnection",
     "GitHubAccountConnectionHealth",
@@ -4406,6 +4566,8 @@ __all__ = (
     "HostingRouteCheckSet",
     "HostingRouteCheckSetSource",
     "HostingRouteCheckSetStatus",
+    "ImageBase",
+    "ImageBaseLayersItem",
     "InboundWebhookEndpointResponse",
     "InboundWebhookEndpointResponseProvider",
     "InboundWebhookEndpointResponseSigningSecretMasked",
@@ -4615,7 +4777,23 @@ __all__ = (
     "ManagedPostgresResizeFromClass",
     "ManagedPostgresResizeState",
     "ManagedPostgresResizeTargetClass",
+    "ManagedPostgresRestoreDrillBranchCapacity",
+    "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckCode",
+    "ManagedPostgresRestoreDrillCheckStatus",
+    "ManagedPostgresRestoreDrillList",
+    "ManagedPostgresRestoreDrillPlan",
+    "ManagedPostgresRestoreDrillPlanBilling",
+    "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRun",
+    "ManagedPostgresRestoreDrillRunStatus",
+    "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreRange",
+    "ManagedPostgresRestoreReadiness",
+    "ManagedPostgresRestoreReadinessStatus",
+    "ManagedPostgresRestoreVerification",
+    "ManagedPostgresRestoreVerificationStatus",
+    "ManagedPostgresRestoreVerificationTargetState",
     "ManagedPostgresSuspendTimeout",
     "ManagedPostgresUsageResponse",
     "ManagedPostgresUsageResponseComputeCapState",
@@ -4805,6 +4983,8 @@ __all__ = (
     "ObjectBucketRetry",
     "ObjectBucketRetryReason",
     "ObjectBucketState",
+    "ObjectBucketUploadCapacity",
+    "ObjectBucketUploadCapacityBillingScope",
     "ObjectCapacityReconciliation",
     "ObjectCapacityReconciliationInventoryScope",
     "ObjectCapacityReconciliationState",
@@ -4812,13 +4992,17 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadResumeRange",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectMultipartCompletedPart",
+    "ObjectMultipartDownloadChecksum",
+    "ObjectMultipartDownloadPart",
     "ObjectMultipartPart",
     "ObjectMultipartPartList",
     "ObjectMultipartPartSignRequest",
     "ObjectMultipartUpload",
+    "ObjectMultipartUploadIfNoneMatch",
     "ObjectMultipartUploadList",
     "ObjectMultipartUploadState",
     "ObjectNotificationRule",
@@ -4836,6 +5020,7 @@ __all__ = (
     "ObjectSignedRequestHeaders",
     "ObjectSignedRequestMethod",
     "ObjectSignRequest",
+    "ObjectSignRequestChecksumMode",
     "ObjectSignRequestIfNoneMatch",
     "ObjectSignRequestMetadata",
     "ObjectSignRequestMethod",
@@ -4862,6 +5047,7 @@ __all__ = (
     "ObjectTaggingResultTags",
     "ObjectUploadRoute",
     "ObjectUploadRouteList",
+    "ObjectVersionInventoryBreakdown",
     "ObjectVersionLegalHold",
     "ObjectVersionLegalHoldStatus",
     "ObjectVersionRetention",
@@ -5440,6 +5626,7 @@ __all__ = (
     "PreAuthRouteLimit",
     "PreAuthRouteLimitCoordination",
     "PreAuthRouteLimitMethod",
+    "PreparedCachePromotionRequest",
     "Preview",
     "PreviewAccountWorkflowActionsBody",
     "PreviewArtifactResponse",
@@ -5661,6 +5848,10 @@ __all__ = (
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
     "RecoveryCodesResponse",
+    "RegressionImpactResponse",
+    "RegressionImpactRoute",
+    "RegressionImpactRouteMethod",
+    "RegressionImpactRouteStatus",
     "ReleaseApprovalDecision",
     "ReleaseApprovalDecisionDecision",
     "ReleaseApprovalDecisionRole",
@@ -5678,6 +5869,10 @@ __all__ = (
     "ReleaseDiffKeyChange",
     "ReleaseDiffPackage",
     "ReleaseDiffSide",
+    "ReleaseEfficiencyMeasurements",
+    "ReleaseEfficiencyResponse",
+    "ReleaseEfficiencyResponseStatus",
+    "ReleaseEfficiencyWindow",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",
@@ -5722,8 +5917,13 @@ __all__ = (
     "RequestAnalyticsTimeseriesResponseMethod",
     "RequestAnalyticsTimeseriesSeries",
     "RequestAnalyticsTimeseriesSeriesMethod",
+    "RequestAnalyticsWindowTotals",
     "RequestAuditListResponse",
     "RequestAuditRecord",
+    "RequestExecutionCohort",
+    "RequestExecutionCohortPath",
+    "RequestExecutionPathsResponse",
+    "RequestExecutionTiming",
     "ResizeManagedPostgresDatabaseRequest",
     "ResizeManagedPostgresDatabaseRequestServiceClass",
     "ResourceProfile",
@@ -5735,11 +5935,15 @@ __all__ = (
     "ResumeStoredWorkflowFailurePauseRequest",
     "ResumeWorkflowRunRequest",
     "RetireStoredWorkflowLiveBaselineRequest",
+    "RetryDeploymentCacheRefreshRequest",
     "RetryDeploymentRequest",
     "RetryDeploymentRequestFromStage",
     "RetryPolicyDTO",
     "ReviewBindingVerificationRequest",
     "ReviewBindingVerificationRequestServiceTargets",
+    "RollbackCacheStatus",
+    "RollbackCacheStatusFirstHitState",
+    "RollbackCacheStatusStatus",
     "RollbackCrossedRelease",
     "RollbackEdgeRulesRequest",
     "RollbackOperation",
@@ -5845,7 +6049,14 @@ __all__ = (
     "ScanProjectProjectWorkerHealth",
     "ScanResult",
     "ScanResultStatus",
+    "ScheduledCachePreparation",
+    "ScheduledCachePreparationFailurePolicy",
+    "ScheduledCacheStaging",
+    "ScheduledCacheStagingState",
     "ScheduledRelease",
+    "ScheduledReleaseCacheCandidateStart",
+    "ScheduledReleaseCacheCutoverDelayReason",
+    "ScheduledReleaseCacheOutcome",
     "ScheduledReleaseState",
     "ScheduleOccurrenceResponse",
     "ScheduleOccurrenceResponseStatus",
@@ -5972,6 +6183,9 @@ __all__ = (
     "SimulateStoredWorkflowRequestMockItemOutputs",
     "SimulateStoredWorkflowRequestMockOutputs",
     "SimulateStoredWorkflowResponse",
+    "SlowRoute",
+    "SlowRouteMethod",
+    "SlowRoutesResponse",
     "SourceRefDeployRequest",
     "SourceRefDeployRequestFormat",
     "SourceRefDeployRequestNativeRollout",
@@ -5980,6 +6194,8 @@ __all__ = (
     "SourceReviewResponse",
     "SourceTarballDeployRequest",
     "SourceTarballDeployRequestTag",
+    "StartDeploymentCacheCandidateRequest",
+    "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StatusIncident",

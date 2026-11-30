@@ -4938,7 +4938,12 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	var hint, why, fix string
 	if p := api.AsProblem(err); code == "" && p != nil && p.Code != "" {
 		code, detail = p.Code, p.Detail
-		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, nil)
+		// An app layer over the cap names what fills it (ADR-20261130120000).
+		var observed any
+		if breakdown, ok := rootfs.AppLayerBreakdownOf(err); ok {
+			observed = breakdown
+		}
+		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, observed)
 		hint, why, fix = explained.Hint, explained.Why, explained.Fix
 		workload, attributed := workloadOf(err)
 		if attributed {

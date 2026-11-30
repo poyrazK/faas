@@ -87,6 +87,18 @@ func (s *PostgresStore) countBranchAllowanceOwner(ctx context.Context, tx sqlc.D
 	return q.CountManagedPostgresAllowanceBranches(ctx, tx, params)
 }
 
+// readBranchAllowanceUsed uses the authenticated billing subject selected by
+// the route to sample the same count without taking a reservation lock.
+func (s *PostgresStore) readBranchAllowanceUsed(ctx context.Context, database Database) (int64, error) {
+	subject := PolicySubject(ctx, database.AccountID)
+	params := sqlc.CountManagedPostgresAllowanceBranchesParams{AccountID: databaseNullableUUID(subject)}
+	if orgID := Organization(ctx); orgID != "" && orgID == subject {
+		params.OrgID = databaseNullableUUID(orgID)
+	}
+	used, err := sqlc.New().CountManagedPostgresAllowanceBranches(ctx, s.catalog, params)
+	return used, mapPostgresError(err)
+}
+
 func (s *PostgresStore) countReservationOwner(ctx context.Context, tx sqlc.DBTX, database Database) (int64, error) {
 	q := sqlc.New()
 	owner, err := q.LockManagedPostgresReservationOwner(ctx, tx, sqlc.LockManagedPostgresReservationOwnerParams{OrgID: databaseNullableUUID(database.OrgID), AccountID: databaseNullableUUID(database.AccountID)})

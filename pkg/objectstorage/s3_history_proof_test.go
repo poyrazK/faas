@@ -138,6 +138,41 @@ func TestS3HistoricalProofFailuresRetainCursor(t *testing.T) {
 	}
 }
 
+func TestS3HistoricalSignedPutChecksumProof(t *testing.T) {
+	const checksum = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+	for _, returned := range []string{checksum, "", "LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE="} {
+		t.Run(returned, func(t *testing.T) {
+			receipt := uuid.NewString()
+			p := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.Header().Set("Content-Type", "application/xml")
+					_, _ = io.WriteString(w, `<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>key</Key><VersionId>original</VersionId><Size>3</Size></Version></ListVersionsResult>`)
+					return
+				}
+				if r.URL.Query().Get("versionId") != "original" || r.Header.Get("X-Amz-Checksum-Mode") != "ENABLED" {
+					t.Error("historical receipt must request checksum proof from the original version")
+				}
+				w.Header().Set("X-Amz-Version-Id", "original")
+				w.Header().Set("X-Amz-Meta-"+ReservedUploadReceiptMetadataKey, receipt)
+				w.Header().Set("Content-Length", "3")
+				w.Header().Set("ETag", `"same-etag"`)
+				if returned != "" {
+					w.Header().Set("X-Amz-Checksum-Sha256", returned)
+				}
+			}))
+			r := ObjectHistoryProofRequest{Key: "key", Receipt: receipt, SizeBytes: 3, BeforeRequest: func(context.Context) error { return nil }}
+			proof, err := p.ConfirmTrackedObjectHistory(WithExpectedPutSHA256(t.Context(), checksum), "bucket", r)
+			if returned == checksum {
+				if err != nil || proof.ChecksumSHA256 != checksum || proof.ProviderVersionID != "original" {
+					t.Fatalf("got %+v, %v", proof, err)
+				}
+			} else if !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("accepted absent or wrong checksum: %+v, %v", proof, err)
+			}
+		})
+	}
+}
+
 func TestS3HistoryCursorAndAdmissionFailClosed(t *testing.T) {
 	var requests atomic.Int32
 	p := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

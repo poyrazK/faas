@@ -165,6 +165,26 @@ func (p nextPackage) nextStartScript() ([]string, bool) {
 	return nextStartEnv(p.Scripts["start"])
 }
 
+// buildRunsNextBuild reports whether the build script runs `next build`,
+// itself or through one script it runs by name: `run-s db:migrate
+// build:next`, `npm run -s build:next && …` (ADR-20261124160000 amendment
+// 5). One hop only: the script that runs `next build` must be named in the
+// build script.
+// NEXT_ADAPTER_PATH is set on the whole build command, so a `next build`
+// any child process runs reads the adapter.
+func (p nextPackage) buildRunsNextBuild() bool {
+	build := p.Scripts["build"]
+	if strings.Contains(build, "next build") {
+		return true
+	}
+	for _, name := range scriptsNamedIn(build, p.Scripts) {
+		if name != "build" && strings.Contains(p.Scripts[name], "next build") {
+			return true
+		}
+	}
+	return false
+}
+
 // nextStartFlags are the `next start` options the standalone server takes
 // from its environment instead (ADR-20261124160000 amendment 2). A flag
 // overrides the variable in `next start`, so it does in the standalone start.
@@ -312,7 +332,8 @@ var ErrNotNextStandalone = errors.New("not a next start app")
 
 // StampNextStandalone rewrites a Railpack plan so its build step builds a
 // Next.js app with standalone output. It applies only to an app whose
-// package.json depends on Next 15 or later, builds with `next build` and
+// package.json depends on Next 15 or later, builds with `next build` (in
+// the build script or one script it runs by name) and
 // starts with `next start` through the package manager; anything
 // else returns ErrNotNextStandalone and the plan is left as it is. capMB is
 // the plan's app layer cap: the build keeps the standalone tree only for an
@@ -328,7 +349,7 @@ func StampNextStandalone(planJSON, packageJSON []byte, capMB int, initBytes int6
 		return nil, ErrNotNextStandalone
 	}
 	if _, ok := pkg.nextStartScript(); nextMajor(pkg.Dependencies["next"]) < nextMinMajor || !ok ||
-		!strings.Contains(pkg.Scripts["build"], "next build") {
+		!pkg.buildRunsNextBuild() {
 		return nil, ErrNotNextStandalone
 	}
 	var plan map[string]any
