@@ -18,11 +18,13 @@ func TestParseDebugTelemetryFilters_NormalizesAndMaps(t *testing.T) {
 		"cold_boot":      []string{"false"},
 		"consumer_id":    []string{consumerID.String()},
 		"min_latency_ms": []string{"250"},
+		"method":         {" post "},
+		"min_status":     {"400"},
 	})
 	if err != nil {
 		t.Fatalf("parseDebugTelemetryFilters() error = %v", err)
 	}
-	if filters.DeploymentID != deploymentID.String() || filters.Status != 503 || filters.ConsumerID != consumerID.String() || filters.MinLatencyMS != 250 {
+	if filters.DeploymentID != deploymentID.String() || filters.Status != 503 || filters.ConsumerID != consumerID.String() || filters.MinLatencyMS != 250 || filters.Method != "POST" || filters.MinStatus != 400 {
 		t.Fatalf("filters = %+v", filters)
 	}
 	if filters.ColdBoot == nil || *filters.ColdBoot {
@@ -53,10 +55,12 @@ func TestParseDebugTelemetryFilters_RejectsInvalidValues(t *testing.T) {
 		{"deployment", "deployment_id", "not-a-uuid"},
 		{"status low", "status", "99"},
 		{"status high", "status", "600"},
+		{"minimum status low", "min_status", "99"},
+		{"method", "method", "TRACE"},
 		{"cold boot", "cold_boot", "maybe"},
 		{"consumer", "consumer_id", "not-a-uuid"},
 		{"latency negative", "min_latency_ms", "-1"},
-		{"latency high", "min_latency_ms", "86400001"},
+		{"latency high", "min_latency_ms", "86400002"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

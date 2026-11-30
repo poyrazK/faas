@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var _ OrgActivityAPIKeyMutationStore = (*PgStore)(nil)
@@ -32,6 +34,10 @@ func (s *PgStore) CreateOrgAPIKeyWithActivity(ctx context.Context, orgID, accoun
 	if err != nil {
 		return APIKey{}, 0, err
 	}
+	if key.OrgRole, err = setRequestedOrgKeyRole(ctx, tx, key.ID); err != nil {
+		return APIKey{}, 0, err
+	}
+	key.OrgRoleChosen = key.OrgRole != "" && orgKeyRoleFrom(ctx) != ""
 	activity, err = bindOrgActivityToAPIKey(activity, key)
 	if err != nil {
 		return APIKey{}, 0, err
@@ -188,4 +194,23 @@ func (s *PgStore) RotateOrgAPIKeyWithActivity(ctx context.Context, orgID, oldKey
 		return APIKey{}, APIKey{}, 0, fmt.Errorf("state: commit org api key activity rotate: %w", err)
 	}
 	return newKey, old, outboxID, nil
+}
+
+// setRequestedOrgKeyRole applies the role the minter chose to the
+// organization key just inserted (the default trigger gave it the minter's)
+// and returns the key's role. A personal key keeps none (ADR-20261129100000).
+func setRequestedOrgKeyRole(ctx context.Context, tx pgx.Tx, keyID string) (OrgRole, error) {
+	var role string
+	err := tx.QueryRow(ctx,
+		`update api_keys set org_role = coalesce(nullif($2, ''), org_role),
+		        org_role_chosen = $2 <> ''
+		 where id = $1 and org_role is not null
+		 returning org_role`, keyID, string(orgKeyRoleFrom(ctx))).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("state: set org key role: %w", err)
+	}
+	return OrgRole(role), nil
 }

@@ -689,7 +689,7 @@ func TestRender_OrgsPage(t *testing.T) {
 		`<option value="user" selected>User</option>`,
 		"Older activity",
 		// Owner-only nudge surfaces only when CallersRole == owner.
-		"transfer_ownership",
+		"/transfer?to=",
 		// Back link.
 		`href="/dashboard/orgs"`,
 	} {

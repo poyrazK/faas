@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanaryPresetSpec } from './CanaryPresetSpec.js';
+import type { ScheduledCachePreparation } from './ScheduledCachePreparation.js';
+import type { ScheduledCacheStaging } from './ScheduledCacheStaging.js';
 /**
  * A release built ahead of time that starts its rollout at release_at.
  */
@@ -29,5 +31,31 @@ export type ScheduledRelease = {
   created_at: string;
   updated_at: string;
   started_at?: string;
+  cache_preparation?: ScheduledCachePreparation;
+  /**
+   * Cache result once the schedule has been decided.
+   */
+  cache_outcome?: 'prepared' | 'regular_refresh' | 'hold';
+  /**
+   * Why preparation held the release or why it started with regular refresh.
+   */
+  cache_detail?: string;
+  /**
+   * Progress or result of the optional scheduled candidate start.
+   */
+  cache_candidate_start?: 'starting' | 'already_running' | 'started' | 'failed';
+  /**
+   * Why the candidate start could not be confirmed.
+   */
+  cache_candidate_start_detail?: string;
+  cache_staging?: ScheduledCacheStaging;
+  /**
+   * The cutover used responses prepared before the scheduled time.
+   */
+  cache_used_prestage?: boolean;
+  /**
+   * The first observed reason the cutover waited. Omitted if no cause was recorded.
+   */
+  cache_cutover_delay_reason?: 'candidate' | 'cache_preparation' | 'release_gate';
 };
 

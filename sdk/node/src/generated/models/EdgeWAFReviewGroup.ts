@@ -37,6 +37,14 @@ export type EdgeWAFReviewGroup = {
    * Share of the group's detections from clients flagged on 5 or more paths in the window.
    */
   scanner_percent: number;
+  /**
+   * Distinct /24 (IPv6 /48) networks of the group's clients.
+   */
+  networks: number;
+  /**
+   * Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL).
+   */
+  other_signature_clients: number;
   first_seen: string;
   last_seen: string;
   /**

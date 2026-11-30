@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { RouteHealthCanaryImpactEvidence } from './RouteHealthCanaryImpactEvidence.js';
 import type { RouteHealthDecision } from './RouteHealthDecision.js';
 import type { RouteHealthEvaluationPolicy } from './RouteHealthEvaluationPolicy.js';
 import type { RouteHealthReport } from './RouteHealthReport.js';
@@ -25,5 +26,6 @@ export type RouteHealthHistoryEntry = {
   policy: RouteHealthEvaluationPolicy;
   decision: RouteHealthDecision;
   report: RouteHealthReport;
+  canary_impact?: RouteHealthCanaryImpactEvidence;
 };
 

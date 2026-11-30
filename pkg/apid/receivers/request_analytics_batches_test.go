@@ -204,3 +204,29 @@ func TestRequestAnalyticsRollupsSkipRowsTheGatewayCounted(t *testing.T) {
 		t.Fatalf("raw rows = %d, want both stored", len(store.inserted))
 	}
 }
+
+func TestAddRequestAnalyticsRollupsStoresExecutionPathRowsOnce(t *testing.T) {
+	r, store := newBatchReceiver(t, api.PlanPro)
+	now := time.Now().UTC().Truncate(time.Minute)
+	accountID, appID := uuid.New(), uuid.New()
+	route := routeRollupRow(accountID, appID, now, 8)
+	path := routeRollupRow(accountID, appID, now, 8)
+	path.DimensionKind = state.RequestAnalyticsExecutionPathKind("snapshot_restore")
+	path.DeploymentId, path.Status = uuid.Nil.String(), 0
+	req := &apidpb.AddRequestAnalyticsRollupsRequest{
+		BatchId: uuid.NewString(), NodeId: "node-a",
+		Rows:              []*apidpb.RequestAnalyticsRollupRow{route},
+		ExecutionPathRows: []*apidpb.RequestAnalyticsRollupRow{path},
+	}
+	out, err := r.AddRequestAnalyticsRollups(t.Context(), req)
+	if err != nil || out.GetRejected() != 0 || len(store.rows) != 2 {
+		t.Fatalf("batch = %+v, %v, rows %d", out, err, len(store.rows))
+	}
+	if got := store.rows[1]; got.DimensionKind != path.DimensionKind || got.Method != "GET" || got.Requests != 8 {
+		t.Fatalf("execution path row = %+v", got)
+	}
+	out, err = r.AddRequestAnalyticsRollups(t.Context(), req)
+	if err != nil || !out.GetReplayed() || len(store.rows) != 2 {
+		t.Fatalf("replay = %+v, %v, rows %d", out, err, len(store.rows))
+	}
+}

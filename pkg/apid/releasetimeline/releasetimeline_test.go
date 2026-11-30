@@ -274,3 +274,38 @@ func TestScheduleAndUnknownAuditKinds(t *testing.T) {
 		t.Fatalf("events = %s", strings.Join(kinds, "|"))
 	}
 }
+
+func TestFinalCanaryCacheTimeline(t *testing.T) {
+	timeline := releasetimeline.Build(releasetimeline.Inputs{
+		Now: at(5),
+		Deployment: live(func(d *api.DeploymentResponse) {
+			d.CanaryCachePreparation = &api.CanaryCachePreparation{
+				State: "regular_refresh", Policy: api.CanaryCachePolicyRegularRefresh,
+				Detail:      "The prepared responses expired.",
+				RequestedAt: at(1), ReadyAt: ptr(at(2)), CutoverAt: ptr(at(3)),
+			}
+		}),
+	})
+	if timeline.CanaryCachePreparation == nil || timeline.CanaryCachePreparation.State != "regular_refresh" {
+		t.Fatalf("cache result missing from timeline: %+v", timeline.CanaryCachePreparation)
+	}
+	want := []string{
+		"Requested cache preparation for the final canary step",
+		"Prepared cache ready on serving gateways",
+		"Moved to 100% traffic with regular cache refresh",
+	}
+	var cacheEvents []api.ReleaseTimelineEvent
+	for _, event := range timeline.Events {
+		if event.Kind == api.ReleaseEventNote {
+			cacheEvents = append(cacheEvents, event)
+		}
+	}
+	if len(cacheEvents) != len(want) {
+		t.Fatalf("cache timeline = %+v", cacheEvents)
+	}
+	for i, title := range want {
+		if cacheEvents[i].Summary != title || cacheEvents[i].At != at(i+1).Format(time.RFC3339) {
+			t.Fatalf("cache event %d = %+v", i, cacheEvents[i])
+		}
+	}
+}
