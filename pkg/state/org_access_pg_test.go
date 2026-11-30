@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,6 +17,10 @@ import (
 
 func TestPostgresOrgOffboardingCredentialsAndFence(t *testing.T) {
 	offboardingCredentials(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}
+
+func TestPostgresOrgOwnedKeyRoles(t *testing.T) {
+	orgOwnedKeyRoles(t, state.NewPgStore(pgtest.OpenMigrated(t)))
 }
 
 func TestPostgresInvitationFollowsInviter(t *testing.T) {
@@ -85,7 +90,9 @@ func TestPostgresOrgOffboardingRollbackAndRejoin(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	store := state.NewPgStore(pool)
 	f := setupOffboarding(t, store)
-	key := offboardingKey(t, store, f.org.ID, f.actor.ID, "rollback-key")
+	// An agent's sign-in key is the member's own and ends with the membership;
+	// the organization's keys outlive it (ADR-20261129100000).
+	key := offboardingKey(t, store, f.org.ID, f.actor.ID, api.MCPLoginKeyLabel)
 	before, err := store.OrgAccessSnapshot(t.Context(), f.org.ID, f.actor.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -3570,6 +3570,9 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "real-vm lifecycle profile (default warm)", Value: "PROFILE", ClosedSet: []string{"warm", "cold", "restored", "all"}},
 			{Name: "repeat", Short: "fresh runs per revision and profile (1..20; default 1)", Value: "N"},
 			{Name: "max-workload-minutes", Short: "required total real-vm workload-minute limit across both revisions", Value: "N"},
+			{Name: "efficiency", Short: "measure steady and burst HTTP efficiency on both pinned revisions"},
+			{Name: "efficiency-idle-gap", Short: "idle time between the two bursts (default 75s)", Value: "DURATION"},
+			{Name: "efficiency-compute-budget", Short: "advisory compute increase budget with same-build calibration (requires at least 3 repeats)", Value: "PERCENT"},
 			{Name: "validate", Short: "validate both snapshots without execution or platform access"},
 			{Name: "report", Short: "required combined JSON receipt for execution; new file", Value: "PATH"},
 			{Name: "html", Short: "standalone comparison HTML; new file", Value: "PATH"},
@@ -4593,7 +4596,7 @@ var cliCommands = []cliCommand{
 				{Name: "cursor", Short: "continue from a previous page's next cursor", Value: "CURSOR"},
 			}},
 			{Name: "waf-review", Short: "Group WAF detections by rule and path to find false positives", Notes: []string{
-				"Each group is assessed: likely_false_positive (a documented false positive), likely_attack (clients flagged on many paths), excluded or review (read the examples; a path flagged from many clients looks like a false positive but also like a few addresses probing it).",
+				"Each group is assessed: likely_false_positive (a documented false positive sent as real users send it: 3+ clients on 3+ networks over 2h+, none sending most, most tripping no other signature), likely_attack (clients flagged on many paths), excluded or review (read the examples; a path flagged from many clients looks like a false positive but also like a few addresses probing it).",
 				"Detections are sampled, so counts are lower bounds.",
 			}, Examples: []string{
 				"gregale edge rule waf review --app my-api",
@@ -5826,13 +5829,14 @@ var cliCommands = []cliCommand{
 				{Name: "app-id", Short: "filter by application UUID", Value: "UUID"},
 				{Name: "limit", Short: "page size (1..100)", Value: "N"},
 			}},
-			{Name: "rm", Short: "Delete one org", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "yes", Short: "skip the confirmation prompt (aliases: -q, --quiet)", Bool: true}}},
+			{Name: "rm", Short: "Delete one org in your signed-in browser", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "yes", Short: "accepted for compatibility; the browser page confirms (aliases: -q, --quiet)", Bool: true}}},
 			{Name: "members", Short: "Manage org members", Subcommands: []cliSub{
-				{Name: "list", Short: "List org members", Positionals: []string{"<slug>"}},
+				{Name: "list", Short: "List org members", Positionals: []string{"[slug]"}, Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}}},
 				{Name: "invite", Short: "Invite a member by email", Flags: []cliFlag{
 					orgSlugFlag,
 					{Name: "email", Short: "invitee email", Value: "ADDR", Req: true},
 					{Name: "role", Short: "role (default developer; owner is rejected)", Value: "ROLE", ClosedSet: orgMemberRoles},
+					{Name: "no-email", Short: "do not email the invitee; send them the printed token yourself", Bool: true},
 				}},
 				{Name: "change-role", Short: "Change a member's role", Flags: []cliFlag{
 					orgSlugFlag,
@@ -5850,6 +5854,7 @@ var cliCommands = []cliCommand{
 					orgSlugFlag,
 					{Name: "label", Short: "key label (same as the positional label; kept for scripts)", Value: "TEXT"},
 					{Name: "scopes", Short: "comma-separated scopes (default admin)", Value: "SCOPES"},
+					{Name: "role", Short: "cap on the organization role the key acts with (default: follows your role)", Value: "ROLE", ClosedSet: []string{"admin", "developer", "viewer", "billing"}},
 					{Name: "projects", Short: "limit an agent key to these projects (comma-separated slugs)", Value: "SLUG,..."},
 					{Name: "approvals", Short: "kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all)", Value: "LIST"},
 				}},
@@ -5878,7 +5883,7 @@ var cliCommands = []cliCommand{
 					{Name: "clear-max-budget", Short: "remove the ceiling on agents' budgets", Bool: true},
 				}},
 			}},
-			{Name: "transfer-ownership", Short: "Transfer org ownership", Flags: []cliFlag{
+			{Name: "transfer-ownership", Short: "Transfer org ownership in your signed-in browser", Flags: []cliFlag{
 				orgSlugFlag,
 				{Name: "to", Short: "user ID of the new owner", Value: "USER-ID", Req: true},
 			}},

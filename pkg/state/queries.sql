@@ -3871,7 +3871,8 @@ INSERT INTO request_telemetry (
     node_id, region, commit_sha, deployment_tag, deployment_created_at, image_digest,
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
-    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived
+    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
+    execution_path, execution_wake_id, wake_wait_ms
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -3895,8 +3896,168 @@ INSERT INTO request_telemetry (
     sqlc.arg('trace_inferred')::bool,
     sqlc.arg('platform_refusal')::bool,
     sqlc.arg('deployment_pinned')::bool,
-    sqlc.arg('long_lived')::bool
+    sqlc.arg('long_lived')::bool,
+    sqlc.arg('execution_path')::text,
+    sqlc.arg('execution_wake_id')::text,
+    sqlc.arg('wake_wait_ms')::int
 );
+
+-- name: RequestTelemetryExecutionPaths :many
+-- Keep the newest retained aggregates and explicitly report when the row
+-- budget excludes older aggregates. Weights preserve the gateway's Counts.
+WITH recent AS (
+    SELECT execution_path, execution_wake_id, wake_wait_ms, latency_ms, count, received_at, id,
+           CASE WHEN guest_runtime <> '__unknown__' AND guest_outcome <> 'missing'
+                THEN guest_duration_ms END AS guest_ms
+    FROM request_telemetry
+    WHERE app_id = sqlc.arg('app_id')
+      AND account_id = sqlc.arg('account_id')
+      AND (sqlc.narg('deployment_id')::uuid IS NULL OR deployment_id = sqlc.narg('deployment_id')::uuid)
+      AND received_at >= sqlc.arg('received_from')::timestamptz
+      AND received_at < sqlc.arg('received_until')::timestamptz
+      AND (sqlc.arg('route')::text = '' OR route = sqlc.arg('route')::text)
+      AND (sqlc.arg('method')::text = '' OR request_analytics_method(method) = sqlc.arg('method')::text)
+      AND (COALESCE(cardinality(sqlc.arg('matched_minutes')::timestamptz[]), 0) = 0
+        OR date_bin(interval '1 minute', received_at, 'epoch'::timestamptz) = ANY(sqlc.arg('matched_minutes')::timestamptz[]))
+      AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50001
+), samples AS (
+    SELECT CASE execution_path
+               WHEN 'warm' THEN 'warm'
+               WHEN 'snapshot_restore' THEN 'snapshot_restore'
+               WHEN 'fresh_boot' THEN 'fresh_boot'
+               ELSE 'unknown'
+           END::text AS path,
+           execution_wake_id, wake_wait_ms, guest_ms, latency_ms, count, received_at, id
+    FROM recent
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), cohorts AS (
+    SELECT path, SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE latency_ms > sqlc.arg('budget_ms')::int), 0)::bigint AS over_budget,
+           COUNT(DISTINCT NULLIF(execution_wake_id, ''))::bigint AS observed_wakes,
+           COALESCE(MAX(NULLIF(execution_wake_id, '')), '')::text AS example_wake_id
+    FROM samples
+    GROUP BY path
+), stages AS (
+    SELECT path, id, received_at, count, 'wake_wait'::text AS kind, wake_wait_ms AS ms
+    FROM samples
+    WHERE path IN ('snapshot_restore', 'fresh_boot') AND NULLIF(execution_wake_id, '') IS NOT NULL
+    UNION ALL
+    SELECT path, id, received_at, count, 'guest_execution'::text, guest_ms
+    FROM samples
+    WHERE guest_ms IS NOT NULL
+), distributions AS (
+    SELECT path, 'latency'::text AS kind, latency_ms AS ms, SUM(count)::bigint AS weight
+    FROM samples
+    GROUP BY path, latency_ms
+    UNION ALL
+    SELECT path, kind, ms, SUM(count)::bigint
+    FROM stages
+    GROUP BY path, kind, ms
+), ranks AS (
+    SELECT path, kind, ms,
+           SUM(weight) OVER (PARTITION BY path, kind ORDER BY ms) AS cumulative,
+           SUM(weight) OVER (PARTITION BY path, kind) AS total
+    FROM distributions
+), percentiles AS (
+    SELECT path,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'latency' AND cumulative * 100 >= total * 95), 0)::int AS p95_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'wake_wait' AND cumulative * 100 >= total * 95), 0)::int AS p95_wake_wait_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'guest_execution' AND cumulative * 100 >= total * 95), 0)::int AS p95_guest_ms,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'wake_wait'), 0)::bigint AS wake_measured_requests,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'guest_execution'), 0)::bigint AS guest_measured_requests
+    FROM ranks
+    GROUP BY path
+)
+SELECT cohorts.path, requests, over_budget, observed_wakes, example_wake_id,
+       p95_ms, p95_wake_wait_ms, p95_guest_ms, wake_measured_requests, guest_measured_requests,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'wake_wait'
+           ORDER BY ABS(ms - p95_wake_wait_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_wake_request_id,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'guest_execution'
+           ORDER BY ABS(ms - p95_guest_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_guest_request_id,
+       ((SELECT COUNT(*) FROM recent) > 50000)::bool AS truncated
+FROM cohorts
+JOIN percentiles USING (path)
+ORDER BY cohorts.path;
+
+-- name: RequestTelemetrySlowRoutes :many
+-- Scope pairs are selected by authorization, not caller-supplied app IDs.
+-- Bound how much each app can contribute before ranking the workspace.
+WITH scope AS (
+    SELECT unnest(sqlc.arg('app_ids')::uuid[]) AS app_id,
+           unnest(sqlc.arg('account_ids')::uuid[]) AS account_id
+), recent AS (
+    SELECT scope.app_id, r.*
+    FROM scope
+    CROSS JOIN LATERAL (
+        SELECT id, received_at, route, request_analytics_method(method) AS method,
+               latency_ms, count, execution_path, execution_wake_id,
+               row_number() OVER (ORDER BY received_at DESC, id DESC) AS app_row
+        FROM request_telemetry
+        WHERE app_id = scope.app_id AND account_id = scope.account_id
+          AND received_at >= sqlc.arg('received_from')::timestamptz
+          AND received_at < sqlc.arg('received_until')::timestamptz
+          AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+          AND (left(route, 1) = '/' OR left(split_part(route, ' ', 2), 1) = '/')
+        ORDER BY received_at DESC, id DESC
+        LIMIT 5001
+    ) r
+), samples AS (
+    SELECT app_id, route, method, count,
+           latency_ms > sqlc.arg('budget_ms')::int AS breached,
+           execution_path, NULLIF(execution_wake_id, '') AS execution_wake_id
+    FROM recent
+    WHERE app_row <= 5000
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), routes AS (
+    SELECT app_id, route, method,
+           SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE breached), 0)::bigint AS over_budget,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot') AND execution_wake_id IS NOT NULL
+           ), 0)::bigint AS over_budget_after_wake,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND (
+                   execution_path <> 'warm'
+                   AND (execution_path NOT IN ('snapshot_restore', 'fresh_boot') OR execution_wake_id IS NULL)
+               )
+           ), 0)::bigint AS over_budget_unknown,
+           COUNT(DISTINCT execution_wake_id) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot')
+           )::bigint AS observed_wakes
+    FROM samples
+    GROUP BY app_id, route, method
+    HAVING bool_or(breached)
+    ORDER BY over_budget DESC, requests DESC, app_id, route, method
+    LIMIT 26
+), summary AS (
+    SELECT (COUNT(*) > 50000 OR COALESCE(bool_or(app_row > 5000), false))::bool AS sample_truncated,
+           (SELECT COALESCE(SUM(count), 0)::bigint FROM samples) AS represented_requests,
+           ((SELECT COUNT(*) FROM routes) > 25)::bool AS more_routes
+    FROM recent
+)
+SELECT COALESCE(routes.app_id::text, '')::text AS app_id,
+       COALESCE(routes.route, '')::text AS route,
+       COALESCE(routes.method, '')::text AS method,
+       COALESCE(routes.requests, 0)::bigint AS requests,
+       COALESCE(routes.over_budget, 0)::bigint AS over_budget,
+       COALESCE(routes.over_budget_after_wake, 0)::bigint AS over_budget_after_wake,
+       COALESCE(routes.over_budget_unknown, 0)::bigint AS over_budget_unknown,
+       COALESCE(routes.observed_wakes, 0)::bigint AS observed_wakes,
+       summary.sample_truncated, summary.represented_requests, summary.more_routes
+FROM summary
+LEFT JOIN routes ON true
+ORDER BY over_budget DESC, requests DESC, app_id, route, method
+LIMIT 25;
 
 -- name: ListRequestTelemetryByPlatformTenant :many
 -- Cross-app support view for a platform customer. Always constrain by both
@@ -3944,7 +4105,10 @@ WHERE app_id = $1
   -- Route labels carry their method ("GET /checkout"). A filter that is a
   -- bare path ("/checkout") matches the path under every method.
   AND (sqlc.arg('route')::text = '' OR route = sqlc.arg('route')::text
-       OR (left(sqlc.arg('route')::text, 1) = '/' AND split_part(route, ' ', 2) = sqlc.arg('route')::text))
+       OR (sqlc.arg('method')::text = '' AND left(sqlc.arg('route')::text, 1) = '/'
+           AND split_part(route, ' ', 2) = sqlc.arg('route')::text))
+  AND (sqlc.arg('method')::text = '' OR request_analytics_method(method) = sqlc.arg('method')::text)
+  AND (sqlc.arg('min_status')::int = 0 OR status >= sqlc.arg('min_status')::int)
   -- Filters are explicit query parameters so sqlc keeps the generated
   -- params stable. The cursor stores the same values and the handler
   -- rejects a page walk when they change.
@@ -4861,17 +5025,17 @@ LEFT JOIN guest_cpu_percentiles USING (dimension, method)
 ORDER BY totals.requests DESC, totals.dimension ASC, totals.method ASC;
 
 -- name: RequestTelemetryAnalyticsTimeseries :many
--- Zero-filled UTC hourly request analytics for customer charts. The
+-- Zero-filled UTC time bucket request analytics for customer charts. The
 -- recorder collapses rows by count, so all totals and percentile ranks
 -- expand that weight rather than counting stored rows.
 WITH buckets AS (
     SELECT generate_series(
-        date_bin('1 hour', sqlc.arg('received_at')::timestamptz, 'epoch'::timestamptz),
-        date_bin('1 hour', sqlc.arg('received_at_2')::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
-        interval '1 hour'
+        date_bin(make_interval(mins => COALESCE(NULLIF(sqlc.arg('bucket_minutes')::int, 0), 60)), sqlc.arg('received_at')::timestamptz, 'epoch'::timestamptz),
+        date_bin(make_interval(mins => COALESCE(NULLIF(sqlc.arg('bucket_minutes')::int, 0), 60)), sqlc.arg('received_at_2')::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
+        make_interval(mins => COALESCE(NULLIF(sqlc.arg('bucket_minutes')::int, 0), 60))
     )::timestamptz AS bucket_start
 ), filtered AS (
-    SELECT date_bin('1 hour', received_at, 'epoch'::timestamptz) AS bucket_start,
+    SELECT date_bin(make_interval(mins => COALESCE(NULLIF(sqlc.arg('bucket_minutes')::int, 0), 60)), received_at, 'epoch'::timestamptz) AS bucket_start,
            latency_ms,
            cold_boot,
            status,
@@ -4889,6 +5053,11 @@ WITH buckets AS (
            SUM(request_count)::bigint AS sample_count
     FROM filtered
     GROUP BY bucket_start, latency_ms
+    UNION ALL
+    SELECT NULL::timestamptz, latency_ms, SUM(request_count)::bigint
+    FROM filtered
+    WHERE sqlc.arg('route')::text <> ''
+    GROUP BY latency_ms
 ), ranked AS (
     SELECT bucket_start,
            latency_ms,
@@ -4910,6 +5079,13 @@ WITH buckets AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots
     FROM filtered
     GROUP BY bucket_start
+    UNION ALL
+    SELECT NULL::timestamptz,
+           COALESCE(SUM(request_count), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE status >= 400), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint
+    FROM filtered
+    WHERE sqlc.arg('route')::text <> ''
 )
 SELECT b.bucket_start,
        COALESCE(t.requests, 0)::bigint AS requests,
@@ -4921,7 +5097,14 @@ SELECT b.bucket_start,
 FROM buckets AS b
 LEFT JOIN totals AS t USING (bucket_start)
 LEFT JOIN percentiles AS p USING (bucket_start)
-ORDER BY b.bucket_start ASC;
+UNION ALL
+-- The null bucket carries whole-window ranks from the same filtered rows.
+SELECT t.bucket_start, t.requests, t.error_requests, t.cold_boots,
+       COALESCE(p.p50_ms, 0)::int, COALESCE(p.p95_ms, 0)::int, COALESCE(p.p99_ms, 0)::int
+FROM totals AS t
+LEFT JOIN percentiles AS p ON p.bucket_start IS NULL
+WHERE t.bucket_start IS NULL AND sqlc.arg('route')::text <> ''
+ORDER BY bucket_start ASC NULLS LAST;
 
 -- name: RequestTelemetryAnalyticsTimeseriesGrouped :many
 -- Zero-filled hourly series for a bounded top-N analytics dimension. The
@@ -19120,6 +19303,11 @@ SELECT id::text FROM route_health_history
  WHERE deployment_id = sqlc.arg(deployment_id)::text::uuid AND app_id = sqlc.arg(app_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  AND decision_key = sqlc.arg(decision_key) AND NOT EXISTS (SELECT 1 FROM inserted)
 LIMIT 1;
+
+-- name: ReadRouteHealthHistoryByKey :one
+SELECT entry FROM route_health_history
+ WHERE deployment_id = sqlc.arg(deployment_id)::text::uuid AND app_id = sqlc.arg(app_id)::text::uuid
+ AND account_id = sqlc.arg(account_id)::text::uuid AND decision_key = sqlc.arg(decision_key);
 
 -- name: PruneRouteHealthHistory :exec
 DELETE FROM route_health_history WHERE id IN (

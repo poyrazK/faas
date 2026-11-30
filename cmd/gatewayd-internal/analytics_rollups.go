@@ -24,13 +24,18 @@ type analyticsRollupClient interface {
 func shipAnalyticsRollups(ctx context.Context, cli analyticsRollupClient, batchID uuid.UUID, nodeID string, rows []state.RequestAnalyticsRollup) error {
 	req := &apidpb.AddRequestAnalyticsRollupsRequest{BatchId: batchID.String(), NodeId: nodeID, Rows: make([]*apidpb.RequestAnalyticsRollupRow, 0, len(rows))}
 	for _, r := range rows {
-		req.Rows = append(req.Rows, &apidpb.RequestAnalyticsRollupRow{
+		row := &apidpb.RequestAnalyticsRollupRow{
 			AccountId: r.AccountID.String(), AppId: r.AppID.String(), DeploymentId: r.DeploymentID.String(),
 			BucketStartUnix: r.BucketStart.Unix(), DimensionKind: r.DimensionKind, Dimension: r.Dimension,
 			Method: r.Method, Status: int32(r.Status), Requests: r.Requests, ErrorRequests: r.ErrorRequests,
 			ColdBoots: r.ColdBoots, RequestTimeMs: r.RequestTimeMS, LatencyMaxMs: r.LatencyMaxMS,
 			LatencyHist: append([]int64(nil), r.LatencyHist[:]...),
-		})
+		}
+		if state.RequestAnalyticsExecutionPath(r.DimensionKind) != "" {
+			req.ExecutionPathRows = append(req.ExecutionPathRows, row)
+		} else {
+			req.Rows = append(req.Rows, row)
+		}
 	}
 	_, err := cli.AddRequestAnalyticsRollups(ctx, req)
 	switch status.Code(err) {
