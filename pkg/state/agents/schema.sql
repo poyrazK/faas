@@ -248,6 +248,8 @@ CREATE TABLE sandbox_sessions (
  closed_at timestamptz,
  workspace_snapshot_id uuid,
  template_id uuid,
+ browser_profile_id uuid,
+ browser_profile_mode text,
  image_ref text,
  image_job_id uuid,
  egress_allow text[],
@@ -321,6 +323,7 @@ CREATE TABLE sandbox_storage_hours (
  capture_bytes bigint NOT NULL CHECK (capture_bytes >= 0),
  volume_bytes bigint NOT NULL CHECK (volume_bytes >= 0),
  created_at timestamptz NOT NULL DEFAULT now(),
+ browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
  PRIMARY KEY (account_id, hour)
 );
 CREATE TABLE agent_sandbox_task_calls (
@@ -401,6 +404,31 @@ CREATE TABLE sandbox_workspace_snapshots (
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz
+);
+CREATE TABLE sandbox_browser_profiles (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ generation integer NOT NULL DEFAULT 0,
+ storage_key text,
+ sealed_key bytea,
+ bytes bigint NOT NULL DEFAULT 0,
+ sha256 text,
+ writer_session_id uuid,
+ delete_requested_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_browser_profile_saves (
+ id uuid PRIMARY KEY,
+ profile_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ storage_key text NOT NULL,
+ reserved_bytes bigint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE sandbox_ports (
  sandbox_id uuid NOT NULL,

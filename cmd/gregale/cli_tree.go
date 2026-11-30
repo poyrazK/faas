@@ -177,6 +177,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser", "sandbox-browser"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -730,6 +732,15 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres resize status", "postgres resize-status"},
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
+	// #8278's diagnosis and restore drill commands: drills are a group, an
+	// incident report is read with get, and a preflight is `check`.
+	{"postgres drill run", "postgres restore-drill-run"},
+	{"postgres drill status", "postgres restore-drill-status"},
+	{"postgres drill list", "postgres restore-drill-list"},
+	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill plan", "postgres restore-drill-plan"},
+	{"postgres incident get", "postgres incident"},
+	{"postgres migration check", "postgres migration preflight"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.

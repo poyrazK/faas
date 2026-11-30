@@ -30,6 +30,43 @@ func (s *sandboxServer) openWorkspace(field, p string) (*os.Root, string, error)
 	return root, rel, nil
 }
 
+// openArea opens an archive operation's area: the workspace, or the
+// browser profile's staging area, which it creates owned by the session's
+// user under a root-owned parent.
+func (s *sandboxServer) openArea(req sandboxproto.Request) (*os.Root, string, error) {
+	if req.Area != sandboxproto.AreaBrowserProfile {
+		return s.openWorkspace("path", req.Path)
+	}
+	rel, ok := sandboxproto.WorkspacePath(s.profileArea, req.Path)
+	if !ok {
+		return nil, "", sandboxError(sandboxproto.CodeOutsideWorkspace, "path %q is outside the browser profile area", req.Path)
+	}
+	unavailable := &sandboxproto.GuestError{Code: sandboxproto.CodeInternal, Message: "the browser profile area is unavailable"}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.MkdirAll(path.Dir(s.profileArea), 0o755); err != nil {
+		return nil, "", unavailable
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.Mkdir(s.profileArea, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, "", unavailable
+	}
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if info, err := os.Lstat(s.profileArea); err != nil || !info.IsDir() {
+		return nil, "", unavailable
+	}
+	if s.owner >= 0 {
+		//nolint:forbidigo // a fixed guest path guest-init owns
+		if err := os.Lchown(s.profileArea, s.owner, s.owner); err != nil {
+			return nil, "", unavailable
+		}
+	}
+	root, err := os.OpenRoot(s.profileArea)
+	if err != nil {
+		return nil, "", unavailable
+	}
+	return root, rel, nil
+}
+
 // fileOp runs a files operation.
 func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	root, rel, err := s.openWorkspace("path", req.Path)
