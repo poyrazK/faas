@@ -958,6 +958,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_RESTORE_RESEED_THREAD` | vmmd | `dropin` |  |  | `` | boolean switch booting app VMs whose Node processes answer the restore reseed barrier from a native thread (ADR-20261024105607); code default off; ansible vmmd_restore_reseed_thread (group_vars/compute_nodes, true) renders zz-faas-restore-speedups.conf in node_join.yml |
 | `FAAS_RETENTION_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_ROLLUP_INTERVAL` | meterd | `default` |  |  | `` |  |
+| `FAAS_ROUTE_MONITOR_REGRESSION_SHADOW` | apid, shared | `default` |  | 0 | `` | `1` makes the route monitor also evaluate and save the shadow route regression comparison (release vs previous healthy window) after each production check; it never changes notifications or rollbacks; default off |
 | `FAAS_ROUTE_PROBE_URL` | apid | `dropin` |  |  | `url` | public origin for ADR-847 synthetic route probes; unset disables probes |
 | `FAAS_ROUTE_RESOURCE_PEAKS` | gatewayd-internal, vmmd | `default` |  |  | `` | `0` stops vmmd sending guest resource minutes and the gateway sending per-instance route minutes to apid (ADR-20261121170000); whether an app's minutes are kept is the route_resource_peaks platform flag |
 | `FAAS_RUNTIME_KIND` | guest | `guest` |  |  | `` |  |

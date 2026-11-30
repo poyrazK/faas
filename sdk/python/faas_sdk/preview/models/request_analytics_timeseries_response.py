@@ -25,6 +25,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.request_analytics_timeseries_point import RequestAnalyticsTimeseriesPoint
     from ..models.request_analytics_timeseries_series import RequestAnalyticsTimeseriesSeries
+    from ..models.request_analytics_window_totals import RequestAnalyticsWindowTotals
 
 
 T = TypeVar("T", bound="RequestAnalyticsTimeseriesResponse")
@@ -32,7 +33,7 @@ T = TypeVar("T", bound="RequestAnalyticsTimeseriesResponse")
 
 @_attrs_define
 class RequestAnalyticsTimeseriesResponse:
-    """Zero-filled UTC hourly request analytics for
+    """Zero-filled UTC request analytics for
     `GET /v1/apps/{slug}/analytics/timeseries`. The effective window is
     half-open [from, until) and bounded by plan retention.
 
@@ -42,9 +43,9 @@ class RequestAnalyticsTimeseriesResponse:
     since: str
     """Effective series lookback after retention clamping."""
     from_: datetime.datetime
-    """First instant represented by the hourly series."""
+    """First instant represented by the series."""
     until: datetime.datetime
-    """Exclusive end instant represented by the hourly series."""
+    """Exclusive end instant represented by the series."""
     window_clamped: bool
     """Indicates the series start was limited by plan retention."""
     bucket: RequestAnalyticsTimeseriesResponseBucket
@@ -56,6 +57,9 @@ class RequestAnalyticsTimeseriesResponse:
     """Exact bounded route-label filter when a route-level series was requested."""
     method: RequestAnalyticsTimeseriesResponseMethod | Unset = UNSET
     """Exact method filter when a route-level series was requested."""
+    window_totals: RequestAnalyticsWindowTotals | Unset = UNSET
+    """Whole-window totals for the selected route and method. Percentiles are computed over the combined request
+    population."""
     group_by: RequestAnalyticsTimeseriesResponseGroupBy | Unset = UNSET
     series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
     telemetry_complete: bool | Unset = UNSET
@@ -90,6 +94,10 @@ class RequestAnalyticsTimeseriesResponse:
         method: str | Unset = UNSET
         if not isinstance(self.method, Unset):
             method = self.method
+
+        window_totals: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.window_totals, Unset):
+            window_totals = self.window_totals.to_dict()
 
         group_by: str | Unset = UNSET
         if not isinstance(self.group_by, Unset):
@@ -129,6 +137,8 @@ class RequestAnalyticsTimeseriesResponse:
             field_dict["route"] = route
         if method is not UNSET:
             field_dict["method"] = method
+        if window_totals is not UNSET:
+            field_dict["window_totals"] = window_totals
         if group_by is not UNSET:
             field_dict["group_by"] = group_by
         if series is not UNSET:
@@ -144,6 +154,7 @@ class RequestAnalyticsTimeseriesResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.request_analytics_timeseries_point import RequestAnalyticsTimeseriesPoint
         from ..models.request_analytics_timeseries_series import RequestAnalyticsTimeseriesSeries
+        from ..models.request_analytics_window_totals import RequestAnalyticsWindowTotals
 
         d = dict(src_dict)
         slug = d.pop("slug")
@@ -175,6 +186,13 @@ class RequestAnalyticsTimeseriesResponse:
             method = UNSET
         else:
             method = check_request_analytics_timeseries_response_method(_method)
+
+        _window_totals = d.pop("window_totals", UNSET)
+        window_totals: RequestAnalyticsWindowTotals | Unset
+        if isinstance(_window_totals, Unset):
+            window_totals = UNSET
+        else:
+            window_totals = RequestAnalyticsWindowTotals.from_dict(_window_totals)
 
         _group_by = d.pop("group_by", UNSET)
         group_by: RequestAnalyticsTimeseriesResponseGroupBy | Unset
@@ -214,6 +232,7 @@ class RequestAnalyticsTimeseriesResponse:
             as_of=as_of,
             route=route,
             method=method,
+            window_totals=window_totals,
             group_by=group_by,
             series=series,
             telemetry_complete=telemetry_complete,

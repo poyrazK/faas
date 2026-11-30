@@ -67,6 +67,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/deployments":                     authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/deployments/latest":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/deployments/{id}/summary":        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/deployments/{id}/efficiency":     authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/deployments":                    authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/{id}/cancel":        authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/deployments/clear-obsolete":     authz.OrgActionDeployApp,
@@ -148,6 +149,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}":                       authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history":               authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history/{decision_id}": authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/impact":                authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/investigation":         authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/alert-rollbacks":                                             authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/alert-rollbacks/{fire}":                                      authz.OrgActionReadApp,
@@ -228,11 +230,14 @@ var routeActions = map[string]authz.OrgAction{
 	// Metrics and request analytics are aggregates the app page already
 	// shows every member who can read the app. Unreviewed, they answered
 	// only the app's creator, and only while an owner or admin.
-	"GET /v1/apps/{slug}/metrics":                   authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/analytics":                 authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/analytics/timeseries":      authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/analytics/route-customers": authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/analytics/route-resources": authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/metrics":                          authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics":                        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics/execution-paths":        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics/execution-path-history": authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics/timeseries":             authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics/route-customers":        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/analytics/route-resources":        authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/mcp-tool-insights":                authz.OrgActionReadApp,
 	// A route split creates an app, writes edge rules, resizes and may
 	// delete the app it made; it takes the strictest of those (owner,
 	// admin), as edge rules and app deletion do (ADR-20261121170000
@@ -241,7 +246,6 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/route-splits":         authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-splits/{id}":    authz.OrgActionReadApp,
 	"DELETE /v1/apps/{slug}/route-splits/{id}": authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/mcp-tool-insights":    authz.OrgActionReadApp,
 
 	// Credentials a company app issues (ADR-20261026151103 amendment 1).
 	// Each one is shown once to the member who mints or sets it and keeps

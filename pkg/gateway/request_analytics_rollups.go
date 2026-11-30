@@ -132,10 +132,14 @@ func (g *requestAnalyticsRollups) count(row RequestTelemetryRow) bool {
 	if !g.active.Load() {
 		return false
 	}
+	path := row.ExecutionPath
+	if state.RequestAnalyticsExecutionPathKind(path) == "" {
+		path = "unknown"
+	}
 	return g.agg.Add(requestanalytics.Row{
 		AccountID: row.AccountID, AppID: row.AppID, DeploymentID: row.DeploymentID,
 		ReceivedAt: row.ReceivedAt, Route: row.Route, Method: row.Method, Status: row.Status,
-		LatencyMS: row.LatencyMS, Count: normalizedRequestTelemetryCount(row.Count), ColdBoot: row.ColdBoot,
+		LatencyMS: row.LatencyMS, Count: normalizedRequestTelemetryCount(row.Count), ColdBoot: row.ColdBoot, ExecutionPath: path,
 		Country: row.Country, ReferrerHost: row.ReferrerHost, UAFamily: row.UAFamily, ConsumerID: consumer,
 	}) == requestanalytics.Added
 }

@@ -4583,6 +4583,9 @@ type APIKeyResponse struct {
 	Status        string   `json:"status,omitempty"`          // "active"|"grace"|"revoked"
 	RevokedAt     string   `json:"revoked_at,omitempty"`      // RFC3339
 	RotatedFromID string   `json:"rotated_from_id,omitempty"` // predecessor key id
+	// Role is the organization role an organization-owned key acts with;
+	// absent on personal keys (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Plaintext appears ONLY on the create + rotate responses, never persisted.
 	Plaintext string `json:"plaintext,omitempty"`
 	// Projects are the slugs of the projects an agent key is limited to;
@@ -4716,6 +4719,10 @@ type CreateKeyRequest struct {
 type CreateOrgAPIKeyRequest struct {
 	Label  string   `json:"label,omitempty"`
 	Scopes []string `json:"scopes,omitempty"`
+	// Role is the organization role the key acts with: admin, developer,
+	// viewer or billing. Absent means the creator's role, an owner's as
+	// admin (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Projects limits an agent key to these projects' apps, by slug
 	// (ADR-20261104085712).
 	Projects []string `json:"projects,omitempty"`
@@ -12087,6 +12094,8 @@ type DebugGuestExecutionEvidence struct {
 type DebugTelemetryListFilters struct {
 	DeploymentID string `json:"deployment_id,omitempty"`
 	Status       int    `json:"status,omitempty"`
+	MinStatus    int    `json:"min_status,omitempty"`
+	Method       string `json:"method,omitempty"`
 	ColdBoot     *bool  `json:"cold_boot,omitempty"`
 	ConsumerID   string `json:"consumer_id,omitempty"`
 	MinLatencyMS int    `json:"min_latency_ms,omitempty"`
@@ -12097,10 +12106,14 @@ type DebugTelemetryListFilters struct {
 // the previous response's NextCursor. Zero values preserve the endpoint
 // defaults. Limit is bounded by the API to 1..200 when supplied.
 type DebugTelemetryListOptions struct {
+	From         string
+	Until        string
 	Since        string
 	Route        string
 	DeploymentID string
 	Status       int
+	MinStatus    int
+	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
 	MinLatencyMS int
@@ -12112,6 +12125,8 @@ type DebugTelemetryListOptions struct {
 // server applies the plan retention cap before reading rows and accepts only
 // ndjson or csv as the format.
 type DebugTelemetryExportOptions struct {
+	From   string
+	Until  string
 	Since  string
 	Route  string
 	Format string
@@ -12119,6 +12134,8 @@ type DebugTelemetryExportOptions struct {
 	// The request list's filters, with the same meaning.
 	DeploymentID string
 	Status       int
+	MinStatus    int
+	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
 	MinLatencyMS int
@@ -12937,12 +12954,60 @@ type RequestAnalyticsTimeseriesPoint struct {
 	P99MS         int     `json:"p99_ms"`
 }
 
+// RequestAnalyticsWindowTotals folds the exact route's full window, including
+// weighted latency percentiles computed over the combined request population.
+type RequestAnalyticsWindowTotals struct {
+	Requests      int64   `json:"requests"`
+	ErrorRequests int64   `json:"error_requests"`
+	ErrorRatePct  float64 `json:"error_rate_pct"`
+	ColdBoots     int64   `json:"cold_boots"`
+	P50MS         int     `json:"p50_ms"`
+	P95MS         int     `json:"p95_ms"`
+	P99MS         int     `json:"p99_ms"`
+}
+
 // RequestAnalyticsTimeseriesSeries is one zero-filled hourly series for a
 // selected top-N analytics group.
 type RequestAnalyticsTimeseriesSeries struct {
 	Value  string                            `json:"value"`
 	Method string                            `json:"method,omitempty"`
 	Points []RequestAnalyticsTimeseriesPoint `json:"points"`
+}
+
+// RequestExecutionCohort summarizes retained requests with the same wake
+// evidence. ObservedWakes counts distinct wake IDs in that cohort and window.
+type RequestExecutionCohort struct {
+	Path           string                  `json:"path"`
+	Requests       int64                   `json:"requests"`
+	OverBudget     int64                   `json:"over_budget"`
+	P95MS          int                     `json:"p95_ms"`
+	P95WakeWaitMS  *int                    `json:"p95_wake_wait_ms,omitempty"`
+	ObservedWakes  int64                   `json:"observed_wakes"`
+	ExampleWakeID  string                  `json:"example_wake_id,omitempty"`
+	WakeWait       *RequestExecutionTiming `json:"wake_wait,omitempty"`
+	GuestExecution *RequestExecutionTiming `json:"guest_execution,omitempty"`
+}
+
+// RequestExecutionTiming includes only retained requests with a recorded
+// measurement. The example is a retained row nearest its weighted p95.
+type RequestExecutionTiming struct {
+	P95MS            int    `json:"p95_ms"`
+	MeasuredRequests int64  `json:"measured_requests"`
+	ExampleRequestID string `json:"example_request_id"`
+}
+
+// RequestExecutionPathsResponse describes the retained sample used for the cohorts.
+type RequestExecutionPathsResponse struct {
+	From              string                   `json:"from"`
+	Until             string                   `json:"until"`
+	DeploymentID      string                   `json:"deployment_id,omitempty"`
+	WindowClamped     bool                     `json:"window_clamped"`
+	BudgetMS          int                      `json:"budget_ms"`
+	Truncated         bool                     `json:"truncated"`
+	Cohorts           []RequestExecutionCohort `json:"cohorts"`
+	TelemetryComplete *bool                    `json:"telemetry_complete,omitempty"`
+	TelemetryGaps     []string                 `json:"telemetry_gaps,omitempty"`
+	MatchedMinutes    []time.Time              `json:"matched_minutes,omitempty"`
 }
 
 // RequestAnalyticsTimeseriesResponse is the zero-filled hourly series used
@@ -12959,6 +13024,7 @@ type RequestAnalyticsTimeseriesResponse struct {
 	WindowClamped bool                               `json:"window_clamped"`
 	Bucket        string                             `json:"bucket"`
 	Points        []RequestAnalyticsTimeseriesPoint  `json:"points"`
+	WindowTotals  *RequestAnalyticsWindowTotals      `json:"window_totals,omitempty"`
 	Series        []RequestAnalyticsTimeseriesSeries `json:"series,omitempty"`
 	AsOf          string                             `json:"as_of"`
 	// TelemetryComplete and TelemetryGaps match RequestAnalyticsResponse.

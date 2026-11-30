@@ -74,6 +74,20 @@ func renderTestComparisonMarkdown(comparison testReportComparison) string {
 			out.WriteString("\n")
 		}
 	}
+	if len(comparison.Efficiency) != 0 {
+		out.WriteString("## Release efficiency under the same staging load\n\n")
+		for _, row := range comparison.Efficiency {
+			fmt.Fprintf(&out, "- %s (attempt %d) · %s\n", markdownComparisonText(row.Pattern), row.Attempt, markdownComparisonText(row.Summary()))
+		}
+		out.WriteString("\n")
+	}
+	if len(comparison.EfficiencyRegression) != 0 {
+		out.WriteString("## Advisory compute regression check\n\n")
+		for _, check := range comparison.EfficiencyRegression {
+			fmt.Fprintf(&out, "- %s\n", markdownComparisonText(check.Summary()))
+		}
+		out.WriteString("\n")
+	}
 	renderTestActionComparisonMarkdown(&out, comparison)
 	renderTestObjectComparisonMarkdown(&out, comparison)
 	if comparison.PostgresStatus != "" {
@@ -98,7 +112,9 @@ func renderTestComparisonMarkdown(comparison testReportComparison) string {
 		}
 	}
 	if comparison.Gate == nil {
-		out.WriteString("No budget was supplied; metric changes are informational.\n\n")
+		if len(comparison.EfficiencyRegression) == 0 {
+			out.WriteString("No budget was supplied; metric changes are informational.\n\n")
+		}
 	} else {
 		fmt.Fprintf(&out, "## Regression budget: %s\n\n%d passed · %d failed · %d inconclusive\n\n",
 			strings.ToUpper(comparison.Gate.Status), comparison.Gate.Passed, comparison.Gate.Failed, comparison.Gate.Inconclusive)
