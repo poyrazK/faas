@@ -19161,6 +19161,8 @@
     "columns": [
       "account_id",
       "browser",
+      "browser_profile_id",
+      "browser_profile_mode",
       "close_requested_at",
       "closed_at",
       "created_at",
@@ -19267,6 +19269,7 @@
     "table": "sandbox_storage_hours",
     "columns": [
       "account_id",
+      "browser_profile_bytes",
       "capture_bytes",
       "created_at",
       "hour",
@@ -22664,6 +22667,7 @@
       "exit_code",
       "finished_at",
       "id",
+      "idempotency_key",
       "issued_at",
       "kind",
       "output",
@@ -24368,6 +24372,39 @@
       "trigger_snapshot",
       "updated_at",
       "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_profiles",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "delete_requested_at",
+      "generation",
+      "id",
+      "last_used_at",
+      "name",
+      "sealed_key",
+      "sha256",
+      "storage_key",
+      "updated_at",
+      "writer_session_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_profile_saves",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "profile_id",
+      "reserved_bytes",
+      "sandbox_id",
+      "state",
+      "storage_key"
     ],
     "kind": "operational"
   }

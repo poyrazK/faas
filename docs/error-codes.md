@@ -2754,13 +2754,13 @@ See [Authentication](auth.md#app-access-control).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 

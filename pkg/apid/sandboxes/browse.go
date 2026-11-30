@@ -178,8 +178,13 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrValidation("seq must be an action's sequence number, from 1"))
 		return
 	}
+	wait, prob := actionWait(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	id := r.PathValue("id")
-	res, err := store.SandboxActionResult(r.Context(), acct.ID, id, seq)
+	res, err := h.waitForAction(r.Context(), store, acct.ID, id, seq, wait)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.action.get", err))
 		return
@@ -191,7 +196,11 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 // when the command exited 0 with JSON, its output as text otherwise.
 func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) api.SandboxActionResult {
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
-		Direction: res.Args.Direction, State: res.State, ExitCode: res.ExitCode}
+		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
+		Tab: res.Args.Tab, State: res.State, ExitCode: res.ExitCode}
+	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
+		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
+	}
 	switch {
 	case res.ExitCode != nil && *res.ExitCode == 0 && json.Valid(res.Output):
 		out.Result = json.RawMessage(res.Output)

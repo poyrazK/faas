@@ -8383,7 +8383,7 @@ recorded metadata and leaves the database idle.
 `gregale_check_postgres_restore_drill` takes `app`, a bound `database`, a
 required `max_age` such as `7d`, and optional `project` and `environment`.
 It requires `postgres:read` and consent for the selected app and environment.
-It returns the same server verdict as `gregale postgres restore-drill check`,
+It returns the same server verdict as `gregale postgres drill check`,
 including `passed`, a stable result code, and the relevant run and cleanup
 details. It reads recorded metadata and leaves the database idle.
 

@@ -4555,7 +4555,7 @@ func TestAsyncInvoke_FreeRejected(t *testing.T) {
 
 // TestQueueSend_RejectsAtLimit confirms the plan's MaxQueueDepth cap is
 // enforced on the way in: the send that fills the queue is accepted and the
-// next is a 403 with the plan_queue_depth code. The cap comes from
+// next is a 429 with the plan_queue_depth code and a Retry-After. The cap comes from
 // pkg/api/limits.go (ADR-20261022105723 raised Hobby to 10,000), so all but
 // the last slot are queued through the store.
 func TestQueueSend_RejectsAtLimit(t *testing.T) {
@@ -4574,8 +4574,8 @@ func TestQueueSend_RejectsAtLimit(t *testing.T) {
 	}
 	// The next send is rejected.
 	rec = e.do(t, "POST", "/v1/apps/myapp/queues/send", api.QueueSendRequest{}, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("status = %d Retry-After %q, want 429 with Retry-After; body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
 	}
 	var prob api.Problem
 	if err := json.Unmarshal(rec.Body.Bytes(), &prob); err != nil {

@@ -19,7 +19,7 @@ func cmdPostgresRestoreDrillPlan(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale postgres restore-drill plan DATABASE [--point-in-time RFC3339] [--expect-table SCHEMA.TABLE]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres drill plan DATABASE [--point-in-time RFC3339] [--expect-table SCHEMA.TABLE]", "postgres")
 		return 1
 	}
 	request, err := api.ParseManagedPostgresRestoreDrillPlanRequest(*point, *table)

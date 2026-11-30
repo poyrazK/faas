@@ -13,7 +13,7 @@ import (
 )
 
 func cmdPostgresRestoreDrillRun(args []string) int {
-	const usage = "usage: gregale postgres restore-drill run DATABASE --point-in-time RFC3339 [--expect-table SCHEMA.TABLE] [--run-id UUID] [--wait]"
+	const usage = "usage: gregale postgres drill run DATABASE --point-in-time RFC3339 [--expect-table SCHEMA.TABLE] [--run-id UUID] [--wait]"
 	fs := newFlagSet("postgres restore-drill-run", flag.ContinueOnError)
 	pointArg := fs.String("point-in-time", "", "restore timestamp in RFC3339")
 	table := fs.String("expect-table", "", "check that this schema.table can be read on the copy")
@@ -57,7 +57,7 @@ func cmdPostgresRestoreDrillRun(args []string) int {
 	run, err = waitForPostgresRestoreDrill(waitCtx, client, org, id, run, *interval)
 	result := printPostgresRestoreDrill(run)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "Could not finish waiting for restore drill %s. Read its status with gregale postgres restore-drill status %s %s.\n", *runID, id, *runID)
+		_, _ = fmt.Fprintf(os.Stderr, "Could not finish waiting for restore drill %s. Read its status with gregale postgres drill status %s %s.\n", *runID, id, *runID)
 		return 1
 	}
 	if run.Status != "passed" {
@@ -68,7 +68,7 @@ func cmdPostgresRestoreDrillRun(args []string) int {
 
 func cmdPostgresRestoreDrillStatus(args []string) int {
 	if len(args) != 2 || !validPostgresRestoreDrillRunID(args[1]) {
-		PrintUsage(os.Stderr, "usage: gregale postgres restore-drill status DATABASE RUN_ID", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres drill status DATABASE RUN_ID", "postgres")
 		return 1
 	}
 	client, err := authedClient()
@@ -138,7 +138,7 @@ func cmdPostgresRestoreDrillList(args []string) int {
 	}
 	if fs.NArg() != 1 || *limit < 1 || *limit > api.ManagedPostgresRestoreDrillMaxLimit ||
 		*cursor != "" && !validPostgresRestoreDrillRunID(*cursor) {
-		PrintUsage(os.Stderr, "usage: gregale postgres restore-drill list DATABASE [--limit N] [--cursor UUID]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres drill list DATABASE [--limit N] [--cursor UUID]", "postgres")
 		return 1
 	}
 	client, err := authedClient()
@@ -180,7 +180,7 @@ func cmdPostgresRestoreDrillCheck(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || *maxAgeArg == "" {
-		PrintUsage(os.Stderr, "usage: gregale postgres restore-drill check DATABASE --max-age DURATION", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres drill check DATABASE --max-age DURATION", "postgres")
 		return 1
 	}
 	maxAge, err := api.ParseManagedPostgresRestoreDrillMaxAge(*maxAgeArg)
