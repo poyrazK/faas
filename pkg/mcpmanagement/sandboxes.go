@@ -88,7 +88,7 @@ type getSandboxArgs struct {
 }
 
 type createSandboxArgs struct {
-	Preset       string            `json:"preset,omitempty" jsonschema:"Platform image: codex, opencode, claude-code or code-interpreter (Python kernels for gregale_run_sandbox_code). Give one of preset, image or template"`
+	Preset       string            `json:"preset,omitempty" jsonschema:"Platform image: codex, opencode, claude-code, code-interpreter (Python kernels for gregale_run_sandbox_code) or desktop (a Linux desktop to see and drive with gregale_screenshot_sandbox_desktop and gregale_act_sandbox_desktop; Pro and Scale). Give one of preset, image or template"`
 	Image        string            `json:"image,omitempty" jsonschema:"Public OCI image reference to boot instead of a preset"`
 	Template     string            `json:"template,omitempty" jsonschema:"Name of a sandbox template of this account to boot instead of a preset"`
 	Kind         string            `json:"kind,omitempty" jsonschema:"ephemeral (default; ends when closed, idle or at its lifetime) or persistent (can pause with memory kept, resume and fork)"`
@@ -100,6 +100,7 @@ type createSandboxArgs struct {
 	LifetimeS    int               `json:"lifetime_s,omitempty" jsonschema:"Longest lifetime in seconds; default the plan's maximum"`
 	Labels       map[string]string `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
 	SnapshotID   string            `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
+	Resolution   string            `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
 	WaitSeconds  *int              `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
 }
 
@@ -247,6 +248,9 @@ func projectSandbox(sb api.Sandbox) sandboxView {
 		v.Next = "Resume it with gregale_resume_sandbox before running commands."
 	case "ready", "frozen":
 		v.Next = "Run commands with gregale_run_sandbox_command; close it with gregale_close_sandbox when done."
+		if sb.Preset == api.SandboxPresetDesktop {
+			v.Next = "See its screen with gregale_screenshot_sandbox_desktop and use it with gregale_act_sandbox_desktop; close it with gregale_close_sandbox when done."
+		}
 	}
 	return v
 }
@@ -449,7 +453,7 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 45")
 	}
 	req := api.CreateSandboxRequest{Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
-		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID}
+		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution}
 	switch a.Network {
 	case "":
 	case api.SandboxNetworkNone, api.SandboxNetworkRegistries, api.SandboxNetworkWeb:

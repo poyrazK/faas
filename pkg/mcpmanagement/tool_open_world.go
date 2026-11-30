@@ -17,6 +17,8 @@ var openWorldTools = map[string]bool{
 	"gregale_run_sandbox_command": true,
 	"gregale_run_sandbox_code":    true,
 	"gregale_expose_sandbox_port": true,
+	// A desktop opens URLs and runs browsers on the web.
+	"gregale_act_sandbox_desktop": true,
 }
 
 // toolOpenWorld is the explicit openWorldHint for a tool.

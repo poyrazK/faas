@@ -32,6 +32,8 @@ type sandboxAPI struct {
 	written  map[string]string
 	gone     bool
 	dataAuth []string
+	// execAnswer, when set, answers foreground execs instead of "hello".
+	execAnswer func(body map[string]any) (int, any)
 }
 
 func newSandboxAPI() *sandboxAPI {
@@ -44,6 +46,8 @@ func (f *sandboxAPI) session(id string) api.Sandbox {
 	switch id {
 	case "sbx-paused":
 		sb.State, sb.Kind, sb.Token, sb.TokenExpiresAt = "paused", api.SandboxKindPersistent, "", nil
+	case "sbx-desktop":
+		sb.Preset, sb.Resolution = api.SandboxPresetDesktop, "1024x768"
 	case "sbx-new":
 		if f.reads[id] < 2 {
 			sb.State, sb.Token, sb.TokenExpiresAt = "starting", "", nil
@@ -115,6 +119,16 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if body["background"] == true {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]any{"handle": "h1", "exit_code": 0, "wall_time_ms": 0})
+			return
+		}
+		if f.execAnswer != nil {
+			status, answer := f.execAnswer(body)
+			if p, ok := answer.(*api.Problem); ok {
+				api.WriteProblem(w, p)
+				return
+			}
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(answer)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"stdout": "hello\n", "stderr": "", "exit_code": 0, "wall_time_s": 0.01})

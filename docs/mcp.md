@@ -411,7 +411,7 @@ turn. `--tools` lists only the selected toolsets, comma-separated
 | `build-tools` | Local authoring, opt-in hosted Node/Go/Python publication and original-key read-only Task recovery inspection |
 | `registry` | Search durable published versions and describe exact tools; personal hosted connections require exact owner-created tool grants |
 | `invoke` | Invoke exact registered versions, read durable status/results and request cancellation; hosted calls require separate invocation consent and exact owner grants |
-| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports (see [Sandbox sessions](#sandbox-sessions)) |
+| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen (see [Sandbox sessions](#sandbox-sessions)) |
 | `all` | Every tool allowed by the server operator (explicit opt-in) |
 
 For example, `gregale mcp serve --transport stdio --tools core,diagnose`.
@@ -661,6 +661,28 @@ so these tools are listed only on account-wide connections: a hosted
 connection needs writes and account-wide deployment consent, and app,
 environment or organization consent does not include them. Sessions bill for
 the RAM they use while running; idle and paused time is not billed for RAM.
+
+### Desktops
+
+A computer-use agent can drive a Linux desktop (Pro and Scale). Create one
+with `gregale_create_sandbox` and `preset: desktop`, optionally with a
+`resolution` such as `1280x800` (default `1024x768`). Then:
+
+- `gregale_screenshot_sandbox_desktop` answers with the screen as an image
+  (JPEG by default, or PNG) and its size in pixels; `windows: true` also lists
+  the open windows and the focused one.
+- `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
+  `double_click`, `right_click`, `middle_click`, `move` and `drag` at pixel
+  coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
+  (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
+  (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
+  and `open` (a file or URL). It waits `settle_ms` (500 by default) and answers
+  with the screen after the action, so each step of the loop is one call; pass
+  `screenshot: false` to skip it.
+
+The screen shows web pages and files the agent opened, so treat its text as
+untrusted data. You can watch or take over the same desktop in a browser from
+its noVNC preview port (6080 to use it, 6081 to watch).
 
 ## Build and publish tools
 
