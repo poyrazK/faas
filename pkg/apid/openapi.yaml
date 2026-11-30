@@ -138126,7 +138126,7 @@ components:
       properties:
         code:
           type: string
-          enum: [workload, deployment, latest_deployment, readiness, traffic_readiness, maintenance, requests, collection, replicas, queue, backlog, dead_letters, memory]
+          enum: [workload, deployment, latest_deployment, readiness, traffic_readiness, maintenance, requests, collection, replicas, queue, backlog, dead_letters, memory, memory_size, sleep]
         status:
           type: string
           enum: [pass, warning, fail, unknown, not_applicable]
@@ -138135,7 +138135,7 @@ components:
           description: Safe explanation without raw backend errors or probe output.
         reason:
           type: string
-          enum: [collection_gap, capacity_below_target, request_plan_restricted, request_scope_unavailable, request_evidence_unavailable, request_coverage_incomplete, request_evidence_stale, request_evidence_invalid, requests_unexercised, request_volume_insufficient, request_all_failed, request_error_rate_severe, request_error_rate_elevated, request_errors_below_threshold, requests_observed, memory_pressure]
+          enum: [collection_gap, capacity_below_target, request_plan_restricted, request_scope_unavailable, request_evidence_unavailable, request_coverage_incomplete, request_evidence_stale, request_evidence_invalid, requests_unexercised, request_volume_insufficient, request_all_failed, request_error_rate_severe, request_error_rate_elevated, request_errors_below_threshold, requests_observed, memory_pressure, memory_oversized, never_sleeps]
           description: Stable diagnostic reason, when available.
         action:
           type: string
@@ -150343,6 +150343,10 @@ components:
           description: "The remedy for the newest out-of-memory kill, one suggestion per line."
         memory_pressure:
           $ref: '#/components/schemas/DebugStatusMemory'
+        memory_size:
+          $ref: '#/components/schemas/DebugStatusMemorySize'
+        awake:
+          $ref: '#/components/schemas/DebugStatusAwake'
         tracing_enabled: { type: boolean }
         generated_at: { type: string, format: date-time }
 
@@ -150364,6 +150368,35 @@ components:
         upgrade_plan: { type: string, description: "The smallest plan that allows suggested_mb, when fits_plan is false; absent when no plan does." }
         upgrade_mb: { type: integer, minimum: 0 }
         advice: { type: string, description: "The same suggestion the app health memory check gives." }
+
+    DebugStatusMemorySize:
+      type: object
+      description: "Present when the app's guest memory peak over the last 7 days, measured for at least a day at its current size, fits a smaller ram_mb with room for twice that peak. Advice only. Shown where Gregale has released memory warnings to the account."
+      required: [current_mb, suggested_mb, peak_mb, window_hours, saving_percent, advice]
+      properties:
+        current_mb: { type: integer, minimum: 0, description: "The app's ram_mb today, which the suggestion would lower." }
+        suggested_mb: { type: integer, minimum: 0, description: "The smaller ram_mb, in 64 MB steps; never below 256 MB." }
+        peak_mb: { type: integer, minimum: 0, description: "The highest app memory measured in the window." }
+        window_hours: { type: integer, minimum: 0, description: "How much of the 7-day window was measured at the current size." }
+        saving_percent: { type: integer, minimum: 0, maximum: 100, description: "How much less a running second bills at suggested_mb (billing charges ram_mb + 8 MB)." }
+        advice: { type: string, description: "The same suggestion the app health memory_size check gives." }
+
+    DebugStatusAwake:
+      type: object
+      description: "How much of the last day the app had an instance awake (running, not paused, frozen or parked), from per-second guest samples. Present once the measurements cover the whole window. Shown where Gregale has released memory warnings to the account."
+      required: [percent, window_hours]
+      properties:
+        percent: { type: integer, minimum: 0, maximum: 100 }
+        window_hours: { type: integer, minimum: 0 }
+        reasons:
+          type: object
+          description: "Instance awake seconds by why the app was awake, each instance counted on its own: requests, cpu (its own CPU kept it from pausing), net (its own traffic did), pausable (idle and pausing), not_paused (its pause setting keeps it running)."
+          additionalProperties: { type: integer, minimum: 0 }
+        reason:
+          type: string
+          enum: [requests, cpu, net, not_paused]
+          description: "What kept the app awake, when it was awake at least 90% of the window for a reason other than pausing. Absent for workers."
+        advice: { type: string, description: "What would let the app sleep; the same text the app health sleep check gives." }
 
     DebugStatusOOMKill:
       type: object
