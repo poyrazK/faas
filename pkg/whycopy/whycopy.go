@@ -540,10 +540,10 @@ func shortPartName(name string) string {
 // appLayerFix leads with the smallest plan that holds the layer.
 func appLayerFix(b api.AppLayerBreakdown) string {
 	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
-	switch {
-	case b.FitsPlan == "":
+	switch b.FitsPlan {
+	case "":
 		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"
-	case b.FitsPlan == b.Plan:
+	case b.Plan:
 		return trim
 	}
 	return trim + fmt.Sprintf("\n• or move to the %s plan, which holds it: `gregale billing plan %s`", b.FitsPlan, b.FitsPlan)

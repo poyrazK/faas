@@ -96,10 +96,10 @@ func TestWithLayerBreakdown(t *testing.T) {
 
 	// Other errors and an unwalkable tree keep the bare error.
 	other := errors.New("boom")
-	if got := withLayerBreakdown(other, free, root, 300, 0, false); got != other {
+	if got := withLayerBreakdown(other, free, root, 300, 0, false); !errors.Is(got, other) || hasBreakdown(got) {
 		t.Fatalf("other error wrapped: %v", got)
 	}
-	if got := withLayerBreakdown(refusal, free, filepath.Join(root, "missing"), 300, 0, false); got != refusal {
+	if got := withLayerBreakdown(refusal, free, filepath.Join(root, "missing"), 300, 0, false); !errors.Is(got, refusal) || hasBreakdown(got) {
 		t.Fatalf("missing tree = %v, want the bare refusal", got)
 	}
 
@@ -110,4 +110,9 @@ func TestWithLayerBreakdown(t *testing.T) {
 	if !b.Ceiling || b.CapMB != int(ceiling>>20) || b.RequiredMB != int(ceiling>>20)+10 || b.FitsPlan != api.PlanPro {
 		t.Fatalf("ceiling breakdown = %+v", b)
 	}
+}
+
+func hasBreakdown(err error) bool {
+	_, ok := AppLayerBreakdownOf(err)
+	return ok
 }
