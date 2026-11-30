@@ -557,12 +557,15 @@ worker holds under a lease still counts.
 ### Queue depth
 
 A send to an app whose pending messages are at its plan's limit fails with
-`403 plan_queue_depth`, carrying the limit and the observed count.
+`429 plan_queue_depth` and `Retry-After: 60`, carrying the limit and the
+observed count. The queue drains as workers settle messages, so retry the send
+later. (Before 2026-11-29 this answered `403`.)
 
 ### Queue backlog
 
 A send while the account's pending messages hold its plan's byte limit fails
-with `403 plan_queue_backlog_bytes`, carrying the limit and the observed bytes.
+with `429 plan_queue_backlog_bytes` and `Retry-After: 60`, carrying the limit
+and the observed bytes.
 The limit counts every app of the account, and pending async invocations and
 delayed tasks share it with queue messages. Two sends to different apps at the
 same moment may pass it by their own sizes.
@@ -582,6 +585,27 @@ flight. A function's `send()` is also held to the target app's plan request
 rate (`429 function_send_rate_limited`). Delayed tasks keep their own count
 limit and share the account's byte limit.
 
+### Async results
+
+An async invocation (async invoke, queue message, delayed task, cron run,
+event delivery, async route) keeps at most 1 MiB minus 4 KiB of its handler's
+response as its result. A larger response still completes the invocation with
+its status code, and its result reads
+`{"result_truncated": true, "result_bytes": N, "limit_bytes": L}`; the
+invocation is not run again. Store large outputs in object storage or a
+database and return a reference. A workflow step or operation result above
+1 MiB fails the step or operation with `invocation_result_too_large`, because
+later steps would read it.
+
+### Loops between functions
+
+Gregale does not detect loops between your functions. A function that
+`send()`s to itself, or that handles an event and publishes the same event
+again, runs until a plan limit stops it (the async backlog or the target's
+request rate), and every run is billed. Give such chains
+an end condition, for example a hop counter in the payload that the handler
+checks before sending again.
+
 ### Message expiry
 
 A message that waits longer than its plan allows moves to the dead-letter queue
@@ -594,7 +618,7 @@ wait again. A message a worker holds under a lease does not expire.
 
 A replayed queue message goes back into its app's queue, so it is subject to the
 queue depth and queue backlog limits a send is. Replaying one message into a full
-queue fails with the same `403 plan_queue_depth` or `403 plan_queue_backlog_bytes`
+queue fails with the same `429 plan_queue_depth` or `429 plan_queue_backlog_bytes`
 problem, and the message stays in the dead-letter queue. A replay-all skips such
 messages and replays the rest; when it could replay nothing else, it answers with
 the limit problem.

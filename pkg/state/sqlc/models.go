@@ -17445,8 +17445,8 @@ type SandboxAction struct {
 	Kind            string
 	Args            []byte
 	EndpointID      pgtype.UUID
-	ThreadID        string
-	ToolCallID      string
+	ThreadID        pgtype.Text
+	ToolCallID      pgtype.Text
 	IssuedAt        pgtype.Timestamptz
 	State           string
 	ExitCode        pgtype.Int4
@@ -17457,6 +17457,37 @@ type SandboxAction struct {
 	DeliveredAt     pgtype.Timestamptz
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
+	IdempotencyKey pgtype.Text
+}
+
+// ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
+type SandboxBrowserProfile struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Name              string
+	Generation        int32
+	StorageKey        pgtype.Text
+	SealedKey         []byte
+	Bytes             int64
+	Sha256            pgtype.Text
+	WriterSessionID   pgtype.UUID
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+}
+
+// ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
+type SandboxBrowserProfileSafe struct {
+	ID            pgtype.UUID
+	ProfileID     pgtype.UUID
+	AccountID     pgtype.UUID
+	SandboxID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	CreatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -17531,6 +17562,8 @@ type SandboxSession struct {
 	ForkCaptureID      pgtype.UUID
 	ForkRequestedAt    pgtype.Timestamptz
 	ForkLocalRefusedAt pgtype.Timestamptz
+	BrowserProfileID   pgtype.UUID
+	BrowserProfileMode pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -17591,12 +17624,13 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID      pgtype.UUID
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
-	CreatedAt      pgtype.Timestamptz
+	AccountID           pgtype.UUID
+	Hour                pgtype.Timestamptz
+	PausedSessions      int32
+	CaptureBytes        int64
+	VolumeBytes         int64
+	CreatedAt           pgtype.Timestamptz
+	BrowserProfileBytes int64
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.

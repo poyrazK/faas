@@ -498,7 +498,7 @@ func cmdOrgsMembersInvite(args []string) int {
 	PrintProgress(osStdout, "token: %s", resp.Token)
 	PrintProgress(osStdout, "expires_at: %s", resp.ExpiresAt)
 	if resp.Emailed {
-		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale invitations accept <token>", *email)
+		PrintProgress(osStdout, "Emailed %s the invitation link. The token above also works with: gregale org invitation accept <token>", *email)
 	} else {
 		PrintProgress(osStdout, "Send the token to the invitee; it is single-use and will NOT be shown again.")
 	}
