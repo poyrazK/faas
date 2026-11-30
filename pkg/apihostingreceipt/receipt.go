@@ -84,6 +84,29 @@ type MCPContractReport struct {
 	// ToolScan summarizes the candidate's tool safety scan
 	// (ADR-20261128135329); nil when its catalog could not be listed.
 	ToolScan *MCPToolScanReport `json:"tool_scan,omitempty"`
+	// Behavior is the run of the listing's behavior checks
+	// (ADR-20261129075023); nil when the listing has none or the catalog
+	// could not be listed.
+	Behavior *MCPBehaviorReport `json:"behavior,omitempty"`
+}
+
+// MCPBehaviorReport is the receipt's view of a behavior check run.
+type MCPBehaviorReport struct {
+	ChecksSHA256 string              `json:"checks_sha256"`
+	Passed       int                 `json:"passed"`
+	Failed       int                 `json:"failed"`
+	Overridden   bool                `json:"overridden,omitempty"`
+	Results      []MCPBehaviorResult `json:"results"`
+}
+
+// MCPBehaviorResult is one mcphosting.BehaviorResult (same JSON shape).
+type MCPBehaviorResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target,omitempty"`
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // MCPToolScanReport is the receipt's view of a tool safety scan: counts, and
