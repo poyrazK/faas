@@ -608,7 +608,7 @@ the new work is one hop further. A delivery past hop 16 is not run. It moves
 to the dead-letter queue with an error that starts `async_loop_detected`, so a
 function that `send()`s to itself, or that publishes the event it handles,
 stops after 16 turns instead of running and billing until a plan limit stops
-it (ADR-20261201020000).
+it.
 
 - Forward the header on calls you make from a handler:
   `X-Gregale-Async-Hop: <the value your handler received>`. A call that does
