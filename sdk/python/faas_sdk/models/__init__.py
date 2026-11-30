@@ -1169,6 +1169,8 @@ from .hosting_route_check_result_status import HostingRouteCheckResultStatus
 from .hosting_route_check_set import HostingRouteCheckSet
 from .hosting_route_check_set_source import HostingRouteCheckSetSource
 from .hosting_route_check_set_status import HostingRouteCheckSetStatus
+from .image_base import ImageBase
+from .image_base_layers_item import ImageBaseLayersItem
 from .inbound_webhook_endpoint_response import InboundWebhookEndpointResponse
 from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointResponseProvider
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
@@ -4564,6 +4566,8 @@ __all__ = (
     "HostingRouteCheckSet",
     "HostingRouteCheckSetSource",
     "HostingRouteCheckSetStatus",
+    "ImageBase",
+    "ImageBaseLayersItem",
     "InboundWebhookEndpointResponse",
     "InboundWebhookEndpointResponseProvider",
     "InboundWebhookEndpointResponseSigningSecretMasked",

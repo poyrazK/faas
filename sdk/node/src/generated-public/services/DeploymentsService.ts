@@ -54,6 +54,7 @@ import type { DeploymentRuntimeResponse } from '../models/DeploymentRuntimeRespo
 import type { DeploymentStageState } from '../models/DeploymentStageState.js';
 import type { DeploymentSubmissionReceipt } from '../models/DeploymentSubmissionReceipt.js';
 import type { DeploymentSummaryResponse } from '../models/DeploymentSummaryResponse.js';
+import type { ImageBase } from '../models/ImageBase.js';
 import type { LatestDeploymentsByAppResponse } from '../models/LatestDeploymentsByAppResponse.js';
 import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditResponse.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
@@ -452,6 +453,38 @@ export class DeploymentsService {
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
         \`profile_investigation_limit\`.
         `,
+      },
+    });
+  }
+  /**
+   * The layers of the app's latest uploaded local image.
+   * Requires deploy:write or admin. Lists the manifest digest and layers of
+   * the last OCI image archive committed for this app, so a redeploy can
+   * upload only the layers it lacks with reuse_image_base. Only the
+   * latest image is kept. Unavailable while local image deploys are off
+   * for the account.
+   *
+   * @returns ImageBase The app's image base.
+   * @throws ApiError
+   */
+  public static getAppImageBase({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ImageBase> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/image-base',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: image_egress_denied — registry is in RFC1918 / IMDS / link-local, or blocked egress range; or email_verification_required when the account email is unverified.`,
+        404: `code: not_found`,
       },
     });
   }
