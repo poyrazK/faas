@@ -57,7 +57,7 @@ func TestLargestParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []api.AppLayerPart{{"@prisma/engines", 8000}, {"prisma", 6000}, {"app/.next", 2000}}
+	want := []api.AppLayerPart{{Name: "@prisma/engines", Bytes: 8000}, {Name: "prisma", Bytes: 6000}, {Name: "app/.next", Bytes: 2000}}
 	if fmt.Sprint(parts) != fmt.Sprint(want) {
 		t.Fatalf("parts = %v, want %v", parts, want)
 	}
