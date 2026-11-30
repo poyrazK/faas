@@ -1075,7 +1075,7 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	req, span := startInvocationSpan(req, inv)
+	req, span := startInvocationSpan(req, inv, publish)
 	defer span.End()
 	rec := httptest.NewRecorder()
 	started := time.Now()

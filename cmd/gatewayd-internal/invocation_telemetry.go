@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
-	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
+	"github.com/onebox-faas/faas/pkg/wire/otelinit"
 )
 
 // Scheduled and queued invocations (cron, queue, async invoke, delayed
@@ -50,19 +51,42 @@ func (o *invocationRequestObserver) observe(r *http.Request, obs gateway.Service
 // had no trace ID and the guest got no traceparent, so the guest started its
 // own root trace. Spans from that work (a cron tick calling another app, a
 // queue consumer) then found no row of the producing app to merge into and
-// were dropped after the no-row retries. The span continues the caller's
-// context when the delivery already has one (a batch's gregale.invocation)
-// or the stored request carried a valid traceparent; otherwise it starts a
-// root. The forwarder injects it into the guest hop, and observeInvocation
-// reads its trace ID from req.
-func startInvocationSpan(req *http.Request, inv state.Invocation) (*http.Request, oteltrace.Span) {
-	parent := req.Context()
-	if !oteltrace.SpanContextFromContext(parent).IsValid() {
-		parent = propagation.TraceContext{}.Extract(parent, propagation.HeaderCarrier(req.Header))
+// were dropped after the no-row retries.
+//
+// Each delivery gets its own trace. It continues the traceparent the stored
+// request carried (the producer's trace); otherwise it is a new root, linked
+// to the delivery's surrounding span (a batch's gregale.invocation) rather
+// than a child of it. A child would put every record of a batch on one
+// trace, and the span writer merges a trace's spans into every row of the
+// app carrying it, so each record's row would show all records' spans. The
+// stored trace headers are dropped so the guest never pairs one trace's
+// tracestate with another's traceparent; the forwarder injects the new
+// context into the guest hop, and observeInvocation reads its trace ID from
+// req. A debug mirror replay (publish=false) writes no row, so its guest
+// spans could only be dropped: it gets no span.
+func startInvocationSpan(req *http.Request, inv state.Invocation, publish bool) (*http.Request, oteltrace.Span) {
+	if !publish {
+		// A no-op span: ending it must not end the caller's span.
+		return req, oteltrace.SpanFromContext(context.Background())
 	}
-	ctx, span := pkgtrace.StartSpan(parent, "gateway.invocation",
+	surrounding := oteltrace.SpanContextFromContext(req.Context())
+	stored := oteltrace.SpanContextFromContext(propagation.TraceContext{}.Extract(context.Background(), propagation.HeaderCarrier(req.Header)))
+	req.Header.Del("Traceparent")
+	req.Header.Del("Tracestate")
+	opts := []oteltrace.SpanStartOption{oteltrace.WithAttributes(
 		attribute.String("gregale.trigger.kind", string(inv.Source)),
-		attribute.String("http.method", req.Method))
+		attribute.String("http.method", req.Method))}
+	parent := req.Context()
+	switch {
+	case stored.IsValid():
+		parent = oteltrace.ContextWithRemoteSpanContext(parent, stored)
+	default:
+		opts = append(opts, oteltrace.WithNewRoot())
+	}
+	if surrounding.IsValid() && surrounding.TraceID() != stored.TraceID() {
+		opts = append(opts, oteltrace.WithLinks(oteltrace.Link{SpanContext: surrounding}))
+	}
+	ctx, span := otelinit.Tracer("trace").Start(parent, "gateway.invocation", opts...)
 	//nolint:contextcheck // the span context derives from req.Context.
 	return req.WithContext(ctx), span
 }
@@ -71,7 +95,8 @@ func startInvocationSpan(req *http.Request, inv state.Invocation) (*http.Request
 // ends it.
 func endInvocationSpan(span oteltrace.Span, status int, err error) {
 	if err != nil {
-		span.SetStatus(codes.Error, "forward failed")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return
 	}
 	span.SetAttributes(attribute.Int("http.status_code", status))

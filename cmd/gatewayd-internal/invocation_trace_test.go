@@ -54,6 +54,7 @@ func TestSynthAdapterDeliveryCarriesOneTrace(t *testing.T) {
 	target := gateway.Target{DeploymentID: dep.ID, InstanceID: instance.ID, NodeID: instance.NodeID, WakeID: instance.WakeID}
 
 	var observed, forwarded oteltrace.SpanContext
+	var forwardedTraceState string
 	observer := &invocationRequestObserver{}
 	observer.set(func(r *http.Request, _ gateway.ServiceRequestObservation) {
 		observed = oteltrace.SpanContextFromContext(r.Context())
@@ -61,12 +62,13 @@ func TestSynthAdapterDeliveryCarriesOneTrace(t *testing.T) {
 	adapter := &synthAdapter{store: store, requestObserver: observer, forward: func(gateway.Target) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			forwarded = oteltrace.SpanContextFromContext(r.Context())
+			forwardedTraceState = r.Header.Get("Tracestate")
 			w.WriteHeader(http.StatusOK)
 		})
 	}}
-	deliver := func(source state.InvocationSource, headers map[string]string) {
+	deliver := func(within context.Context, source state.InvocationSource, headers map[string]string) {
 		t.Helper()
-		observed, forwarded = oteltrace.SpanContext{}, oteltrace.SpanContext{}
+		observed, forwarded, forwardedTraceState = oteltrace.SpanContext{}, oteltrace.SpanContext{}, ""
 		raw, err := json.Marshal(headers)
 		if err != nil {
 			t.Fatal(err)
@@ -80,27 +82,55 @@ func TestSynthAdapterDeliveryCarriesOneTrace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, code, err := adapter.InvokeWithTargetStatus(ctx, app.ID, inv, target); err != nil || code != http.StatusOK {
+		if _, code, err := adapter.InvokeWithTargetStatus(within, app.ID, inv, target); err != nil || code != http.StatusOK {
 			t.Fatalf("delivery: status %d, %v", code, err)
+		}
+		if !observed.IsValid() || observed.TraceID() != forwarded.TraceID() {
+			t.Fatalf("row trace %v, guest trace %v; want one valid trace", observed.TraceID(), forwarded.TraceID())
 		}
 	}
 
-	// A cron tick has no caller: the delivery starts a root trace, and the
-	// row and the guest hop share it.
-	deliver(state.InvocationCron, nil)
-	if !observed.IsValid() || observed.TraceID() != forwarded.TraceID() {
-		t.Fatalf("cron delivery: row trace %v, guest trace %v; want one valid trace", observed.TraceID(), forwarded.TraceID())
-	}
+	// A cron tick has no caller: each delivery starts its own root trace.
+	deliver(ctx, state.InvocationCron, nil)
 	first := observed.TraceID()
-	deliver(state.InvocationCron, nil)
+	deliver(ctx, state.InvocationCron, nil)
 	if observed.TraceID() == first {
 		t.Fatalf("two cron deliveries share trace %v", first)
 	}
 
 	// A queued call that stored its caller's traceparent continues that trace.
 	const caller = "4bf92f3577b34da6a3ce929d0e0e4736"
-	deliver(state.InvocationAsyncInvoke, map[string]string{"Traceparent": "00-" + caller + "-00f067aa0ba902b7-01"})
-	if observed.TraceID().String() != caller || forwarded.TraceID().String() != caller {
-		t.Fatalf("queued delivery: row trace %v, guest trace %v; want caller %s", observed.TraceID(), forwarded.TraceID(), caller)
+	deliver(ctx, state.InvocationAsyncInvoke, map[string]string{"Traceparent": "00-" + caller + "-00f067aa0ba902b7-01"})
+	if observed.TraceID().String() != caller {
+		t.Fatalf("queued delivery trace %v; want caller %s", observed.TraceID(), caller)
+	}
+
+	// Records of one batch run under the batch's span but each gets its own
+	// trace: the span writer merges a trace's spans into every row carrying
+	// it. A stored tracestate whose traceparent is invalid never reaches the
+	// guest beside the new trace.
+	batchCtx, batch := otel.Tracer("test").Start(ctx, "gregale.invocation")
+	defer batch.End()
+	deliver(batchCtx, state.InvocationAsyncInvoke, map[string]string{"Traceparent": "garbage", "Tracestate": "vendor=x"})
+	recordOne := observed.TraceID()
+	deliver(batchCtx, state.InvocationAsyncInvoke, nil)
+	if recordOne == batch.SpanContext().TraceID() || observed.TraceID() == batch.SpanContext().TraceID() || recordOne == observed.TraceID() {
+		t.Fatalf("batch %v, records %v and %v; want distinct traces", batch.SpanContext().TraceID(), recordOne, observed.TraceID())
+	}
+	if forwardedTraceState != "" {
+		t.Fatalf("guest got stale tracestate %q", forwardedTraceState)
+	}
+}
+
+// A debug mirror replay writes no telemetry row, so a trace for it could
+// only be dropped; its span is a no-op that ending cannot affect the caller's.
+func TestStartInvocationSpanSkipsMirrorReplays(t *testing.T) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "/replay", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, span := startInvocationSpan(req, state.Invocation{Source: state.InvocationAsyncInvoke}, false)
+	if got != req || span.SpanContext().IsValid() {
+		t.Fatalf("mirror replay got a span %v", span.SpanContext())
 	}
 }
