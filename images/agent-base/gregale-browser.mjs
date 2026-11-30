@@ -52,7 +52,7 @@
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -671,8 +671,25 @@ async function cdpJSON(port, method, path) {
 }
 
 // stateDir holds what act keeps between actions: the session's tabs.
-function stateDir() {
-  return process.env.GREGALE_BROWSER_STATE || '/run/gregale-browser';
+// It is /run/gregale-browser where this uid can make it, else a directory
+// in /tmp: a guest without a writable /run, or a tenant uid on a read-only
+// rootfs, still keeps state, and every invocation in the guest settles on
+// the same place because the choice depends only on the filesystem.
+let resolvedStateDir = '';
+export function stateDir() {
+  if (process.env.GREGALE_BROWSER_STATE) {
+    return process.env.GREGALE_BROWSER_STATE;
+  }
+  if (!resolvedStateDir) {
+    resolvedStateDir = '/run/gregale-browser';
+    try {
+      mkdirSync(resolvedStateDir, { recursive: true, mode: 0o700 });
+      accessSync(resolvedStateDir, fsConstants.W_OK);
+    } catch {
+      resolvedStateDir = '/tmp/gregale-browser-state';
+    }
+  }
+  return resolvedStateDir;
 }
 
 // readTabs reads the session's tabs: their target IDs in the order they
