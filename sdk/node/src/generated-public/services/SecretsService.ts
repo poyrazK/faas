@@ -7,6 +7,8 @@ import type { AppSecretReferenceListResponse } from '../models/AppSecretReferenc
 import type { AppSecretReferenceResponse } from '../models/AppSecretReferenceResponse.js';
 import type { AppSecretResponse } from '../models/AppSecretResponse.js';
 import type { AppSecretRevocationResponse } from '../models/AppSecretRevocationResponse.js';
+import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
+import type { EnvExecResponse } from '../models/EnvExecResponse.js';
 import type { ListSecretsForAccountResponse } from '../models/ListSecretsForAccountResponse.js';
 import type { PutAppSecretReferenceRequest } from '../models/PutAppSecretReferenceRequest.js';
 import type { PutAppSecretRequest } from '../models/PutAppSecretRequest.js';
@@ -53,7 +55,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -97,7 +101,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -138,7 +144,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -195,7 +203,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -243,7 +253,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -264,6 +276,7 @@ export class SecretsService {
     requestBody,
     guard,
     scope,
+    replaceKind,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -294,6 +307,13 @@ export class SecretsService {
      *
      */
     scope?: string,
+    /**
+     * `true` lets this write change the key's kind: a sealed key becomes
+     * plain (or the reverse) and the other kind's row is removed. Omitted,
+     * a key held as the other kind answers 409 `env_key_kind_conflict`.
+     *
+     */
+    replaceKind?: boolean,
   }): CancelablePromise<AppSecretResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -305,6 +325,7 @@ export class SecretsService {
       query: {
         'guard': guard,
         'scope': scope,
+        'replace_kind': replaceKind,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -312,18 +333,21 @@ export class SecretsService {
         400: `400 on PUT /v1/apps/{slug}/secrets/{key}?scope=... — any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
         401: `code: unauthorized`,
         403: `code: plan_limit_secrets`,
+        409: `env_key_kind_conflict: the key is a plain variable in this scope; repeat with ?replace_kind=true to seal it instead.`,
         413: `code: secret_value_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
   }
   /**
    * Delete a sealed secret.
-   * Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+   * Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo can restore it; pass `purge_history=true` to delete every retained value of the key as well. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
    * @returns AppSecretRevocationResponse The sealed value was removed; returned when `Prefer: return=representation` is sent.
    * @throws ApiError
    */
@@ -332,6 +356,7 @@ export class SecretsService {
     key,
     guard,
     scope,
+    purgeHistory = false,
     prefer,
   }: {
     /**
@@ -360,6 +385,10 @@ export class SecretsService {
      */
     scope?: string,
     /**
+     * Also delete every retained earlier value of the key, for example after a leak.
+     */
+    purgeHistory?: boolean,
+    /**
      * Request the revocation receipt instead of the legacy empty response.
      */
     prefer?: 'return=representation',
@@ -377,6 +406,7 @@ export class SecretsService {
       query: {
         'guard': guard,
         'scope': scope,
+        'purge_history': purgeHistory,
       },
       errors: {
         400: `400 on DELETE /v1/apps/{slug}/secrets/{key}?scope=... — any of {secret_invalid_key, secret_not_found, env_scope_invalid, env_scope_reserved}.`,
@@ -385,7 +415,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -460,12 +492,150 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
         when enabled bare-metal service protection needs more recovery headroom.
         `,
+      },
+    });
+  }
+  /**
+   * Restore a sealed secret's previous value.
+   * Restores the newest retained earlier value of the key that differs
+   * from the current one, as a config rollback to the revision that
+   * recorded it. Earlier values are kept sealed for 30 days, at most 10
+   * per key; plaintext is never returned.
+   *
+   * @returns ConfigRollbackResponse The rollback that restored the value.
+   * @throws ApiError
+   */
+  public static undoAppSecret({
+    slug,
+    key,
+    guard,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    /**
+     * `false` opts this env or secret write out of the config guard: no guard opens, and a guard already watching the scope
+     * closes as superseded. Omitted or `true` guards the change when the
+     * scope has a live deployment.
+     *
+     */
+    guard?: boolean,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+  }): CancelablePromise<ConfigRollbackResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/secrets/{key}/undo',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'guard': guard,
+        'scope': scope,
+      },
+      errors: {
+        400: `Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
+        401: `code: unauthorized`,
+        404: `The app does not exist, or no earlier value is retained (secret_version_not_retained).`,
+        409: `Configuration changed while restoring; refresh and retry.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Open a non-production environment's values for a local command.
+   * Returns every variable of a non-production scope, sealed values
+   * included, for `gregale env exec`. The caller
+   * is a person: a browser session that passed an authenticator check in
+   * the last 15 minutes, or their own full-access key with a current code
+   * in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
+   * keys are refused. Production and
+   * protected environments are always refused. Owners and admins only.
+   * Each open is audited and limited per person per hour. The answer is
+   * sent with `Cache-Control: no-store`.
+   *
+   * @returns EnvExecResponse The scope's variables; sealed values win over plain ones.
+   * @throws ApiError
+   */
+  public static openAppEnvForExec({
+    slug,
+    scope,
+    gregaleMfaCode,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+    /**
+     * A current code from the caller's authenticator app. Required when
+     * the caller authenticates with their own full-access key (the CLI);
+     * each code opens once. Browser sessions use their step-up instead.
+     *
+     */
+    gregaleMfaCode?: string,
+  }): CancelablePromise<EnvExecResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/env/exec',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Gregale-MFA-Code': gregaleMfaCode,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `Invalid scope: any of {env_scope_invalid, env_scope_reserved}.`,
+        401: `Not signed in, or the authenticator code did not match or was already used (mfa_invalid_code).`,
+        403: `Refused: any of {step_up_required, env_exec_session_required, env_exec_mfa_code_required, env_exec_production_refused, mfa_required, forbidden}.`,
+        404: `The app does not exist.`,
+        429: `Too many opens this hour (env_exec_rate_limited), or the request rate limit.`,
+        503: `Env exec is off on this deployment (env_exec_unavailable), or secretd is unreachable.`,
       },
     });
   }
@@ -500,7 +670,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
@@ -540,7 +712,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -591,7 +765,9 @@ export class SecretsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

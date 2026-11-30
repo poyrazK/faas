@@ -15,22 +15,30 @@ import (
 // carrying startup_oom, that the app ran out of memory while an instance this
 // admission booted came up. oomInstance "" marks the admitted instance itself;
 // any other value marks a sibling the request is not routed to.
+// grace marks the same instance as a cold boot inside the snapshot grace, as
+// the client does for a response carrying snapshot_grace.
 type startupOOMBackend struct {
 	*fakeBackend
 	oom         bool
+	grace       bool
 	oomInstance string
 }
 
 func (b *startupOOMBackend) Admit(ctx context.Context, app, deployment, scope, trigger string, maximum int) (string, WakeMethod, bool, error) {
 	wakeID, method, atCapacity, err := b.fakeBackend.Admit(ctx, app, deployment, scope, trigger, maximum)
-	if err == nil && !atCapacity && b.oom {
+	if err == nil && !atCapacity && (b.oom || b.grace) {
 		instance := b.oomInstance
 		if instance == "" {
 			b.mu.Lock()
 			instance = b.targets[len(b.targets)-1].InstanceID
 			b.mu.Unlock()
 		}
-		sched.NoteStartupOOM(ctx, instance)
+		if b.oom {
+			sched.NoteStartupOOM(ctx, instance)
+		}
+		if b.grace {
+			sched.NoteSnapshotGrace(ctx, instance)
+		}
 	}
 	return wakeID, method, atCapacity, err
 }
@@ -86,6 +94,48 @@ func TestPlatformWakeExcludesStartupOOM(t *testing.T) {
 				"gateway_platform_wake_latency_seconds_count ":                tc.platform,
 				`gateway_platform_wake_excluded_total{reason="startup_oom"} `: tc.excluded,
 				"gateway_wake_latency_seconds_count ":                         1,
+			} {
+				if got := metricLineValue(t, h.metrics, prefix); got != want {
+					t.Errorf("%s= %d, want %d", prefix, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestPlatformWakeExcludesSnapshotGrace: a wake schedd reports inside the
+// snapshot grace cold-booted within the first minute after its deployment's
+// snapshot on that node stopped being usable, while the platform makes it
+// again (2026-11-30: one parked app's cold boots set the public p95 at
+// 4.9 s). It stays out of the platform wake SLO, is counted as excluded, and
+// still lands in the app's own wake latency. A startup OOM keeps its own
+// reason.
+func TestPlatformWakeExcludesSnapshotGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		oom, grace             bool
+		platform, oomN, graceN int
+	}{
+		{name: "cold boot inside the grace", grace: true, graceN: 1},
+		{name: "startup oom inside the grace", oom: true, grace: true, oomN: 1},
+		{name: "cold boot after the grace", platform: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, fixture, _ := newTestHandler(t)
+			h.backend = &startupOOMBackend{fakeBackend: fixture, oom: tc.oom, grace: tc.grace}
+			h.WithForwarding(func(Target) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+			})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+fixture.host+"/", nil))
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+			}
+			for prefix, want := range map[string]int{
+				"gateway_platform_wake_latency_seconds_count ":                   tc.platform,
+				`gateway_platform_wake_excluded_total{reason="startup_oom"} `:    tc.oomN,
+				`gateway_platform_wake_excluded_total{reason="snapshot_grace"} `: tc.graceN,
+				"gateway_wake_latency_seconds_count ":                            1,
 			} {
 				if got := metricLineValue(t, h.metrics, prefix); got != want {
 					t.Errorf("%s= %d, want %d", prefix, got, want)

@@ -1673,6 +1673,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
+	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
+	"POST /v1/apps/{slug}/env/exec":                                      "OpenAppEnvForExec",
 	"GET /v1/apps/{slug}/secret-references":                              "ListAppSecretReferences",
 	"PUT /v1/apps/{slug}/secret-references/{key}":                        "SetAppSecretReference",
 	"DELETE /v1/apps/{slug}/secret-references/{key}":                     "DeleteAppSecretReference",

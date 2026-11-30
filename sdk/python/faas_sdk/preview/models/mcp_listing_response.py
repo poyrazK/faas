@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.mcp_listing_response_behavior_checks import MCPListingResponseBehaviorChecks
     from ..models.mcp_listing_tool import MCPListingTool
     from ..models.mcp_tool_scan import MCPToolScan
 
@@ -42,6 +43,10 @@ class MCPListingResponse:
     """The app secret the gate sends as a bearer token."""
     tool_scan: MCPToolScan | Unset = UNSET
     """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
+    behavior_checks: MCPListingResponseBehaviorChecks | Unset = UNSET
+    """The stored behavior checks, every comparison's match explicit."""
+    behavior_checks_sha256: str | Unset = UNSET
+    """SHA-256 of the stored behavior checks."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +83,12 @@ class MCPListingResponse:
         if not isinstance(self.tool_scan, Unset):
             tool_scan = self.tool_scan.to_dict()
 
+        behavior_checks: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.behavior_checks, Unset):
+            behavior_checks = self.behavior_checks.to_dict()
+
+        behavior_checks_sha256 = self.behavior_checks_sha256
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -103,11 +114,16 @@ class MCPListingResponse:
             field_dict["probe_secret"] = probe_secret
         if tool_scan is not UNSET:
             field_dict["tool_scan"] = tool_scan
+        if behavior_checks is not UNSET:
+            field_dict["behavior_checks"] = behavior_checks
+        if behavior_checks_sha256 is not UNSET:
+            field_dict["behavior_checks_sha256"] = behavior_checks_sha256
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.mcp_listing_response_behavior_checks import MCPListingResponseBehaviorChecks
         from ..models.mcp_listing_tool import MCPListingTool
         from ..models.mcp_tool_scan import MCPToolScan
 
@@ -150,6 +166,15 @@ class MCPListingResponse:
         else:
             tool_scan = MCPToolScan.from_dict(_tool_scan)
 
+        _behavior_checks = d.pop("behavior_checks", UNSET)
+        behavior_checks: MCPListingResponseBehaviorChecks | Unset
+        if isinstance(_behavior_checks, Unset):
+            behavior_checks = UNSET
+        else:
+            behavior_checks = MCPListingResponseBehaviorChecks.from_dict(_behavior_checks)
+
+        behavior_checks_sha256 = d.pop("behavior_checks_sha256", UNSET)
+
         mcp_listing_response = cls(
             app=app,
             title=title,
@@ -165,6 +190,8 @@ class MCPListingResponse:
             contract_sha256=contract_sha256,
             probe_secret=probe_secret,
             tool_scan=tool_scan,
+            behavior_checks=behavior_checks,
+            behavior_checks_sha256=behavior_checks_sha256,
         )
 
         mcp_listing_response.additional_properties = d

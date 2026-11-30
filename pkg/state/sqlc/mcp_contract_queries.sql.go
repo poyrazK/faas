@@ -119,7 +119,9 @@ SELECT l.account_id, l.version AS listing_version, l.endpoint, l.probe_secret, l
        -- high findings were reviewed.
        (CASE WHEN c.candidate IS NULL THEN l.tool_scan ELSE c.tool_scan END)::jsonb AS tool_scan,
        (CASE WHEN c.candidate IS NULL THEN l.tool_scan_at ELSE c.checked_at END)::timestamptz AS tool_scan_at,
-       (CASE WHEN c.candidate IS NULL THEN l.tool_scan_review <> '' ELSE c.tool_scan_reviewed END)::boolean AS tool_scan_reviewed
+       (CASE WHEN c.candidate IS NULL THEN l.tool_scan_review <> '' ELSE c.tool_scan_reviewed END)::boolean AS tool_scan_reviewed,
+       -- ADR-20261129075023: behavior checks always come from the listing.
+       l.behavior_checks, l.behavior_checks_sha256
   FROM mcp_listings l
   LEFT JOIN LATERAL (
        SELECT k.candidate, k.candidate_sha256, k.deployment_id, k.tool_scan, k.checked_at, k.tool_scan_reviewed
@@ -131,17 +133,19 @@ SELECT l.account_id, l.version AS listing_version, l.endpoint, l.probe_secret, l
 `
 
 type GetMCPContractBaselineRow struct {
-	AccountID        pgtype.UUID
-	ListingVersion   int32
-	Endpoint         string
-	ProbeSecret      string
-	PublishedAt      pgtype.Timestamptz
-	Contract         []byte
-	ContractSha256   string
-	FromDeployment   string
-	ToolScan         []byte
-	ToolScanAt       pgtype.Timestamptz
-	ToolScanReviewed bool
+	AccountID            pgtype.UUID
+	ListingVersion       int32
+	Endpoint             string
+	ProbeSecret          string
+	PublishedAt          pgtype.Timestamptz
+	Contract             []byte
+	ContractSha256       string
+	FromDeployment       string
+	ToolScan             []byte
+	ToolScanAt           pgtype.Timestamptz
+	ToolScanReviewed     bool
+	BehaviorChecks       []byte
+	BehaviorChecksSha256 string
 }
 
 // ADR-20261127191645: the tool contract gate for sold MCP servers.
@@ -164,12 +168,14 @@ func (q *Queries) GetMCPContractBaseline(ctx context.Context, db DBTX, appID pgt
 		&i.ToolScan,
 		&i.ToolScanAt,
 		&i.ToolScanReviewed,
+		&i.BehaviorChecks,
+		&i.BehaviorChecksSha256,
 	)
 	return i, err
 }
 
 const getMCPContractCheck = `-- name: GetMCPContractCheck :one
-SELECT deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed FROM mcp_contract_checks WHERE deployment_id = $1
+SELECT deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed, behavior, behavior_failed, behavior_override_id FROM mcp_contract_checks WHERE deployment_id = $1
 `
 
 func (q *Queries) GetMCPContractCheck(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (McpContractCheck, error) {
@@ -193,12 +199,15 @@ func (q *Queries) GetMCPContractCheck(ctx context.Context, db DBTX, deploymentID
 		&i.ToolScanNewHigh,
 		&i.ToolScanOverrideID,
 		&i.ToolScanReviewed,
+		&i.Behavior,
+		&i.BehaviorFailed,
+		&i.BehaviorOverrideID,
 	)
 	return i, err
 }
 
 const listMCPContractChangelog = `-- name: ListMCPContractChangelog :many
-SELECT k.deployment_id, k.app_id, k.account_id, k.baseline_sha256, k.candidate_sha256, k.candidate, k.verdict, k.changes, k.override_id, k.checked_at, k.accepted_at, k.live_at, k.tool_scan, k.tool_scan_high, k.tool_scan_new_high, k.tool_scan_override_id, k.tool_scan_reviewed FROM mcp_contract_checks k
+SELECT k.deployment_id, k.app_id, k.account_id, k.baseline_sha256, k.candidate_sha256, k.candidate, k.verdict, k.changes, k.override_id, k.checked_at, k.accepted_at, k.live_at, k.tool_scan, k.tool_scan_high, k.tool_scan_new_high, k.tool_scan_override_id, k.tool_scan_reviewed, k.behavior, k.behavior_failed, k.behavior_override_id FROM mcp_contract_checks k
   JOIN mcp_listings l ON l.app_id = k.app_id AND l.account_id = k.account_id
  WHERE k.account_id = $1 AND k.app_id = $2 AND k.accepted_at IS NOT NULL
    AND k.accepted_at >= l.published_at AND k.verdict NOT IN ('unchanged', 'unknown')
@@ -239,6 +248,9 @@ func (q *Queries) ListMCPContractChangelog(ctx context.Context, db DBTX, arg Lis
 			&i.ToolScanNewHigh,
 			&i.ToolScanOverrideID,
 			&i.ToolScanReviewed,
+			&i.Behavior,
+			&i.BehaviorFailed,
+			&i.BehaviorOverrideID,
 		); err != nil {
 			return nil, err
 		}
@@ -251,7 +263,7 @@ func (q *Queries) ListMCPContractChangelog(ctx context.Context, db DBTX, arg Lis
 }
 
 const listMCPContractChecks = `-- name: ListMCPContractChecks :many
-SELECT deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed FROM mcp_contract_checks WHERE account_id = $1 AND app_id = $2
+SELECT deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed, behavior, behavior_failed, behavior_override_id FROM mcp_contract_checks WHERE account_id = $1 AND app_id = $2
  ORDER BY checked_at DESC LIMIT $3
 `
 
@@ -288,6 +300,9 @@ func (q *Queries) ListMCPContractChecks(ctx context.Context, db DBTX, arg ListMC
 			&i.ToolScanNewHigh,
 			&i.ToolScanOverrideID,
 			&i.ToolScanReviewed,
+			&i.Behavior,
+			&i.BehaviorFailed,
+			&i.BehaviorOverrideID,
 		); err != nil {
 			return nil, err
 		}
@@ -358,18 +373,22 @@ func (q *Queries) LockMCPContractOverrides(ctx context.Context, db DBTX, appID p
 
 const upsertMCPContractCheck = `-- name: UpsertMCPContractCheck :one
 INSERT INTO mcp_contract_checks (deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id,
-    tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed)
+    tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed,
+    behavior, behavior_failed, behavior_override_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-    $13, $14)
+    $13, $14,
+    $15, $16, $17)
 ON CONFLICT (deployment_id) DO UPDATE SET
     baseline_sha256 = excluded.baseline_sha256, candidate_sha256 = excluded.candidate_sha256,
     candidate = excluded.candidate, verdict = excluded.verdict, changes = excluded.changes,
     override_id = COALESCE(excluded.override_id, mcp_contract_checks.override_id),
     tool_scan = excluded.tool_scan, tool_scan_high = excluded.tool_scan_high, tool_scan_new_high = excluded.tool_scan_new_high,
     tool_scan_override_id = COALESCE(excluded.tool_scan_override_id, mcp_contract_checks.tool_scan_override_id),
-    tool_scan_reviewed = excluded.tool_scan_reviewed, checked_at = now()
+    tool_scan_reviewed = excluded.tool_scan_reviewed,
+    behavior = excluded.behavior, behavior_failed = excluded.behavior_failed,
+    behavior_override_id = COALESCE(excluded.behavior_override_id, mcp_contract_checks.behavior_override_id), checked_at = now()
 WHERE mcp_contract_checks.accepted_at IS NULL AND mcp_contract_checks.app_id = excluded.app_id
-RETURNING deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed
+RETURNING deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id, checked_at, accepted_at, live_at, tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed, behavior, behavior_failed, behavior_override_id
 `
 
 type UpsertMCPContractCheckParams struct {
@@ -387,6 +406,9 @@ type UpsertMCPContractCheckParams struct {
 	ToolScanNewHigh    int32
 	ToolScanOverrideID pgtype.UUID
 	ToolScanReviewed   bool
+	Behavior           []byte
+	BehaviorFailed     int32
+	BehaviorOverrideID pgtype.UUID
 }
 
 func (q *Queries) UpsertMCPContractCheck(ctx context.Context, db DBTX, arg UpsertMCPContractCheckParams) (McpContractCheck, error) {
@@ -405,6 +427,9 @@ func (q *Queries) UpsertMCPContractCheck(ctx context.Context, db DBTX, arg Upser
 		arg.ToolScanNewHigh,
 		arg.ToolScanOverrideID,
 		arg.ToolScanReviewed,
+		arg.Behavior,
+		arg.BehaviorFailed,
+		arg.BehaviorOverrideID,
 	)
 	var i McpContractCheck
 	err := row.Scan(
@@ -425,6 +450,9 @@ func (q *Queries) UpsertMCPContractCheck(ctx context.Context, db DBTX, arg Upser
 		&i.ToolScanNewHigh,
 		&i.ToolScanOverrideID,
 		&i.ToolScanReviewed,
+		&i.Behavior,
+		&i.BehaviorFailed,
+		&i.BehaviorOverrideID,
 	)
 	return i, err
 }

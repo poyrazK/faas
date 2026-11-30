@@ -40,5 +40,13 @@ export type MCPListingResponse = {
    */
   probe_secret?: string;
   tool_scan?: MCPToolScan;
+  /**
+   * The stored behavior checks, every comparison's match explicit.
+   */
+  behavior_checks?: Record<string, any>;
+  /**
+   * SHA-256 of the stored behavior checks.
+   */
+  behavior_checks_sha256?: string;
 };
 

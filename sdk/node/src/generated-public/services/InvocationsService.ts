@@ -18,7 +18,10 @@ export class InvocationsService {
    * to a terminal state. Server-side cap is 30s on paid plans, 5s
    * on Free. Returns 503 (long_poll_timeout) when the cap elapses;
    * the customer can immediately re-call /v1/invocations/{id}
-   * to pick up the eventual result.
+   * to pick up the eventual result. API keys require `apps:invoke`,
+   * `deploy:write`, or `admin`. A result larger than 1 MiB minus
+   * 4 KiB is stored as `{"result_truncated": true, "result_bytes": N,
+   * "limit_bytes": L}`.
    *
    * @returns InvokeResponse The completed invocation.
    * @throws ApiError
@@ -62,7 +65,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: long_poll_timeout — server-side long-poll budget elapsed without a terminal row.`,
         504: `code: long_poll_timeout — server-side long-poll budget elapsed without a terminal row.`,
@@ -73,7 +78,11 @@ export class InvocationsService {
    * Async-invoke an app; returns id + status URL.
    * Enqueues an invocation row and returns immediately with the
    * id. The customer polls /v1/invocations/{id} (or uses the
-   * dashboard SSE) for the eventual row state.
+   * dashboard SSE) for the eventual row state. API keys require
+   * `apps:invoke`, `deploy:write`, or `admin`; polling
+   * /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+   * stored as `{"result_truncated": true, "result_bytes": N,
+   * "limit_bytes": L}`.
    *
    * @returns AsyncInvokeResponse The enqueued invocation.
    * @throws ApiError
@@ -125,7 +134,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -163,7 +174,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -193,7 +206,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -248,7 +263,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -296,7 +313,9 @@ export class InvocationsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

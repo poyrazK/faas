@@ -55,6 +55,12 @@ type RequestAnalyticsRollupRow struct {
 	UAFamily      string
 	// ConsumerID is empty for an anonymous request.
 	ConsumerID string
+	// LatencySumMS and LatencyMaxMS are the exact latency of the Count
+	// requests when LatencyExact; LatencyMS is then their bucket's upper
+	// bound.
+	LatencySumMS int64
+	LatencyMaxMS int
+	LatencyExact bool
 }
 
 type rollupWindowKey struct {
@@ -171,6 +177,7 @@ func (a *RequestAnalyticsRollups) add(ctx context.Context, row RequestAnalyticsR
 		Route: row.Route, Method: row.Method, Status: row.Status, LatencyMS: row.LatencyMS, Count: row.Count,
 		ColdBoot: row.ColdBoot, Country: row.Country, ReferrerHost: row.ReferrerHost, UAFamily: row.UAFamily,
 		ConsumerID: row.ConsumerID, ExecutionPath: row.ExecutionPath,
+		LatencySumMS: row.LatencySumMS, LatencyMaxMS: row.LatencyMaxMS, LatencyExact: row.LatencyExact,
 	}) {
 	case requestanalytics.Dropped:
 		a.requests.WithLabelValues("dropped").Add(float64(row.Count))
@@ -528,14 +535,32 @@ func (r *requestTelemetryReceiver) addRollup(ctx context.Context, req *apidpb.In
 	if path == "" && req.GetExecutionPath() != "" {
 		path = "unknown"
 	}
-	_, err := r.rollups.add(ctx, RequestAnalyticsRollupRow{
+	row := RequestAnalyticsRollupRow{
 		EventID: eventUUID, AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
 		ReceivedAt: msToTime(req.GetReceivedAtUnixMs()), Route: req.GetRouteTemplate(), Method: method,
 		Status: int(req.GetHttpStatus()), LatencyMS: int(req.GetLatencyMs()), Count: count,
 		ColdBoot: req.GetColdBoot(), Country: req.GetCountry(), ReferrerHost: req.GetReferrerHost(),
 		UAFamily: req.GetUaFamily(), ConsumerID: consumer, ExecutionPath: path,
-	})
+	}
+	row.LatencySumMS, row.LatencyMaxMS, row.LatencyExact = exactRowLatency(req, count)
+	_, err := r.rollups.add(ctx, row)
 	return err
+}
+
+// exactRowLatency is the exact latency sum and maximum a gateway sent beside
+// a collapsed row's bucket upper bound. ok is false when it sent none (an
+// older gateway) or values no collapse of count requests in that bucket can
+// produce; the rollup then counts latency_ms, as before.
+func exactRowLatency(req *apidpb.IncrementRequestTelemetryRequest, count int) (sumMS int64, maxMS int, ok bool) {
+	if req.LatencySumMs == nil || req.LatencyMaxMs == nil {
+		return 0, 0, false
+	}
+	sumMS, maxMS = req.GetLatencySumMs(), int(req.GetLatencyMaxMs())
+	upper := int(req.GetLatencyMs())
+	if sumMS < 0 || maxMS < 0 || maxMS > upper || sumMS > int64(maxMS)*int64(count) {
+		return 0, 0, false
+	}
+	return sumMS, maxMS, true
 }
 
 // A separate completion transaction is conservative: a crash after counts

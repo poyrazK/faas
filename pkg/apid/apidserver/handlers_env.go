@@ -332,6 +332,10 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
+	replaceKind, ok := s.plainWriteKindPlan(w, r, acct, app, scope, key)
+	if !ok {
+		return
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	if prob := req.Validate(limits.EnvValueMaxBytes); prob != nil {
 		api.WriteProblem(w, prob)
@@ -491,6 +495,11 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		s.recordAppActivity(r.Context(), r, acct, app, activity)
 	}
 	s.notifyRuntimeConfigChange(r.Context(), db.NotifyAppEnvChanged, acct, app, "set", scope, key)
+	// The other kind goes last, so a failure here never skips the plain
+	// value's snapshot invalidation, classification or audit above.
+	if replaceKind && !s.replaceSealedAfterPlainWrite(w, r, acct, app, scope, key) {
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`
 		Scope        string                   `json:"scope"`

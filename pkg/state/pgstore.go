@@ -6260,7 +6260,18 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// Last, so the versions the deletes above recorded go too.
+	return purgeEnvironmentSecretVersionsTx(ctx, tx, projectID, slug)
+}
+
+// purgeEnvironmentSecretVersionsTx removes the retained sealed values of an
+// environment being torn down (ADR-20261128195037 §2.5).
+func purgeEnvironmentSecretVersionsTx(ctx context.Context, tx pgx.Tx, projectID, environment string) error {
+	q := sqlc.New()
+	if err := q.PurgeEnvironmentAppSecretVersions(ctx, tx, sqlc.PurgeEnvironmentAppSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(q.PurgeProjectEnvironmentSecretVersions(ctx, tx, sqlc.PurgeProjectEnvironmentSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}))
 }
 
 // ApplyProjectPlan persists a project + its member apps + crons in
@@ -35382,6 +35393,12 @@ func (s *PgStore) DecrementAccountAsyncInflight(ctx context.Context, accountID s
 // result_retention_until happens to be in the past. Superseded and
 // expired keyed work is terminal too; invocations_retention_due_idx
 // carries the same state predicate (ADR 20261019104819).
+//
+// The stored horizon is the producer's enqueue-time stamp, so a row is due
+// only once its window has also passed since it finished, and a failed or
+// dead-lettered row only once the failure floor has (invocationRetentionDue).
+// Rows held back by those checks are few: failures on plans whose window is
+// under the floor, and rows that ran for longer than the stamp assumed.
 func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 500
@@ -35393,8 +35410,13 @@ func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.
 		   AND result_retention_until <= $1
            AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=invocations.id)
 		   AND state in ('completed', 'failed', 'dead_letter', 'cancelled', 'superseded', 'expired')
+		   -- invocationRetentionDue: the producer's window counts from
+		   -- completion, and failures keep the failure floor.
+		   AND coalesce(completed_at, created_at) + (result_retention_until - coalesce(scheduled_at, created_at)) <= $1
+		   AND (state not in ('failed', 'dead_letter')
+		        OR coalesce(completed_at, created_at) + make_interval(secs => $3::bigint) <= $1)
 		 order by result_retention_until
-		 limit $2`, now.UTC(), limit)
+		 limit $2`, now.UTC(), limit, int64(InvocationRetentionFailureFloor/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("state: invocations reaper list: %w", err)
 	}
