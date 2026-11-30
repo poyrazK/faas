@@ -63,7 +63,9 @@ func TestDataToolsSendEachOperationToItsRoute(t *testing.T) {
 	ctx := t.Context()
 	target := dataTarget{App: "notes-data"}
 	calls := []func() (any, error){
-		func() (any, error) { return m.queryData(ctx, dataQueryArgs{dataTarget: target, Relation: "notes", Query: "select=id"}) },
+		func() (any, error) {
+			return m.queryData(ctx, dataQueryArgs{dataTarget: target, Relation: "notes", Query: "select=id"})
+		},
 		func() (any, error) {
 			return m.callDataFunction(ctx, dataFunctionArgs{dataTarget: target, Function: "search", Arguments: json.RawMessage(`{"q":"milk","limit":5}`)})
 		},
@@ -73,7 +75,9 @@ func TestDataToolsSendEachOperationToItsRoute(t *testing.T) {
 		func() (any, error) {
 			return m.updateData(ctx, dataUpdateArgs{dataTarget: target, Relation: "notes", Filter: "id=eq.1", Values: json.RawMessage(`{"done":true}`)})
 		},
-		func() (any, error) { return m.deleteData(ctx, dataDeleteArgs{dataTarget: target, Relation: "notes", Filter: "id=eq.1"}) },
+		func() (any, error) {
+			return m.deleteData(ctx, dataDeleteArgs{dataTarget: target, Relation: "notes", Filter: "id=eq.1"})
+		},
 		func() (any, error) {
 			return m.callDataWriteFunction(ctx, dataFunctionArgs{dataTarget: target, Function: "archive"})
 		},
