@@ -1431,12 +1431,16 @@ const ManagedPostgresSuspendTimeoutDocsURL = "https://gregale.dev/docs/postgres#
 // lists. ManagedPostgresAwakeNoticeHoursPerDay is the 7-day average awake
 // time at which the weekly notice names the cause, when one cause holds at
 // least ManagedPostgresAwakeNoticeCauseSharePercent of the starts.
+// ManagedPostgresAwakeNoticeSettle is how long after a week ends its notices
+// wait, so the idle-tail reads (which lag the windows) have recorded its last
+// starts and suspends.
 const (
 	ManagedPostgresActivityRetention            = 30 * 24 * time.Hour
 	ManagedPostgresActivityDefaultPeriod        = 24 * time.Hour
 	ManagedPostgresActivityMaxStarts            = 200
 	ManagedPostgresAwakeNoticeHoursPerDay       = 6
 	ManagedPostgresAwakeNoticeCauseSharePercent = 50
+	ManagedPostgresAwakeNoticeSettle            = 12 * time.Hour
 )
 
 // ManagedPostgresActivityDocsURL documents `postgres activity`.
@@ -12406,6 +12410,12 @@ var (
 	SandboxBrowserUploadPathsMax  = 10
 	SandboxBrowserValueMaxChars   = 256
 	SandboxBrowserTabsMax         = 10
+	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
+	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
+	// actions a page unless limit asks for up to SandboxActionListMax.
+	SandboxActionWaitMaxSec  = 30
+	SandboxActionListDefault = 50
+	SandboxActionListMax     = 200
 	// ADR-20261128180713 §1: a browser session's live view admits at most
 	// SandboxLiveViewersMax viewers at once and streams at most
 	// SandboxLiveViewFPS frames a second; a holder who disconnects keeps

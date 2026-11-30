@@ -632,6 +632,7 @@ touch them. The tables below map each earlier name.
 | `gregale routes migration gate` | `gregale api route migration check` |
 | `gregale routes migration server-check` | `gregale api route migration verify` |
 | `gregale routes monitor preview` | `gregale api route monitor set --dry-run` |
+| `gregale routes monitor regression` | `gregale api route regression get` |
 | `gregale run controls binding` | `gregale sandbox binding controls` |
 | `gregale run controls customer` | `gregale sandbox customer budget` |
 | `gregale run controls task` | `gregale sandbox task budget` |
