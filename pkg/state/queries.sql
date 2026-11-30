@@ -8146,6 +8146,128 @@ UPDATE event_subscriptions SET enabled = true, updated_at = now()
 WHERE environment_id = sqlc.arg(environment_id)::uuid AND clone_paused AND NOT enabled
 RETURNING id, app_id;
 
+-- name: ReadProjectEnvironmentCloneConsumers :many
+-- An app's active API consumers in one environment (NULL is production),
+-- without a platform tenant's (ADR-20261104120000 amendment 2026-11-28).
+SELECT id, external_ref, name FROM api_consumers
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+  AND status = 'active' AND revoked_at IS NULL AND platform_tenant_id IS NULL
+ORDER BY external_ref;
+
+-- name: ReadProjectEnvironmentCloneConsumerKeys :many
+-- The active keys of captured consumers, without their secrets.
+SELECT id, consumer_id, name, prefix, scopes, expires_at FROM consumer_keys
+WHERE consumer_id = ANY(sqlc.arg(consumer_ids)::uuid[]) AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+ORDER BY prefix;
+
+-- name: ReadProjectEnvironmentCloneConsumerPlans :many
+SELECT consumer_id, plan_id, effective_from FROM api_consumer_plan_assignments
+WHERE consumer_id = ANY(sqlc.arg(consumer_ids)::uuid[])
+ORDER BY effective_from, plan_id;
+
+-- name: CountProjectEnvironmentCloneUncapturedConsumers :one
+-- Active consumers of the source environment on project apps the clone does
+-- not copy.
+SELECT count(*)::bigint FROM api_consumers c JOIN apps a ON a.id = c.app_id
+WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
+  AND c.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+  AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL
+  AND NOT (c.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
+-- name: InsertProjectEnvironmentCloneConsumer :one
+-- A copy is written only while its source is still active, and records its
+-- source so the revocation cascade reaches it. FOR SHARE holds off a
+-- concurrent revoke until the copy commits; that revoke's cascade then sees
+-- the copy. No row: the source was revoked since capture and is not copied.
+INSERT INTO api_consumers(account_id, app_id, external_ref, name, environment_id, source_consumer_id)
+SELECT s.account_id, s.app_id, sqlc.arg(external_ref)::text, sqlc.arg(name)::text, sqlc.arg(environment_id)::uuid, s.id
+FROM api_consumers s
+WHERE s.id = sqlc.arg(source_consumer_id)::uuid AND s.app_id = sqlc.arg(app_id)::uuid
+  AND s.status = 'active' AND s.revoked_at IS NULL AND s.platform_tenant_id IS NULL
+FOR SHARE OF s
+RETURNING id;
+
+-- name: InsertProjectEnvironmentCloneConsumerKey :execrows
+-- A copied key keeps its source's secret, records its source, and is
+-- written only while the source key, still the copied consumer's source's
+-- key, is active (FOR SHARE as above); the trigger gives it the consumer's
+-- environment.
+INSERT INTO consumer_keys(consumer_id, account_id, app_id, name, prefix, hashed_secret, scopes, expires_at, source_key_id)
+SELECT c.id, k.account_id, k.app_id, sqlc.arg(name)::text, sqlc.arg(prefix)::text, k.hashed_secret,
+    sqlc.arg(scopes)::text[], sqlc.narg(expires_at)::timestamptz, k.id
+FROM consumer_keys k JOIN api_consumers c ON c.id = sqlc.arg(consumer_id)::uuid AND c.source_consumer_id = k.consumer_id
+WHERE k.id = sqlc.arg(source_key_id)::uuid AND k.revoked_at IS NULL
+FOR SHARE OF k;
+
+-- name: CountProjectEnvironmentCloneSubjectConsumerKeys :one
+-- Unrevoked consumer keys of a billing subject's live apps (quotaSubjectSQL).
+SELECT count(*)::bigint FROM consumer_keys k
+JOIN apps a ON a.id = k.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE k.revoked_at IS NULL AND (a.account_id = sqlc.arg(subject)::uuid OR a.org_id = sqlc.arg(subject)::uuid)
+  AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid
+  AND a.status <> 'deleted';
+
+-- name: CountProjectEnvironmentCloneAppConsumerKeys :one
+SELECT count(*)::bigint FROM consumer_keys WHERE app_id = sqlc.arg(app_id)::uuid AND revoked_at IS NULL;
+
+-- name: CountProjectEnvironmentCloneSubjectAlertRules :one
+-- Alert rules of a billing subject: account-wide rules and rules of its
+-- live apps (quotaSubjectSQL).
+SELECT count(*)::bigint FROM alert_rules r
+LEFT JOIN apps a ON a.id = r.app_id
+LEFT JOIN orgs o ON o.id = a.org_id
+WHERE (r.app_id IS NULL AND r.account_id = sqlc.arg(subject)::uuid)
+   OR (a.status <> 'deleted'
+       AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid);
+
+-- name: CountProjectEnvironmentCloneAppAlertRules :one
+SELECT count(*)::bigint FROM alert_rules WHERE app_id = sqlc.arg(app_id)::uuid;
+
+-- name: InsertProjectEnvironmentCloneConsumerPlan :exec
+INSERT INTO api_consumer_plan_assignments(account_id, app_id, consumer_id, plan_id, effective_from)
+SELECT c.account_id, c.app_id, c.id, sqlc.arg(plan_id)::uuid, sqlc.arg(effective_from)::timestamptz
+FROM api_consumers c WHERE c.id = sqlc.arg(consumer_id)::uuid;
+
+-- name: ReadProjectEnvironmentCloneTargetConsumers :many
+-- Every consumer of an app in one stage, revoked or not.
+SELECT id, external_ref, name, (status = 'active' AND revoked_at IS NULL)::boolean AS active FROM api_consumers
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
+ORDER BY external_ref;
+
+-- name: ReadProjectEnvironmentCloneTargetConsumerKeys :many
+SELECT consumer_id, name, prefix, scopes, expires_at, (revoked_at IS NOT NULL)::boolean AS revoked FROM consumer_keys
+WHERE consumer_id = ANY(sqlc.arg(consumer_ids)::uuid[])
+ORDER BY prefix;
+
+-- name: ReadProjectEnvironmentCloneConsumerSourceActive :one
+-- Whether a captured consumer, and the key if one is named, are still
+-- active.
+SELECT coalesce(bool_and(c.status = 'active' AND c.revoked_at IS NULL
+    AND (sqlc.narg(key_id)::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM consumer_keys k WHERE k.id = sqlc.narg(key_id)::uuid AND k.consumer_id = c.id AND k.revoked_at IS NULL))), false)::boolean AS active
+FROM api_consumers c WHERE c.id = sqlc.arg(consumer_id)::uuid;
+
+-- name: ReadProjectEnvironmentCloneAlertRules :many
+-- An app's alert rules in one environment (NULL is production).
+SELECT * FROM alert_rules
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+ORDER BY name;
+
+-- name: ReadProjectEnvironmentCloneAlertRuleChannels :many
+SELECT rule_id, channel_id FROM alert_rule_channels
+WHERE rule_id = ANY(sqlc.arg(rule_ids)::uuid[])
+ORDER BY rule_id, channel_id;
+
+-- name: CountProjectEnvironmentCloneUncapturedAlertRules :one
+-- Alert rules of the source environment on project apps the clone does not
+-- copy.
+SELECT count(*)::bigint FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
+  AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+  AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
 -- name: ReadProjectEnvironmentCloneObjectMutationAuthority :one
 SELECT coalesce(attempt_count = 0 AND lease_token IS NULL, false)::boolean AS legacy_allowed,
        coalesce(lease_token = nullif(sqlc.arg(worker_token)::text, '')::uuid
@@ -10251,6 +10373,11 @@ JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY a.slug;
+
+-- name: ListManagedValkeyCacheAppIDs :many
+-- The caches among a set of apps, for the idle reaper.
+SELECT app_id::text AS app_id FROM managed_valkey_caches
+WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]);
 
 -- name: ReadServicePolicyProject :one
 SELECT preview_service_policy FROM github_deploy_policies
@@ -16027,6 +16154,11 @@ WITH candidate AS (
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   WHERE p.project_id=app.project_id AND m.task_id IS DISTINCT FROM task.id AND ((p.status='running' OR EXISTS(SELECT 1 FROM project_environment_promotion_migration_recoveries recovery WHERE recovery.promotion_id=p.id AND recovery.status IN ('quiescing','verifying'))) OR EXISTS(SELECT 1 FROM app_tasks previous WHERE previous.id=m.task_id AND previous.started_at IS NOT NULL AND previous.exit_code IS NULL AND NOT EXISTS(SELECT 1 FROM project_promotion_migration_resolved_tasks resolved WHERE resolved.task_id=previous.id)))))
  AND app.managed_postgres_admission_cutover_id IS NULL
+ -- ADR-230: a task queued past its account's concurrency cap waits until
+ -- fewer than run_limit of the account's capped tasks are restoring or running.
+ AND (task.run_limit IS NULL OR (SELECT count(*) FROM app_tasks active
+  WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
+  AND active.status IN ('restoring','running'))<task.run_limit)
  -- ADR-1448 amendment 1: one release command per app scope at a time, oldest first.
  AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM app_tasks other
   WHERE other.account_id=task.account_id AND other.app_id=task.app_id AND other.kind='release' AND other.id<>task.id
@@ -21072,20 +21204,27 @@ LIMIT sqlc.arg(max_steps)::int;
 SELECT * FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3;
 
 -- name: InsertStoredWorkflowRevision :exec
+-- The revision names its workflow's environment; the trigger fills it for a
+-- release that does not (ADR-20261104120000 amendment 2026-11-28).
 INSERT INTO stored_workflow_revisions(
- app_id,name,version,definition,recorded_at,legacy_snapshot,published_by_account_id,published_by_api_key_id,check_evidence
-) VALUES($1,$2,$3,$4,$5,false,$6,$7,$8);
+ app_id,name,version,definition,recorded_at,legacy_snapshot,published_by_account_id,published_by_api_key_id,check_evidence,environment_id
+) VALUES(sqlc.arg(app_id),sqlc.arg(name),sqlc.arg(version),sqlc.arg(definition),sqlc.arg(recorded_at),false,
+ sqlc.arg(published_by_account_id),sqlc.arg(published_by_api_key_id),sqlc.arg(check_evidence),sqlc.narg(environment_id)::uuid);
 
 -- name: SaveStoredWorkflow :exec
 -- environment_id is set on insert only; a workflow keeps its environment.
+-- The conflict target is the per-environment name index, which outlives the
+-- (app_id, name) key the next release drops (ADR-20261104120000 amendment
+-- 2026-11-28).
 INSERT INTO stored_workflows(app_id,name,version,draft,published,published_version,enabled,updated_at,test_suite,test_report,environment_id)
 VALUES(sqlc.arg(app_id),sqlc.arg(name),sqlc.arg(version),sqlc.arg(draft),sqlc.narg(published),sqlc.arg(published_version),sqlc.arg(enabled),sqlc.arg(updated_at),sqlc.narg(test_suite),sqlc.narg(test_report),sqlc.narg(environment_id)::uuid)
-ON CONFLICT(app_id,name) DO UPDATE SET version=excluded.version,draft=excluded.draft,
+ON CONFLICT(app_id,name,(COALESCE(environment_id,'00000000-0000-0000-0000-000000000000'::uuid))) DO UPDATE SET version=excluded.version,draft=excluded.draft,
  published=excluded.published,published_version=excluded.published_version,enabled=excluded.enabled,updated_at=excluded.updated_at,
  test_suite=excluded.test_suite,test_report=excluded.test_report;
 
 -- name: DeleteStoredWorkflow :exec
-DELETE FROM stored_workflows WHERE app_id=$1 AND name=$2;
+DELETE FROM stored_workflows WHERE app_id=sqlc.arg(app_id) AND name=sqlc.arg(name)
+  AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid;
 
 -- name: DeleteStoredWorkflowScheduleCursor :exec
 DELETE FROM workflow_schedule_cursors WHERE app_id=$1 AND workflow_name=$2;
@@ -22433,10 +22572,10 @@ INSERT INTO alert_historical_rollback_claims(deployment_id,fire_id)
 
 -- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id)
 VALUES(sqlc.arg(account_id),sqlc.narg(app_id),sqlc.arg(name),sqlc.arg(enabled),sqlc.arg(metric),sqlc.arg(comparison),
  sqlc.arg(threshold),sqlc.arg(window_spec),sqlc.narg(failure_source),sqlc.narg(event_subscription_id),sqlc.narg(edge_rule_id),sqlc.arg(action),sqlc.arg(webhook_url),
- sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid)
+ sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid)
 RETURNING *;
 
 -- name: LockCustomerAlertRule :one
@@ -22453,6 +22592,8 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  recovery_confirmation_checks=coalesce(sqlc.narg(recovery_confirmation_checks)::integer,recovery_confirmation_checks),
  post_deploy_rollback_window_seconds=coalesce(sqlc.narg(post_deploy_rollback_window_seconds)::integer,post_deploy_rollback_window_seconds),
  notify_resolved=coalesce(sqlc.narg(notify_resolved)::boolean,notify_resolved),
+ job_name=CASE WHEN sqlc.narg(job_name)::text IS NULL THEN job_name ELSE nullif(sqlc.narg(job_name)::text,'') END,
+ cron_id=CASE WHEN sqlc.narg(cron_id)::text IS NULL THEN cron_id ELSE nullif(sqlc.narg(cron_id)::text,'')::uuid END,
  state=CASE WHEN observe_only <> sqlc.arg(observe_only)::boolean THEN 'ok' ELSE state END,
  observe_only=sqlc.arg(observe_only),observation_enabled=sqlc.arg(observation_enabled),
  environment_scope=coalesce(sqlc.narg(environment_scope)::text,environment_scope),
@@ -24781,6 +24922,10 @@ SELECT EXISTS(
  WHERE candidate.status IN ('pending','running','awaiting_event')
  AND ((candidate.status IN ('pending','awaiting_event') AND candidate.scheduled_for<=now())
   OR (candidate.status='running' AND coalesce(candidate.lease_until,candidate.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))<=now()))
+ AND EXISTS (SELECT 1 FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
+  WHERE a.id=candidate.app_id AND a.status<>'deleted'
+  AND ac.status NOT IN ('suspended','deleted_pending') AND ac.abuse_hold_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id=a.org_id AND NOT o.personal_org AND o.abuse_hold_at IS NOT NULL))
 )::boolean AS due;
 
 -- name: NextFairDueWorkflowRun :one
@@ -24792,6 +24937,13 @@ LEFT JOIN workflow_dispatch_cursors scope_cursor ON scope_cursor.app_id=candidat
 WHERE
  ((candidate.status IN ('pending','awaiting_event') AND candidate.scheduled_for<=now())
  OR (candidate.status='running' AND coalesce(candidate.lease_until,candidate.updated_at+(sqlc.arg(stale_ms)::bigint*interval '1 millisecond'))<=now()))
+-- A deleted app's runs, and runs of an account that is suspended or on an
+-- abuse hold, wait like its workflow schedules do; restoring the app or
+-- lifting the hold resumes them (async assessment 2026-11-28).
+AND EXISTS (SELECT 1 FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
+  WHERE a.id=candidate.app_id AND a.status<>'deleted'
+  AND ac.status NOT IN ('suspended','deleted_pending') AND ac.abuse_hold_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id=a.org_id AND NOT o.personal_org AND o.abuse_hold_at IS NOT NULL))
 AND (
  candidate.operation_id IS NOT NULL OR
  (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
@@ -27163,7 +27315,9 @@ SELECT count(*) FILTER(WHERE status IN ('failed','dead') AND cancelled_at IS NUL
  count(*) FILTER(WHERE status='pending')::bigint AS pending_runs,
  count(*) FILTER(WHERE status='running')::bigint AS running_runs,
  count(*) FILTER(WHERE status='awaiting_event')::bigint AS waiting_runs
-FROM workflow_runs WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(name)::text;
+FROM workflow_runs WHERE app_id=sqlc.arg(app_id)::uuid AND workflow_name=sqlc.arg(name)::text
+-- A stage's runs never count against production's failure policy.
+AND NOT EXISTS(SELECT 1 FROM deployments d WHERE d.id=workflow_runs.deployment_id AND d.scope NOT IN ('','default','production'));
 
 -- name: StoredWorkflowFailureRetainedEvents :one
 SELECT count(*)::bigint FROM event_fanout_outbox o CROSS JOIN LATERAL jsonb_array_elements(o.recipient_snapshot) r
@@ -30529,7 +30683,65 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_provisioning_grants AS owned
     WHERE owned.account_id = sqlc.arg(account_id)::uuid AND owned.customer_ip = sqlc.arg(customer_ip)::inet
+    UNION ALL
+    SELECT 1 FROM static_egress_addresses AS inventory
+    WHERE inventory.account_id = sqlc.arg(account_id)::uuid AND inventory.ip = sqlc.arg(customer_ip)::inet
 );
+
+-- name: ListStaticEgressAddresses :many
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+       coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
+FROM static_egress_addresses a
+JOIN compute_nodes n ON n.id = a.node_id
+ORDER BY a.ip;
+
+-- name: GetStaticEgressAddress :one
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+       coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
+FROM static_egress_addresses a
+JOIN compute_nodes n ON n.id = a.node_id
+WHERE a.ip = sqlc.arg(ip)::inet;
+
+-- name: ListAssignedStaticEgressAddressesForNode :many
+SELECT ip, account_id::text AS account_id
+FROM static_egress_addresses
+WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL
+ORDER BY ip;
+
+-- name: ListStaticEgressAddressesForAccount :many
+SELECT ip FROM static_egress_addresses
+WHERE account_id = sqlc.arg(account_id)::uuid
+ORDER BY ip;
+
+-- name: StaticEgressAddressNodeIDs :many
+SELECT node_id::text AS node_id FROM static_egress_addresses
+WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid;
+
+-- name: InsertStaticEgressAddress :exec
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
+VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text);
+
+-- name: UpdateStaticEgressAddress :execrows
+UPDATE static_egress_addresses
+SET node_id = sqlc.arg(node_id)::uuid,
+    account_id = sqlc.narg(account_id)::uuid,
+    note = sqlc.arg(note)::text,
+    updated_at = now()
+WHERE ip = sqlc.arg(ip)::inet;
+
+-- name: DeleteStaticEgressAddress :execrows
+DELETE FROM static_egress_addresses WHERE ip = sqlc.arg(ip)::inet;
+
+-- name: LiveAppPinningStaticEgressIP :one
+SELECT id::text AS app_id, account_id::text AS account_id FROM apps
+WHERE static_egress_ip = sqlc.arg(ip)::inet AND status <> 'deleted'
+LIMIT 1;
+
+-- name: ReleaseDeletedAppStaticEgressPins :execrows
+-- A deleted app keeps its row through the restore grace; it must not keep an
+-- address that the unique pin index would then deny to every other app.
+UPDATE apps SET static_egress_ip = NULL, static_egress_ip_set_at = NULL
+WHERE static_egress_ip = sqlc.arg(ip)::inet AND status = 'deleted';
 
 -- name: ListPrivateNetworkAttachmentPage :many
 SELECT id, account_id, app_id, network_id, region,

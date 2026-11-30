@@ -952,7 +952,10 @@
       "rule_id"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "via": [
@@ -974,6 +977,7 @@
       "cooldown_minutes",
       "created_at",
       "created_by_account_id",
+      "cron_id",
       "custom_metric_labels",
       "custom_metric_name",
       "edge_rule_id",
@@ -983,6 +987,7 @@
       "event_subscription_id",
       "failure_source",
       "id",
+      "job_name",
       "last_evaluated_at",
       "last_fired_at",
       "latest_anomaly_evaluation",
@@ -1009,7 +1014,10 @@
       "window_spec"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -1186,7 +1194,10 @@
       "plan_id"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -1208,7 +1219,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "shared"
     }
   },
   {
@@ -1449,11 +1461,15 @@
       "platform_tenant_id",
       "platform_tenant_managed",
       "revoked_at",
+      "source_consumer_id",
       "status",
       "updated_at"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "live": [
@@ -2888,6 +2904,7 @@
       "retry_at",
       "retry_backoff_seconds",
       "retry_max",
+      "run_limit",
       "scheduled_for",
       "start_deadline_at",
       "started_at",
@@ -3529,6 +3546,7 @@
       "retry_policy",
       "root_dir",
       "route_metrics_enabled",
+      "route_of_app_id",
       "runtime",
       "sandbox_template",
       "scaling_policy",
@@ -4692,10 +4710,14 @@
       "prefix",
       "revoked_at",
       "scopes",
+      "source_key_id",
       "updated_at"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "live": [
@@ -6867,12 +6889,15 @@
     "columns": [
       "account_id",
       "app_id",
+      "blocked",
       "id",
       "instance_id",
       "node_name",
       "observed_at",
+      "protocol",
       "remote_ip",
-      "remote_port"
+      "remote_port",
+      "source_ip"
     ],
     "kind": "operational"
   },
@@ -12973,6 +12998,11 @@
       "deployment_id",
       "live_at",
       "override_id",
+      "tool_scan",
+      "tool_scan_high",
+      "tool_scan_new_high",
+      "tool_scan_override_id",
+      "tool_scan_reviewed",
       "verdict"
     ],
     "kind": "operational"
@@ -12987,6 +13017,7 @@
       "deployment_id",
       "expires_at",
       "id",
+      "kind",
       "reason",
       "used_at",
       "used_by_deployment"
@@ -13007,6 +13038,11 @@
       "show_usage",
       "summary",
       "title",
+      "tool_scan",
+      "tool_scan_at",
+      "tool_scan_high",
+      "tool_scan_review",
+      "tool_scan_reviewed_by",
       "tools",
       "updated_at",
       "version"
@@ -16432,6 +16468,7 @@
     "table": "pr_preview_sets",
     "columns": [
       "account_id",
+      "branch_fallback",
       "closed_at",
       "commit_sha",
       "installation_id",
@@ -19070,6 +19107,18 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_storage_hours",
+    "columns": [
+      "account_id",
+      "capture_bytes",
+      "created_at",
+      "hour",
+      "paused_sessions",
+      "volume_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",
@@ -19140,6 +19189,23 @@
     "capabilities": [],
     "clone": {
       "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "static_egress_addresses",
+    "columns": [
+      "account_id",
+      "created_at",
+      "ip",
+      "node_id",
+      "note",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "platform",
       "strategy": "shared"
     }
   },

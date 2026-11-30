@@ -103,7 +103,8 @@ func (s *server) branchProjectEnvironment(ctx context.Context, store state.Proje
 	limits := api.MustLimitsFor(acct.Plan)
 	env, branch, _, err := store.CreateProjectEnvironmentBranch(ctx, state.ProjectEnvironmentBranchCreate{
 		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: spec.parent, Slug: spec.slug,
-		ExpiresAt: time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
+		BranchPointLag: environmentBranchPointLag,
+		ExpiresAt:      time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
 		PullRequestNumber: spec.pullRequest,
 		MaxDepth:          api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
 		ContainedObjects: s.environmentBranchContainedObjectsEnabled,
@@ -310,7 +311,8 @@ func (s *server) deleteProjectEnvironmentBranch(w http.ResponseWriter, r *http.R
 	if !ok {
 		return false
 	}
-	if _, err := store.ProjectEnvironmentBranchBySlug(r.Context(), acct.ID, project.ID, environment.Slug); errors.Is(err, state.ErrNotFound) {
+	branch, err := store.ProjectEnvironmentBranchBySlug(r.Context(), acct.ID, project.ID, environment.Slug)
+	if errors.Is(err, state.ErrNotFound) {
 		return false
 	} else if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load project environment"))
@@ -336,6 +338,7 @@ func (s *server) deleteProjectEnvironmentBranch(w http.ResponseWriter, r *http.R
 		}
 		return true
 	}
+	s.freeDeletedEnvironmentBranch(context.WithoutCancel(r.Context()), branch)
 	s.audit.Emit(r.Context(), "project.environment.deleted", &acct.ID, map[string]any{
 		"project_id": project.ID, "project_slug": project.Slug,
 		"environment_id": environment.ID, "environment_slug": environment.Slug, "branch": true,

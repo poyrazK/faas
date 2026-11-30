@@ -59,7 +59,10 @@ import type { CreateConsumerCreditPurchaseRequest } from '../models/CreateConsum
 import type { CreateConsumerKeyRequest } from '../models/CreateConsumerKeyRequest.js';
 import type { CreateConsumerSignupRequest } from '../models/CreateConsumerSignupRequest.js';
 import type { CreateConsumerSignupResponse } from '../models/CreateConsumerSignupResponse.js';
+import type { CreateMCPContractOverrideRequest } from '../models/CreateMCPContractOverrideRequest.js';
 import type { CreateStatementInvoiceRequest } from '../models/CreateStatementInvoiceRequest.js';
+import type { MCPContractOverride } from '../models/MCPContractOverride.js';
+import type { MCPContractResponse } from '../models/MCPContractResponse.js';
 import type { MCPListingResponse } from '../models/MCPListingResponse.js';
 import type { MCPSellerStatsResponse } from '../models/MCPSellerStatsResponse.js';
 import type { PublicMCPListingResponse } from '../models/PublicMCPListingResponse.js';
@@ -740,10 +743,10 @@ export class ConsumersService {
    * With `environment` set to a stage, the consumer and its keys belong
    * to that stage: the stage's hosts accept only its own consumers once it
    * has any, and production's until then. Plan assignments follow the
-   * consumer; trials and billing apply to production consumers only. Until
-   * the release after this one, a stage consumer's `external_ref` and key
-   * names must differ from production's. Creating a stage's consumer
-   * answers 501 `not_implemented` until the platform enables it.
+   * consumer; trials and billing apply to production consumers only. A
+   * stage consumer may reuse a production `external_ref` and key names.
+   * Creating a stage's consumer answers 501 `not_implemented` until the
+   * platform enables it.
    *
    * @returns APIConsumerResponse The created consumer identity.
    * @throws ApiError
@@ -2309,7 +2312,7 @@ export class ConsumersService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        409: `A paid plan is offered and Stripe is not connected.`,
+        409: `A paid plan is offered and Stripe is not connected, or oauth_consumers is on and the gateway does not check the MCP server's OAuth tokens (no MCP jwt edge rule).`,
         422: `A provider other than Stripe, an unknown plan, an invalid scope or URL, or a value out of range.`,
       },
     });
@@ -2446,7 +2449,10 @@ export class ConsumersService {
    * now; the page shows this snapshot until the next publish, which bumps
    * version. The endpoint must be https on the app's own host. The page
    * serves while the app takes sign-ups. With registry_name set, the
-   * listing also serves an MCP registry server.json.
+   * listing also serves an MCP registry server.json. The tools are
+   * scanned for prompt injection; high-severity findings refuse the
+   * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
+   * unless scan_review_reason says why they are safe.
    *
    * @returns MCPListingResponse The published listing.
    * @throws ApiError
@@ -2473,7 +2479,7 @@ export class ConsumersService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        413: `The request body is above 512 KiB (\`request_too_large\`).`,
+        413: `The request body is above 1.5 MiB (\`request_too_large\`).`,
         422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
       },
     });
@@ -2500,6 +2506,75 @@ export class ConsumersService {
       errors: {
         401: `code: unauthorized`,
         404: `The app does not exist or has no published listing.`,
+      },
+    });
+  }
+  /**
+   * Read the tool contract a listed MCP server's production deploys are held to.
+   * A listing published with a contract gates production deploys: a
+   * candidate whose MCP tools break it is not promoted unless an override
+   * admits it. The baseline is the listing's contract, or the newest
+   * accepted candidate's since the listing was published. Lists the
+   * newest checks and the open overrides.
+   *
+   * @returns MCPContractResponse The contract, its checks and open overrides.
+   * @throws ApiError
+   */
+  public static getMcpContract({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MCPContractResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-contract',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Let the next breaking production deploy of a listed MCP server ship.
+   * Records why paying customers' tools may break. The override admits
+   * one breaking or unverified candidate before it expires (one hour by
+   * default, at most 24 hours); an app holds at most five open
+   * overrides. The webhook event mcp.contract.changed and the listing's
+   * changelog tell customers about the change once it is live.
+   *
+   * @returns MCPContractOverride The override.
+   * @throws ApiError
+   */
+  public static createMcpContractOverride({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateMCPContractOverrideRequest,
+  }): CancelablePromise<MCPContractOverride> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/mcp-contract/overrides',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `The app already holds five open overrides (\`conflict\`).`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
       },
     });
   }

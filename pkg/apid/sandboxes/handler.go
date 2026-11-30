@@ -38,6 +38,7 @@ type Store interface {
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	GrowPausedSandboxVolume(ctx context.Context, accountID, id string, volumeGB int) (bool, error)
 	ForkSandbox(ctx context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error)
+	SandboxStorageHours(ctx context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error)
 	SandboxSnapshot(ctx context.Context, accountID, id string) (agentstore.SandboxSnapshot, error)
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
@@ -78,6 +79,23 @@ type Handler struct {
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
 	CodeInterpreterImage string
+	// UbuntuImage is FAAS_SANDBOX_UBUNTU_IMAGE: the image preset ubuntu
+	// boots, the glibc sandbox computer (ADR-20261128180407). Empty, the
+	// preset is sandbox_unsupported.
+	UbuntuImage string
+	// UbuntuBase is FAAS_SANDBOX_UBUNTU_BASE=1: preset ubuntu is a preset
+	// session booting the platform Ubuntu base that agent-pool imaged
+	// stages, ahead of UbuntuImage (ADR-20261128180407 amendment 2).
+	UbuntuBase bool
+	// EphemeralShape returns the operator's sandbox_ephemeral_shape for a
+	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
+	// caps.
+	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
+	// DesktopBase is FAAS_SANDBOX_DESKTOP_BASE=1: preset desktop is a preset
+	// session booting the desktop base that agent-pool imaged stages
+	// (ADR-20261124075005 amendment 2). Off, the preset is
+	// sandbox_unsupported.
+	DesktopBase bool
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -87,20 +105,36 @@ type Handler struct {
 	EgressPolicy bool
 }
 
-// codeInterpreter turns preset code-interpreter into an image session of
-// the platform's code-interpreter image, which carries the driver guest-init
-// runs code with (ADR-20261027090013 step 14).
-func (h *Handler) codeInterpreter(body *createBody) *api.Problem {
-	if body.Preset != api.SandboxPresetCodeInterpreter {
+// platformImage turns a preset the platform serves from its own image into
+// an image session of that image: code-interpreter, whose image carries the
+// driver guest-init runs code with (ADR-20261027090013 step 14), and ubuntu,
+// the glibc sandbox computer (ADR-20261128180407). Each is
+// sandbox_unsupported until the operator names its published image.
+func (h *Handler) platformImage(body *createBody) *api.Problem {
+	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
+		// The base is the preset's own drive0: no image run, and the
+		// browser runs only on the agent base.
+		if body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser {
+			return api.ErrValidation("preset " + body.Preset + " takes no image, template, pull, registry_auth or browser")
+		}
+		return nil
+	}
+	var image, what string
+	switch body.Preset {
+	case api.SandboxPresetCodeInterpreter:
+		image, what = h.CodeInterpreterImage, "the code interpreter"
+	case api.SandboxPresetUbuntu:
+		image, what = h.UbuntuImage, "the Ubuntu sandbox"
+	default:
 		return nil
 	}
 	switch {
-	case h.CodeInterpreterImage == "":
-		return api.ErrSandboxUnsupported("preset", "the code interpreter is not available on this platform yet")
+	case image == "":
+		return api.ErrSandboxUnsupported("preset", what+" is not available on this platform yet")
 	case body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser:
-		return api.ErrValidation("preset code-interpreter takes no image, template, pull, registry_auth or browser")
+		return api.ErrValidation("preset " + body.Preset + " takes no image, template, pull, registry_auth or browser")
 	}
-	body.Preset, body.Image = "", h.CodeInterpreterImage
+	body.Preset, body.Image = "", image
 	return nil
 }
 
@@ -116,7 +150,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if prob := h.codeInterpreter(&body); prob != nil {
+	if prob := h.platformImage(&body); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := h.desktop(&body); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -394,9 +432,9 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
-		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser,
+		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom}
+		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {

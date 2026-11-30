@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -25,6 +26,27 @@ import (
 // layer (storagekey.SandboxLayerForArch).
 func SandboxLayerKeyForArch(arch string) string {
 	return storagekey.SandboxLayerForArch(arch)
+}
+
+// SandboxBaseKeysForArch maps the named platform bases
+// (storagekey.SandboxBaseRuntimes) to where an agent-pool imaged stages
+// them; it returns the names it does not know.
+func SandboxBaseKeysForArch(names []string, arch string) (map[string]string, []string) {
+	keys := map[string]string{}
+	var unknown []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		runtime, ok := storagekey.SandboxBaseRuntimes[name]
+		if !ok {
+			unknown = append(unknown, name)
+			continue
+		}
+		keys[name] = storagekey.BaseForArch(runtime, arch)
+	}
+	return keys, unknown
 }
 
 // SandboxAdmission is one session's machine, already checked against the
@@ -73,6 +95,10 @@ type SandboxAdmission struct {
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// Base names the platform drive0 a preset session boots in place of the
+	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
+	// Booted echoes it (ADR-20261128180407 amendment 2).
+	Base string
 }
 
 // SandboxReattach names a running session VM: its node and instance.
@@ -176,6 +202,8 @@ type SandboxBooted struct {
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
+	// Base echoes the session's SandboxAdmission.Base.
+	Base string
 }
 
 // SandboxAction is one browser action agentd relays to the session's VM
@@ -418,10 +446,27 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err := a.validate(); err != nil {
 		return err
 	}
+	if booted := hooks.Booted; booted != nil {
+		// Every path echoes the base, so agentd knows this schedd booted it.
+		hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
+			b.Base = a.Base
+			return booted(ctx, b)
+		}
+	}
 	if a.Reattach != nil {
+		// A reattach boots nothing: the running VM keeps its base, even one
+		// this schedd no longer enables.
 		return r.reattachSandbox(ctx, a, placed, hooks, control)
 	}
+	baseKey, err := r.sandboxBaseKey(a)
+	if err != nil {
+		return err
+	}
 	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
+	if a.Base != "" {
+		// Bases are node-local: only the nodes that stage one boot it.
+		req.basePool = r.basePool
+	}
 	if a.large() {
 		// ADR-20261122132055 §5: large shapes run only on the nodes that
 		// declare them; with none, the session is refused for capacity and
@@ -491,7 +536,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return api.NewProblem(501, api.CodeNotImplemented, "Sandbox sessions unavailable", "the vmmd router does not support sandbox sessions")
 	}
 	spec := SandboxSpec{Instance: placement.Instance, SandboxID: a.SandboxID, AccountID: a.AccountID, Plan: a.Plan,
-		BaseKey: r.cfg.BaseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
+		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, Task: a.Task,
@@ -543,9 +588,37 @@ func (r *AgentRunner) runResumedSandbox(ctx context.Context, router sandboxRoute
 	return nil
 }
 
+// sandboxBaseKey is the drive0 a session boots: the agent base, or the
+// platform base its Base names. A base goes only with a preset session's
+// own drives: never an image, a template or the sandbox browser, which
+// runs on the agent base.
+func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
+	if a.Base == "" {
+		return r.cfg.BaseKey, nil
+	}
+	key, ok := r.cfg.SandboxBases[a.Base]
+	switch {
+	case !ok || key == "":
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
+	case len(r.basePool) == 0:
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
+	case a.ImageKey != "" || a.Browser:
+		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
+	case (a.StartCmd != "" || a.ReadyCmd != "") && !storagekey.IsSandboxDesktopBase(key):
+		// Only the desktop's commands (agentd's constants) run on a base,
+		// after the boot or restore (ADR-20261124075005 amendment 2).
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q runs no start or ready commands", a.Base)}
+	}
+	return key, nil
+}
+
 func (a SandboxAdmission) validate() error {
 	idx := a.Plan.PlanIndex()
-	ramMax, vcpuMax := api.AgentRunRAMMBMax[idx], api.AgentRunVCPUMax[idx]
+	// An ephemeral session's plan caps are the operator's hot
+	// sandbox_ephemeral_shape, which apid checks (ADR-20261128180407 §3);
+	// schedd holds it to the policy's bounds.
+	ramMax := max(api.AgentRunRAMMBMax[idx], api.SandboxEphemeralRAMMBBound)
+	vcpuMax := max(api.AgentRunVCPUMax[idx], api.SandboxEphemeralVCPUBound)
 	if a.Persistent {
 		ramMax, vcpuMax = api.SandboxPersistentRAMMBMax[idx], api.SandboxPersistentVCPUMax[idx]
 	}

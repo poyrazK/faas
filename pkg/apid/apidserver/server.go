@@ -53,6 +53,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/mcplisting"
 	"github.com/onebox-faas/faas/pkg/apid/receivers"
 	"github.com/onebox-faas/faas/pkg/apid/sales"
+	"github.com/onebox-faas/faas/pkg/apid/staticegress"
 	"github.com/onebox-faas/faas/pkg/apid/support"
 	"github.com/onebox-faas/faas/pkg/apid/supportaccess"
 	"github.com/onebox-faas/faas/pkg/capgrant"
@@ -88,6 +89,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
+	"github.com/onebox-faas/faas/pkg/apid/webproxy"
 	"github.com/onebox-faas/faas/pkg/auth"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
@@ -558,6 +560,10 @@ type server struct {
 	// signupGeo resolves a sign-up address to its country and network owner
 	// for the sign-up record (signup_facts.go). nil leaves both empty.
 	signupGeo *signupGeo
+	// webProxy recognises requests the dashboard's web tier proxies and the
+	// visitor address it vouches for (ADR-20261129074240). nil trusts no
+	// forwarded visitor address but still strips the secret header.
+	webProxy *webproxy.Trust
 	// loginFailures caps failed password sign-ins per email address across
 	// client addresses (login_failure_limit.go).
 	loginFailures *loginFailureLimiter
@@ -3802,6 +3808,7 @@ func (s *server) handler() http.Handler {
 	// ADR-20261122132055: a persistent session's pause and resume.
 	mux.HandleFunc("POST /v1/sandboxes/{id}/pause", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Pause)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Resume)))))
+	mux.HandleFunc("GET /v1/sandbox-storage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Storage)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/fork", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Fork)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/task", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Task)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionResult)))))
@@ -5336,6 +5343,10 @@ func (s *server) handler() http.Handler {
 		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postObsNodeRetire))))
 	// ADR-1027: move or restart a native managed database.
 	managedpg.Operations{AdminAllows: s.adminAllows, Intents: s.store, Notifier: s.notif, Audit: s.audit, Log: s.log}.Register(mux, middleware.TraceID, s.authLimited, s.requireAdminMutation)
+	// ADR-20261128090000: the operator's static egress address inventory.
+	staticegress.Operations{AdminAllows: s.adminAllows, Store: staticEgressInventory(s.store), Notifier: s.notif, Audit: s.audit,
+		RestartApp: s.restartAppForStaticEgressMove, Log: s.log}.
+		Register(mux, middleware.TraceID, s.authLimited, s.requireOperatorSessionRead, s.requireAdminMutation)
 
 	// ADR-132 — typed runtime configuration. GET is MFA-gated; PATCH and
 	// rollback use the strict operator-session policy
@@ -6503,10 +6514,10 @@ func (s *server) handler() http.Handler {
 	// only routes that price before writing.
 	inner = agentPreviewGuard(mux, inner)
 	orgProjectInner = inner
-	return middleware.RequestID(httpsec.Static(httpsec.Nonce(
+	return s.webProxy.Middleware(middleware.RequestID(httpsec.Static(httpsec.Nonce(
 		func(*http.Request) bool { return true },
 		s.observeWrap(s.sales.HideDisabled(inner)),
-	)))
+	))))
 }
 
 // apiContractHandler replaces net/http's plain-text 404/405 fallbacks for the

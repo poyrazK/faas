@@ -47,6 +47,9 @@ type SandboxClaim struct {
 	// Browser boots a preset session with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
+	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT:
+	// agentd starts the desktop at it (ADR-20261124075005 §2).
+	DesktopResolution string
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -77,6 +80,12 @@ type SandboxClaim struct {
 	// restores from the source's backup VolumeBackupID.
 	ForkOf     string
 	LeaseToken string
+	// CreatedAt is when apid admitted the session: the start of its
+	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
+	CreatedAt time.Time
+	// Preset is the session's preset as apid admitted it: an agent preset,
+	// "ubuntu" for the Ubuntu base, or "image"/"template".
+	Preset string
 	SandboxLease
 }
 
@@ -216,7 +225,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
 		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
-		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
+		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
+		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }

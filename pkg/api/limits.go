@@ -2154,6 +2154,14 @@ const (
 	MCPContractReasonMax               = 512
 	MCPContractChecksMax               = 20
 	MCPContractChangelogMax            = 20
+	// Tool safety scan (ADR-20261128135329): a scan keeps at most
+	// MCPToolScanFindingsMax findings, each quoting at most
+	// MCPToolScanExcerptMaxRunes of the text it matched. A description or
+	// schema text longer than MCPToolScanDescriptionMaxBytes is itself a
+	// finding (room to hide instructions in).
+	MCPToolScanFindingsMax         = 100
+	MCPToolScanExcerptMaxRunes     = 120
+	MCPToolScanDescriptionMaxBytes = 4096
 )
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
@@ -2621,9 +2629,10 @@ const (
 	CronCatchUpScanMax     = 1 << 21
 )
 
-// Platform alerts (ADR-20261115194000). An HTTP cron whose newest
-// CronFailurePauseRuns finished runs all failed, the oldest of them at least
-// CronFailurePauseSpan ago, is paused (suspended_reason 'failing') and its
+// Platform alerts (ADR-20261115194000). An HTTP cron whose unbroken failure
+// streak (finished runs since its last success) has at least
+// CronFailurePauseRuns runs, the oldest of them at least CronFailurePauseSpan
+// ago, is paused (suspended_reason 'failing') and its
 // account emailed: a cron failing every 15 minutes ran 96 billed failures a
 // day for weeks unnoticed. An app whose error rate (5xx over 2xx+5xx) stayed
 // at or above AppOutageErrorRatePct over AppOutageWindow, on at least
@@ -3660,6 +3669,11 @@ const (
 	// Admission-time reservations (ADR-991): the output reserve when a call
 	// names no output ceiling, and the bytes per estimated input token.
 	OutboundAIDefaultOutputReserveTokens int64 = 4096
+	// OutboundAIBudgetOutputCapMinTokens is the smallest output ceiling the
+	// gateway writes into a call that names none when its model's longest
+	// response does not fit the budget left (ADR-20261128190000). Below it
+	// the call is refused: an answer cut that short is rarely useful.
+	OutboundAIBudgetOutputCapMinTokens int64 = 256
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -5148,6 +5162,12 @@ func ValidObjectInventoryQuiet(v string) bool {
 	return v == ObjectInventoryQuietOff || v == ObjectInventoryQuietShadow || v == ObjectInventoryQuietOn
 }
 
+// ValidQuietPauseAfterMillis reports whether v is a valid quiet_pause_after_ms
+// setting (ADR-20261107122928 amendment 6).
+func ValidQuietPauseAfterMillis(v int) bool {
+	return v >= QuietPauseAfterMillisMin && v <= QuietPauseAfterMillis
+}
+
 // ValidSnapshotRefreshWindowHours reports whether v is a valid
 // `snapshot_refresh_window_hours`.
 func ValidSnapshotRefreshWindowHours(v int) bool {
@@ -6355,12 +6375,25 @@ type Limits struct {
 	CronLimitPerAccount int
 
 	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
-	// sessions, `app cp`, `app port-forward`) one account may have queued or
-	// running at once, across all its apps. Each holds a VM of the app's size.
-	// Release commands, command crons and platform probes are not counted.
-	// The hot `app_task_concurrency` runtime-config key overrides it per plan
+	// sessions, `app cp`, `app port-forward`) one account may have running at
+	// once, across all its apps. Each holds a VM of the app's size. Release
+	// commands, command crons and platform probes are not counted. The hot
+	// `app_task_concurrency` runtime-config key overrides it per plan
 	// (pkg/api/app_task_concurrency.go).
 	AppTaskConcurrency int
+
+	// AppTaskQueueDepth is how many more of the account's batch commands
+	// (`app exec` without -i/-t) may wait queued once AppTaskConcurrency are
+	// active; schedd starts each as a slot frees. A queued task holds no VM.
+	// Interactive sessions, `app cp` and `app port-forward` never wait: at
+	// the cap they are refused. The hot `app_task_queue_depth` key overrides
+	// it per plan; 0 refuses at the cap as before.
+	AppTaskQueueDepth int
+
+	// AppTaskRetentionDays is how long a finished manual or cron app task
+	// (its record and output tail) is kept before schedd deletes it. Release
+	// tasks and binding verifications are deploy evidence and are kept.
+	AppTaskRetentionDays int
 
 	// EventSubscriptionsPerApp and EventSubscriptionsPerAccount cap the
 	// enabled event subscriptions (gregale.yaml event_triggers) of one app
@@ -7685,6 +7718,8 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
 		AppTaskConcurrency:           2,
+		AppTaskQueueDepth:            10,
+		AppTaskRetentionDays:         7,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
 		// M-2 / ADR-137+138: Free stays request-only — same
@@ -8138,6 +8173,8 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
 		AppTaskConcurrency:           4,
+		AppTaskQueueDepth:            25,
+		AppTaskRetentionDays:         30,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
 		// M-2 / ADR-137+138: Hobby gets the documented 30 s
@@ -8592,6 +8629,8 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
 		AppTaskConcurrency:           10,
+		AppTaskQueueDepth:            100,
+		AppTaskRetentionDays:         90,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
 		// M-2 / ADR-137+138: Pro doubles Hobby's defaults
@@ -9020,6 +9059,8 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
 		AppTaskConcurrency:           25,
+		AppTaskQueueDepth:            250,
+		AppTaskRetentionDays:         180,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
 		// M-2 / ADR-137+138: Scale doubles Pro (ADR-138
@@ -9387,6 +9428,11 @@ const (
 	// request (ADR-1151). The instance stays RUNNING and billed. In the
 	// ADR's simulation 2 s fit 2.5x the function apps per node.
 	QuietPauseAfterMillis = 2000
+	// QuietPauseAfterMillisMin is the least schedd's hot quiet_pause_after_ms
+	// setting accepts (ADR-20261107122928 amendment 6). vmmd's pause pass runs
+	// every 250 ms, so a shorter delay would not pause any sooner.
+	// QuietPauseAfterMillis is the setting's default and its upper bound.
+	QuietPauseAfterMillisMin = 250
 	// The idle ladder (ADR-20261107122928, proposed): how long a
 	// request-serving instance has had nothing in flight when it reaches
 	// each level. L1 quiet pause, L2 a vmmd-local freeze, L3 and L4 compress
@@ -10510,10 +10556,11 @@ const (
 	// of that prefix a warn or block rule scores in-path. CRS runs each
 	// body rule once per parsed field, so the cost grows with fields, not
 	// bytes; the rest of the prefix is sampled off-path and reported. On
-	// the 4-vCPU test host (2026-11-28) 6 fields kept the in-path p95 at
-	// 1.5-2.0 ms at 100-500 req/s; 8 fields reached 2.5 ms and 16 fields
-	// 4 ms at 500 req/s, past criterion W1's 2 ms.
-	EdgeWAFMaxInlineBodyFields = 6
+	// the 4-vCPU test host (2026-11-28), with the vendored Coraza's FindAll
+	// cache (amendment 23), 12 fields kept the in-path p95 at 1.6-1.9 ms at
+	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
+	// W1's 2 ms. Stock Coraza managed 6.
+	EdgeWAFMaxInlineBodyFields = 12
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
@@ -12275,6 +12322,27 @@ var (
 	// screenshots outlive it (ADR-20261117065818 §5).
 	SandboxScreenshotMaxBytes     = 1 << 20
 	SandboxScreenshotRetentionSec = 86_400
+	// Sandbox desktops (ADR-20261124075005). SandboxDesktopEnabled admits
+	// preset desktop on the plan. A desktop has at least
+	// SandboxDesktopRAMMBMin and defaults to SandboxDesktopDefaultRAMMB, within
+	// the plan's RAM cap: an idle desktop resides near 500 MB and one with
+	// Chromium open near 950 MB, so the minimum leaves Chromium about 600 MB
+	// of headroom and the default room for a heavier page. Its screen
+	// is SandboxDesktopDefaultResolution unless the create names one from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax. The desktop must be
+	// ready within SandboxDesktopReadyTimeoutSec, and one gregale-desktop type
+	// call enters at most SandboxDesktopTypeMaxChars.
+	SandboxDesktopEnabled           = [4]bool{false, false, true, true}
+	SandboxDesktopRAMMBMin          = 1536
+	SandboxDesktopDefaultRAMMB      = 2048
+	SandboxDesktopDefaultResolution = "1024x768"
+	SandboxDesktopWidthMin          = 640
+	SandboxDesktopHeightMin         = 480
+	SandboxDesktopWidthMax          = 1920
+	SandboxDesktopHeightMax         = 1080
+	SandboxDesktopReadyTimeoutSec   = 45
+	SandboxDesktopTypeMaxChars      = 8192
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -12361,6 +12429,12 @@ var (
 	// above either runs only on the nodes that declare large shapes.
 	SandboxLargeShapeRAMMB = 4096
 	SandboxLargeShapeVCPU  = 2
+	// SandboxEphemeralRAMMBBound and SandboxEphemeralVCPUBound are the
+	// largest caps the operator's sandbox_ephemeral_shape may give an
+	// ephemeral session (ADR-20261128180407 §3): the largest persistent
+	// shape.
+	SandboxEphemeralRAMMBBound = 16_384
+	SandboxEphemeralVCPUBound  = 8
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
@@ -12484,6 +12558,16 @@ const (
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).
 	SandboxTemplateSnapshotSweepSec = 300
+	// SandboxPrewarmEverySec is how often schedd captures the operator's
+	// prewarm shapes on agent-pool nodes whose slot is empty
+	// (ADR-20261128180407 amendment 2 §5).
+	SandboxPrewarmEverySec = 300
+	// SandboxPrewarmMaxResidencyPct is the share of a node's admission
+	// ceiling its admitted RAM, the capture included, may reach for schedd
+	// to prewarm there: a capture holds its reservation for minutes, so it
+	// leaves room for sessions arriving meanwhile (ADR-20261128180407
+	// amendment 2 §5).
+	SandboxPrewarmMaxResidencyPct = 50
 	// Measured charge and reservation of agent run VMs on agent nodes
 	// (ADR-20261027090015 §3, proposed; schedd agent_measured_charge). A run
 	// is charged max(memory, its version's p95 private peak,

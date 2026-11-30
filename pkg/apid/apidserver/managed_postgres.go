@@ -329,6 +329,7 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 		return nil, nil, nil, nil, nil, nil, err
 	}
 	bindingService, err := managedpostgres.NewBindingService(registry, store, store, secretSink, managedpostgres.BindingServiceOptions{
+		Logger:              log,
 		ProvisioningEnabled: operationsGate,
 		ProvisioningAllowed: provisioningAllowed,
 		// ADR-20261110120000: each binding issues a provider role, so the

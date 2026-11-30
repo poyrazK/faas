@@ -2600,6 +2600,15 @@ func (l *Loop) handleNotification(ctx context.Context, n db.Notification) {
 					l.drainSupersededDeployment(context.WithoutCancel(ctx), id, deadline)
 				})
 			}
+			if p.Status == string(state.DeployLive) {
+				// A branch's deployment activates without a boot; boot it
+				// now so the branch's first request finds it running. Own
+				// key: the boot must not hold up the reconcile below.
+				id := deploymentID
+				l.submitWork(workDeploymentReconcile, "warm\x00"+id, func() {
+					l.engine.WarmEnvironmentBranchDeployment(context.WithoutCancel(ctx), id)
+				})
+			}
 			// Live activates the new mode. Failed/superseded/cancelled signals
 			// drain a worker that may have proved readiness immediately before
 			// activation failed, while preserving the prior live generation.
@@ -2938,6 +2947,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -3012,6 +3022,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 				Started:         ins.StartedAt,
 				ProbeWakeDoneAt: probeWakes[ins.ID],
 				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
 				AppType:         string(a.Type),
 				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.

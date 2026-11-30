@@ -276,6 +276,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
 	registerUploadDeploys(s, m)
+	registerApplicationAuth(s, m)
 	registerEnvironments(s, m)
 	registerFlagExperiments(s, m)
 	registerFlagChanges(s, m)

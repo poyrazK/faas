@@ -38,6 +38,35 @@ const ParentBaseRuntime = "base-debian-parent"
 // arch), with the scan sidecar vmmd's admission gate reads (issue #299).
 const AgentRunBaseRuntime = "agent"
 
+// SandboxUbuntuBaseRuntime is the Ubuntu sandbox computer's name in the
+// runtime base key space: an agent-pool imaged stages
+// images/sandbox-ubuntu at BaseForArch(SandboxUbuntuBaseRuntime, arch), and
+// preset sessions with base "ubuntu" boot it as drive0
+// (ADR-20261128180407 amendment 2).
+const SandboxUbuntuBaseRuntime = "sandbox-ubuntu"
+
+// SandboxDesktopBaseRuntime is the sandbox desktop's name in the runtime
+// base key space: an agent-pool imaged stages images/sandbox-desktop at
+// BaseForArch(SandboxDesktopBaseRuntime, arch), and preset desktop sessions
+// boot it as drive0 (ADR-20261124075005 amendment 2).
+const SandboxDesktopBaseRuntime = "sandbox-desktop"
+
+// SandboxBaseRuntimes maps the platform bases a preset session may name to
+// their runtime in the base key space.
+var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime, "desktop": SandboxDesktopBaseRuntime}
+
+// IsSandboxDesktopBase reports whether key is the sandbox desktop's drive0
+// for some arch: the one base whose preset sessions run start and ready
+// commands of their own (ADR-20261124075005 amendment 2).
+func IsSandboxDesktopBase(key string) bool {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if key == BaseForArch(SandboxDesktopBaseRuntime, arch) {
+			return true
+		}
+	}
+	return false
+}
+
 // AgentRunLayerForArch is where imaged publishes the platform agent layer,
 // drive1 holding only the agent marker (ADR-20261027090010 §2). The version
 // names the layer's content; a new layout takes a new key.

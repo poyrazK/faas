@@ -55,7 +55,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
-| PostgreSQL | `gregale_plan_postgres` |
+| PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access) |
 | Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
 
 Write access also covers running a command in the app
@@ -521,6 +521,8 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_plan_env_change` | Local connections only. Review setting non-secret variables on an app's default scope; credential-shaped values are refused. |
 | `gregale_plan_domain`, `gregale_plan_bucket`, `gregale_plan_postgres`, `gregale_plan_cron` | Local connections only. Review attaching a custom domain, a bucket, a managed PostgreSQL database or a cron through the CLI. |
 | `gregale_check_domain` | Local connections only. A custom domain's DNS verification, certificate state and the DNS records still needed. |
+| `gregale_auth_setup` | Sets up application Auth for a project through `gregale auth init --no-write`: creates or reuses a managed PostgreSQL database and an Auth app, and returns the project files for the agent to write. With `confirm=false` it returns the plan and its cost and creates nothing. Pass `typescript`, `src`, `next_major`, `fastapi` and `esm`, since the CLI may not see the project; skip returned files the project already has. Needs write access that is not limited to some apps; listed only while application Auth is available to the account. |
+| `gregale_auth_status`, `gregale_get_auth_config` | An Auth app's URL, issuer, JWKS URL, readiness and settings warnings; its running public settings. Read-only. |
 
 All operations use the ordinary authenticated customer API and its existing
 account ownership, scopes, and plan checks. Each call has a 30-second deadline;

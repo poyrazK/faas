@@ -288,6 +288,8 @@ See [Networking](networking.md).
 
 HTTP 400 Bad Request · Bad request; Invalid webhook
 
+See [Event-driven workloads](event-driven.md).
+
 ### `approval_denied`
 
 HTTP 403 Forbidden · Approval denied
@@ -1304,7 +1306,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
 
 ### `inbound_webhook_invalid`
 
@@ -1614,7 +1616,7 @@ See [Jobs](jobs.md).
 
 ### `job_quota_exceeded`
 
-HTTP 403 Forbidden · Job limit reached
+HTTP 403 Forbidden · Job limit reached; Job setting over plan limit
 
 See [Plans and pricing](plans.md).
 
@@ -1729,6 +1731,10 @@ HTTP 503 Service Unavailable · Long-poll wait budget ran out
 See [Event-driven workloads](event-driven.md).
 
 ## M
+
+### `managed_cache_app`
+
+HTTP 409 Conflict · Managed Redis cache
 
 ### `managed_postgres_ambiguous`
 
@@ -3230,9 +3236,21 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
 
 ### `registry_credential_not_found`
 
@@ -3792,7 +3810,7 @@ See [Static egress IP](static-egress-ip.md).
 
 ### `static_egress_ip_not_provisioned`
 
-HTTP 404 Not Found · Static egress IP not provisioned on this host
+HTTP 404 Not Found · Static egress IP not assigned to this account
 
 See [Static egress IP](static-egress-ip.md).
 

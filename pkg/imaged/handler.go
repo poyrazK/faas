@@ -124,6 +124,9 @@ type Handler struct {
 	layerReuseMetric *prometheus.CounterVec
 	guestInitDigests fileDigests
 	log              *slog.Logger
+	// sandboxBaseRetryFirst is the first wait before a failed optional
+	// sandbox base staging is retried; zero is the package default.
+	sandboxBaseRetryFirst time.Duration
 	// profilingOnDemand stamps dormant guest collectors into manifests for
 	// plans that include profiling (ADR-1155, FAAS_PROFILING_ON_DEMAND).
 	profilingOnDemand bool
