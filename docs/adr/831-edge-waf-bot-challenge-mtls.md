@@ -1832,10 +1832,16 @@ SQL injection in that route's values.
   member cut inside its value is kept as a string of its raw bytes. Only a
   body the check cut may end early: a body with bytes after its JSON value,
   or invalid JSON, is scored as sent, so nothing a lenient parser behind
-  the gateway reads goes unscored. Rewritten strings are not HTML-escaped,
-  so rules reading the raw body see a tag as sent. A URI past the
-  inspection bound is left alone, so it is still reported as uninspected
-  (amendment 21).
+  the gateway reads goes unscored, and so is a body with a second `query`
+  key. Rewritten strings are not HTML-escaped, so rules reading the raw
+  body see a tag as sent, and the rewritten body keeps a Content-Length
+  (CRS 920180 scores a POST without one). The query's literals are written
+  after `variables` and the other members, so the in-path field bound
+  (amendment 22) reaches the variables before a long literal list. A URI
+  past the inspection bound is left alone, so it is still reported as
+  uninspected (amendment 21), and so is one the rewrite's re-escaping
+  would push past it. `graphql_paths` are normalized like request paths
+  (dot segments, duplicate slashes).
 - Platform flag `edge_waf_graphql_values` (off by default) releases it per
   account, because it changes what existing rules score on those paths.
 

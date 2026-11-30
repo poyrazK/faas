@@ -54,7 +54,7 @@ func TestGraphQLJSONBody(t *testing.T) {
 			want: `{"variables":{"id":"42"},"operationName":"Q","query":["vip"]}`},
 		{name: "batch", ok: true,
 			body: `[{"query":"{ a(x: \"1\") }"},{"query":"{ b }","variables":{}}]`,
-			want: `[{"query":["1"]},{"query":[],"variables":{}}]`},
+			want: `[{"query":["1"]},{"variables":{},"query":[]}]`},
 		{name: "query text that is not GraphQL kept", ok: true,
 			body: `{"query":"1' OR '1'='1"}`, want: `{"query":"1' OR '1'='1"}`},
 		{name: "cut inside the query", ok: true, cut: true,
