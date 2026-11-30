@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { RegressionImpactResponse } from './RegressionImpactResponse.js';
 import type { SlowRoute } from './SlowRoute.js';
+/**
+ * Routes across a workspace ranked by requests over the latency budget.
+ */
 export type SlowRoutesResponse = {
   from: string;
   until: string;

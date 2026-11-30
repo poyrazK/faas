@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ExecutionPathHistoryCohort } from './ExecutionPathHistoryCohort.js';
 import type { ExecutionPathHistoryStats } from './ExecutionPathHistoryStats.js';
+/**
+ * Execution path breakdown for one time window.
+ */
 export type ExecutionPathHistoryWindow = {
   from: string;
   until: string;
