@@ -119,6 +119,7 @@ can. Common scopes:
 | `admin` | Everything, including billing, key management and deleting the account. |
 | `apps:read` | Read apps, deployments, logs, instances, crons, domains and audit events. |
 | `deploy:write` | Create, change and delete apps, deploy, roll back, invoke, wake and park. |
+| `apps:invoke` | Call an app through `POST /v1/apps/APP/invoke` and `/invoke/async`, without deploy access. Add `apps:read` to read the result with `gregale invocation get`. |
 | `secrets:read` / `secrets:write` | Read or change secrets. |
 | `env:read` / `env:write` | Read or change configuration variables. |
 | `usage:read` | Read usage and cost. |

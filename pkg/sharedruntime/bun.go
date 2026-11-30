@@ -88,33 +88,15 @@ func walkStartScripts(command string, packageJSON []byte, hit func(name string) 
 	for len(queue) > 0 {
 		text := queue[0]
 		queue = queue[1:]
-		// expect: the next word that is not a flag may name a script.
-		// afterFlag: the previous word was a flag, so a word that names no
-		// script may be its value, and the name may still follow.
-		expect, afterFlag := false, false
 		for _, word := range strings.FieldsFunc(text, shellWordBreak) {
-			name := path.Base(word)
-			if hit(name) {
+			if hit(path.Base(word)) {
 				return true
 			}
-			switch {
-			case word == "run" || word == "run-script" || scriptRunners[name]:
-				expect, afterFlag = true, false
-				continue
-			case !expect:
-				continue
-			case strings.HasPrefix(word, "-"):
-				afterFlag = true
-				continue
-			}
-			scripts := 0
-			for _, script := range []string{"pre" + word, word, "post" + word} {
+		}
+		for _, name := range scriptsNamedIn(text, pkg.Scripts) {
+			for _, script := range []string{"pre" + name, name, "post" + name} {
 				body, ok := pkg.Scripts[script]
-				if !ok {
-					continue
-				}
-				scripts++
-				if seen[script] {
+				if !ok || seen[script] {
 					continue
 				}
 				if len(seen) >= bunScriptDepth {
@@ -123,12 +105,69 @@ func walkStartScripts(command string, packageJSON []byte, hit func(name string) 
 				seen[script] = true
 				queue = append(queue, body)
 			}
-			expect = scripts == 0 && afterFlag
-			afterFlag = false
 		}
 	}
 	return false
 }
+
+// scriptsNamedIn returns the package.json scripts a command line runs by
+// name, in order:
+//   - the first word after a package manager (`npm start`, `pnpm build`) or
+//     after `run`/`run-script` that names a script (or its pre/post hook).
+//     Flags may come first (`npm run -s build`), and so may a flag's value.
+//   - every word after npm-run-all, run-s or run-p that names a script.
+//     Globs (`build:*`) are not expanded.
+//
+// Words split like a shell's (shellWordBreak), so quotes don't matter.
+// Runners match by base name, so `npx run-s`, `./node_modules/.bin/run-s`
+// and `cross-env NODE_ENV=production npm run build` all count.
+func scriptsNamedIn(text string, scripts map[string]string) []string {
+	names := func(word string) bool {
+		for _, script := range []string{"pre" + word, word, "post" + word} {
+			if _, ok := scripts[script]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	var out []string
+	// expect: the next word that is not a flag may name a script.
+	// afterFlag: the previous word was a flag, so a word that names no
+	// script may be its value, and the name may still follow.
+	// fanOut: every later word that names a script runs (npm-run-all).
+	expect, afterFlag, fanOut := false, false, false
+	for _, word := range strings.FieldsFunc(text, shellWordBreak) {
+		name := path.Base(word)
+		switch {
+		case npmRunAllRunners[name]:
+			expect, afterFlag, fanOut = false, false, true
+			continue
+		case word == "run" || word == "run-script" || scriptRunners[name]:
+			expect, afterFlag, fanOut = true, false, false
+			continue
+		case strings.HasPrefix(word, "-"):
+			afterFlag = expect
+			continue
+		case fanOut:
+			if names(word) {
+				out = append(out, word)
+			}
+			continue
+		case !expect:
+			continue
+		}
+		found := names(word)
+		if found {
+			out = append(out, word)
+		}
+		expect = !found && afterFlag
+		afterFlag = false
+	}
+	return out
+}
+
+// npmRunAllRunners run every script they name: `run-s lint build`.
+var npmRunAllRunners = map[string]bool{"npm-run-all": true, "npm-run-all2": true, "run-p": true, "run-s": true}
 
 // BunInstallEntry reports whether name, a clean relative tar path, is part
 // of mise's Bun install.
