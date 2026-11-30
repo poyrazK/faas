@@ -211,6 +211,11 @@ func TestHTTPGatewaySynthRejectsOversizedResponse(t *testing.T) {
 	if !errors.Is(err, httpjson.ErrResponseTooLarge) {
 		t.Fatalf("Invoke oversized error = %v, want ErrResponseTooLarge", err)
 	}
+	// The gateway answered 200, so the handler finished: re-running it would
+	// repeat its side effects and hit the same bound.
+	if !errors.Is(err, ErrPermanentInvoke) {
+		t.Fatalf("Invoke oversized error = %v, want ErrPermanentInvoke", err)
+	}
 }
 
 func TestHTTPGatewaySynthInvokeWithWakeCarriesTarget(t *testing.T) {
