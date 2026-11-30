@@ -67870,7 +67870,8 @@ paths:
           description: |
             `403 Forbidden` — caller lacks `org.invite_members`, OR
             the resulting pending-invitation count would exceed the
-            plan cap (`OrgPendingInvitationsMax`).
+            plan cap (`OrgPendingInvitationsMax`), OR the members and
+            pending invitations already fill the plan's member seats.
             Stable codes `org_role_forbidden` | `org_invitation_cap_exceeded`.
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
@@ -67878,7 +67879,9 @@ paths:
             `409 Conflict` — the target org is the caller's personal
             org (created by the backfill); personal orgs are immutable on POST /members (invite).
             immutable and cannot be modified by PATCH. Stable code
-            `org_personal_immutable`.
+            `org_personal_immutable`. Also `org_already_member` when the
+            email belongs to a member, and `conflict` when it already has a
+            pending invitation.
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -68232,7 +68235,9 @@ paths:
             (`step_up_required`), or the accepting account has not
             verified its email address (`email_verification_required`).
             The invitation's email match binds acceptance to the invitee
-            only for a verified address.
+            only for a verified address. A live invitation made for another
+            email answers `org_invitation_email_mismatch`, naming the masked
+            invited email and the signed-in one.
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
           description: |
@@ -75500,6 +75505,10 @@ paths:
         Asking for the organization's current plan keeps its subscription,
         undoing a scheduled cancellation or downgrade; while a cancellation is
         scheduled any other plan answers 409 `billing_subscription_ending`.
+        A plan whose seats the active members exceed (the owner always keeps
+        one), or whose pending-invitation limit the pending invitations
+        exceed, answers 409 `conflict` naming how many to remove or revoke
+        first.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -134264,6 +134273,7 @@ components:
         status: { type: string, enum: [active, grace, revoked], description: "Status state machine. `active` = ready; `grace` = in the post-rotation window; `revoked` = terminal." }
         revoked_at: { type: [string, "null"], format: date-time, description: "When the key was revoked (RFC 3339). Absent on active/grace keys." }
         rotated_from_id: { type: [string, "null"], description: "Predecessor key id when this row was minted by rotateKey. Absent on a fresh mint." }
+        role: { type: string, enum: [admin, developer, viewer, billing], description: "Organization role an organization-owned key acts with. Absent on personal keys." }
         plaintext:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
@@ -134378,6 +134388,7 @@ components:
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
         approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action the organization's agent key must have a person approve; the organization's floor applies on top. Omit for every kind, empty for none." }
+        role: { type: string, enum: [admin, developer, viewer, billing], description: "Organization role the key acts with. Omit for the creator's role; an owner's key acts as admin. The key belongs to the organization and keeps working when its creator leaves." }
 
     ListOrgAPIKeysResponse:
       description: "GET /v1/orgs/{slug}/keys body. Returns every key minted against the org (active + grace + revoked). Newest first; matches the legacy `GET /v1/keys` ordering."
@@ -143471,6 +143482,7 @@ components:
         project_id: { type: string, format: uuid, description: Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. }
         status: { type: string }
         created_at: { type: string, format: date-time }
+        url: { type: string, description: The app's public address. }
 
     CreateApplicationStandardLogDestinationRequest:
       type: object
@@ -144441,6 +144453,12 @@ components:
         role:
           type: string
           enum: [admin, developer, viewer, billing]
+        send_email:
+          type: boolean
+          default: true
+          description: |
+            Mail the invitee a link to accept the invitation. False returns
+            the token only, for you to send yourself.
 
     OrgInvitationResponse:
       description: |
@@ -144495,6 +144513,12 @@ components:
                 stored. Treat as a secret — anyone with this token
                 can accept the invitation.
               example: "Y3J5cHRvX3JhbmRvbV8zMl9ieXRlc19iYXNlNjR1cmw="
+            emailed:
+              type: boolean
+              description: |
+                The invitee is being mailed a link to accept. Absent when
+                `send_email` was false or the inviter sent more than 20
+                invitation mails in the last hour.
 
     InvitationListResponse:
       description: "GET /v1/orgs/{slug}/invitations response. Sorted by created_at DESC."
