@@ -18,7 +18,7 @@ import (
 // Auth app checks a password it does not hold against the old provider, then
 // keeps it. The settings are the Auth app's AUTH_LEGACY_* secrets.
 
-const authLegacyUsage = "usage: gregale auth legacy show NAME | gregale auth legacy set NAME --provider cognito --region REGION --client-id ID [--client-secret-stdin] --until DATE | gregale auth legacy set NAME --provider auth0 --domain DOMAIN --client-id ID --client-secret-stdin [--connection NAME] --until DATE | gregale auth legacy off NAME"
+const authLegacyUsage = "usage: gregale auth legacy show NAME | gregale auth legacy send-resets NAME [--provider P] [--dry-run] | gregale auth legacy set NAME --provider cognito --region REGION --client-id ID [--client-secret-stdin] --until DATE | gregale auth legacy set NAME --provider auth0 --domain DOMAIN --client-id ID --client-secret-stdin [--connection NAME] --until DATE | gregale auth legacy off NAME"
 
 const authLegacyPrefix = "AUTH_LEGACY_"
 
@@ -38,6 +38,9 @@ func cmdAuthLegacy(args []string) int {
 	verb := ""
 	if len(args) > 0 {
 		verb, args = args[0], args[1:]
+	}
+	if verb == "send-resets" {
+		return cmdAuthLegacySendResets(args)
 	}
 	if verb != "show" && verb != "set" && verb != "off" {
 		PrintUsage(os.Stderr, authLegacyUsage, "auth")

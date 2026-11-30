@@ -1,7 +1,8 @@
 import { createHash, createPrivateKey, randomBytes, sign, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import { gotrue, limits } from './config.mjs'
-import { legacyDigestError } from './legacy.mjs'
+import { legacyDigestError, legacyResets } from './legacy.mjs'
+import { loadEmailTemplates } from './email.mjs'
 import { createTestSession } from './testusers.mjs'
 import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } from './authz.mjs'
 import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
@@ -376,7 +377,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
     if (!impersonation) throw new HTTPError(404, 'impersonation_disabled')
     return impersonationsRoute({ pool }, method, parts, url)
   }
-  const user = parts[0] === 'users' && parts[1] && parts[1] !== 'import' ? (uuid.test(parts[1]) ? parts[1] : null) : undefined
+  const user = parts[0] === 'users' && parts[1] && parts[1] !== 'import' && parts[1] !== 'legacy-resets' ? (uuid.test(parts[1]) ? parts[1] : null) : undefined
   if (user === null) throw new HTTPError(400, 'invalid_id')
 
   if (path === '/users' && method === 'GET') {
@@ -388,6 +389,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
     return [200, { users: (response.data?.users ?? []).map(userView), total: Number.isFinite(total) ? total : null, page, per_page: perPage }]
   }
   if (path === '/users/import' && method === 'POST') return [200, await importUsers(admin, body?.users, pool)]
+  if (path === '/users/legacy-resets' && method === 'POST') return [200, await legacyResets({ pool, admin, emails, templates: () => loadEmailTemplates(pool) }, body)]
   if (user && parts.length === 2 && method === 'GET') {
     const response = await admin('GET', `/admin/users/${user}`)
     if (response.status !== 200) throw goTrueError(response)

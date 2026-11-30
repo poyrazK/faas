@@ -18564,6 +18564,9 @@ const (
 	// AuthLegacySignInMaxDays bounds how far ahead `gregale auth legacy set
 	// --until` may put the cutoff for checking passwords with the old provider.
 	AuthLegacySignInMaxDays = 365
+	// AuthLegacyResetBatch is how many reset links one `gregale auth legacy
+	// send-resets` request to the Auth app emails.
+	AuthLegacyResetBatch = 50
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4

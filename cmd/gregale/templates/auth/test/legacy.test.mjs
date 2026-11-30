@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
 import { createHash, createHmac, pbkdf2Sync, scryptSync } from 'node:crypto'
-import { createLegacySignIn, legacyConfig, legacyDigestError, legacySession, verifyLegacyPassword, verifyRemote } from '../legacy.mjs'
+import { createLegacySignIn, legacyConfig, legacyDigestError, legacyResets, legacySession, verifyLegacyPassword, verifyRemote } from '../legacy.mjs'
+import { limits } from '../config.mjs'
 import { createServer } from '../server.mjs'
 import { budgets } from '../attempts.mjs'
 
@@ -207,4 +208,47 @@ test('with a CAPTCHA the session is minted rather than asked for again', async t
   assert.equal((await response.json()).access_token, 'minted')
   assert.equal(state.tokens, 1)
   assert.ok(budgets.passwordAccount)
+})
+
+test('emails reset links to imported users still without a password, a batch at a time', async () => {
+  const users = Array.from({ length: limits.legacyResetBatch + 2 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, email: `u${i}@example.com` }))
+  const queries = []
+  const pool = { query: async (sql, args) => {
+    queries.push({ sql, args })
+    if (sql.includes('count(*)')) return { rows: [{ users: users.length }] }
+    const after = args[1]
+    return { rows: users.filter(u => after === null || u.id > after).slice(0, args[2]) }
+  } }
+  const links = []
+  const admin = async (method, path, body) => {
+    links.push(body)
+    if (body.email === 'u1@example.com') return { status: 422, data: { error_code: 'user_not_found' } }
+    return { status: 200, data: { hashed_token: `hash-${body.email}`, verification_type: 'recovery' } }
+  }
+  const sent = []
+  const emails = { api: 'https://shop-auth.gregale.app/auth/v1', app: 'Shop', mailer: { send: async (message, key) => { sent.push({ message, key }) } } }
+  const context = { pool, admin, emails, templates: async () => ({}) }
+
+  assert.deepEqual(await legacyResets(context, { dry_run: true, provider: 'cognito' }), { users: users.length, sent: 0, failed: [], next: null })
+  assert.deepEqual(queries[0].args, ['cognito'])
+  assert.equal(sent.length, 0)
+
+  const first = await legacyResets(context, {})
+  assert.equal(first.sent, limits.legacyResetBatch - 1)
+  assert.deepEqual(first.failed, [{ id: users[1].id, code: 'user_not_found' }])
+  assert.equal(first.next, users[limits.legacyResetBatch - 1].id)
+  assert.equal(links[0].type, 'recovery')
+  const ann = sent.find(s => s.message.to === 'u0@example.com')
+  assert.equal(ann.key, `legacy-reset-${users[0].id}`)
+  assert.match(ann.message.text, /hash-u0%40example\.com|hash-u0@example\.com/)
+  assert.equal(ann.message.subject, 'Reset your password')
+
+  const second = await legacyResets(context, { after: first.next })
+  assert.deepEqual([second.sent, second.next], [2, null])
+
+  await assert.rejects(legacyResets({ ...context, emails: { ...emails, mailer: null } }, {}), { code: 'email_not_configured' })
+  await assert.rejects(legacyResets(context, { after: "x' OR 1=1" }), { code: 'invalid_cursor' })
+  await assert.rejects(legacyResets(context, { provider: 'Bad Name' }), { code: 'invalid_provider' })
+  const down = { ...context, emails: { ...emails, mailer: { send: async () => { throw Object.assign(new Error('x'), { code: 'email_provider_unavailable' }) } } } }
+  await assert.rejects(legacyResets(down, {}), { code: 'email_provider_unavailable' })
 })

@@ -1,6 +1,8 @@
 import { createHash, createHmac, pbkdf2, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { limits } from './config.mjs'
+import { HTTPError } from './authz.mjs'
+import { messagesFor } from './email.mjs'
 
 // Users imported from another provider (ADR-20261130090000 slice 2) sign in
 // with their old password once: when GoTrue refuses a password for a user
@@ -217,4 +219,56 @@ export async function legacySession(admin, user) {
   if (link.status !== 200 || typeof tokenHash !== 'string') return null
   const session = await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash })
   return session.status === 200 && typeof session.data?.access_token === 'string' ? session.data : null
+}
+
+// legacyResetWhere picks imported users who never set a password here and
+// can get email, optionally from one provider ($1).
+const legacyResetWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
+  AND coalesce(u.encrypted_password, '') = '' AND u.email IS NOT NULL AND u.email <> '' AND u.deleted_at IS NULL
+  AND u.is_sso_user = false AND u.is_anonymous = false AND (u.banned_until IS NULL OR u.banned_until < now())`
+
+// legacyResets emails a password reset link to the next batch of imported
+// users still without a password (ADR-20261130090000 slice 3), through the
+// app's mailer and its recovery template, by id after the cursor. A dry run
+// only counts them. The idempotency key is per user, so a batch sent again
+// within the email provider's window is not delivered twice. It returns
+// { users, sent, failed, next }, next being the cursor for the following
+// batch, or null when this was the last.
+export async function legacyResets({ pool, admin, emails, templates }, body) {
+  const provider = body?.provider ?? ''
+  if (typeof provider !== 'string' || (provider !== '' && !/^[a-z0-9]{1,32}$/.test(provider))) throw new HTTPError(400, 'invalid_provider')
+  const after = body?.after ?? null
+  if (after !== null && (typeof after !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(after))) throw new HTTPError(400, 'invalid_cursor')
+  const redirectTo = body?.redirect_to
+  if (redirectTo !== undefined && (typeof redirectTo !== 'string' || redirectTo.length > 2048)) throw new HTTPError(400, 'invalid_redirect_to')
+  if (body?.dry_run === true) {
+    const { rows: [row] } = await pool.query(`SELECT count(*)::int AS users FROM auth.users u WHERE ${legacyResetWhere}`, [provider])
+    return { users: row?.users ?? 0, sent: 0, failed: [], next: null }
+  }
+  if (!emails?.mailer) throw new HTTPError(409, 'email_not_configured')
+  const { rows } = await pool.query(`SELECT u.id, u.email FROM auth.users u WHERE ${legacyResetWhere} AND ($2::uuid IS NULL OR u.id > $2::uuid)
+    ORDER BY u.id LIMIT $3`, [provider, after, limits.legacyResetBatch])
+  const owned = await templates()
+  let sent = 0, next = 0
+  const failed = []
+  const worker = async () => {
+    while (next < rows.length) {
+      const { id, email } = rows[next++]
+      try {
+        const link = await admin('POST', '/admin/generate_link', { type: 'recovery', email, ...(redirectTo ? { redirect_to: redirectTo } : {}) })
+        const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
+        if (link.status !== 200 || typeof tokenHash !== 'string') throw new HTTPError(502, link.data?.error_code ?? 'link_failed')
+        const [message] = messagesFor({ user: { email }, email_data: { email_action_type: 'recovery', token_hash: tokenHash, redirect_to: link.data?.redirect_to ?? link.data?.properties?.redirect_to ?? redirectTo } }, { api: emails.api, app: emails.app, templates: owned })
+        await emails.mailer.send(message, `legacy-reset-${id}`)
+        sent++
+      } catch (err) {
+        // The provider being down stops the batch; it is sent again from
+        // the same cursor.
+        if (err?.code === 'email_provider_unavailable') throw new HTTPError(503, 'email_provider_unavailable')
+        failed.push({ id, code: err?.code ?? 'send_failed' })
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker))
+  return { users: rows.length, sent, failed: failed.sort((x, y) => x.id.localeCompare(y.id)), next: rows.length === limits.legacyResetBatch ? rows.at(-1).id : null }
 }

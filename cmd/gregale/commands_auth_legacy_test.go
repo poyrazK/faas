@@ -1,6 +1,9 @@
 package main_test
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
@@ -65,5 +68,47 @@ func TestAuthLegacySetRefusesBadSettingsBeforeAnyChange(t *testing.T) {
 	}
 	if len(sealed) != 0 || len(*removed) != 0 {
 		t.Fatalf("changed secrets: %v %v", sealed, *removed)
+	}
+}
+
+func TestAuthLegacySendResetsPagesThenTurnsLegacyOff(t *testing.T) {
+	resetJSONEnv(t)
+	_, removed, restarts := authSettingsWorld(t, []string{"AUTH_LEGACY_PROVIDER", "AUTH_LEGACY_UNTIL", "AUTH_SITE_URL"}, nil)
+	var bodies []map[string]any
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		recorder := httptest.NewRecorder()
+		switch {
+		case r.URL.Path != "/admin/v1/users/legacy-resets":
+			recorder.WriteHeader(http.StatusNotFound)
+		case body["after"] == nil:
+			main.WriteJSONTest(recorder, map[string]any{"users": 50, "sent": 49, "failed": []any{map[string]any{"id": "u1", "code": "user_not_found"}}, "next": "cursor-1"})
+		default:
+			main.WriteJSONTest(recorder, map[string]any{"users": 3, "sent": 3, "failed": []any{}, "next": nil})
+		}
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldStdin := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldStdin })
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"legacy", "send-resets", "shop-auth", "--provider", "cognito", "--admin-key-stdin"}); code != 1 {
+		t.Fatalf("send-resets = %d (one user failed)\n%s", code, out.String())
+	}
+	if len(bodies) != 2 || bodies[0]["provider"] != "cognito" || bodies[1]["after"] != "cursor-1" {
+		t.Fatalf("requests = %v", bodies)
+	}
+	for _, want := range []string{"Emailed a reset link to 52 of 53", "user u1: user_not_found", "Stopped checking passwords with the old provider"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	sort.Strings(*removed)
+	if !reflect.DeepEqual(*removed, []string{"AUTH_LEGACY_PROVIDER", "AUTH_LEGACY_UNTIL"}) || *restarts != 1 {
+		t.Fatalf("removed = %v restarts = %d", *removed, *restarts)
 	}
 }

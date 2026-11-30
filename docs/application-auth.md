@@ -1744,6 +1744,22 @@ gregale auth legacy off shop-auth
 - **Password policy.** A password your app's policy refuses is not stored,
   and that user resets their password too.
 
+At the cutoff, email a reset link to everyone who has not signed in since:
+
+```sh
+gregale auth legacy send-resets shop-auth --dry-run
+printf '%s' "$ADMIN_KEY" | gregale auth legacy send-resets shop-auth --admin-key-stdin
+```
+
+- **Who gets one.** Imported users with no password and an email address.
+  `--provider` limits it to one source.
+- **How it is sent.** Through your email provider with your `recovery`
+  template, in batches of 50. A user is sent the email at most once within
+  your provider's idempotency window, so running the command again after a
+  stop does not email anyone twice.
+- **Afterwards.** The command stops checking passwords with the old
+  provider, unless you pass `--keep-legacy`.
+
 ## Current limits
 
 - The Auth app counts as an ordinary deployed app for plan quotas and RAM
