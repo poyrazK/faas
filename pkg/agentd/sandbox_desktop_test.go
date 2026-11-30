@@ -37,3 +37,28 @@ func TestDesktopCommands(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261124075005 amendment 4 — a desktop session takes actions like a
+// browser does, and a desktop action travels with its fields: its point
+// only when it has one, its settle wait defaulted.
+func TestDesktopActionFrames(t *testing.T) {
+	desktop := agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}
+	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || takesActions(agentstore.SandboxClaim{}) {
+		t.Fatal("takesActions")
+	}
+	if takesActions(agentstore.SandboxClaim{Browser: true, Task: &agentstore.SandboxTask{}}) {
+		t.Fatal("a task session takes actions")
+	}
+	if desktopActionFrame(agentstore.SandboxAction{Kind: "click"}) != nil {
+		t.Fatal("a browser action carries desktop fields")
+	}
+	x, y, settle := 0, 9, 0
+	d := desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_click", Args: agentstore.SandboxActionArgs{X: &x, Y: &y, Button: "right", SettleMS: &settle}})
+	if d == nil || !d.GetHasPoint() || d.GetX() != 0 || d.GetY() != 9 || d.GetButton() != "right" || d.GetSettleMs() != 0 {
+		t.Fatalf("click frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_scroll", Args: agentstore.SandboxActionArgs{Direction: "down", Amount: 4}})
+	if d.GetHasPoint() || d.GetAmount() != 4 || d.GetSettleMs() != api.SandboxDesktopSettleDefaultMS {
+		t.Fatalf("scroll frame = %+v", d)
+	}
+}

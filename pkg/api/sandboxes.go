@@ -416,6 +416,16 @@ const SandboxBrowserLivePort = 9223
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close"}
 
+// SandboxDesktopActionKinds are a desktop session's action kinds
+// (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
+// gregale-desktop command that vmmd runs under act with a screenshot after
+// it. desktop_screenshot runs no command.
+var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
+	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows"}
+
+// SandboxDesktopButtons are the mouse buttons a desktop action presses.
+var SandboxDesktopButtons = []string{"left", "middle", "right"}
+
 // SandboxBrowserWaitFor are the conditions a wait action takes.
 var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
 

@@ -12,7 +12,7 @@ operation with an argv, never shell text:
   move X Y
   down [--button B] / up [--button B]
   drag X1 Y1 X2 Y2
-  scroll up|down|left|right [AMOUNT]
+  scroll up|down|left|right [AMOUNT] [--at X Y]
   type -- TEXT
   key KEY...                                     e.g. Return, ctrl+c
   cursor                                         prints "X Y"
@@ -21,6 +21,11 @@ operation with an argv, never shell text:
   open TARGET                                    a file or URL
   windows [--app APP]                            "id<TAB>class<TAB>title" lines
   window                                         the focused window, same form
+  act [--settle-ms N] [--screenshot PATH] [-- COMMAND...]
+                                                 runs one input, launch, open,
+                                                 windows, window or cursor
+                                                 command, waits, then writes
+                                                 the screen as a JPEG to PATH
 
 Bad input exits 2 with a message on stderr; a failed X call exits 1.
 """
@@ -46,6 +51,11 @@ WIDTH_MIN, WIDTH_MAX = 640, 1920
 HEIGHT_MIN, HEIGHT_MAX = 480, 1080
 TYPE_MAX_CHARS = 8192
 SCROLL_MAX = 50
+# act's settle wait and screenshot quality (ADR-20261124075005 amendment 4).
+SETTLE_MAX_MS = 5000
+ACT_JPEG_QUALITY = 70
+ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
+                "launch", "open", "windows", "window", "cursor"}
 # x11vnc serves VNC on loopback; websockify serves noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
 VNC_PORT, VNC_VIEW_ONLY_PORT = 5900, 5901
@@ -145,6 +155,9 @@ def xdotool_argv(cmd, args, size):
         if not 1 <= args.amount <= SCROLL_MAX:
             raise UsageError(f"scroll amount must be 1-{SCROLL_MAX}; got {args.amount}")
         argv = ["xdotool"]
+        if args.at:
+            x, y = parse_point(args.at[0], args.at[1], size)
+            argv += ["mousemove", x, y]
         for i in range(args.amount):
             argv += (["sleep", "0.03"] if i else []) + press(SCROLL_BUTTONS[args.direction])
         return argv
@@ -584,6 +597,7 @@ def parser():
     s = sub.add_parser("scroll")
     s.add_argument("direction", choices=sorted(SCROLL_BUTTONS))
     s.add_argument("amount", nargs="?", type=int, default=1)
+    s.add_argument("--at", nargs=2, metavar=("X", "Y"))
     s = sub.add_parser("type")
     s.add_argument("text")
     s = sub.add_parser("key")
@@ -598,14 +612,53 @@ def parser():
     s = sub.add_parser("windows")
     s.add_argument("--app")
     sub.add_parser("window")
+    s = sub.add_parser("act")
+    s.add_argument("--settle-ms", type=int, default=500)
+    s.add_argument("--screenshot")
+    s.add_argument("command", nargs=argparse.REMAINDER)
     return p
+
+
+def cmd_act(args):
+    """Runs one command, waits settle-ms, then writes the screen as a JPEG
+    to --screenshot. vmmd runs a gregale_desktop action this way, so the
+    action and its screenshot are one guest command; the command's stdout
+    is the action's output."""
+    if not 0 <= args.settle_ms <= SETTLE_MAX_MS:
+        raise UsageError(f"settle-ms must be 0-{SETTLE_MAX_MS}; got {args.settle_ms}")
+    if args.screenshot and not os.path.isabs(args.screenshot):
+        raise UsageError("screenshot must be an absolute path")
+    inner = args.command[1:] if args.command and args.command[0] == "--" else args.command
+    if inner:
+        if inner[0] not in ACT_COMMANDS:
+            raise UsageError("act runs one of " + ", ".join(sorted(ACT_COMMANDS)))
+        dispatch(parse(inner))
+        sys.stdout.flush()
+    if args.screenshot:
+        time.sleep(args.settle_ms / 1000)
+        image = run(["import", "-silent", "-window", "root", "-quality", str(ACT_JPEG_QUALITY), "jpeg:-"], capture=True)
+        tmp = args.screenshot + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(image)
+        os.replace(tmp, args.screenshot)
 
 
 INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"}
 COMMANDS = {
     "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
+    "act": cmd_act,
 }
+
+
+def dispatch(args):
+    """Runs one parsed command."""
+    if args.cmd in INPUT_COMMANDS:
+        size = screen_size() if args.cmd in ("click", "move", "drag") or getattr(args, "at", None) else (0, 0)
+        run(xdotool_argv(args.cmd, args, size))
+    else:
+        COMMANDS[args.cmd](args)
 
 
 def parse(argv):
@@ -620,11 +673,7 @@ def parse(argv):
 def main(argv):
     try:
         args = parse(argv)
-        if args.cmd in INPUT_COMMANDS:
-            size = screen_size() if args.cmd in ("click", "move", "drag") else (0, 0)
-            run(xdotool_argv(args.cmd, args, size))
-        else:
-            COMMANDS[args.cmd](args)
+        dispatch(args)
     except UsageError as e:
         print(f"gregale-desktop: {e}", file=sys.stderr)
         return 2

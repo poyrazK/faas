@@ -73,7 +73,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261130145530000_sandbox_sessions_desktop.sql"} {
+		"20261130145530000_sandbox_sessions_desktop.sql",
+		"20261130145530100_sandbox_actions_desktop.sql", "20261130145530200_sandbox_actions_desktop_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -640,7 +640,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.mu.Unlock()
 			s.log.Info("agentd: sandbox ready", "sandbox_id", ss.claim.ID, "node", placed.GetNodeId(),
 				"method", ev.GetBooted().GetMethod(), "boot_ms", ev.GetBooted().GetBootMs())
-			if ev.GetBooted().GetActions() && ss.claim.Browser && ss.claim.Task == nil {
+			if ev.GetBooted().GetActions() && takesActions(ss.claim) {
 				s.actions.add(ss, send)
 			}
 		case ev.GetActivity() != nil:

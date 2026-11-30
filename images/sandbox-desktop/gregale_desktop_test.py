@@ -183,5 +183,51 @@ class Screenshot(unittest.TestCase):
         self.assertEqual(chunks[b"IEND"], b"")
 
 
+class ScrollAt(unittest.TestCase):
+    def test_moves_first(self):
+        args = gd.parse(["scroll", "down", "2", "--at", "5", "6"])
+        argv = gd.xdotool_argv("scroll", args, (100, 100))
+        self.assertEqual(argv[:4], ["xdotool", "mousemove", "5", "6"])
+        self.assertEqual(argv.count("mousedown"), 2)
+
+
+class Act(unittest.TestCase):
+    def setUp(self):
+        self.ran = []
+        self.saved = (gd.run, gd.screen_size, gd.time.sleep)
+        gd.run = lambda argv, capture=False: (self.ran.append(argv), b"\xff\xd8jpeg" if capture else None)[1]
+        gd.screen_size = lambda: (1024, 768)
+        gd.time.sleep = lambda s: self.ran.append(["sleep", s])
+
+    def tearDown(self):
+        gd.run, gd.screen_size, gd.time.sleep = self.saved
+
+    def test_click_then_screenshot(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "shot.jpg")
+            self.assertEqual(gd.main(["act", "--settle-ms", "250", "--screenshot", path, "--", "click", "10", "20"]), 0)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), b"\xff\xd8jpeg")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(self.ran[0][:4], ["xdotool", "mousemove", "10", "20"])
+        self.assertEqual(self.ran[1], ["sleep", 0.25])
+        self.assertEqual(self.ran[2][:4], ["import", "-silent", "-window", "root"])
+
+    def test_screenshot_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(gd.main(["act", "--screenshot", os.path.join(d, "s.jpg")]), 0)
+        self.assertEqual([argv[0] for argv in self.ran], ["sleep", "import"])
+
+    def test_refusals(self):
+        for argv in (["act", "--", "start", "--resolution", "800x600"], ["act", "--", "act"],
+                     ["act", "--settle-ms", "9000"], ["act", "--screenshot", "rel.jpg"],
+                     ["act", "--", "click", "5000", "1"]):
+            with self.subTest(argv):
+                self.assertEqual(gd.main(argv), 2)
+        self.assertEqual(self.ran, [])
+
+
 if __name__ == "__main__":
     unittest.main()

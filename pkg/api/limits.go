@@ -12430,6 +12430,15 @@ var (
 	SandboxDesktopHeightMax         = 1080
 	SandboxDesktopReadyTimeoutSec   = 45
 	SandboxDesktopTypeMaxChars      = 8192
+	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
+	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
+	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
+	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// presses at most SandboxDesktopActionKeysMax keys or chords.
+	SandboxDesktopActionTypeMaxChars = 1000
+	SandboxDesktopSettleMaxMS        = 5000
+	SandboxDesktopSettleDefaultMS    = 500
+	SandboxDesktopActionKeysMax      = 16
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run

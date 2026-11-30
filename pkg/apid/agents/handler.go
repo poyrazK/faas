@@ -98,6 +98,10 @@ type Handler struct {
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
+	// DesktopOpen admits gregale_desktop's sessions (desktop_tool.go),
+	// whose actions BrowserSessions records too; nil leaves the tool
+	// unlisted (ADR-20261124075005 amendment 4).
+	DesktopOpen DesktopOpener
 	callbackLimits  callbackLimiter
 }
 

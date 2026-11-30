@@ -303,8 +303,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}()
 	// Any browser session takes actions: a web one on public pages, the
-	// others on the pages they serve themselves (ADR-20261128180713 §3).
-	if runner != nil && wake.Browser && task == nil {
+	// others on the pages they serve themselves (ADR-20261128180713 §3). A
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
+	if runner != nil && (wake.Browser || storagekey.IsSandboxDesktopBase(wake.BaseKey)) && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
@@ -1111,7 +1112,7 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
+	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}

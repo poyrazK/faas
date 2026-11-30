@@ -264,6 +264,9 @@ func (h *Handler) deliverActionEnd(ctx context.Context, end agentstore.SandboxAc
 	}
 	if live {
 		post := h.browserEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		if agentstore.IsDesktopAction(end.Kind) {
+			post = h.desktopEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
+		}
 		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {

@@ -126,6 +126,11 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 			DisplayScript: `if args.until != () { "Sleeping until " + args.until } else { "Sleeping " + args.seconds + "s" }`,
 		}, runTool(), githubSubscribeTool(), browseTool(), browserTool()},
 	}
+	// gregale_desktop is listed once desktops are on (ADR-20261124075005
+	// amendment 4).
+	if h.DesktopOpen != nil {
+		manifest.Tools = append(manifest.Tools, desktopTool())
+	}
 	if h.PipelineToolEnabled {
 		manifest.Tools = append(manifest.Tools, pipelineTool())
 	}
@@ -220,6 +225,8 @@ func (h *Handler) runTool(ctx context.Context, grant CallbackToken, inv rapInvoc
 		return h.startBrowse(ctx, grant, inv, caller)
 	case toolBrowser:
 		return h.startBrowser(ctx, grant, inv, caller)
+	case toolDesktop:
+		return h.startDesktop(ctx, grant, inv, caller)
 	}
 	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s, %s, %s, %s and %s", inv.Operation,
 		toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser))

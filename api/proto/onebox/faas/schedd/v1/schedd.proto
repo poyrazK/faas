@@ -1528,6 +1528,35 @@ message SandboxRunAction {
   int64 wait_ms = 15;
   repeated string paths = 16;
   int32 tab = 17;
+  // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4);
+  // its text is type's, its direction scroll's.
+  SandboxRunDesktopAction desktop = 18;
+}
+
+// SandboxRunDesktopAction is a desktop action's fields, as vmmd's
+// RunSandboxDesktopAction.
+message SandboxRunDesktopAction {
+  // x and y are the screen point of a click, move, drag start or scroll
+  // (has_point); to_x and to_y a drag's end.
+  int32 x = 1;
+  int32 y = 2;
+  bool has_point = 3;
+  int32 to_x = 4;
+  int32 to_y = 5;
+  // button is left, middle or right; double has a click click twice.
+  string button = 6;
+  bool double = 7;
+  // amount is a scroll's wheel clicks, its direction the action's.
+  int32 amount = 8;
+  // keys are key's keys or chords (e.g. ctrl+l), pressed in order.
+  repeated string keys = 9;
+  // app and app_args are launch's program and arguments.
+  string app = 10;
+  repeated string app_args = 11;
+  // target is open's file path or URL.
+  string target = 12;
+  // settle_ms is the wait after the command before the screenshot.
+  int32 settle_ms = 13;
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
