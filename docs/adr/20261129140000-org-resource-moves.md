@@ -73,7 +73,16 @@ resources.
    standalone app with core children only (refuses bound managed resources), the fit check,
    and `POST /v1/orgs/{slug}/moves` behind a flag. Memstore parity, PG
    contract tests.
-2. Managed Postgres databases and caches move with their apps.
+2. Managed Postgres databases and caches move with their apps. A database
+   moves when every live binding it has is to a moving app, with its backup
+   schedules; the move refuses a database shared with an app that stays, a
+   restore source or copy split by the move, a running restore drill, a
+   backup schedule writing to a bucket that stays, and a cache grant between
+   a moving and a staying app. Caches have no organization of their own and
+   follow their app. The target plan must include managed PostgreSQL, each
+   database's class, and the databases within its limit, checked in the
+   move's transaction; pooled storage over the target's ceiling is handled
+   as for any plan change.
 3. Domains, crons, queues, object buckets, alert rules.
 4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`,
    `gregale app move --to-org` for a standalone app),

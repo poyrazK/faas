@@ -40,7 +40,7 @@ func (q *Queries) ApplyMove(ctx context.Context, db DBTX, arg ApplyMoveParams) (
 }
 
 const listMoves = `-- name: ListMoves :many
-SELECT id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, created_at
+SELECT id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids, created_at
 FROM org_resource_moves
 WHERE from_org_id = $1::uuid OR to_org_id = $1::uuid
 ORDER BY created_at DESC, id
@@ -70,6 +70,7 @@ func (q *Queries) ListMoves(ctx context.Context, db DBTX, arg ListMovesParams) (
 			&i.ToOrgID,
 			&i.ActorAccountID,
 			&i.AppIds,
+			&i.DatabaseIds,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -80,6 +81,19 @@ func (q *Queries) ListMoves(ctx context.Context, db DBTX, arg ListMovesParams) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const liveDatabases = `-- name: LiveDatabases :one
+SELECT count(*) FROM managed_postgres_databases
+WHERE org_id = $1::uuid AND state NOT IN ('deleting', 'deleted')
+`
+
+// The databases an organization's plan counts: every one not being deleted.
+func (q *Queries) LiveDatabases(ctx context.Context, db DBTX, orgID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, liveDatabases, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const moveBlockers = `-- name: MoveBlockers :many
@@ -192,6 +206,41 @@ func (q *Queries) MoveSubject(ctx context.Context, db DBTX, arg MoveSubjectParam
 			&i.PreviewPrState,
 			&i.SandboxTemplate,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const movingDatabases = `-- name: MovingDatabases :many
+SELECT d.id, d.name, d.service_class
+FROM managed_postgres_databases d
+WHERE d.id = ANY (org_resource_move_databases($1::uuid[]))
+ORDER BY d.name, d.id
+`
+
+type MovingDatabasesRow struct {
+	ID           pgtype.UUID
+	Name         string
+	ServiceClass string
+}
+
+// The live managed PostgreSQL databases bound to these apps, which move with
+// them.
+func (q *Queries) MovingDatabases(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]MovingDatabasesRow, error) {
+	rows, err := db.Query(ctx, movingDatabases, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MovingDatabasesRow
+	for rows.Next() {
+		var i MovingDatabasesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.ServiceClass); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -12,6 +12,10 @@ export type OrgMoveResponse = {
   from_org: string;
   to_org: string;
   app_ids: Array<string>;
+  /**
+   * Managed PostgreSQL databases that moved with the apps.
+   */
+  database_ids: Array<string>;
   created_at: string;
 };
 

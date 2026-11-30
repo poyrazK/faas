@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -53,17 +54,54 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 		return api.OrgMoveResponse{}, problem
 	}
 	limits, _ := api.LimitsFor(actor.Plan)
+	targetPlan := target.Plan
+	if target.Personal {
+		targetPlan = actor.Plan
+	}
 	move, err := store.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
 		Kind: state.OrgResourceMoveKind(req.Kind), SubjectID: subject, FromOrgID: from.ID, ToOrgID: target.ID,
-		ActorAccountID: actor.ID, PersonalLimits: limits,
+		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit(targetPlan),
 	})
 	if err != nil {
 		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target)
 	}
 	return api.OrgMoveResponse{
 		ID: move.ID, Kind: req.Kind, Name: name, FromOrg: from.Slug, ToOrg: target.Slug,
-		AppIDs: move.AppIDs, CreatedAt: move.CreatedAt,
+		AppIDs: move.AppIDs, DatabaseIDs: move.DatabaseIDs, CreatedAt: move.CreatedAt,
 	}, nil
+}
+
+// databaseFitError refuses a move whose databases the target plan does not
+// include.
+type databaseFitError struct{ problem *api.Problem }
+
+func (e *databaseFitError) Error() string { return e.problem.Detail }
+
+// databaseFit checks moving managed PostgreSQL databases against the target
+// plan: it must include managed PostgreSQL and each database's service class,
+// and hold them all within its database limit.
+func databaseFit(plan api.Plan) func(int, []state.OrgResourceMoveDatabase) error {
+	return func(live int, moving []state.OrgResourceMoveDatabase) error {
+		limits, ok := api.ManagedPostgresLimitsFor(plan)
+		if !ok || limits.NotIncluded || limits.DatabasesMax == 0 {
+			return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Plan has no managed PostgreSQL",
+				fmt.Sprintf("The %s plan includes no managed PostgreSQL; %d database(s) would move with the apps.", plan, len(moving))).
+				WithLimit(0, int64(len(moving))).WithDocs("https://gregale.dev/docs/plans")}
+		}
+		if live+len(moving) > limits.DatabasesMax {
+			return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database limit reached",
+				fmt.Sprintf("The %s plan allows %d managed PostgreSQL database(s); the target would have %d.", plan, limits.DatabasesMax, live+len(moving))).
+				WithLimit(int64(limits.DatabasesMax), int64(live+len(moving))).WithDocs("https://gregale.dev/docs/plans")}
+		}
+		for _, d := range moving {
+			if !managedpostgres.PlanAllowsClass(limits, managedpostgres.ServiceClass(d.ServiceClass)) {
+				return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database class not in plan",
+					fmt.Sprintf("Database %s uses the %s class, which the %s plan does not include; resize it first.", d.Name, d.ServiceClass, plan)).
+					WithDocs("https://gregale.dev/docs/plans")}
+			}
+		}
+		return nil
+	}
 }
 
 func ownerOrAdmin(role state.OrgRole) bool {
@@ -104,7 +142,10 @@ func Problem(err error, kind, name string, target state.Org) *api.Problem {
 	var blocked *state.OrgResourceMoveBlockedError
 	var ram *state.OrgResourceMoveRAMError
 	var quota *state.QuotaError
+	var databases *databaseFitError
 	switch {
+	case errors.As(err, &databases):
+		return databases.problem
 	case errors.As(err, &blocked):
 		return blockedProblem(blocked, kind, name, target)
 	case errors.As(err, &ram):
@@ -129,7 +170,11 @@ func Problem(err error, kind, name string, target state.Org) *api.Problem {
 
 var blockerLabels = map[string]string{
 	"cron": "cron job", "domain": "custom domain", "bucket": "object bucket", "queue": "queue binding",
-	"alert_rule": "alert rule", "database": "managed PostgreSQL database", "cache": "managed cache",
+	"alert_rule": "alert rule", "shared_database": "managed PostgreSQL database also bound to an app that is not moving",
+	"database_restore": "managed PostgreSQL database restored from, or restored into, one that is not moving",
+	"restore_drill":    "running restore drill on database",
+	"backup_bucket":    "backup schedule writing to a bucket that is not moving, for database",
+	"cache_grant":      "cache grant between a moving and a staying app:",
 	"static_egress_ip": "static egress IP", "standard": "application standard assigned by the current organization",
 	"preview": "open preview", "project_slug": "project slug already used in the target",
 	"namespace": "app created by another account (a personal account holds only its own)",
@@ -146,7 +191,7 @@ func blockedProblem(blocked *state.OrgResourceMoveBlockedError, kind, name strin
 	}
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Move blocked",
 		fmt.Sprintf("%s %s cannot move to %s yet: %s.", kind, name, target.Slug, strings.Join(items, "; "))).
-		WithHint("Remove or detach each one, then move again. Databases, caches, domains, crons, queues, buckets and alert rules move in a later release.").
+		WithHint("Remove or detach each one, then move again. Databases and caches move with their apps; domains, crons, queues, buckets and alert rules move in a later release.").
 		WithDocs(docsURL)
 }
 
@@ -158,3 +203,7 @@ func notAdmin(org string) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Owner or admin required",
 		"Moving into "+org+" needs the owner or admin role there.")
 }
+
+// planLimitDatabasesCode is the code database creation and plan
+// downgrades answer when the plan does not fit the databases.
+const planLimitDatabasesCode = "managed_postgres_quota_exceeded"

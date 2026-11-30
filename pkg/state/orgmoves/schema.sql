@@ -10,8 +10,15 @@ CREATE TABLE projects (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uui
 CREATE TABLE org_resource_moves (
     id uuid PRIMARY KEY, kind text NOT NULL, subject_id uuid NOT NULL,
     from_org_id uuid NOT NULL, to_org_id uuid NOT NULL, actor_account_id uuid NOT NULL,
-    app_ids uuid[] NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now()
+    app_ids uuid[] NOT NULL DEFAULT '{}', database_ids uuid[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE managed_postgres_databases (
+    id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, name text NOT NULL,
+    service_class text NOT NULL, state text NOT NULL
+);
+CREATE FUNCTION org_resource_move_databases(p_apps uuid[])
+    RETURNS uuid[] LANGUAGE sql STABLE AS $$ SELECT '{}'::uuid[] $$;
 CREATE FUNCTION org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[])
     RETURNS TABLE (kind text, name text) LANGUAGE sql STABLE AS $$ SELECT ''::text, ''::text $$;
 CREATE FUNCTION org_resource_move_apply(p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid)

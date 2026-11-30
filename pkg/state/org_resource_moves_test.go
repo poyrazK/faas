@@ -4,8 +4,10 @@ package state_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -209,4 +211,93 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 			t.Fatalf("a refused move changed the app's org to %s", org)
 		}
 	})
+}
+
+func TestPgOrgResourceMovesDatabases(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	store := state.NewPgStore(pool)
+	ctx := t.Context()
+	f := newOrgResourceMoveFixture(t, store, "dbmoves")
+	pro, _ := api.LimitsFor(api.PlanPro)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: f.alice.ID, OrgID: f.alicePersonal, Slug: "data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: f.alice.ID, OrgID: f.alicePersonal, ProjectID: project.ID, Slug: "data-api", WorkloadName: "api", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := func(name string) string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_databases(id,account_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint)
+VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID, name, strings.Repeat("a", 64)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	bind := func(databaseID, appID, key string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_bindings(id,account_id,database_id,app_id,scope,environment_key) VALUES($1,$2,$3,$4,'default',$5)`,
+			uuid.NewString(), f.alice.ID, databaseID, appID, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	databaseOrg := func(id string) string {
+		t.Helper()
+		var org string
+		if err := pool.QueryRow(ctx, `SELECT org_id::text FROM managed_postgres_databases WHERE id = $1`, id).Scan(&org); err != nil {
+			t.Fatal(err)
+		}
+		return org
+	}
+	orders := database("orders")
+	bind(orders, app.ID, "DATABASE_URL")
+	req := state.OrgResourceMoveRequest{
+		Kind: state.OrgResourceMoveProject, SubjectID: project.ID, FromOrgID: f.alicePersonal, ToOrgID: f.company.ID,
+		ActorAccountID: f.alice.ID, PersonalLimits: pro,
+	}
+
+	refused := errors.New("plan does not fit")
+	var seenLive, seenMoving int
+	req.DatabaseFit = func(live int, moving []state.OrgResourceMoveDatabase) error {
+		seenLive, seenMoving = live, len(moving)
+		return refused
+	}
+	if _, err := store.MoveOrgResources(ctx, req); !errors.Is(err, refused) || seenLive != 0 || seenMoving != 1 {
+		t.Fatalf("fit refusal = %v (live %d, moving %d)", err, seenLive, seenMoving)
+	}
+	if org := databaseOrg(orders); org != f.alicePersonal {
+		t.Fatalf("a refused move changed the database's org to %s", org)
+	}
+
+	req.DatabaseFit = nil
+	move, err := store.MoveOrgResources(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(move.DatabaseIDs) != 1 || move.DatabaseIDs[0] != orders || databaseOrg(orders) != f.company.ID {
+		t.Fatalf("database did not move: %+v, org %s", move.DatabaseIDs, databaseOrg(orders))
+	}
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET org_id = $1 WHERE id = $2`, f.alicePersonal, orders); err == nil {
+		t.Fatal("a direct database org change was accepted")
+	}
+
+	// Moving back takes the database home again; a database shared with an
+	// app outside the project then blocks the next move.
+	back := req
+	back.FromOrgID, back.ToOrgID = f.company.ID, f.alicePersonal
+	if _, err := store.MoveOrgResources(ctx, back); err != nil || databaseOrg(orders) != f.alicePersonal {
+		t.Fatalf("move back = %v, org %s", err, databaseOrg(orders))
+	}
+	solo, err := store.CreateApp(ctx, state.App{AccountID: f.alice.ID, OrgID: f.alicePersonal, Slug: "data-solo", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind(orders, solo.ID, "ORDERS_URL")
+	_, err = store.MoveOrgResources(ctx, req)
+	var blocked *state.OrgResourceMoveBlockedError
+	if !errors.As(err, &blocked) || blocked.Blockers[0].Kind != "shared_database" || blocked.Blockers[0].Name != "orders" {
+		t.Fatalf("err = %v", err)
+	}
 }

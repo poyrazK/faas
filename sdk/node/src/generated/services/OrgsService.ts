@@ -2826,7 +2826,8 @@ export class OrgsService {
   /**
    * Move a project or a standalone app into this organization.
    * Moves a project with every app in it, or one app that is not in a
-   * project, from `from_org` into `{slug}`. The caller must be an owner
+   * project, from `from_org` into `{slug}`, with the managed PostgreSQL
+   * databases and caches bound only to those apps. The caller must be an owner
    * or admin of both organizations and needs a signed-in browser session
    * with a recent sign-in; an API key gets `browser_session_required`.
    * The target plan must fit the moved apps. Storage namespaces, secrets
@@ -2865,10 +2866,11 @@ export class OrgsService {
         401: `code: unauthorized`,
         403: `The caller is not an owner or admin of \`{slug}\`, the request did
         not come from a browser session, or the target plan does not fit
-        (\`plan_limit_apps\`, \`plan_limit_ram\` with limit and observed value).
+        (\`plan_limit_apps\`, \`plan_limit_ram\`, \`managed_postgres_quota_exceeded\`
+        with limit and observed value).
         `,
         404: `code: not_found (no such project, app or source organization the caller administers, or moves are not available)`,
-        409: `code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: bound databases, caches, domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)`,
+        409: `code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: a database or cache grant shared with an app that is not moving, a database restore pair split by the move, a running restore drill, a backup bucket that is not moving, bound domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

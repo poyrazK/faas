@@ -23,8 +23,21 @@ SELECT org_resource_move_apply(sqlc.arg(move_id)::uuid, sqlc.arg(kind)::text, sq
 
 -- name: ListMoves :many
 -- Moves into or out of one organization, newest first.
-SELECT id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, created_at
+SELECT id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids, created_at
 FROM org_resource_moves
 WHERE from_org_id = sqlc.arg(org_id)::uuid OR to_org_id = sqlc.arg(org_id)::uuid
 ORDER BY created_at DESC, id
 LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: MovingDatabases :many
+-- The live managed PostgreSQL databases bound to these apps, which move with
+-- them.
+SELECT d.id, d.name, d.service_class
+FROM managed_postgres_databases d
+WHERE d.id = ANY (org_resource_move_databases(sqlc.arg(app_ids)::uuid[]))
+ORDER BY d.name, d.id;
+
+-- name: LiveDatabases :one
+-- The databases an organization's plan counts: every one not being deleted.
+SELECT count(*) FROM managed_postgres_databases
+WHERE org_id = sqlc.arg(org_id)::uuid AND state NOT IN ('deleting', 'deleted');

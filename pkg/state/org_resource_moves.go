@@ -37,6 +37,19 @@ type OrgResourceMoveRequest struct {
 	ToOrgID        string
 	ActorAccountID string
 	PersonalLimits api.Limits
+	// DatabaseFit checks the managed PostgreSQL databases that would move
+	// against the target's plan, given how many live databases the target
+	// already holds. It runs inside the move's transaction; its error
+	// refuses the move. Nil skips the check.
+	DatabaseFit func(targetLive int, moving []OrgResourceMoveDatabase) error
+}
+
+// OrgResourceMoveDatabase is a managed PostgreSQL database that moves with
+// its apps.
+type OrgResourceMoveDatabase struct {
+	ID           string
+	Name         string
+	ServiceClass string
 }
 
 // OrgResourceMove records one committed move.
@@ -48,6 +61,7 @@ type OrgResourceMove struct {
 	ToOrgID        string
 	ActorAccountID string
 	AppIDs         []string
+	DatabaseIDs    []string
 	CreatedAt      time.Time
 }
 
@@ -172,6 +186,10 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
+	databases, err := checkOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
 	moveID := uuid.NewString()
 	moved, err := q.ApplyMove(ctx, tx, movesql.ApplyMoveParams{
 		MoveID: mustPgUUID(moveID), Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID),
@@ -202,8 +220,41 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}
 	return OrgResourceMove{
 		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
-		ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
+		ActorAccountID: req.ActorAccountID, AppIDs: ids, DatabaseIDs: databases, CreatedAt: time.Now().UTC(),
 	}, nil
+}
+
+// checkOrgResourceMoveDatabasesTx runs req.DatabaseFit over the databases
+// that would move and returns their IDs.
+func checkOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, rows []movesql.MoveSubjectRow) ([]string, error) {
+	q := movesql.New()
+	appIDs := make([]pgtype.UUID, 0, len(rows))
+	for _, row := range rows {
+		appIDs = append(appIDs, row.ID)
+	}
+	found, err := q.MovingDatabases(ctx, tx, appIDs)
+	if err != nil {
+		return nil, fmt.Errorf("state: read moving databases: %w", err)
+	}
+	if len(found) == 0 {
+		return []string{}, nil
+	}
+	moving := make([]OrgResourceMoveDatabase, 0, len(found))
+	ids := make([]string, 0, len(found))
+	for _, d := range found {
+		moving = append(moving, OrgResourceMoveDatabase{ID: pgUUIDString(d.ID), Name: d.Name, ServiceClass: d.ServiceClass})
+		ids = append(ids, pgUUIDString(d.ID))
+	}
+	if req.DatabaseFit != nil {
+		live, err := q.LiveDatabases(ctx, tx, mustPgUUID(req.ToOrgID))
+		if err != nil {
+			return nil, fmt.Errorf("state: count target databases: %w", err)
+		}
+		if err := req.DatabaseFit(int(live), moving); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
 }
 
 func checkOrgResourceMoveBlockersTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, projectID string, rows []movesql.MoveSubjectRow) error {
@@ -311,10 +362,14 @@ func (s *PgStore) ListOrgResourceMoves(ctx context.Context, orgID string, limit 
 		for _, id := range row.AppIds {
 			ids = append(ids, pgUUIDString(id))
 		}
+		databases := make([]string, 0, len(row.DatabaseIds))
+		for _, id := range row.DatabaseIds {
+			databases = append(databases, pgUUIDString(id))
+		}
 		out = append(out, OrgResourceMove{
 			ID: pgUUIDString(row.ID), Kind: OrgResourceMoveKind(row.Kind), SubjectID: pgUUIDString(row.SubjectID),
 			FromOrgID: pgUUIDString(row.FromOrgID), ToOrgID: pgUUIDString(row.ToOrgID),
-			ActorAccountID: pgUUIDString(row.ActorAccountID), AppIDs: ids, CreatedAt: row.CreatedAt.Time,
+			ActorAccountID: pgUUIDString(row.ActorAccountID), AppIDs: ids, DatabaseIDs: databases, CreatedAt: row.CreatedAt.Time,
 		})
 	}
 	return out, nil

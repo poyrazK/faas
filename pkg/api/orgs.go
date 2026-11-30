@@ -156,13 +156,16 @@ type OrgMoveRequest struct {
 // OrgMoveResponse records a committed move. Moving back is the undo: send
 // the same request with the organizations swapped.
 type OrgMoveResponse struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	FromOrg   string    `json:"from_org"`
-	ToOrg     string    `json:"to_org"`
-	AppIDs    []string  `json:"app_ids"`
-	CreatedAt time.Time `json:"created_at"`
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	FromOrg string   `json:"from_org"`
+	ToOrg   string   `json:"to_org"`
+	AppIDs  []string `json:"app_ids"`
+	// DatabaseIDs are the managed PostgreSQL databases that moved with the
+	// apps.
+	DatabaseIDs []string  `json:"database_ids"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // SeatUsageResponse is the wire shape for GET

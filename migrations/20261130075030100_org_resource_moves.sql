@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS org_resource_moves (
     to_org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
     actor_account_id uuid NOT NULL,
     app_ids uuid[] NOT NULL DEFAULT '{}',
+    database_ids uuid[] NOT NULL DEFAULT '{}',
     created_at timestamptz NOT NULL DEFAULT now(),
     CHECK (from_org_id <> to_org_id)
 );
@@ -54,14 +55,64 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 
--- What keeps these apps from moving to p_to, one row per thing. Bound
--- resources move in later slices; until then they refuse the move. A
--- personal target holds only its owner's namespace.
+-- The managed PostgreSQL databases that move with these apps: every live
+-- database bound to one of them. One also bound to an app that stays behind
+-- is a blocker instead.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.org_resource_move_databases(p_apps uuid[])
+    RETURNS uuid[]
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT coalesce(array_agg(DISTINCT d.id ORDER BY d.id), '{}')
+ FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
+ WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted'
+$$;
+-- +goose StatementEnd
+
+-- A database's organization changes only inside org_resource_move_apply, as
+-- a project's does: the transaction recorded a move that names it.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.bind_managed_postgres_resource_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.account_id<>OLD.account_id THEN
+  RAISE EXCEPTION 'database ownership is immutable' USING ERRCODE='23514', CONSTRAINT='managed_postgres_resource_owner';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND NEW.id = ANY (m.database_ids)
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()) THEN
+  RAISE EXCEPTION 'database ownership is immutable' USING ERRCODE='23514', CONSTRAINT='managed_postgres_resource_owner';
+ END IF;
+ IF NEW.org_id IS NULL AND NEW.environment_clone_operation_id IS NOT NULL THEN
+  SELECT p.org_id INTO NEW.org_id FROM project_environment_clone_operations c JOIN projects p ON p.id=c.project_id WHERE c.id=NEW.environment_clone_operation_id;
+ END IF;
+ IF NEW.org_id IS NULL THEN SELECT id INTO NEW.org_id FROM orgs WHERE personal_org AND personal_owner_account_id=NEW.account_id; END IF;
+ PERFORM id FROM orgs WHERE id=NEW.org_id AND NOT deleted_pending FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'database organization unavailable' USING ERRCODE='23514',CONSTRAINT='managed_postgres_resource_owner'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM orgs o JOIN resource_namespaces n ON n.id=NEW.account_id
+               WHERE o.id=NEW.org_id AND (NOT o.personal_org OR o.personal_owner_account_id=NEW.account_id))
+ OR (NEW.restore_source_database_id IS NOT NULL AND NOT EXISTS(
+     SELECT 1 FROM managed_postgres_databases s WHERE s.id=NEW.restore_source_database_id AND s.org_id=NEW.org_id)) THEN
+  RAISE EXCEPTION 'invalid database organization' USING ERRCODE='23514', CONSTRAINT='managed_postgres_resource_owner';
+ END IF;
+ RETURN NEW;
+END $$;
+-- +goose StatementEnd
+
+-- What keeps these apps from moving to p_to, one row per thing. Databases
+-- and caches move with their apps unless they are shared with an app that
+-- stays behind; other bound resources move in a later slice and refuse the
+-- move until then. A personal target holds only its owner's namespace.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[])
     RETURNS TABLE (kind text, name text)
     LANGUAGE sql STABLE
     AS $$
+ WITH dbs AS (SELECT unnest(org_resource_move_databases(p_apps)) AS id)
  SELECT 'cron', a.slug || ' ' || c.path FROM crons c JOIN apps a ON a.id = c.app_id WHERE c.app_id = ANY (p_apps)
  UNION ALL
  SELECT 'domain', d.domain FROM custom_domains d WHERE d.app_id = ANY (p_apps) OR d.app_id_redirect = ANY (p_apps)
@@ -72,10 +123,28 @@ CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to u
  UNION ALL
  SELECT 'alert_rule', r.name FROM alert_rules r WHERE r.app_id = ANY (p_apps)
  UNION ALL
- SELECT 'database', d.name FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
-  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL
+ SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
+  JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL
+  WHERE NOT b.app_id = ANY (p_apps)
  UNION ALL
- SELECT 'cache', a.slug FROM managed_valkey_caches v JOIN apps a ON a.id = v.app_id WHERE v.app_id = ANY (p_apps)
+ SELECT 'database_restore', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
+  WHERE d.restore_source_database_id IS NOT NULL
+    AND d.restore_source_database_id NOT IN (SELECT id FROM dbs)
+ UNION ALL
+ SELECT 'database_restore', d.name FROM managed_postgres_databases d
+  WHERE d.restore_source_database_id IN (SELECT id FROM dbs) AND d.id NOT IN (SELECT id FROM dbs) AND d.state <> 'deleted'
+ UNION ALL
+ SELECT DISTINCT 'restore_drill', d.name FROM managed_postgres_restore_drills r
+  JOIN managed_postgres_databases d ON d.id = r.source_database_id
+  WHERE r.status = 'running' AND (r.source_database_id IN (SELECT id FROM dbs) OR r.target_database_id IN (SELECT id FROM dbs))
+ UNION ALL
+ SELECT 'backup_bucket', d.name FROM native_postgres_backup_schedules s JOIN dbs ON dbs.id = s.database_id
+  JOIN managed_postgres_databases d ON d.id = s.database_id
+  WHERE s.bucket_app_id IS NOT NULL AND NOT s.bucket_app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'cache_grant', c.slug || ' ' || a.slug FROM managed_valkey_cache_grants g
+  JOIN apps c ON c.id = g.cache_app_id JOIN apps a ON a.id = g.app_id
+  WHERE (g.cache_app_id = ANY (p_apps)) <> (g.app_id = ANY (p_apps))
  UNION ALL
  SELECT 'static_egress_ip', a.slug FROM apps a WHERE a.id = ANY (p_apps) AND a.static_egress_ip IS NOT NULL
  UNION ALL
@@ -95,7 +164,8 @@ CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to u
  UNION ALL
  SELECT DISTINCT 'namespace', n.account_id::text FROM (
    SELECT account_id FROM apps WHERE id = ANY (p_apps)
-   UNION SELECT account_id FROM projects WHERE id = p_project) n
+   UNION SELECT account_id FROM projects WHERE id = p_project
+   UNION SELECT d.account_id FROM managed_postgres_databases d JOIN dbs ON dbs.id = d.id) n
   JOIN orgs o ON o.id = p_to
   WHERE o.personal_org AND o.personal_owner_account_id IS DISTINCT FROM n.account_id
 $$;
@@ -115,6 +185,7 @@ CREATE OR REPLACE FUNCTION public.org_resource_move_apply(
 DECLARE
     project uuid;
     moving uuid[];
+    databases uuid[];
     blocked text;
 BEGIN
     IF p_from = p_to THEN
@@ -145,8 +216,10 @@ BEGIN
     IF blocked IS NOT NULL THEN
         RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
     END IF;
-    INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids)
-    VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving);
+    SELECT org_resource_move_databases(moving) INTO databases;
+    PERFORM 1 FROM managed_postgres_databases WHERE id = ANY (databases) ORDER BY id FOR UPDATE;
+    INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids)
+    VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving, databases);
     PERFORM set_config('gregale.org_resource_move', p_move_id::text, true);
     IF project IS NOT NULL THEN
         UPDATE projects SET org_id = p_to WHERE id = project;
@@ -155,6 +228,16 @@ BEGIN
     UPDATE release_freezes SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS NOT NULL;
     UPDATE app_envs SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     UPDATE app_secrets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    -- A restored database must share its source's organization, so sources
+    -- move first.
+    LOOP
+        UPDATE managed_postgres_databases d SET org_id = p_to
+        WHERE d.id = ANY (databases) AND d.org_id <> p_to
+          AND (d.restore_source_database_id IS NULL OR EXISTS (
+               SELECT 1 FROM managed_postgres_databases s WHERE s.id = d.restore_source_database_id AND s.org_id = p_to));
+        EXIT WHEN NOT FOUND;
+    END LOOP;
+    UPDATE native_postgres_backup_schedules SET org_id = p_to WHERE database_id = ANY (databases);
     PERFORM set_config('gregale.org_resource_move', '', true);
     RETURN moving;
 END $$;
