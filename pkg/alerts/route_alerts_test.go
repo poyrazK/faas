@@ -3,6 +3,7 @@ package alerts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,19 @@ func (s *routeAlertStore) RouteMonitorIncidentsSince(_ context.Context, _ string
 		return nil, 0, s.err
 	}
 	return s.incidents[:min(limit, len(s.incidents))], s.total, nil
+}
+
+func (s *routeAlertStore) RouteMonitorIncidentOpenedBy(_ context.Context, _ string, since, openedBy time.Time) (string, error) {
+	s.since = append(s.since, since)
+	if s.err != nil {
+		return "", s.err
+	}
+	for _, incident := range s.incidents {
+		if !incident.OpenedAt.After(openedBy) {
+			return incident.ID, nil
+		}
+	}
+	return "", nil
 }
 
 func (s *routeAlertStore) RouteHealthHoldsSince(_ context.Context, _ string, since time.Time, limit int) ([]state.RouteHealthHoldAlert, int64, error) {
@@ -140,5 +154,55 @@ func TestEvaluatorRouteAlerts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEvaluatorRouteMonitorChannelLinksUseFiringWindow(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	const incidentID = "aaaabbbb-cccc-4ddd-8eee-111111111111"
+	base := state.NewMemStore()
+	_, ident := seedRouteAlertRule(t, base, state.AlertMetricRouteMonitorIncidents)
+	store := &routeAlertStore{
+		MemStore: base,
+		total:    1,
+		incidents: []state.RouteMonitorIncidentAlert{
+			{ID: incidentID, Status: "open", OpenedAt: now.Add(-time.Minute)},
+		},
+	}
+	channels := &recordingChannels{}
+	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
+		Store: statetest.NewMem(store), Audit: audit.New(base, discardLog(), nil, "meterd"),
+		Identity:   func() *age.X25519Identity { return ident },
+		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
+		Channels:   channels, Now: func() time.Time { return now },
+		DashboardBaseURL: "https://gregale.dev", Log: discardLog(),
+	})
+	want := "https://gregale.dev" + api.RouteMonitorDashboardPath("alert-app", incidentID)
+	if _, err := ev.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(channels.sent) != 1 || channels.sent[0].msg.DashboardURL != want {
+		t.Fatalf("wrong fire notification: %+v", channels.sent)
+	}
+	store.incidents[0].Status = "recovered"
+	// More incidents than one page opened after it fired; the link still
+	// names the incident the alert fired on.
+	newer := make([]state.RouteMonitorIncidentAlert, 0, api.RouteMonitorMaxPage+1)
+	for i := api.RouteMonitorMaxPage; i >= 0; i-- {
+		newer = append(newer, state.RouteMonitorIncidentAlert{
+			ID: fmt.Sprintf("aaaabbbb-cccc-4ddd-8eee-%012d", 222222222222+i), Status: "superseded",
+			OpenedAt: now.Add(time.Duration(i+1) * time.Minute),
+		})
+	}
+	store.incidents = append(newer, store.incidents...)
+	store.total = 0
+	now = now.Add(30 * time.Minute)
+	if _, err := ev.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(channels.sent) != 2 || channels.sent[1].msg.Event != alertchannels.EventResolve ||
+		channels.sent[1].msg.DashboardURL != want {
+		t.Fatalf("wrong resolve notification: %+v", channels.sent)
 	}
 }

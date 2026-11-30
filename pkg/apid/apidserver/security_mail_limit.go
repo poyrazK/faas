@@ -87,8 +87,19 @@ var supportActionMailSlot = state.MailSlotLimit{
 	MinInterval:  api.SupportActionMailInterval,
 }
 
+// orgInvitationMailSlot caps the invitation mails one inviter sends. They
+// are not spaced out: inviting a team sends one mail each
+// (ADR-20261129120000).
+var orgInvitationMailSlot = state.MailSlotLimit{
+	Window:       time.Hour,
+	MaxPerWindow: api.OrgInvitationMailsPerHour,
+}
+
 // securityMailLimitFor is the per-account cap for one kind of security mail.
 func securityMailLimitFor(kind string) state.MailSlotLimit {
+	if kind == orgInvitationMailKind {
+		return orgInvitationMailSlot
+	}
 	if kind == credentialNoticeKind {
 		return credentialMailSlot
 	}

@@ -72,7 +72,8 @@ func (s *PgStore) admitMultipartCapacity(ctx context.Context, account, bucket, i
 		if e != nil {
 			return e
 		}
-		if u.Checksum.Policy != preparation.checksum.Policy || ObjectMultipartIsCompleting(u.State) && !u.Checksum.Equal(preparation.checksum) || !u.Protection.Equal(preparation.protection) || u.EncryptionDefaultRevision != preparation.defaultRevision || !u.Encryption.Equal(preparation.encryption) || pending || u.PartRevision != preparation.revision || ObjectMultipartIsCompleting(u.State) && (!slices.Equal(u.Parts, preparation.parts) || u.CompletionConditions != preparation.conditions || u.SizeBytes != size) {
+		if u.PartCount != 0 && u.Metadata.WriteConditions() != preparation.conditions ||
+			u.Checksum.Policy != preparation.checksum.Policy || ObjectMultipartIsCompleting(u.State) && !u.Checksum.Equal(preparation.checksum) || !u.Protection.Equal(preparation.protection) || u.EncryptionDefaultRevision != preparation.defaultRevision || !u.Encryption.Equal(preparation.encryption) || pending || u.PartRevision != preparation.revision || ObjectMultipartIsCompleting(u.State) && (!slices.Equal(u.Parts, preparation.parts) || u.CompletionConditions != preparation.conditions || u.SizeBytes != size) {
 			return ErrConflict
 		}
 	}

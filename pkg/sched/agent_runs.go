@@ -64,6 +64,21 @@ type AgentRunConfig struct {
 	// api.SandboxLargeShapeRAMMB or api.SandboxLargeShapeVCPU runs only on
 	// them. None: large sessions find no node and queue.
 	LargeNodes []string
+	// SandboxBases are the platform drive0s preset sessions may boot in
+	// place of BaseKey, by the name agentd sends (SandboxAdmission.Base):
+	// "ubuntu" is storagekey.BaseForArch("sandbox-ubuntu", arch)
+	// (ADR-20261128180407 amendment 2). A name not here is refused.
+	SandboxBases map[string]string
+	// SandboxBaseNodes are the agent-pool nodes, by ID or name, whose imaged
+	// stages the SandboxBases (FAAS_SANDBOX_UBUNTU_BASE_REF): bases are
+	// node-local, so a base session, its resume and its prewarm capture are
+	// placed only on them. None: base sessions are refused.
+	SandboxBaseNodes []string
+	// SandboxPrewarm are the session shapes schedd keeps warm on every
+	// active agent-pool node, with SandboxSnapshots on
+	// (ADR-20261128180407 amendment 2 §5). None: only cold sessions'
+	// captures fill the slots.
+	SandboxPrewarm []SandboxPrewarmShape
 }
 
 // AgentRunAdmission is one run's machine (ADR-20261027090010 §5), already checked
@@ -151,6 +166,10 @@ type AgentRunner struct {
 	pool   map[string]bool
 	// largePool is the part of pool that takes large session shapes.
 	largePool map[string]bool
+	// basePool is the nodes that stage the platform sandbox bases.
+	basePool map[string]bool
+	// prewarmSalt is this process's part of a prewarm capture's instance ID.
+	prewarmSalt string
 
 	// snapshots and capturing are per schedd process: a restart captures
 	// again, overwriting the same keys, and a stale snapshot is dropped
@@ -182,8 +201,15 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 			largePool[node] = true
 		}
 	}
-	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool,
-		snapshots: map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
+	basePool := map[string]bool{}
+	for _, node := range cfg.SandboxBaseNodes {
+		if node = strings.TrimSpace(node); node != "" {
+			basePool[node] = true
+		}
+	}
+	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
+		prewarmSalt: uuid.NewString(),
+		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
 		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
 }
 

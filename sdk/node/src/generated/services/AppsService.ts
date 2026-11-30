@@ -48,6 +48,7 @@ import type { BindingVerificationRunList } from '../models/BindingVerificationRu
 import type { BindingVerificationRunStep } from '../models/BindingVerificationRunStep.js';
 import type { BulkIssueActionRequest } from '../models/BulkIssueActionRequest.js';
 import type { BulkIssueActionResponse } from '../models/BulkIssueActionResponse.js';
+import type { CanaryImpactResponse } from '../models/CanaryImpactResponse.js';
 import type { CanaryRouteGate } from '../models/CanaryRouteGate.js';
 import type { CheckProfileRegressionRequest } from '../models/CheckProfileRegressionRequest.js';
 import type { CheckRouteRequirementsRequest } from '../models/CheckRouteRequirementsRequest.js';
@@ -100,6 +101,7 @@ import type { DiscoveredRoutesResponse } from '../models/DiscoveredRoutesRespons
 import type { EdgeProtectionResponse } from '../models/EdgeProtectionResponse.js';
 import type { EnvironmentRouteBudgetReceipt } from '../models/EnvironmentRouteBudgetReceipt.js';
 import type { EnvironmentRouteBudgets } from '../models/EnvironmentRouteBudgets.js';
+import type { ExecutionPathHistoryResponse } from '../models/ExecutionPathHistoryResponse.js';
 import type { GuardedDebugRegressionActionRequest } from '../models/GuardedDebugRegressionActionRequest.js';
 import type { Issue } from '../models/Issue.js';
 import type { IssueActionRequest } from '../models/IssueActionRequest.js';
@@ -175,6 +177,7 @@ import type { RenameAppRequest } from '../models/RenameAppRequest.js';
 import type { RequestAnalyticsResponse } from '../models/RequestAnalyticsResponse.js';
 import type { RequestAnalyticsTimeseriesResponse } from '../models/RequestAnalyticsTimeseriesResponse.js';
 import type { RequestAuditListResponse } from '../models/RequestAuditListResponse.js';
+import type { RequestExecutionPathsResponse } from '../models/RequestExecutionPathsResponse.js';
 import type { ResourceStatus } from '../models/ResourceStatus.js';
 import type { ReviewBindingVerificationRequest } from '../models/ReviewBindingVerificationRequest.js';
 import type { RotateDeployTokenRequest } from '../models/RotateDeployTokenRequest.js';
@@ -205,6 +208,7 @@ import type { RoutePolicyPlan } from '../models/RoutePolicyPlan.js';
 import type { RoutePolicyPlanRequest } from '../models/RoutePolicyPlanRequest.js';
 import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
+import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
 import type { RouteRemovalApproval } from '../models/RouteRemovalApproval.js';
 import type { RouteRemovalCheck } from '../models/RouteRemovalCheck.js';
 import type { RouteRemovalPolicy } from '../models/RouteRemovalPolicy.js';
@@ -233,6 +237,7 @@ import type { SetRouteRemovalPolicyRequest } from '../models/SetRouteRemovalPoli
 import type { SetServiceWakeAheadRequest } from '../models/SetServiceWakeAheadRequest.js';
 import type { SidecarTimelineResponse } from '../models/SidecarTimelineResponse.js';
 import type { SLOResponse } from '../models/SLOResponse.js';
+import type { SlowRoutesResponse } from '../models/SlowRoutesResponse.js';
 import type { SourceReviewRequest } from '../models/SourceReviewRequest.js';
 import type { SourceReviewResponse } from '../models/SourceReviewResponse.js';
 import type { SyntheticCheckResponse } from '../models/SyntheticCheckResponse.js';
@@ -253,6 +258,7 @@ import type { UpdateTCPListenerRequest } from '../models/UpdateTCPListenerReques
 import type { UpdateUDPListenerRequest } from '../models/UpdateUDPListenerRequest.js';
 import type { VerificationContract } from '../models/VerificationContract.js';
 import type { WakeTimelineResponse } from '../models/WakeTimelineResponse.js';
+import type { WorkspaceRouteRegressionsResponse } from '../models/WorkspaceRouteRegressionsResponse.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -4146,8 +4152,328 @@ export class AppsService {
     });
   }
   /**
-   * Request analytics time series by hour.
-   * Returns zero-filled UTC hourly buckets for customer request analytics.
+   * List open route regressions or retained incident history.
+   * The default view returns recent open findings from enabled production monitors.
+   * Use history to read saved investigations from the same workspace scope, including
+   * rollback verification. The history ranks unresolved outcomes by the lower estimate
+   * of excess breaches and then shows past outcomes in reverse update order.
+   *
+   * @returns WorkspaceRouteRegressionsResponse A page of up to 25 monitor findings.
+   * @throws ApiError
+   */
+  public static listWorkspaceRouteRegressions({
+    org,
+    project,
+    view = 'open',
+    app,
+    route,
+    release,
+    affectedRelease,
+    outcome,
+    offset,
+  }: {
+    /**
+     * Workspace slug. X-Active-Org takes precedence when present.
+     */
+    org?: string,
+    /**
+     * Limit to the project slug or _standalone for apps outside projects.
+     */
+    project?: string,
+    /**
+     * open lists regressions still open; history lists closed ones.
+     */
+    view?: 'open' | 'history',
+    /**
+     * Case-insensitive app slug substring in history.
+     */
+    app?: string,
+    /**
+     * Case-insensitive substring of the method and route in history.
+     */
+    route?: string,
+    /**
+     * Release UUID or prefix in history, including baseline and rollback releases.
+     */
+    release?: string,
+    /**
+     * Exact UUID of the affected release in history.
+     */
+    affectedRelease?: string,
+    /**
+     * Limit history to one saved outcome.
+     */
+    outcome?: 'open' | 'waiting' | 'still_regressed' | 'recovered' | 'inconclusive' | 'superseded',
+    /**
+     * Number of matching history findings to skip.
+     */
+    offset?: number,
+  }): CancelablePromise<WorkspaceRouteRegressionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/analytics/route-regressions',
+      query: {
+        'org': org,
+        'project': project,
+        'view': view,
+        'app': app,
+        'route': route,
+        'release': release,
+        'affected_release': affectedRelease,
+        'outcome': outcome,
+        'offset': offset,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Rank routes by requests over the latency budget.
+   * Surveys named production routes in the personal or active workspace
+   * for up to six hours. The ranking counts represented requests, including
+   * weighted telemetry aggregates. Aggregate latencies use bucket upper
+   * bounds. Each app contributes up to 5,000 of its newest retained
+   * aggregates and the workspace contributes up to 50,000. Returns up to 25
+   * routes by approximate breach count. Shared wakes are counted once per
+   * route among requests that exceeded the budget and waited on that wake.
+   * Regression impact compares the last two settled 24-hour windows from
+   * hourly rollups. Routes are ranked by the minimum estimated increase
+   * in over-budget requests after adjusting for traffic volume.
+   *
+   * @returns SlowRoutesResponse Slow routes with sample coverage or a settled regression impact ranking.
+   * @throws ApiError
+   */
+  public static getSlowRoutes({
+    view = 'recent',
+    since,
+    until,
+    budgetMs = 500,
+    org,
+    project,
+  }: {
+    /**
+     * Select recent sampled breaches or regression impact from settled rollups.
+     */
+    view?: 'recent' | 'regression_impact',
+    /**
+     * Lookback duration or RFC3339 start timestamp for the recent view. Defaults to 6h.
+     */
+    since?: string,
+    /**
+     * Exclusive end time for the recent view. Defaults to the current server time.
+     */
+    until?: string,
+    /**
+     * End-to-end latency budget in milliseconds.
+     */
+    budgetMs?: number,
+    /**
+     * Workspace slug for the slow-route report. X-Active-Org takes precedence when present.
+     */
+    org?: string,
+    /**
+     * Limit the report to one project slug, or _standalone for apps outside projects.
+     */
+    project?: string,
+  }): CancelablePromise<SlowRoutesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/analytics/slow-routes',
+      query: {
+        'view': view,
+        'since': since,
+        'until': until,
+        'budget_ms': budgetMs,
+        'org': org,
+        'project': project,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Hourly latency and traffic by execution path for a route.
+   * Returns up to seven days of settled UTC hours within plan retention
+   * and compares the latest 24 hours with the previous 24 hours. Histogram
+   * percentiles interpolate within buckets. Budget counts are bounded when
+   * the selected budget falls inside a bucket. Path coverage is reconciled
+   * with ordinary route rollups, and the 24-hour windows also report
+   * the platform's telemetry coverage when it can be verified.
+   *
+   * @returns ExecutionPathHistoryResponse Hourly execution-path trends and two equal comparison windows.
+   * @throws ApiError
+   */
+  public static getAppExecutionPathHistory({
+    slug,
+    route,
+    method,
+    until,
+    budgetMs = 500,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Exact analytics route label.
+     */
+    route: string,
+    /**
+     * Exact HTTP method.
+     */
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Settled UTC hour ending the comparison. Defaults to the latest settled hour.
+     */
+    until?: string,
+    /**
+     * Latency budget in milliseconds the execution-path history counts breaches against.
+     */
+    budgetMs?: number,
+  }): CancelablePromise<ExecutionPathHistoryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/analytics/execution-path-history',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'route': route,
+        'method': method,
+        'until': until,
+        'budget_ms': budgetMs,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Latency by request execution path.
+   * Summarizes retained, ordinary requests over the selected half-open window,
+   * limited to six hours and the newest 50,000 stored aggregates. Counts and
+   * percentiles weight each aggregate by its number of requests. Aggregated
+   * latency values use bucket upper bounds, including for budget comparisons.
+   * Older requests lacking execution evidence are counted as unknown. Observed
+   * wakes are distinct wake IDs shared by requests that waited for them.
+   *
+   * @returns RequestExecutionPathsResponse Execution paths in the retained request window.
+   * @throws ApiError
+   */
+  public static getAppRequestExecutionPaths({
+    slug,
+    since,
+    until,
+    route,
+    method,
+    deploymentId,
+    matchedMinute,
+    budgetMs = 500,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Lookback duration or RFC3339 start timestamp.
+     */
+    since?: string,
+    /**
+     * Exclusive end timestamp. Defaults to the current server time.
+     */
+    until?: string,
+    /**
+     * Exact analytics route label. Requires method.
+     */
+    route?: string,
+    /**
+     * Exact HTTP method. Requires route.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Limit retained requests to this deployment UUID within the app.
+     */
+    deploymentId?: string,
+    /**
+     * Limit the exact route, method, and deployment to these whole UTC minutes within the window.
+     */
+    matchedMinute?: Array<string>,
+    /**
+     * Latency budget in milliseconds the execution paths count breaches against.
+     */
+    budgetMs?: number,
+  }): CancelablePromise<RequestExecutionPathsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/analytics/execution-paths',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+        'until': until,
+        'route': route,
+        'method': method,
+        'deployment_id': deploymentId,
+        'matched_minute': matchedMinute,
+        'budget_ms': budgetMs,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Request analytics time series.
+   * Returns zero-filled UTC buckets for customer request analytics.
    * Each bucket contains request and error counts, error rate, cold boots,
    * and weighted p50/p95/p99 latency. The window is half-open [since, until)
    * and is clamped to the plan's DebugTelemetryRetentionDays.
@@ -4164,6 +4490,7 @@ export class AppsService {
    */
   public static getAppRequestAnalyticsTimeseries({
     slug,
+    bucket = '1h',
     since = '24h',
     until,
     route,
@@ -4174,6 +4501,10 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Request 5m for an ungrouped window of at most six hours within minute retention. Otherwise the server returns 1h.
+     */
+    bucket?: '1h' | '5m',
     /**
      * Lookback duration or RFC3339 start timestamp. Defaults to `24h`.
      */
@@ -4202,6 +4533,7 @@ export class AppsService {
         'slug': slug,
       },
       query: {
+        'bucket': bucket,
         'since': since,
         'until': until,
         'route': route,
@@ -6951,6 +7283,10 @@ export class AppsService {
    */
   public static listAppDebugRequests({
     slug,
+    from,
+    until,
+    method,
+    minStatus,
     since,
     limit,
     route,
@@ -6965,6 +7301,22 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Inclusive start of a fixed window. Supply with until and without since.
+     */
+    from?: string,
+    /**
+     * Exclusive end of a fixed window, at or before now.
+     */
+    until?: string,
+    /**
+     * Normalized HTTP method. With a method, route is matched as an exact telemetry label.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Inclusive minimum HTTP response status.
+     */
+    minStatus?: number,
     /**
      * Duration or 'Nd' alias. Defaults to `24h`. Clamped to plan's `DebugTelemetryRetentionDays`.
      */
@@ -7009,6 +7361,10 @@ export class AppsService {
         'slug': slug,
       },
       query: {
+        'from': from,
+        'until': until,
+        'method': method,
+        'min_status': minStatus,
         'since': since,
         'limit': limit,
         'route': route,
@@ -7051,6 +7407,10 @@ export class AppsService {
    */
   public static exportAppDebugRequests({
     slug,
+    from,
+    until,
+    method,
+    minStatus,
     since,
     route,
     format = 'ndjson',
@@ -7065,6 +7425,22 @@ export class AppsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Include exported rows at or after this instant. Supply both export bounds instead of since.
+     */
+    from?: string,
+    /**
+     * Only export rows received before this instant, which must be at or before now.
+     */
+    until?: string,
+    /**
+     * Export this normalized HTTP method. A supplied route must match its full telemetry label.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Only export rows whose HTTP status meets or exceeds this value.
+     */
+    minStatus?: number,
     /**
      * Lookback duration (for example `24h` or `3d`). Defaults to `24h` and is clamped to plan retention.
      */
@@ -7110,6 +7486,10 @@ export class AppsService {
         'slug': slug,
       },
       query: {
+        'from': from,
+        'until': until,
+        'method': method,
+        'min_status': minStatus,
         'since': since,
         'route': route,
         'format': format,
@@ -10320,6 +10700,58 @@ export class AppsService {
     });
   }
   /**
+   * Read saved route regression evidence.
+   * Returns the first saved comparison and bounded material updates for an app's route regression. Saved path counts remain available after request retention expires.
+   * @returns RouteRegressionEvidence Saved route regression evidence.
+   * @throws ApiError
+   */
+  public static getRouteRegressionEvidence({
+    slug,
+    incident,
+    customerDetails = false,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Regression incident ID.
+     */
+    incident: string,
+    /**
+     * Include retained customer identities and their samples for this app-scoped request.
+     */
+    customerDetails?: boolean,
+  }): CancelablePromise<RouteRegressionEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/route-monitor/regressions/{incident}',
+      path: {
+        'slug': slug,
+        'incident': incident,
+      },
+      query: {
+        'customer_details': customerDetails,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Read the opening evidence and closure of one saved production route incident.
    * Requires app read access, completed MFA and current request telemetry entitlement. Opening windows, deployment, commit, budgets, request references and dependency summaries are captured when the worker opens the incident. Recovered means comparable healthy windows for all selected budgets and all customers recorded as violating during the incident; superseded means context changed and never emits recovery. Customer identities are redacted by default; customer_details=true explicitly includes saved request-time tenant or consumer UUIDs. Debugger links recheck current retention and authorization.
    * @returns RouteMonitorIncident Saved production incident opening evidence and closure.
@@ -10488,6 +10920,65 @@ export class AppsService {
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the active canary and stable latency budget impact.
+   * Compares up to 30 settled whole minutes in the active production
+   * canary step. Uses retained production requests that participated in
+   * rollout routing. For each exact route and method, matches minutes
+   * with traffic on both deployments and applies each stable minute's
+   * breach rate to its canary traffic. May return bounded estimates when
+   * a retained bucket spans the requested budget. Routes are ordered by
+   * the lower bound of estimated excess breaches. This read is advisory.
+   *
+   * @returns CanaryImpactResponse Canary impact and the status of the matched sample.
+   * @throws ApiError
+   */
+  public static getCanaryImpact({
+    slug,
+    deployment,
+    budgetMs = 500,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Canary deployment ID.
+     */
+    deployment: string,
+    /**
+     * Latency budget in milliseconds the canary comparison counts breaches against.
+     */
+    budgetMs?: number,
+  }): CancelablePromise<CanaryImpactResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/route-health/deployments/{deployment}/impact',
+      path: {
+        'slug': slug,
+        'deployment': deployment,
+      },
+      query: {
+        'budget_ms': budgetMs,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

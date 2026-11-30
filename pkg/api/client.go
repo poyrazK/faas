@@ -574,6 +574,9 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			if err := json.Unmarshal(data, out); err != nil {
 				return result, fmt.Errorf("decode response: %w", err)
 			}
+			if app, ok := out.(*AppResponse); ok {
+				app.ResourcePlan = Plan(resp.Header.Get(AppResourcePlanHeader))
+			}
 		}
 	}
 	return result, nil
@@ -969,8 +972,30 @@ func (c *Client) PostAccountLogout(ctx context.Context) error {
 
 // ListApps returns the account's apps.
 func (c *Client) ListApps(ctx context.Context) ([]AppResponse, error) {
+	if c.projectOrg != "" {
+		return c.listOrgAppsAsApps(ctx)
+	}
 	var out []AppResponse
 	return out, c.do(ctx, "GET", "/v1/apps", nil, &out)
+}
+
+// listOrgAppsAsApps is ListApps under --org: GET /v1/apps lists only the apps
+// the caller created, so a teammate saw none of the company's other apps
+// (ADR-20261128120000). The organization's inventory carries fewer fields
+// than an app; the rest stay empty.
+func (c *Client) listOrgAppsAsApps(ctx context.Context) ([]AppResponse, error) {
+	listed, err := c.ListOrgApps(ctx, c.projectOrg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AppResponse, 0, len(listed.Apps))
+	for _, app := range listed.Apps {
+		out = append(out, AppResponse{
+			ID: app.ID, Slug: app.Slug, Type: app.Type, Runtime: app.Runtime,
+			ProjectID: app.ProjectID, Status: app.Status, URL: app.URL,
+		})
+	}
+	return out, nil
 }
 
 // ListAppsSelected lists the apps a label selector picks
@@ -5811,6 +5836,61 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
+// AppRequestExecutionPathsOptions selects a retained analytics window and
+// optional route/method pair and deployment UUID. The budget defaults to 500 milliseconds.
+type AppRequestExecutionPathsOptions struct {
+	Since          string
+	Until          string
+	Route          string
+	Method         string
+	DeploymentID   string
+	BudgetMS       int
+	MatchedMinutes []time.Time
+}
+
+func (c *Client) GetAppRequestExecutionPaths(ctx context.Context, slug string, opts AppRequestExecutionPathsOptions) (RequestExecutionPathsResponse, error) {
+	var out RequestExecutionPathsResponse
+	path := "/v1/apps/" + slug + "/analytics/execution-paths"
+	q := url.Values{}
+	if opts.DeploymentID != "" {
+		q.Set("deployment_id", opts.DeploymentID)
+	}
+	for key, value := range map[string]string{"since": opts.Since, "until": opts.Until, "route": opts.Route, "method": opts.Method} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
+	}
+	for _, minute := range opts.MatchedMinutes {
+		q.Add("matched_minute", minute.UTC().Format(time.RFC3339))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// GetSlowRoutes returns the workspace ranking from retained request telemetry.
+func (c *Client) GetSlowRoutes(ctx context.Context, opts SlowRoutesOptions) (SlowRoutesResponse, error) {
+	var out SlowRoutesResponse
+	path := "/v1/analytics/slow-routes"
+	q := url.Values{}
+	for key, value := range map[string]string{"view": opts.View, "since": opts.Since, "until": opts.Until, "project": opts.Project, "org": opts.Org} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
 // GetAppThrottleSuggestions returns the per-route throttle
 // recommendation payload for slug over the named range window
 // (ADR-091 D20.5 amendment, issue #881). The recommender is
@@ -6610,6 +6690,25 @@ func (c *Client) ClearAppStaticEgressIP(ctx context.Context, slug string) error 
 func (c *Client) GetAppPrivateNetworkAttachment(ctx context.Context, slug string) (AppPrivateNetworkAttachmentResponse, error) {
 	var out AppPrivateNetworkAttachmentResponse
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/network/private", nil, &out)
+}
+
+// GetAppBlockedEgress lists the destinations the app tried to reach and the
+// egress policy blocked. since is a duration such as "24h" or "7d" ("" for
+// the server default); limit <= 0 uses the server default.
+func (c *Client) GetAppBlockedEgress(ctx context.Context, slug, since string, limit int) (AppBlockedEgressResponse, error) {
+	q := url.Values{}
+	if since != "" {
+		q.Set("since", since)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/egress/blocked"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AppBlockedEgressResponse
+	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
 // SetAppPrivateNetworkAttachment replaces the app's private-network intent.
@@ -7835,6 +7934,18 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
 	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
+	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
@@ -7922,6 +8033,18 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	q := url.Values{}
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
+	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)

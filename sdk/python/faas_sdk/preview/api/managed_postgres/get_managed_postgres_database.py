@@ -55,6 +55,9 @@ def sync_detailed(
 ) -> Response[ManagedPostgresDatabase | Problem]:
     """Get managed PostgreSQL database status
 
+     Reads the database catalog and, when available, observes provider restore retention without waking
+    compute.
+
     Args:
         id (str):
 
@@ -84,6 +87,9 @@ def sync(
 ) -> ManagedPostgresDatabase | Problem | None:
     """Get managed PostgreSQL database status
 
+     Reads the database catalog and, when available, observes provider restore retention without waking
+    compute.
+
     Args:
         id (str):
 
@@ -107,6 +113,9 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
 ) -> Response[ManagedPostgresDatabase | Problem]:
     """Get managed PostgreSQL database status
+
+     Reads the database catalog and, when available, observes provider restore retention without waking
+    compute.
 
     Args:
         id (str):
@@ -134,6 +143,9 @@ async def asyncio(
     client: AuthenticatedClient | Client,
 ) -> ManagedPostgresDatabase | Problem | None:
     """Get managed PostgreSQL database status
+
+     Reads the database catalog and, when available, observes provider restore retention without waking
+    compute.
 
     Args:
         id (str):

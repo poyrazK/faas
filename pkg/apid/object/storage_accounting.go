@@ -110,6 +110,28 @@ func (s *Service) admitObjectMultipartPartURL(ctx context.Context, b state.Objec
 	return st.AdmitObjectURL(ctx, b.AccountID, b.ID, key, 0, false, s.Host.ObjectStorage().Accounting)
 }
 
+// GetObjectBucketUploadCapacity reads the admission ledger without issuing an
+// authorization or contacting the provider.
+func (s *Service) GetObjectBucketUploadCapacity(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
+	bucket, _, ok := s.loadBucketRecord(w, r, acct)
+	if !ok || !s.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionWrite) {
+		return
+	}
+	store, ok := s.Host.Store().(state.ObjectBucketUploadCapacityStore)
+	registry := s.Host.ObjectStorage()
+	if !ok || registry == nil {
+		BucketProblem(w, state.ErrObjectUsageStale)
+		return
+	}
+	capacity, err := store.ObjectBucketUploadCapacity(r.Context(), bucket.AccountID, bucket.ID, registry.Accounting, time.Now().UTC())
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, capacity)
+}
+
 func (s *Service) GetObjectStorageUsage(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
 	st, ok := s.Host.Store().(state.ObjectStorageAccountingStore)

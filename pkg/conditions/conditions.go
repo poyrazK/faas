@@ -268,7 +268,7 @@ func rollingOut(d api.DeploymentResponse) bool {
 }
 
 func rolloutMessage(d api.DeploymentResponse) string {
-	return fmt.Sprintf("Safe rollout at step %d of %d.", d.CanaryStep, d.CanaryTotalSteps)
+	return "Safe rollout at step " + api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps) + "."
 }
 
 func terminalStatus(status string) bool {

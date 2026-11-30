@@ -1681,3 +1681,109 @@ the in-path check and is scored and reported by the sampled check.
 Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
 (cache follows every write, caller-owned slices, concatenation does not
 rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, and whether the request was cross-site. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The event is built only when a box is made, from
+the request's match context (the country is looked up then), and stamped
+with the time of the box, so a request that never boxes costs no GeoIP
+lookup or event. The request itself was already served; the box refuses the
+client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+that only an oversized URI made (amendment 21), which never box in-path
+either. `Result.Oversized` now means the URI's length alone made the
+detection: an attack scored in the URI prefix, headers or body of a request
+with an oversized URI counts, in-path as well; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking`, `edge_penalty_box`,
+`edge_waf_strict_inspection` and `edge_waf_inline_body`. Without the last
+two the in-path check reads no body and leaves out rule families the sampled
+check runs, so a sample could box a client for what the rule never refuses.
+Off by default because existing penalties start boxing clients they did not
+box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts, and a
+backed-up queue counts a hit when it is inspected, not when the request
+arrived. A rule's off-path false positives, past what the in-path check
+reads, can now box a client: review a rule's sampled detections before
+turning the flag on for its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each of the five flags off),
+`TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
+(including an oversized URI alone and with a body attack).
+
+## Amendment 25 (2026-11-29): a documented false positive needs evidence before the review offers to exclude it
+
+**Context.** Amendment 21 stopped the review from calling a group a likely
+false positive just because several clients sent it. One path remained: a
+CRS rule in the documented false-positive catalog
+(`api.EdgeWAFKnownFalsePositive`) made its group `likely_false_positive`
+whatever sent it, unless most of it came from scanners (clients flagged on
+`EdgeWAFReviewScannerPaths` or more paths). The CLI then printed an
+`exclude` command and the dashboard showed an Exclude button. The catalog
+includes 942100 (libinjection SQLi) and 941160 (XSS): one attacker sending
+SQL injection to one endpoint got the owner told to switch off SQL-injection
+detection for the whole rule. The dashboard also showed the Exclude button
+on every group, `likely_attack` included.
+
+**Decision.** The catalog says which signatures real traffic trips; it
+cannot say that this traffic is real. A catalog group is
+`likely_false_positive` only when its traffic also looks like real users:
+
+- at least `api.EdgeWAFReviewMinClients` (3) clients,
+- on at least `api.EdgeWAFReviewMinNetworks` (3) distinct /24 (IPv6 /48)
+  networks,
+- none sending more than half of the group's detections,
+- spread over at least `api.EdgeWAFReviewMinSpan` (2 hours),
+- and fewer than half of its clients flagged, in the review window, by a
+  CRS rule outside the catalog or by catalog rules of more than one kind.
+  The kinds are GraphQL (942190 in URLs, 932235 and 942290 in bodies, one
+  client trips all three), SQL text (942100, 942350) and HTML (941160).
+  Real users send one kind of legitimate content; an attacker's probes
+  usually trip other rules, or mix SQL injection with XSS.
+
+Otherwise the group is `review`, and its reason names the catalog entry,
+what is missing and the `gregale edge rule waf update <rule> --add <crs>`
+command that excludes it once the owner has read the examples. The response
+gains `networks` and `other_signature_clients` per group. The dashboard
+shows the Exclude button on `likely_false_positive` groups only (the view's
+`CanExclude`), as the CLI already printed its command only for them.
+
+**Consequences.** A real false positive from a small app (one office, one
+afternoon) stays `review` until more traffic arrives, so its owner reads the
+example requests and excludes it by hand. An attacker who wants a signature
+excluded must now look like several unrelated users over hours, and still
+only gets the owner shown the evidence; nothing is excluded without the
+owner.
+
+Tests: `TestWAFReviewFalsePositiveNeedsEvidence` (real users; IPv6 /48s; one
+attacker; one /24; one IPv6 /48; one burst; one dominant client; clients
+tripping other signatures; GraphQL's two catalog rules),
+`TestWAFReviewGroupsAndAssesses`, `TestWAFReviewSpreadIsNotAFalsePositive`,
+`TestEdgeWAFReviewAndExclusionsAPI`, `TestDashboardEdgeWAFReview`.

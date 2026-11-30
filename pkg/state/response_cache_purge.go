@@ -17,11 +17,12 @@ import (
 // ResponseCachePurgeChange is one durable app-scoped cache purge request.
 // The global ID is also each gateway's broadcast replay cursor.
 type ResponseCachePurgeChange struct {
-	ID        int64
-	AppID     string
-	PathGlob  string
-	Tag       string
-	CreatedAt time.Time
+	ID          int64
+	AppID       string
+	PathGlob    string
+	Tag         string
+	CreatedAt   time.Time
+	Publication bool
 }
 
 // ResponseCachePurgeChangeLogStore exposes durable request creation, replay,
@@ -88,6 +89,12 @@ func (s *PgStore) CreateResponseCachePurge(ctx context.Context, appID, pathGlob,
 	`, appID, pathGlob, tag).Scan(&id); err != nil {
 		return 0, fmt.Errorf("state: insert response cache purge: %w", mapErr(err))
 	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM response_cache_publication_undo u USING response_cache_publications p
+		WHERE u.publication_id = p.id AND p.app_id = $1
+	`, appID); err != nil {
+		return 0, fmt.Errorf("state: delete cache undo snapshots: %w", err)
+	}
 	payload, err := json.Marshal(struct {
 		ID       int64  `json:"id"`
 		AppID    string `json:"app_id"`
@@ -129,10 +136,11 @@ func (s *PgStore) ListResponseCachePurgesAfter(ctx context.Context, afterID int6
 		limit = 1000
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, app_id::text, path_glob, tag, created_at
-		FROM response_cache_purge_change_log
-		WHERE id > $1
-		ORDER BY id
+		SELECT c.id, c.app_id::text, c.path_glob, c.tag, c.created_at,
+		       c.is_publication OR EXISTS (SELECT 1 FROM response_cache_publications p WHERE p.revision = c.id)
+		FROM response_cache_purge_change_log c
+		WHERE c.id > $1
+		ORDER BY c.id
 		LIMIT $2
 	`, afterID, limit)
 	if err != nil {
@@ -142,7 +150,7 @@ func (s *PgStore) ListResponseCachePurgesAfter(ctx context.Context, afterID int6
 	changes := make([]ResponseCachePurgeChange, 0, limit)
 	for rows.Next() {
 		var change ResponseCachePurgeChange
-		if err := rows.Scan(&change.ID, &change.AppID, &change.PathGlob, &change.Tag, &change.CreatedAt); err != nil {
+		if err := rows.Scan(&change.ID, &change.AppID, &change.PathGlob, &change.Tag, &change.CreatedAt, &change.Publication); err != nil {
 			return nil, fmt.Errorf("state: scan response cache purge: %w", err)
 		}
 		changes = append(changes, change)

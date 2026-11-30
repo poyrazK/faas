@@ -30,9 +30,9 @@ func alertFailureFilterChanged(req api.UpdateAlertRuleRequest) bool {
 }
 
 // validateAlertFailureFilter checks a failure rule's job or cron filter
-// (ADR-045 amendment 1) on the rule as it will be stored: a job filter
-// needs job_failures, a cron filter a failed_invocations rule with
-// failure_source cron on an app. With lookup it also checks the job is a
+// (ADR-045 amendments 1 and 2) on the rule as it will be stored: a job
+// filter needs job_failures, a cron filter an app's cron_missed_runs rule or
+// a failed_invocations rule with failure_source cron. With lookup it also checks the job is a
 // live job of the account and the cron a cron of the rule's app that fires
 // in the rule's environment (production, or the rule's stage). The store
 // re-checks the shape (alert_rules_job_name_chk, alert_rules_cron_id_chk);
@@ -90,8 +90,9 @@ func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
 	if rule.CronID == "" {
 		return nil
 	}
-	if rule.Metric != state.AlertMetricFailedInvocs || rule.FailureSource != state.AlertFailureCron || rule.AppID == "" {
-		return api.ErrAlertRuleInvalid("cron_id applies only to an app's failed_invocations rules with failure_source cron")
+	cronFailures := rule.Metric == state.AlertMetricFailedInvocs && rule.FailureSource == state.AlertFailureCron
+	if !cronFailures && rule.Metric != state.AlertMetricCronMissedRuns || rule.AppID == "" {
+		return api.ErrAlertRuleInvalid("cron_id applies only to an app's cron_missed_runs rules and failed_invocations rules with failure_source cron")
 	}
 	if _, err := uuid.Parse(rule.CronID); err != nil {
 		return api.ErrAlertRuleInvalid("cron_id must be a cron id; see gregale cron list")

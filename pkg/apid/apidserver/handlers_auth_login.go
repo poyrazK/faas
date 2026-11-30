@@ -125,7 +125,7 @@ func (s *server) postLoginEmail(w http.ResponseWriter, r *http.Request) {
 		// verifyPasswordOrPad. The 401 response is unaffected
 		// by the audit row — EmitFailedLogin is non-blocking.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			auth.HashEmail(email),
 			r.UserAgent())
 		api.WriteProblem(w, api.ErrInvalidCredentials())
@@ -228,7 +228,7 @@ func (s *server) postSignup(w http.ResponseWriter, r *http.Request) {
 					// wrong-password from a /signup wrong-password
 					// (which is the desired posture).
 					s.audit.EmitFailedLogin(
-						middleware.ClientIP(r),
+						middleware.RateLimitClientIP(r),
 						auth.HashEmail(email),
 						r.UserAgent())
 					api.WriteProblem(w, api.ErrInvalidCredentials())
@@ -272,7 +272,7 @@ func (s *server) postSignup(w http.ResponseWriter, r *http.Request) {
 		// operational signal — the audit row in the events table
 		// is the SOC 2 evidence.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			auth.HashEmail(email),
 			r.UserAgent())
 		api.WriteProblem(w, api.ErrInvalidCredentials())
@@ -1064,7 +1064,7 @@ func (s *server) postV1AuthSignup(w http.ResponseWriter, r *http.Request) {
 				}
 				if !ok {
 					s.audit.EmitFailedLogin(
-						middleware.ClientIP(r),
+						middleware.RateLimitClientIP(r),
 						auth.HashEmail(email),
 						r.UserAgent())
 					api.WriteProblem(w, api.ErrInvalidCredentials())
@@ -1101,7 +1101,7 @@ func (s *server) postV1AuthSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hit {
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			auth.HashEmail(email),
 			r.UserAgent())
 		api.WriteProblem(w, api.ErrInvalidCredentials())
@@ -1129,7 +1129,7 @@ func (s *server) postV1AuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hit {
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			auth.HashEmail(email),
 			r.UserAgent())
 		api.WriteProblem(w, api.ErrInvalidCredentials())

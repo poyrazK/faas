@@ -38,6 +38,19 @@ checkout and upgrades (need a connected Stripe test account), the URL
 elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
 the management MCP tool for seller stats.
 
+Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
+flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
+skips unless the account is on Scale, has the flag and has an address an
+operator assigned with `gregalectl static-egress-ips set`. It deploys the probe,
+checks the unpinned app does not already leave from the address
+(`shared_egress_first`), pins it (`pin`: `show` reads it back active), restarts
+the app onto the address's node (`restart_onto_the_address_node`), checks the
+probe's `/source-ip` reports the address (`leaves_from_the_pinned_address`), and
+clears the pin (`clear`: outbound traffic stops leaving from it). Not covered:
+the inactive pin after a downgrade, a wake refused while the address's node is
+down (`static_egress_node`), and operator inventory changes (both need an
+operator session).
+
 Route resource peaks and route splits (ADR-20261121170000, dark behind the
 `route_resource_peaks` flag) are not a GA row. `TestRouteSplit` (full tier,
 about 25 minutes) skips when the account records no resource minutes. Over 12
@@ -148,7 +161,7 @@ pushes and PR previews stay with the package tests.
 | 27 | Pull-request previews | `TestGitHubDeploys`: `pull_request_preview` (preview serves the PR, production unchanged), `preview_created_on_pr_open`, `preview_removed_on_pr_close` (the close is recorded with its 24h grace), `preview_destroy` | automatic creation on PR open and the recorded close are known failures until #5862 is released (the App webhook URL and secret were wrong until 2026-10-29, and githubd rejected real pull_request payloads); the lifecycle falls back to `preview create` and `preview destroy` |
 | 38 | Scale to zero | `TestScaleToZero`, `TestGuestGuarantees` (burst wake, wake latency) | — |
 | 39 | Browser wake page | `TestBrowserWakePage` (shown when a wake exceeds 1.5 s; never for fetch) | forcing a wake slower than 1.5 s |
-| 40 | Firecracker isolation | `TestGuestGuarantees` (egress denylist, RNG and clock after restore) | jailer/cgroup internals (metal tests) |
+| 40 | Firecracker isolation | `TestGuestGuarantees` (egress denylist, refused attempts listed by `app network blocked` with their reason, RNG and clock after restore) | jailer/cgroup internals (metal tests) |
 | 41 | Function runtimes | `TestTemplateDeploys` (Node 22/24, Python 3.12/3.13, Go, Rust); `TestFunctionSnapshotHooks` (Node `init`, `beforeSnapshot`, `afterRestore` in code, ADR-20261110190000: `init_before_serving`, `hooks_around_restore`); `TestFunctionCalls` (two-function project, ADR-20261111150000: `deploy_project`, `callables_set`, `call_returns_output`, `bad_input_refused` (422 `function_input_invalid`), `send_enqueues_invocation` (202 then the invocation completes)) | alpine Go variant; Python snapshot hooks; a failing `init` (`function_init_failed`); typed calls through the published SDK clients and `gregale function types` output |
 | 42 | Manual park / wake, prewarm | `TestScaleToZero` (park, wake --wait) | prewarm (no CLI command) |
 | 43 | Autoscaling and min instances | `TestScaleToZero/min_instances`, `TestResourcesAndAutoscaling` (target RPS/CPU, max instances), `TestRecoverableScaling` (guarded CLI writes, recovery after a later revision, stale refusal, public probe) | scheduled scaling; scale-out under load |

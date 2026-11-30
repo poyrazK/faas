@@ -27,10 +27,17 @@ type LifecycleDecision struct {
 // by presence AND exact value; an absent tag never matches an empty value.
 func SelectLifecycleAction(rules []api.ObjectLifecycleRule, o LifecycleObject, now time.Time) (LifecycleDecision, error) {
 	valid, err := api.NormalizeObjectLifecycleRules(rules)
-	if err != nil || !ValidKey(o.Key) || o.LastModified.IsZero() || o.LastModified.After(now) || o.NewerNoncurrent < 0 || o.OnlyVersion && !o.IsLatest || o.IsLatest && (o.NewerNoncurrent != 0 || !o.NoncurrentSince.IsZero()) || !o.IsLatest && (o.NoncurrentSince.IsZero() || o.NoncurrentSince.Before(o.LastModified) || o.NoncurrentSince.After(now)) {
+	if err != nil {
 		return LifecycleDecision{}, ErrInvalid
 	}
-	for _, r := range valid {
+	return selectLifecycleAction(valid, o, now)
+}
+
+func selectLifecycleAction(rules []api.ObjectLifecycleRule, o LifecycleObject, now time.Time) (LifecycleDecision, error) {
+	if !ValidKey(o.Key) || o.LastModified.IsZero() || o.LastModified.After(now) || o.NewerNoncurrent < 0 || o.OnlyVersion && !o.IsLatest || o.IsLatest && (o.NewerNoncurrent != 0 || !o.NoncurrentSince.IsZero()) || !o.IsLatest && (o.NoncurrentSince.IsZero() || o.NoncurrentSince.Before(o.LastModified) || o.NoncurrentSince.After(now)) {
+		return LifecycleDecision{}, ErrInvalid
+	}
+	for _, r := range rules {
 		if r.Status != "Enabled" || !lifecycleFilterMatches(r.Filter, o.Key, o.Tags) {
 			continue
 		}

@@ -273,6 +273,7 @@ type CachePolicyPreview struct {
 	Methods                     []string `json:"methods"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds"`
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
 	VaryOn                      []string `json:"vary_on,omitempty"`
 	RequestGate                 string   `json:"request_gate"`
@@ -1785,6 +1786,7 @@ func previewCacheRule(rule api.EdgeRuleResponse, input Input) (string, string, *
 	policy := &CachePolicyPreview{
 		Methods: methods, MaxAgeSeconds: action.MaxAgeSeconds,
 		StaleWhileRevalidateSeconds: action.StaleWhileRevalidateSeconds,
+		RefreshOnlyWhenAwake:        action.RefreshOnlyWhenAwake,
 		StaleIfErrorSeconds:         action.StaleIfErrorSeconds,
 		VaryOn:                      varyOn,
 	}

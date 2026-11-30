@@ -49,7 +49,8 @@ function fail(event, err) {
 }
 
 export async function main(env = process.env) {
-  const config = runtimeConfig(env)
+  // The server logs the start-time warnings; the release task stays quiet.
+  const config = runtimeConfig(env, { log: () => {} })
   const migrateEnv = migrationEnv(config)
   const client = new pg.Client({ connectionString: migrateEnv.DATABASE_URL })
   try {

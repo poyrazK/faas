@@ -18,6 +18,7 @@
 //	                    or B2 (https://s3.<region>.backblazeb2.com). Omit for AWS S3.
 
 import express from "express";
+import { installBrowserUploads } from "./browser-broker.js";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
 const REQUIRED_ENV = [
@@ -59,6 +60,7 @@ const s3 = new S3Client({
 
 const app = express();
 const port = process.env.PORT || 8080;
+const browserUploadsEnabled = installBrowserUploads(app, express);
 
 // Simple text upload endpoint. For a real app, use express-fileupload
 // or busboy to handle multipart/form-data — kept minimal here so the
@@ -70,6 +72,7 @@ const port = process.env.PORT || 8080;
 app.use(express.raw({ type: () => true, limit: "10mb" }));
 
 app.post("/upload/:filename", async (req, res) => {
+  if (browserUploadsEnabled) return res.sendStatus(404);
   const key = req.params.filename;
   try {
     await s3.send(

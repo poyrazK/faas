@@ -1,0 +1,88 @@
+# Guides by stack
+
+Find the guide for the language, framework or kind of app you are deploying.
+Each guide shows what to change in your project and the commands to deploy
+it. Where a guide has an example repository, you can clone it and deploy it
+as it is, or start from it as a template.
+
+Every app on Gregale follows the same few rules: listen on `0.0.0.0` and the
+port in `PORT`, keep state in a database or object storage, and answer a
+health path such as `/healthz`. [Deploy a web framework](frameworks.md)
+covers them once for every stack.
+
+## By language and framework
+
+### JavaScript and TypeScript
+
+| Stack | Guide | Example repository |
+| --- | --- | --- |
+| Express, Fastify, Hono, NestJS | [Deploy an Express app](deploy-express.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
+| Next.js | [Deploy a Next.js app](deploy-nextjs.md) | [nextjs-postgres-starter](https://github.com/gregale-dev/nextjs-postgres-starter) |
+| Nuxt | [Deploy a Nuxt app](deploy-nuxt.md) | [nuxt-postgres](https://github.com/gregale-dev/nuxt-postgres) |
+| SvelteKit | [Deploy a SvelteKit app](deploy-sveltekit.md) | [sveltekit-postgres](https://github.com/gregale-dev/sveltekit-postgres) |
+| Bun | [Deploy a Bun app](deploy-bun.md) | [bun-hono-postgres-starter](https://github.com/gregale-dev/bun-hono-postgres-starter) |
+
+### Python
+
+| Stack | Guide | Example repository |
+| --- | --- | --- |
+| FastAPI | [Deploy a FastAPI app](deploy-fastapi.md) | [fastapi-postgres-jobs](https://github.com/gregale-dev/fastapi-postgres-jobs) |
+| Django | [Deploy a Django app](deploy-django.md) | [django-postgres](https://github.com/gregale-dev/django-postgres) |
+| Flask | [Deploy a Flask app](deploy-flask.md) | [flask-postgres](https://github.com/gregale-dev/flask-postgres) |
+| AI agent behind an HTTP API | [Deploy an AI agent API](deploy-ai-agent.md) | [ai-agent-api](https://github.com/gregale-dev/ai-agent-api) |
+| Streamlit | [Host a Streamlit app without sleeping](https://gregale.dev/articles/host-streamlit-app-without-sleeping) | |
+
+### Other languages
+
+| Stack | Guide | Example repository |
+| --- | --- | --- |
+| Go (`net/http`, Gin) | [Deploy a Go app](deploy-go.md) | [go-postgres](https://github.com/gregale-dev/go-postgres) |
+| Rust (Axum, Actix Web) | [Deploy a Rust app](deploy-rust.md) | [rust-axum-postgres](https://github.com/gregale-dev/rust-axum-postgres) |
+| PHP (Laravel) | [Deploy a Laravel app](deploy-laravel.md) | [laravel-postgres](https://github.com/gregale-dev/laravel-postgres) |
+| Java (Spring Boot) | [Deploy a Spring Boot app](deploy-spring-boot.md) | [spring-boot-postgres](https://github.com/gregale-dev/spring-boot-postgres) |
+| Ruby on Rails | [Deploy Rails with PostgreSQL](https://gregale.dev/articles/deploy-rails-postgres) | [rails-postgres](https://github.com/gregale-dev/rails-postgres) |
+| Anything with a `Dockerfile` | [Container compatibility](container-compatibility.md) | |
+
+Gregale builds Node, Python and Go from source with no `Dockerfile`. Every
+other language deploys from a `Dockerfile` in the project root, and each
+guide above includes one that works.
+
+## By kind of app
+
+| You are building | Start here | Example repository |
+| --- | --- | --- |
+| A REST or JSON API | [Deploy a web framework](frameworks.md) | |
+| An API with a background worker | [Workers](workers.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
+| Background jobs and queues | [Jobs](jobs.md) | [fastapi-postgres-jobs](https://github.com/gregale-dev/fastapi-postgres-jobs) |
+| Scheduled tasks | [Cron jobs](crons.md) | |
+| A Docker Compose project | [Multi-service apps](multi-service-apps.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
+| An existing container image | [Container compatibility](container-compatibility.md) | |
+| A remote MCP server | [Host an MCP server](mcp-hosting.md) | [mcp-server-node](https://github.com/gregale-dev/mcp-server-node), [mcp-server-python](https://github.com/gregale-dev/mcp-server-python), [mcp-server-go](https://github.com/gregale-dev/mcp-server-go), [mcp-server-typescript-oauth](https://github.com/gregale-dev/mcp-server-typescript-oauth) |
+| An AI agent or LLM app | [Deploy an AI agent API](deploy-ai-agent.md) | [ai-agent-api](https://github.com/gregale-dev/ai-agent-api) |
+| Webhook receivers | [Inbound webhooks](inbound-webhooks.md) | [durable-stripe-webhooks](https://github.com/gregale-dev/durable-stripe-webhooks) |
+| WebSockets or Server-Sent Events | [Managed realtime](realtime.md) | [scale-to-zero-websockets](https://github.com/gregale-dev/scale-to-zero-websockets) |
+| A Discord bot | [Discord interactions endpoint](https://gregale.dev/articles/discord-bot-interactions-endpoint-serverless) | [discord-bot-interactions](https://github.com/gregale-dev/discord-bot-interactions) |
+| A Telegram bot | [Telegram bot webhook](https://gregale.dev/articles/telegram-bot-webhook-scale-to-zero) | [telegram-bot-webhook](https://github.com/gregale-dev/telegram-bot-webhook) |
+| A Slack app | [Slack Bolt in HTTP mode](https://gregale.dev/articles/slack-bolt-http-mode-scale-to-zero) | [slack-bolt-http](https://github.com/gregale-dev/slack-bolt-http) |
+| Rate limits and bot protection | [Edge rules](edge-rules.md) | [edge-waf-rate-limit-starter](https://github.com/gregale-dev/edge-waf-rate-limit-starter) |
+
+## Moving from another platform
+
+- [Migrate from Heroku](migrate-from-heroku.md)
+- [Migrate from Render](migrate-from-render.md)
+- [Migrate from Railway](migrate-from-railway.md)
+- [Migrate from Fly.io](migrate-from-fly.md)
+
+## Your stack is not listed
+
+If it runs on Linux and serves HTTP, it runs on Gregale. Write a
+`Dockerfile` that starts the server on `0.0.0.0:$PORT`, then check it before
+anything is uploaded:
+
+```bash
+gregale deploy --dry-run
+```
+
+See [Container compatibility](container-compatibility.md) for what an image
+needs, and [Troubleshoot deploys](troubleshooting.md) if the first
+deploy fails.

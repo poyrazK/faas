@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 
 from ..models.org_invitation_response_role import OrgInvitationResponseRole, check_org_invitation_response_role
 from ..models.org_invitation_response_status import OrgInvitationResponseStatus, check_org_invitation_response_status
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="InvitationWithTokenResponse")
 
@@ -38,6 +39,11 @@ class InvitationWithTokenResponse:
     stored. Treat as a secret — anyone with this token
     can accept the invitation.
     """
+    emailed: bool | Unset = UNSET
+    """The invitee is being mailed a link to accept. Absent when
+    `send_email` was false or the inviter sent more than 20
+    invitation mails in the last hour.
+    """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -59,6 +65,8 @@ class InvitationWithTokenResponse:
 
         token = self.token
 
+        emailed = self.emailed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -74,6 +82,8 @@ class InvitationWithTokenResponse:
                 "token": token,
             }
         )
+        if emailed is not UNSET:
+            field_dict["emailed"] = emailed
 
         return field_dict
 
@@ -98,6 +108,8 @@ class InvitationWithTokenResponse:
 
         token = d.pop("token")
 
+        emailed = d.pop("emailed", UNSET)
+
         invitation_with_token_response = cls(
             id=id,
             org_id=org_id,
@@ -108,6 +120,7 @@ class InvitationWithTokenResponse:
             expires_at=expires_at,
             created_at=created_at,
             token=token,
+            emailed=emailed,
         )
 
         invitation_with_token_response.additional_properties = d

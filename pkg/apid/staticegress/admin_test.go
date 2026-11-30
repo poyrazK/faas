@@ -30,12 +30,13 @@ func (a *audit) Emit(_ context.Context, kind string, _ *string, _ map[string]any
 }
 
 type fixture struct {
-	mux     *http.ServeMux
-	st      *state.MemStore
-	notes   *notes
-	audit   *audit
-	node    state.ComputeNode
-	account state.Account
+	mux      *http.ServeMux
+	st       *state.MemStore
+	notes    *notes
+	audit    *audit
+	node     state.ComputeNode
+	account  state.Account
+	restarts []string
 }
 
 func newFixture(t *testing.T, operator bool) *fixture {
@@ -58,6 +59,10 @@ func newFixture(t *testing.T, operator bool) *fixture {
 			return true, nil
 		},
 		Store: st, Notifier: f.notes, Audit: f.audit,
+		RestartApp: func(_ context.Context, appID string) (bool, error) {
+			f.restarts = append(f.restarts, appID)
+			return true, nil
+		},
 	}
 	pass := func(h http.Handler) http.Handler { return h }
 	auth := func(h httpkit.AccountHandler) http.HandlerFunc {
@@ -157,5 +162,47 @@ func TestInventoryNeedsAnOperator(t *testing.T) {
 	}
 	if rec := f.do(t, http.MethodPut, "/v1/admin/ops/static-egress-ips/203.0.113.42", `{"node":"bhs-2"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("customer put = %d", rec.Code)
+	}
+}
+
+// Moving a pinned address to another node restarts the app when it still runs
+// on the old node, so it comes back where the address now is; with no
+// instance away from the new node nothing restarts.
+func TestInventoryMoveRestartsThePinnedApp(t *testing.T) {
+	f := newFixture(t, true)
+	other, err := f.st.CreateComputeNode(t.Context(), state.ComputeNode{Name: "bhs-3", TargetURL: "tcp://127.0.0.1:2", AdmissionCeilingMB: 1024, VCPUBudget: 2, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(node string) api.ObsStaticEgressAddress {
+		t.Helper()
+		rec := f.do(t, http.MethodPut, "/v1/admin/ops/static-egress-ips/203.0.113.42", `{"node":"`+node+`","account_id":"`+f.account.ID+`"}`)
+		var out api.ObsStaticEgressAddress
+		if rec.Code/100 != 2 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("put %s = %d %s", node, rec.Code, rec.Body)
+		}
+		return out
+	}
+	put("bhs-2")
+	app, err := f.st.CreateApp(t.Context(), state.App{AccountID: f.account.ID, Slug: "pinned", Type: state.AppTypeApp, Runtime: "node22", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("203.0.113.42")
+	if _, err := f.st.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{StaticEgressIP: &ip, SetStaticEgressIP: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateInstance(t.Context(), app.ID, "", string(state.StateRunning), 256, f.node.ID, "wake-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := put(other.Name); !out.RestartRequested || out.PinnedAppID != app.ID || len(f.restarts) != 1 || f.restarts[0] != app.ID {
+		t.Fatalf("move away from the running instance = %+v, restarts %v; want a restart of %s", out, f.restarts, app.ID)
+	}
+	if out := put("bhs-2"); out.RestartRequested || len(f.restarts) != 1 {
+		t.Fatalf("move onto the running instance's node = %+v, restarts %v; want no restart", out, f.restarts)
+	}
+	if out := put("bhs-2"); out.RestartRequested {
+		t.Fatalf("a put that keeps the node = %+v; want no restart", out)
 	}
 }

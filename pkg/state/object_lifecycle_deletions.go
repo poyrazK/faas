@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -8,6 +9,97 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+type ObjectLifecycleDeletionHistoryStore interface {
+	ListObjectLifecycleDeletions(context.Context, ObjectBucket, string, ObjectLifecycleDeletionFilter) (api.ObjectLifecycleDeletionList, error)
+}
+
+type ObjectLifecycleDeletionFilter struct {
+	Prefix, Outcome, Cursor string
+	Limit                   int
+}
+
+func lifecycleDeletionOutcome(d ObjectDeletion) string {
+	switch d.State {
+	case "prepared", "dispatched":
+		return "pending"
+	case "completed":
+		return "completed"
+	case "failed":
+		if d.LastErrorCode == "object_protected" {
+			return "deferred"
+		}
+		return "failed"
+	default:
+		return "failed"
+	}
+}
+
+func lifecycleDeletionEffect(d ObjectDeletion) string {
+	if d.State != "completed" {
+		return ""
+	}
+	targetMarker := d.DeleteMarker
+	if d.Lifecycle.ExpectedDeleteMarker != nil {
+		targetMarker = *d.Lifecycle.ExpectedDeleteMarker
+	}
+	switch {
+	case d.Lifecycle.Kind == "expired_marker":
+		return "remove_expired_delete_marker"
+	case d.Lifecycle.Kind == "noncurrent" && targetMarker:
+		return "remove_noncurrent_delete_marker"
+	case d.Lifecycle.Kind == "noncurrent" && d.Lifecycle.ExpectedDeleteMarker == nil:
+		return "remove_version_unknown_type"
+	case d.Lifecycle.Kind == "current" && d.DeleteMarker:
+		return "create_delete_marker"
+	case d.Lifecycle.Kind == "current" && nativeGCSDeletionStatus(d.ProviderStatus):
+		return "expire_current_without_marker"
+	case d.Lifecycle.Kind == "current", d.Lifecycle.Kind == "noncurrent":
+		return "permanent_delete"
+	default:
+		return ""
+	}
+}
+
+func lifecycleDeletionEntry(d ObjectDeletion) api.ObjectLifecycleDeletionEntry {
+	entry := api.ObjectLifecycleDeletionEntry{
+		ID: d.ID, Key: d.Key, RuleID: d.Lifecycle.RuleID, RuleKind: d.Lifecycle.Kind,
+		VersionID: d.Selector, Outcome: lifecycleDeletionOutcome(d), Effect: lifecycleDeletionEffect(d),
+		Verified: d.State == "completed" && d.DeletionVerified,
+		Reason:   d.LastErrorCode, UpdatedAt: d.UpdatedAt.UTC(),
+	}
+	if entry.Outcome == "deferred" {
+		entry.ProtectionDeferral = cloneLifecycleProtectionDeferral(d.ProtectionDeferral)
+	}
+	return entry
+}
+
+func cloneLifecycleProtectionDeferral(p *api.ObjectLifecycleProtectionDeferral) *api.ObjectLifecycleProtectionDeferral {
+	if p == nil {
+		return nil
+	}
+	snapshot := *p
+	snapshot.ObservedAt = p.ObservedAt.UTC()
+	if p.RetainUntil != nil {
+		until := p.RetainUntil.UTC()
+		snapshot.RetainUntil = &until
+	}
+	return &snapshot
+}
+
+func validLifecycleProtectionDeferral(p *api.ObjectLifecycleProtectionDeferral) bool {
+	if p.ObservedAt.IsZero() || p.ObservedAt.UTC().Year() < 1 || p.ObservedAt.UTC().Year() > 9999 {
+		return false
+	}
+	switch p.Reason {
+	case "legal_hold", "event_hold":
+		return p.RetainUntil == nil
+	case "retention":
+		return p.RetainUntil != nil && p.RetainUntil.After(p.ObservedAt) && p.RetainUntil.UTC().Year() <= 9999
+	default:
+		return false
+	}
+}
 
 // Lifecycle binds an ordinary deletion receipt to the rule and discovery
 // identity which authorized it. Provider identities and lease tokens stay

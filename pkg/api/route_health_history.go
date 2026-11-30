@@ -24,16 +24,17 @@ type RouteHealthEvaluationPolicy struct {
 // Identical retries within an observation window reuse the original entry.
 type RouteHealthHistoryEntry struct {
 	// Purpose is abort for committed automatic recovery; omitted for advance evaluations.
-	Purpose                 string                      `json:"purpose,omitempty"`
-	Version                 int                         `json:"version"`
-	ID                      string                      `json:"id"`
-	CheckedAt               time.Time                   `json:"checked_at"`
-	Source                  string                      `json:"source"`
-	TrafficPercent          int                         `json:"traffic_percent"`
-	RequestedTrafficPercent int                         `json:"requested_traffic_percent"`
-	Policy                  RouteHealthEvaluationPolicy `json:"policy"`
-	Decision                RouteHealthDecision         `json:"decision"`
-	Report                  RouteHealthReport           `json:"report"`
+	Purpose                 string                           `json:"purpose,omitempty"`
+	Version                 int                              `json:"version"`
+	ID                      string                           `json:"id"`
+	CheckedAt               time.Time                        `json:"checked_at"`
+	Source                  string                           `json:"source"`
+	TrafficPercent          int                              `json:"traffic_percent"`
+	RequestedTrafficPercent int                              `json:"requested_traffic_percent"`
+	Policy                  RouteHealthEvaluationPolicy      `json:"policy"`
+	Decision                RouteHealthDecision              `json:"decision"`
+	Report                  RouteHealthReport                `json:"report"`
+	CanaryImpact            *RouteHealthCanaryImpactEvidence `json:"canary_impact,omitempty"`
 }
 
 type RouteHealthHistoryPage struct {
