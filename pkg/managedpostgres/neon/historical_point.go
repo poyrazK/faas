@@ -46,6 +46,9 @@ func (sqlHistoricalPointReader) ReadLSN(ctx context.Context, dsn string) (string
 	return *lsn, nil
 }
 
+// formatLSN renders an LSN as PostgreSQL does (pg_lsn text).
+func formatLSN(lsn uint64) string { return fmt.Sprintf("%X/%X", lsn>>32, uint32(lsn)) }
+
 func parseLSN(value string) (uint64, error) {
 	high, low, ok := strings.Cut(value, "/")
 	if !ok || len(high) < 1 || len(high) > 8 || len(low) < 1 || len(low) > 8 {
@@ -135,7 +138,11 @@ func (p *Provider) historicalPointLSN(ctx context.Context, source resourceRef, p
 // the earlier observation. Neon can report the last commit's rounded timestamp
 // rather than the requested instant; only an independent LSN match proves that
 // earlier timestamp represents the requested state.
-func (p *Provider) observeRestoredBranch(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest) (managedpostgres.ObservedDatabase, error) {
+//
+// resolvedLSN, when not empty, is the mapping this call took just before it
+// forked the target there. A target at that LSN is proven by it; any other
+// target (one an earlier call made, say) gets a fresh mapping as before.
+func (p *Provider) observeRestoredBranch(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest, resolvedLSN string) (managedpostgres.ObservedDatabase, error) {
 	observed, err := restoredBranchObservation(projectID, parentID, name, target, request)
 	if err == nil || (!errors.Is(err, managedpostgres.ErrUnavailable) && !errors.Is(err, managedpostgres.ErrConflict)) || target.ParentLSN == "" {
 		return observed, err
@@ -168,9 +175,12 @@ func (p *Provider) observeRestoredBranch(ctx context.Context, projectID, parentI
 		return managedpostgres.ObservedDatabase{}, err
 	}
 	source := resourceRef{projectID: projectID, branchID: parentID}
-	resolved, err := p.historicalPointLSN(ctx, source, request.PointInTime)
-	if err != nil {
-		return managedpostgres.ObservedDatabase{}, err
+	resolved := resolvedLSN
+	if forkLSN, parseErr := parseLSN(resolvedLSN); resolvedLSN == "" || parseErr != nil || forkLSN != actualLSN {
+		resolved, err = p.historicalPointLSN(ctx, source, request.PointInTime)
+		if err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
 	}
 	expectedLSN, err := parseLSN(resolved)
 	if err != nil {
@@ -210,10 +220,16 @@ func (p *Provider) observeRestoredBranch(ctx context.Context, projectID, parentI
 // verifyRestoredBranch confirms a recorded verification when the request
 // carries one, and otherwise proves the lineage independently (ADR-677).
 func (p *Provider) verifyRestoredBranch(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest) (managedpostgres.ObservedDatabase, error) {
+	return p.verifyRestoredBranchAt(ctx, projectID, parentID, name, target, request, "")
+}
+
+// verifyRestoredBranchAt is verifyRestoredBranch for a target this call
+// forked at resolvedLSN ("" for one it did not create).
+func (p *Provider) verifyRestoredBranchAt(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest, resolvedLSN string) (managedpostgres.ObservedDatabase, error) {
 	if request.Verification != nil {
 		return p.confirmRestoreVerification(ctx, projectID, parentID, name, target.ID, request)
 	}
-	return p.observeRestoredBranch(ctx, projectID, parentID, name, target, request)
+	return p.observeRestoredBranch(ctx, projectID, parentID, name, target, request, resolvedLSN)
 }
 
 // restoreEvidence fingerprints a settled restore branch's immutable metadata
@@ -225,7 +241,7 @@ func restoreEvidence(projectID string, target branch) (string, error) {
 	if lsnErr != nil || createdErr != nil || !validProviderID.MatchString(target.ID) || !validProviderID.MatchString(target.ParentID) || target.InitSource == "" {
 		return "", managedpostgres.ErrUnavailable
 	}
-	return strings.Join([]string{"neon-branch-v1", projectID, target.ID, target.ParentID, fmt.Sprintf("%X/%X", lsn>>32, uint32(lsn)),
+	return strings.Join([]string{"neon-branch-v1", projectID, target.ID, target.ParentID, formatLSN(lsn),
 		created.UTC().Format(time.RFC3339Nano), target.InitSource}, "|"), nil
 }
 
