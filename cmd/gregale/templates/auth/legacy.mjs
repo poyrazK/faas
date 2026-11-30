@@ -212,6 +212,17 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
   // at most legacyChecksConcurrent at once, and one past that is refused
   // as a wrong password rather than queued behind the others.
   let checking = 0
+  // Most apps never imported anyone: whether any legacy row exists is
+  // looked up at most once a minute, so a wrong password costs no join.
+  let pending = { any: true, at: -Infinity }
+  const anyPending = async () => {
+    const at = now().getTime()
+    if (at - pending.at >= 60000) {
+      const { rows } = await pool.query('SELECT 1 FROM gregale_auth.legacy_passwords LIMIT 1')
+      pending = { any: rows.length > 0, at }
+    }
+    return pending.any
+  }
   const checkDigest = async (hasher, digest, password) => {
     if (checking >= limits.legacyChecksConcurrent) {
       console.error(JSON.stringify({ level: 'warning', event: 'legacy_check_busy' }))
@@ -223,6 +234,7 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
   return {
     async check(subject, password, address) {
       if (typeof subject !== 'string' || typeof password !== 'string' || password === '') return null
+      if (!await anyPending()) return null
       const user = await legacyUser(pool, subject)
       if (!user) return null
       let source = null
@@ -236,6 +248,9 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
         }
       }
       if (source === null) return null
+      // The check may have waited on the old provider: a password the user
+      // set meanwhile (a reset link) must not be replaced by the old one.
+      if (!await stillPending(pool, user.id)) return null
       // GoTrue applies the app's password policy; a password it refuses
       // stays unset, and the user resets it instead.
       const updated = await admin('PUT', `/admin/users/${user.id}`, { password })
@@ -248,6 +263,13 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
       return { source, user }
     },
   }
+}
+
+// stillPending reports that the user still has no password of their own.
+async function stillPending(pool, id) {
+  const { rows } = await pool.query(`SELECT 1 FROM gregale_auth.legacy_passwords l JOIN auth.users u ON u.id = l.user_id
+    WHERE l.user_id = $1 AND l.placeholder = coalesce(u.encrypted_password, '')`, [id])
+  return rows.length > 0
 }
 
 // legacySession signs in a user whose password was just set, when the

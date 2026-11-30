@@ -1690,9 +1690,12 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
   for every user to `FILE.gregale-ids.csv`, or to `--map-out`. Use it to update
   the user IDs in your own tables.
 - **Profile fields.** Auth0 `user_metadata` and profile fields, Clerk names,
-  username and `unsafe_metadata`, and Cognito standard attributes go to
-  `user_metadata`. Auth0 `app_metadata`, Clerk `public_metadata` and Cognito
-  `custom:` attributes (without the prefix) go to `app_metadata`.
+  username and `unsafe_metadata`, and Cognito standard and `custom:`
+  attributes (without the prefix) go to `user_metadata`. Auth0
+  `app_metadata` and Clerk `public_metadata` go to `app_metadata`. Cognito
+  users can change their own custom attributes unless the app client is set
+  up not to, so they are not kept where your app trusts them; move any you
+  rely on to `app_metadata` with `gregale auth users claims`.
 - **Skipped.** Blocked Auth0 users and disabled Cognito users are skipped.
 - **Authenticator apps.** Clerk's `totp_secret` becomes a verified
   authenticator-app factor, so those users keep their second step. Cognito
@@ -1811,6 +1814,9 @@ How the import maps them:
   `Billing Lead` becomes `billing_lead`. `--dry-run` lists the roles used.
   Define any your app lacks in its authorization config first. A role the
   app does not define becomes `member`, and is counted.
+- **Owners.** Every organization needs an owner. Clerk's admins become
+  owners; for Auth0, name the role whose members become owners with
+  `--owner-role ROLE`. Organizations left without an owner are listed.
 - **Re-running.** Running the command again is safe: it adds only the
   members still missing, such as users imported since.
 

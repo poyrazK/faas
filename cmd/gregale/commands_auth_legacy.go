@@ -108,7 +108,7 @@ func (f authLegacyFlags) secrets(now time.Time) (map[string]string, error) {
 		set["AUTH_LEGACY_COGNITO_REGION"] = f.region
 	case "auth0":
 		domain := strings.ToLower(f.domain)
-		if !authLegacyHost.MatchString(domain) {
+		if len(domain) > 253 || !authLegacyHost.MatchString(domain) {
 			return nil, errors.New("--domain must be your Auth0 domain, such as example.us.auth0.com")
 		}
 		if f.region != "" {

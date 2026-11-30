@@ -667,6 +667,8 @@ function observed(response, res, headers, observe) {
     const replaced = await observe(response.statusCode, answer)
     delete headers['content-length']
     if (replaced) {
+      // GoTrue's refusal headers (X-Sb-Error-Code) do not describe the answer that replaces it.
+      for (const name of Object.keys(headers)) if (name.toLowerCase().startsWith('x-sb-error')) delete headers[name]
       res.writeHead(replaced.status, { ...headers, 'content-length': replaced.payload.length })
       return res.end(replaced.payload)
     }

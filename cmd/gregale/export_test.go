@@ -2250,6 +2250,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation

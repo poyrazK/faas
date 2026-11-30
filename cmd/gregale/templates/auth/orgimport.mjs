@@ -35,17 +35,18 @@ SELECT (SELECT count(DISTINCT user_id) FROM m)::int AS given, (SELECT count(*) F
 
 // importOrgs writes a batch, one transaction per organization, and reports
 // skipped organizations by index with members added, not found (never
-// imported, or deleted) and given 'member' for an undefined role.
+// imported, or deleted) and given 'member' for an undefined role, and the
+// organizations left without an owner.
 export async function importOrgs(pool, orgs) {
   if (!Array.isArray(orgs) || orgs.length === 0 || orgs.length > limits.importBatch) throw new HTTPError(400, 'invalid_batch')
-  const result = { created: 0, existing: 0, skipped: [], members: { added: 0, missing: 0, defaulted_role: 0 } }
+  const result = { created: 0, existing: 0, skipped: [], members: { added: 0, missing: 0, defaulted_role: 0 }, without_owner: [] }
   const seen = new Set()
   for (const [index, raw] of orgs.entries()) {
     let org
     try {
       org = orgImportRecord(raw)
-      if (seen.has(org.id) || seen.has(org.slug)) throw new HTTPError(400, 'duplicate_in_batch')
-      seen.add(org.id).add(org.slug)
+      if (seen.has(`id:${org.id}`) || seen.has(`slug:${org.slug}`)) throw new HTTPError(400, 'duplicate_in_batch')
+      seen.add(`id:${org.id}`).add(`slug:${org.slug}`)
     } catch (err) {
       result.skipped.push({ index, code: err.code })
       continue
@@ -55,7 +56,10 @@ export async function importOrgs(pool, orgs) {
       await client.query('BEGIN')
       const inserted = await client.query('INSERT INTO gregale_auth.organizations (id, slug, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING RETURNING id', [org.id, org.slug, org.name])
       const { rows: [counts] } = await client.query(membersSQL, [org.id, JSON.stringify(org.members)])
+      // Owner-only actions need an owner; one left without is reported.
+      const { rows: [owned] } = await client.query(`SELECT EXISTS (SELECT 1 FROM gregale_auth.memberships WHERE org_id = $1 AND role = 'owner') AS owned`, [org.id])
       await client.query('COMMIT')
+      if (!owned?.owned) result.without_owner.push(index)
       if (inserted.rowCount > 0) result.created++
       else result.existing++
       result.members.added += counts.added

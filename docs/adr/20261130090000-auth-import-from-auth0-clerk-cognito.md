@@ -219,6 +219,13 @@ As built (2026-11-30):
      counted, so the owner defines the role and changes them.
 3. **Auth0 MFA secrets.** Their export format is not documented. They stay
    unsupported until a sample is available.
+4. **Owners.** Owner-only actions need an owner in every organization.
+   Clerk's `org:admin` has full control and becomes `owner`; Auth0 has no
+   built-in role, so `--owner-role ROLE` names the one that does. The Auth
+   app reports organizations left without an owner.
+5. **Cognito custom attributes** go to `user_metadata`, not
+   `app_metadata`: an app client lets users write them unless it was set
+   up not to, so they are not claims an app may trust.
 
 Command naming: `gregale auth import` takes the app name as its only
 positional, so the later commands are `gregale auth legacy …` and

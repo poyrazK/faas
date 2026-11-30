@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,7 +21,7 @@ import (
 // members are named by the ids their users were imported with, so users are
 // imported first.
 
-const authImportOrgsUsage = "usage: gregale auth import-orgs NAME --from auth0|clerk --file ORGS.json [--map-out FILE] [--dry-run] [--admin-key-stdin]"
+const authImportOrgsUsage = "usage: gregale auth import-orgs NAME --from auth0|clerk --file ORGS.json [--owner-role ROLE|none] [--map-out FILE] [--dry-run] [--admin-key-stdin]"
 
 type authImportOrg struct {
 	ID      string                `json:"id"`
@@ -45,6 +47,7 @@ type authImportOrgsResult struct {
 	MembersAdded  int                  `json:"members_added"`
 	MembersAbsent int                  `json:"members_missing"`
 	RoleDefaulted int                  `json:"members_role_defaulted"`
+	WithoutOwner  []int                `json:"without_owner"`
 	Roles         []string             `json:"roles"`
 	MapFile       string               `json:"map_file,omitempty"`
 	Failed        *authImportBatchFail `json:"failed,omitempty"`
@@ -57,6 +60,7 @@ func cmdAuthImportOrgs(args []string) int {
 	mapOut := fs.String("map-out", "", "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)")
 	dryRun := fs.Bool("dry-run", false, "convert and check the file without importing")
 	keyStdin := fs.Bool("admin-key-stdin", false, "read the admin key from stdin (prompted on a terminal)")
+	ownerRole := fs.String("owner-role", "", "the provider role whose members become owners (default admin for clerk; none to make no owners)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -64,7 +68,19 @@ func cmdAuthImportOrgs(args []string) int {
 		PrintUsage(os.Stderr, authImportOrgsUsage, "auth")
 		return 1
 	}
-	orgs, result, err := convertAuthImportOrgs(*from, *file)
+	// Every organization needs an owner for owner-only actions. Clerk's
+	// org:admin has full control of an organization, so it becomes owner;
+	// Auth0 has no built-in role, so the owner role is named with the flag.
+	owner := authImportRole(*ownerRole)
+	switch {
+	case *ownerRole == "none":
+		owner = ""
+	case *ownerRole == "" && *from == "clerk":
+		owner = "admin"
+	case *ownerRole == "":
+		owner = ""
+	}
+	orgs, result, err := convertAuthImportOrgs(*from, *file, owner)
 	if err != nil {
 		return printErr("Invalid organizations file", err)
 	}
@@ -90,8 +106,8 @@ func cmdAuthImportOrgs(args []string) int {
 
 // convertAuthImportOrgs reads the export; records it cannot use are
 // reported as skipped by their place in the file.
-func convertAuthImportOrgs(provider, path string) ([]authImportOrg, authImportOrgsResult, error) {
-	result := authImportOrgsResult{Skipped: []authImportSkipped{}, Roles: []string{}}
+func convertAuthImportOrgs(provider, path, owner string) ([]authImportOrg, authImportOrgsResult, error) {
+	result := authImportOrgsResult{Skipped: []authImportSkipped{}, Roles: []string{}, WithoutOwner: []int{}}
 	// A Clerk API page ({"data": [...]}), as printed, is read whole.
 	body, err := readAuthImportBytes(path)
 	if err != nil {
@@ -110,7 +126,7 @@ func convertAuthImportOrgs(provider, path string) ([]authImportOrg, authImportOr
 	roles := map[string]bool{}
 	var orgs []authImportOrg
 	for i, raw := range rows {
-		org, code := convertAuthImportOrg(provider, raw)
+		org, code := convertAuthImportOrg(provider, raw, owner)
 		if code == "" && len(org.Members) > api.AuthOrgImportMembersMax {
 			code = "too_many_members"
 		}
@@ -120,6 +136,9 @@ func convertAuthImportOrgs(provider, path string) ([]authImportOrg, authImportOr
 		}
 		org.record = i + 1
 		result.MembersGiven += len(org.Members)
+		if !slices.ContainsFunc(org.Members, func(m authImportOrgMember) bool { return m.Role == "owner" }) {
+			result.WithoutOwner = append(result.WithoutOwner, org.record)
+		}
 		for _, member := range org.Members {
 			if !roles[member.Role] {
 				roles[member.Role] = true
@@ -158,7 +177,15 @@ type clerkExportOrg struct {
 	} `json:"memberships"`
 }
 
-func convertAuthImportOrg(provider string, raw json.RawMessage) (authImportOrg, string) {
+func convertAuthImportOrg(provider string, raw json.RawMessage, owner string) (authImportOrg, string) {
+	// A member with the owner role (or, at Auth0, any of their roles being
+	// it) becomes owner.
+	asOwner := func(role string) string {
+		if owner != "" && role == owner {
+			return "owner"
+		}
+		return role
+	}
 	var org authImportOrg
 	if provider == "auth0" {
 		var row auth0ExportOrg
@@ -169,9 +196,14 @@ func convertAuthImportOrg(provider string, raw json.RawMessage) (authImportOrg, 
 		for _, member := range row.Members {
 			role := "member"
 			if len(member.Roles) > 0 {
-				role = auth0RoleName(member.Roles[0])
+				role = authImportRole(auth0RoleName(member.Roles[0]))
 			}
-			org.Members = append(org.Members, authImportOrgMember{UserID: authImportUserID("auth0", member.UserID), Role: authImportRole(role)})
+			for _, raw := range member.Roles {
+				if asOwner(authImportRole(auth0RoleName(raw))) == "owner" {
+					role = "owner"
+				}
+			}
+			org.Members = append(org.Members, authImportOrgMember{UserID: authImportUserID("auth0", member.UserID), Role: asOwner(role)})
 		}
 	} else {
 		var row clerkExportOrg
@@ -180,7 +212,7 @@ func convertAuthImportOrg(provider string, raw json.RawMessage) (authImportOrg, 
 		}
 		org = authImportOrg{legacy: row.ID, Name: firstNonEmpty(row.Name, row.Slug), Slug: authImportOrgSlug(row.Slug, row.Name)}
 		for _, member := range row.Memberships {
-			org.Members = append(org.Members, authImportOrgMember{UserID: authImportUserID("clerk", firstNonEmpty(member.PublicUserData.UserID, member.UserID)), Role: authImportRole(member.Role)})
+			org.Members = append(org.Members, authImportOrgMember{UserID: authImportUserID("clerk", firstNonEmpty(member.PublicUserData.UserID, member.UserID)), Role: asOwner(authImportRole(member.Role))})
 		}
 	}
 	if org.Name == "" || len([]rune(org.Name)) > 200 {
@@ -258,6 +290,9 @@ func authImportOrgSlug(candidates ...string) string {
 // importAuthOrgBatches stops at the first failed request; re-running the
 // same file is safe.
 func importAuthOrgBatches(origin, key string, orgs []authImportOrg, result *authImportOrgsResult) {
+	// The Auth app reports the organizations left without an owner after
+	// the import, which replaces the file's own count.
+	result.WithoutOwner = []int{}
 	for start := 0; start < len(orgs); start += api.AuthImportBatch {
 		batch := orgs[start:min(start+api.AuthImportBatch, len(orgs))]
 		var response struct {
@@ -272,6 +307,7 @@ func importAuthOrgBatches(origin, key string, orgs []authImportOrg, result *auth
 				Missing       int `json:"missing"`
 				DefaultedRole int `json:"defaulted_role"`
 			} `json:"members"`
+			WithoutOwner []int `json:"without_owner"`
 		}
 		if err := authAdminRequest(origin, key, "/admin/v1/orgs/import", map[string]any{"organizations": batch}, &response); err != nil {
 			result.Failed = &authImportBatchFail{FirstRecord: batch[0].record, Error: err.Error()}
@@ -282,12 +318,29 @@ func importAuthOrgBatches(origin, key string, orgs []authImportOrg, result *auth
 		result.MembersAdded += response.Members.Added
 		result.MembersAbsent += response.Members.Missing
 		result.RoleDefaulted += response.Members.DefaultedRole
+		for _, index := range response.WithoutOwner {
+			if index >= 0 && index < len(batch) {
+				result.WithoutOwner = append(result.WithoutOwner, batch[index].record)
+			}
+		}
 		for _, skipped := range response.Skipped {
 			if skipped.Index >= 0 && skipped.Index < len(batch) {
 				result.Skipped = append(result.Skipped, authImportSkipped{Record: batch[skipped.Index].record, Code: skipped.Code})
 			}
 		}
 	}
+}
+
+// authImportRecordList lists record numbers, the first ten of many.
+func authImportRecordList(records []int) string {
+	parts := make([]string, 0, min(len(records), 10))
+	for _, record := range records[:min(len(records), 10)] {
+		parts = append(parts, strconv.Itoa(record))
+	}
+	if len(records) > 10 {
+		parts = append(parts, "…")
+	}
+	return strings.Join(parts, ", ")
 }
 
 func writeAuthImportOrgsMap(path, provider string, orgs []authImportOrg) error {
@@ -331,6 +384,9 @@ func renderAuthImportOrgs(result authImportOrgsResult) int {
 		}
 		if result.MapFile != "" {
 			_, _ = fmt.Fprintf(osStdout, "  ID mapping: %s\n", result.MapFile)
+		}
+		if len(result.WithoutOwner) > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  %d organizations have no owner (records %s): give a member the owner role, or pass --owner-role ROLE\n", len(result.WithoutOwner), authImportRecordList(result.WithoutOwner))
 		}
 		if result.Failed != nil {
 			PrintWarn(osStderr, "stopped at record %d: %s; re-run the same file to continue", result.Failed.FirstRecord, result.Failed.Error)

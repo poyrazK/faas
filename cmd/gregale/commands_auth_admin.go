@@ -390,7 +390,7 @@ func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportRes
 		result.Dropped = append(result.Dropped, c.Dropped...)
 		if c.Skip != "" {
 			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: c.Skip})
-		} else if bytes.Contains(c.Record, []byte(`"password_hash"`)) || bytes.Contains(c.Record, []byte(`"legacy_password"`)) {
+		} else if authImportHasPassword(c.Record) {
 			withPassword++
 		}
 	}
@@ -634,13 +634,101 @@ func validateAuthLegacyPassword(raw json.RawMessage) string {
 	if json.Unmarshal(legacy["hasher"], &hasher) != nil || json.Unmarshal(legacy["digest"], &digest) != nil {
 		return "invalid_legacy_password"
 	}
+	return authLegacyDigestError(hasher, digest)
+}
+
+// Formats of the digests the Auth app verifies at first sign-in
+// (legacy.mjs legacyDigestError, which this mirrors so a dry run finds the
+// digests it would refuse).
+var (
+	authLegacyPBKDF2 = regexp.MustCompile(`^pbkdf2_sha(256|512)\$([1-9][0-9]{0,7})\$([^$]{1,256})\$([A-Za-z0-9+/=_-]{16,256})$`)
+	authLegacyPlain  = regexp.MustCompile(`^([0-9a-fA-F]{32,128}|[A-Za-z0-9+/]{22,88}={0,2})$`)
+	authLegacySalted = regexp.MustCompile(`^([^$]{1,256})\$([0-9a-fA-F]{64,128})$`)
+	authLegacyScrypt = regexp.MustCompile(`^\$scrypt\$n=([1-9][0-9]{0,9}),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/=]{1,344})\$([A-Za-z0-9+/=]{16,344})$`)
+	authLegacyHex    = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	authLegacyBase64 = regexp.MustCompile(`^[A-Za-z0-9+/_-]+={0,2}$`)
+)
+
+// authLegacyDigestError returns why the Auth app would refuse a legacy
+// digest, or "".
+func authLegacyDigestError(hasher, digest string) string {
 	if !slices.Contains(authLegacyHashers, hasher) {
 		return "unsupported_legacy_hasher"
 	}
 	if digest == "" || len(digest) > api.AuthLegacyDigestMaxBytes {
 		return "invalid_legacy_digest"
 	}
+	ok := false
+	switch {
+	case strings.HasPrefix(hasher, "pbkdf2_"):
+		m := authLegacyPBKDF2.FindStringSubmatch(digest)
+		family, size := "256", 32
+		if hasher == "pbkdf2_sha512" {
+			family, size = "512", 64
+		}
+		if m != nil && m[1] == family {
+			iterations, _ := strconv.Atoi(m[2])
+			salts := 1
+			if hasher != "pbkdf2_sha256_django" {
+				for _, d := range authLegacyDecodings(m[3]) {
+					if !bytes.Equal(d, []byte(m[3])) {
+						salts++
+					}
+				}
+			}
+			ok = iterations*salts <= api.AuthLegacyPBKDF2MaxIterations && slices.ContainsFunc(authLegacyDecodings(m[4]), func(d []byte) bool { return len(d) >= 16 && len(d) <= size })
+		}
+	case hasher == "md5" || hasher == "sha256" || hasher == "sha512":
+		want := map[string]int{"md5": 16, "sha256": 32, "sha512": 64}[hasher]
+		ok = authLegacyPlain.MatchString(digest) && slices.ContainsFunc(authLegacyDecodings(digest), func(d []byte) bool { return len(d) == want })
+	case strings.HasSuffix(hasher, "_salted"):
+		m := authLegacySalted.FindStringSubmatch(digest)
+		ok = m != nil && len(m[2]) == map[bool]int{true: 64, false: 128}[hasher == "sha256_salted"]
+	default:
+		if m := authLegacyScrypt.FindStringSubmatch(digest); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			r, _ := strconv.Atoi(m[2])
+			p, _ := strconv.Atoi(m[3])
+			ok = n > 1 && n&(n-1) == 0 && 128*n*r*p <= api.AuthLegacyScryptMaxBytes
+		}
+	}
+	if !ok {
+		return "invalid_legacy_digest"
+	}
 	return ""
+}
+
+// authLegacyDecodings are the readings of a digest part the Auth app tries:
+// hex, and base64 (standard or URL alphabet, padding optional).
+func authLegacyDecodings(text string) [][]byte {
+	var out [][]byte
+	if authLegacyHex.MatchString(text) && len(text)%2 == 0 {
+		if b, err := hex.DecodeString(text); err == nil && len(b) > 0 {
+			out = append(out, b)
+		}
+	}
+	if authLegacyBase64.MatchString(text) {
+		s := strings.TrimRight(strings.NewReplacer("-", "+", "_", "/").Replace(text), "=")
+		if len(s)%4 == 1 {
+			s = s[:len(s)-1]
+		}
+		if b, err := base64.RawStdEncoding.DecodeString(s); err == nil && len(b) > 0 {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// authImportHasPassword reports a record that brings a password: a key of
+// the record itself, not of its metadata.
+func authImportHasPassword(raw json.RawMessage) bool {
+	var record map[string]json.RawMessage
+	if json.Unmarshal(raw, &record) != nil {
+		return false
+	}
+	_, hash := record["password_hash"]
+	_, legacy := record["legacy_password"]
+	return hash || legacy
 }
 
 // validateAuthImportExtras mirrors the Auth app's checks of an

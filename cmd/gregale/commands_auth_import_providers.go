@@ -472,10 +472,19 @@ func convertClerkRow(record int, get func(string) string) authImportConverted {
 		} else {
 			u.drop("password", "invalid_password_digest")
 		}
-	case slices.Contains(clerkLegacyHashers, hasher) && len(digest) <= api.AuthLegacyDigestMaxBytes:
-		u.legacy = map[string]string{"hasher": hasher, "digest": digest}
+	case slices.Contains(clerkLegacyHashers, hasher):
+		if code := authLegacyDigestError(hasher, digest); code != "" {
+			u.drop("password", code)
+		} else {
+			u.legacy = map[string]string{"hasher": hasher, "digest": digest}
+		}
 	default:
 		u.drop("password", "password_hasher_unsupported:"+hasher)
+	}
+	// A user who had a password at Clerk that could not be kept still gets
+	// a reset link (`gregale auth legacy send-resets`).
+	if digest != "" && u.hash == "" && u.legacy == nil {
+		u.passwordAtProvider = true
 	}
 	if secret := get("totp_secret"); secret != "" {
 		if u.totp = normalizeTOTPSecret(secret); u.totp == "" {
@@ -554,9 +563,12 @@ func convertCognitoImport(path string) ([]authImportConverted, error) {
 				u.userMeta[name] = value
 			}
 		}
+		// Custom attributes go to user_metadata: an app client lets users
+		// write them unless it was set up not to, so they are not claims an
+		// app can trust the way it trusts app_metadata.
 		for name, value := range attributes {
-			if custom, ok := strings.CutPrefix(name, "custom:"); ok && custom != "legacy_id" && custom != "legacy_provider" {
-				u.appMeta[custom] = value
+			if custom, ok := strings.CutPrefix(name, "custom:"); ok {
+				u.userMeta[custom] = value
 			}
 		}
 		convertCognitoIdentities(u, attributes["identities"])

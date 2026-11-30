@@ -31,14 +31,20 @@ test('creates organizations with their members and counts what it could not plac
       return { rowCount: exists ? 0 : 1, rows: [] }
     }
     if (sql.startsWith('WITH m AS')) return { rows: [{ given: 3, found: 2, defaulted: 1, added: 2 }] }
+    if (sql.includes("role = 'owner'")) return { rows: [{ owned: false }] }
     return { rows: [] }
   })
   const batch = [{ id: org, slug: 'acme', name: 'Acme', members: [{ user_id: ann, role: 'admin' }, { user_id: bob, role: 'billing' }, { user_id: '11111111-2222-4333-8444-777777777777', role: 'member' }] }, { id: org, slug: 'acme', name: 'Again' }]
-  assert.deepEqual(await importOrgs(pool, batch), { created: 1, existing: 0, skipped: [{ index: 1, code: 'duplicate_in_batch' }], members: { added: 2, missing: 1, defaulted_role: 1 } })
+  assert.deepEqual(await importOrgs(pool, batch), { created: 1, existing: 0, skipped: [{ index: 1, code: 'duplicate_in_batch' }], members: { added: 2, missing: 1, defaulted_role: 1 }, without_owner: [0] })
   assert.deepEqual(JSON.parse(pool.log.find(q => q.sql.startsWith('WITH m AS')).args[1]).map(m => m.role), ['admin', 'billing', 'member'])
   exists = true
   assert.equal((await importOrgs(pool, [batch[0]])).existing, 1)
   exists = 'slug'
   assert.deepEqual((await importOrgs(pool, [batch[0]])).skipped, [{ index: 0, code: 'slug_taken' }])
   await assert.rejects(importOrgs(pool, []), { code: 'invalid_batch' })
+  // An id and a slug are different keys: a slug that reads like another
+  // organization's id is not a duplicate.
+  exists = false
+  const other = '11111111-2222-4333-8444-888888888888'
+  assert.deepEqual((await importOrgs(pool, [{ id: org, slug: 'acme', name: 'A' }, { id: other, slug: org, name: 'B' }])).skipped, [])
 })

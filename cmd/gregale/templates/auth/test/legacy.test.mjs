@@ -122,7 +122,7 @@ test('upgrades a matching legacy digest once and keeps nothing else', async () =
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
   assert.deepEqual(goTrue.calls, [{ method: 'PUT', path: `/admin/users/${id}`, body: { password } }])
   assert.match(pool.queries.at(-1).sql, /^DELETE FROM gregale_auth.legacy_passwords/)
-  assert.deepEqual(pool.queries[0].args, ['email', 'ann@example.com'])
+  assert.deepEqual(pool.queries.find(q => q.sql.includes('lower(u.email)')).args, ['email', 'ann@example.com'])
 
   // GoTrue's password policy refusing the old password keeps the digest.
   pool = fakePool(row); goTrue = fakeAdmin(422)
@@ -308,4 +308,25 @@ test('digest checks past the concurrency limit are refused, not queued', async (
   assert.deepEqual(checks.map(c => c?.source ?? null), [...Array(limits.legacyChecksConcurrent).fill('digest'), null])
   // Once they finish, a check goes ahead again.
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
+})
+
+test('a password set while the check ran is not replaced, and apps with nothing imported skip the lookup', async () => {
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'md5', digest: createHash('md5').update(password).digest('hex') }
+  // The user set a password (a reset link) while the check ran: the row's
+  // placeholder no longer matches.
+  const queries = []
+  const pool = { query: async sql => { queries.push(sql); return { rows: sql.includes('l.placeholder = coalesce') && !sql.includes('lower(u.email)') ? [] : [row] } } }
+  const goTrue = fakeAdmin()
+  assert.equal(await createLegacySignIn({ pool, admin: goTrue.admin }).check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.equal(goTrue.calls.length, 0)
+
+  // Nothing imported: one probe, then no lookups until it is a minute old.
+  let clock = Date.parse('2027-01-01T00:00:00Z')
+  const empty = { queries: [], query: async sql => { empty.queries.push(sql); return { rows: [] } } }
+  const legacy = createLegacySignIn({ pool: empty, admin: goTrue.admin, now: () => new Date(clock) })
+  for (let i = 0; i < 3; i++) assert.equal(await legacy.check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.equal(empty.queries.length, 1)
+  clock += 60000
+  await legacy.check('email:ann@example.com', password, '203.0.113.7')
+  assert.equal(empty.queries.length, 2)
 })

@@ -58,7 +58,7 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	users := fakeAuthImport(t)
 	path := writeImportFile(t, "clerk.csv", "\xef\xbb\xbfid,first_name,last_name,username,primary_email_address,verified_email_addresses,primary_phone_number,verified_phone_numbers,totp_secret,password_digest,password_hasher,public_metadata\n"+
 		"user_a,Ann,Lee,ann,ann@example.test,ann@example.test,+1 202 555 0123,+12025550123,,"+testBcrypt+",bcrypt,\"{\"\"plan\"\":\"\"pro\"\"}\"\n"+
-		"user_b,,,,bob@example.test,,,,JBSWY3DPEHPK3PXP,pbkdf2_sha256$720000$salt$hash,pbkdf2_sha256,\n"+
+		"user_b,,,,bob@example.test,,,,JBSWY3DPEHPK3PXP,pbkdf2_sha256$720000$salt$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,pbkdf2_sha256,\n"+
 		"user_c,,,,,,+442071838750,+442071838750,,,,\n"+
 		"user_d,,,,dee@example.test,dee@example.test,,,,aGFzaA==$c2FsdA==$c2lnbmVy$Bw==$8$14,scrypt_firebase,\n"+
 		"user_e,,,,eve@example.test,,,,,deadbeef,sha1_custom,\n")
@@ -79,7 +79,7 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	if meta := ann["user_metadata"].(map[string]any); meta["first_name"] != "Ann" || meta["username"] != "ann" {
 		t.Fatalf("ann user_metadata = %v", meta)
 	}
-	if legacy, _ := bob["legacy_password"].(map[string]any); legacy["hasher"] != "pbkdf2_sha256" || legacy["digest"] != "pbkdf2_sha256$720000$salt$hash" || bob["email_confirmed"] != false {
+	if legacy, _ := bob["legacy_password"].(map[string]any); legacy["hasher"] != "pbkdf2_sha256" || legacy["digest"] != "pbkdf2_sha256$720000$salt$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" || bob["email_confirmed"] != false {
 		t.Fatalf("bob = %v", bob)
 	}
 	if bob["totp_secret"] != "JBSWY3DPEHPK3PXP" {
@@ -95,6 +95,10 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+	// Eve's password could not be kept: she is marked for a reset link.
+	if eve := (*users)[4]; eve["password_at_provider"] != true || eve["legacy_password"] != nil {
+		t.Fatalf("eve = %v", eve)
 	}
 	mapping, err := os.ReadFile(path + ".gregale-ids.csv")
 	if err != nil || !strings.Contains(string(mapping), "provider,legacy_id,id,email,phone\nclerk,user_a,"+importID("clerk", "user_a")+",ann@example.test,+12025550123\n") {
@@ -182,7 +186,11 @@ func TestAuthImportFromCognitoKeepsTheSubAsTheID(t *testing.T) {
 	if ann["id"] != sub || ann["email_confirmed"] != true || ann["user_metadata"].(map[string]any)["given_name"] != "Ann" || ann["password_at_provider"] != true {
 		t.Fatalf("ann = %v", ann)
 	}
-	if meta := ann["app_metadata"].(map[string]any); meta["tenant"] != "acme" || meta["legacy_id"] != "ann" || meta["legacy_provider"] != "cognito" {
+	// Custom attributes are user-writable at Cognito: user_metadata, not app_metadata.
+	if ann["user_metadata"].(map[string]any)["tenant"] != "acme" {
+		t.Fatalf("user_metadata = %v", ann["user_metadata"])
+	}
+	if meta := ann["app_metadata"].(map[string]any); meta["tenant"] != nil || meta["legacy_id"] != "ann" || meta["legacy_provider"] != "cognito" {
 		t.Fatalf("app_metadata = %v", meta)
 	}
 	if identities, _ := ann["identities"].([]any); len(identities) != 1 || identities[0].(map[string]any)["provider_id"] != "10987" || identities[0].(map[string]any)["provider"] != "google" {
@@ -294,7 +302,7 @@ func TestAuthImportOrgsFromClerkMapsMembersRolesAndIDs(t *testing.T) {
 	if acme["id"] != importID("clerk", "org:org_1") || acme["slug"] != "acme" || acme["name"] != "Acme Inc" || len(members) != 3 {
 		t.Fatalf("acme = %v", acme)
 	}
-	if first := members[0].(map[string]any); first["user_id"] != importID("clerk", "user_a") || first["role"] != "admin" || members[1].(map[string]any)["role"] != "billing_lead" {
+	if first := members[0].(map[string]any); first["user_id"] != importID("clerk", "user_a") || first["role"] != "owner" || members[1].(map[string]any)["role"] != "billing_lead" {
 		t.Fatalf("members = %v", members)
 	}
 	if sent[1]["slug"] != "globex" {
@@ -314,10 +322,37 @@ func TestAuthImportOrgsFromAuth0DryRunListsRoles(t *testing.T) {
 	if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "auth0", "--file", path, "--dry-run"}); code != 0 {
 		t.Fatalf("dry run = %d\n%s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "Checked 1 organizations: 1 would be imported with 2 members") || !strings.Contains(out.String(), "roles used: admin, member") {
+	// Auth0 has no owner role of its own: the organization is reported.
+	if !strings.Contains(out.String(), "Checked 1 organizations: 1 would be imported with 2 members") || !strings.Contains(out.String(), "roles used: admin, member") || !strings.Contains(out.String(), "1 organizations have no owner (records 1)") {
 		t.Fatalf("output:\n%s", out.String())
+	}
+	out.Reset()
+	if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "auth0", "--file", path, "--owner-role", "Admin", "--dry-run"}); code != 0 || !strings.Contains(out.String(), "roles used: owner, member") || strings.Contains(out.String(), "no owner") {
+		t.Fatalf("with --owner-role = %d:\n%s", code, out.String())
 	}
 	if _, err := os.Stat(path + ".gregale-ids.csv"); err == nil {
 		t.Fatal("a dry run wrote the mapping without --map-out")
+	}
+}
+
+func TestAuthLegacyDigestErrorMirrorsTheAuthApp(t *testing.T) {
+	for _, tc := range []struct{ hasher, digest, want string }{
+		{"pbkdf2_sha256", "pbkdf2_sha256$720000$salt$" + strings.Repeat("A", 43) + "=", ""},
+		{"pbkdf2_sha256", "pbkdf2_sha256$3000000$s$" + strings.Repeat("A", 44), "invalid_legacy_digest"},
+		// abcd1234 reads as hex and base64 as well: three salts at 1M each.
+		{"pbkdf2_sha256", "pbkdf2_sha256$1000000$abcd1234$" + strings.Repeat("A", 43) + "=", "invalid_legacy_digest"},
+		{"pbkdf2_sha256_django", "pbkdf2_sha256$1000000$abcd1234$" + strings.Repeat("A", 43) + "=", ""},
+		{"pbkdf2_sha256", "pbkdf2_sha256$1000$s$" + strings.Repeat("A", 88), "invalid_legacy_digest"},
+		{"md5", "5f4dcc3b5aa765d61d8327deb882cf99", ""},
+		{"md5", strings.Repeat("ab", 32), "invalid_legacy_digest"},
+		{"sha256_salted", "salt$" + strings.Repeat("a", 64), ""},
+		{"sha512_salted", "salt$" + strings.Repeat("a", 64), "invalid_legacy_digest"},
+		{"scrypt", "$scrypt$n=16384,r=8,p=1$c2FsdA==$" + strings.Repeat("A", 44), ""},
+		{"scrypt", "$scrypt$n=1000,r=8,p=1$c2FsdA==$" + strings.Repeat("A", 44), "invalid_legacy_digest"},
+		{"crc32", "x", "unsupported_legacy_hasher"},
+	} {
+		if got := main.AuthLegacyDigestError(tc.hasher, tc.digest); got != tc.want {
+			t.Errorf("%s %q = %q, want %q", tc.hasher, tc.digest, got, tc.want)
+		}
 	}
 }
