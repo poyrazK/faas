@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -21,6 +23,28 @@ func pgRecordRouteHealthHistory(ctx context.Context, tx pgx.Tx, accountID string
 
 func pgPersistRouteHealthHistory(ctx context.Context, tx pgx.Tx, accountID string, d Deployment, entry api.RouteHealthHistoryEntry, record routeHealthStoredDecision) (api.RouteHealthHistoryEntry, error) {
 	q := sqlc.New()
+	if impact, selectors := routeHealthImpactEvidence(entry.Report, d); impact != nil {
+		// Advisory evidence must not change the decision key. A retry uses
+		// the recorded snapshot before it can sample any newer telemetry.
+		body, err := q.ReadRouteHealthHistoryByKey(ctx, tx, sqlc.ReadRouteHealthHistoryByKeyParams{
+			DeploymentID: d.ID, AppID: d.AppID, AccountID: accountID, DecisionKey: record.Key,
+		})
+		if err == nil {
+			return decodeRouteHealthHistory(body, d.AppID, d.ID)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return entry, err
+		}
+		if err := readRouteHealthImpactEvidence(ctx, tx, accountID, d.AppID, impact, selectors); err != nil {
+			return entry, err
+		}
+		entry.CanaryImpact = impact
+		if enriched, err := json.Marshal(entry); err == nil && len(enriched) <= api.RouteHealthHistoryEntryMaxBytes {
+			record.Body = enriched
+		} else {
+			entry.CanaryImpact = nil
+		}
+	}
 	id, err := q.InsertRouteHealthHistory(ctx, tx, sqlc.InsertRouteHealthHistoryParams{ID: entry.ID, DeploymentID: d.ID, AppID: d.AppID,
 		AccountID: accountID, DecisionKey: record.Key, CheckedAt: NewPgtypeTime(entry.CheckedAt), EncodedBytes: int32(len(record.Body)), Entry: record.Body})
 	if err != nil {

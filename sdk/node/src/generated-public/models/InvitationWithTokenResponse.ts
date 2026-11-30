@@ -20,5 +20,12 @@ export type InvitationWithTokenResponse = (OrgInvitationResponse & {
    *
    */
   token: string;
+  /**
+   * The invitee is being mailed a link to accept. Absent when
+   * `send_email` was false or the inviter sent more than 20
+   * invitation mails in the last hour.
+   *
+   */
+  emailed?: boolean;
 });
 

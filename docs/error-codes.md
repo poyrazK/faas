@@ -178,7 +178,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Troubleshooting](troubleshooting.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
 
 ### `app_log_drain_invalid`
 
@@ -312,7 +312,7 @@ See [Authentication](auth.md), [Errors](errors.md).
 
 ### `bad_gateway`
 
-HTTP 503 Service Unavailable · App connection failed; Edge rule compile error
+HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
 
 Retry the request; if it still fails, check the app logs.
 
@@ -480,6 +480,26 @@ See [Troubleshooting](troubleshooting.md).
 
 ## C
 
+### `cache_candidate_start_capacity`
+
+HTTP 503 Service Unavailable · Candidate start delayed
+
+### `cache_candidate_start_failed`
+
+HTTP 503 Service Unavailable · Candidate could not start
+
+### `cache_candidate_start_timeout`
+
+HTTP 503 Service Unavailable · Candidate start timed out
+
+### `cache_preparation_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `cache_prepared_promotion_blocked`
+
+HTTP 409 Conflict · Cache preparation paused promotion
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -487,6 +507,20 @@ HTTP 409 Conflict · Shrinking needs --evict
 ### `cache_waking`
 
 HTTP 503 Service Unavailable · Redis cache is waking
+
+### `canary_cache_held`
+
+HTTP 409 Conflict · Canary held for cache preparation
+
+Open the rollout to retry cache preparation or choose regular refresh for this release.
+
+### `canary_cache_hold_changed`
+
+HTTP 409 Conflict · The cache hold changed
+
+### `canary_cache_preparing`
+
+HTTP 409 Conflict · Preparing cache for 100% traffic
 
 ### `canary_step_conflict`
 
@@ -1274,6 +1308,12 @@ The response's `title` and `detail` describe the failure.
 
 See [Security](security.md).
 
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
+
 ### `image_egress_denied`
 
 HTTP 403 Forbidden · Egress denied
@@ -2004,9 +2044,15 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
+HTTP 403 Forbidden · No free seat for another invitation; Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
+
+### `org_invitation_email_mismatch`
+
+HTTP 403 Forbidden · Invitation is for another email
+
+See [Account and organization management](account.md#invitations).
 
 ### `org_invitation_expired`
 
@@ -2666,13 +2712,13 @@ See [Authentication](auth.md#app-access-control).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 
@@ -4010,7 +4056,7 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to a filtered app list; --org does not apply to personal API keys; --org does not apply to this command
 
 See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 

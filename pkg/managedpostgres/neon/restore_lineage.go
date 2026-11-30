@@ -16,10 +16,10 @@ const restoreLineageTimeout = 20 * time.Second
 // only the acknowledged identity; never repeat a non-idempotent create or
 // replace the provider's proof with the requested lineage.
 func (p *Provider) awaitRestoredBranch(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest) (managedpostgres.ObservedDatabase, error) {
-	return p.awaitRestoredBranchWithCreation(ctx, projectID, parentID, name, target, request, nil)
+	return p.awaitRestoredBranchWithCreation(ctx, projectID, parentID, name, target, request, nil, "")
 }
 
-func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest, record managedpostgres.CreationRecorder) (managedpostgres.ObservedDatabase, error) {
+func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectID, parentID, name string, target branch, request managedpostgres.RestoreRequest, record managedpostgres.CreationRecorder, resolvedLSN string) (managedpostgres.ObservedDatabase, error) {
 	ctx, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
 	defer cancel()
 	id := target.ID
@@ -38,7 +38,7 @@ func (p *Provider) awaitRestoredBranchWithCreation(ctx context.Context, projectI
 				return managedpostgres.ObservedDatabase{}, custodyErr
 			}
 		}
-		observed, err := p.verifyRestoredBranch(ctx, projectID, parentID, name, target, request)
+		observed, err := p.verifyRestoredBranchAt(ctx, projectID, parentID, name, target, request, resolvedLSN)
 		if err == nil || !errors.Is(err, managedpostgres.ErrUnavailable) || !validProviderID.MatchString(id) || target.Name != name ||
 			(target.ParentID != "" && target.ParentID != parentID) ||
 			(target.ParentID != "" && target.ProjectID != "" && target.InitSource != "" &&

@@ -1271,6 +1271,9 @@ func TestGetApp_SurfacesEffectiveLimits(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d: %s", rec.Code, rec.Body)
 			}
+			if got := rec.Header().Get(api.AppResourcePlanHeader); got != string(plan) {
+				t.Errorf("resource plan header = %q, want %q", got, plan)
+			}
 			var out api.AppResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 				t.Fatalf("unmarshal: %v", err)
@@ -1302,6 +1305,40 @@ func TestGetApp_SurfacesEffectiveLimits(t *testing.T) {
 			}
 			if !bytes.Contains(rec.Body.Bytes(), []byte(`"effective_limits":`)) {
 				t.Errorf("raw JSON missing effective_limits key:\n%s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestGetApp_ReportsEffectiveResourcePlanForSharedApp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		orgPlan api.Plan
+		adopted bool
+		want    api.Plan
+	}{
+		{"legacy", api.PlanHobby, false, api.PlanPro},
+		{"adopted", api.PlanFree, true, api.PlanFree},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, api.PlanPro)
+			org, err := e.store.CreateOrg(t.Context(), state.Org{Slug: "test-org", Name: "Test Org", Plan: tc.orgPlan})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if org.ResourceOwnershipEnabled != tc.adopted {
+				t.Fatalf("organization resource ownership = %t, want %t", org.ResourceOwnershipEnabled, tc.adopted)
+			}
+			if err := e.store.AddOrgMember(t.Context(), org.ID, e.acct.ID, state.OrgRoleOwner, nil); err != nil {
+				t.Fatal(err)
+			}
+			app, err := e.store.CreateApp(t.Context(), state.App{AccountID: e.acct.ID, OrgID: org.ID, Slug: "shared-limits"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := e.do(t, http.MethodGet, "/v1/apps/"+app.Slug, nil, nil)
+			if got := rec.Header().Get(api.AppResourcePlanHeader); rec.Code != http.StatusOK || got != string(tc.want) {
+				t.Fatalf("status=%d resource plan=%q, want %q: %s", rec.Code, got, tc.want, rec.Body)
 			}
 		})
 	}
@@ -4518,7 +4555,7 @@ func TestAsyncInvoke_FreeRejected(t *testing.T) {
 
 // TestQueueSend_RejectsAtLimit confirms the plan's MaxQueueDepth cap is
 // enforced on the way in: the send that fills the queue is accepted and the
-// next is a 403 with the plan_queue_depth code. The cap comes from
+// next is a 429 with the plan_queue_depth code and a Retry-After. The cap comes from
 // pkg/api/limits.go (ADR-20261022105723 raised Hobby to 10,000), so all but
 // the last slot are queued through the store.
 func TestQueueSend_RejectsAtLimit(t *testing.T) {
@@ -4537,8 +4574,8 @@ func TestQueueSend_RejectsAtLimit(t *testing.T) {
 	}
 	// The next send is rejected.
 	rec = e.do(t, "POST", "/v1/apps/myapp/queues/send", api.QueueSendRequest{}, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("status = %d Retry-After %q, want 429 with Retry-After; body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
 	}
 	var prob api.Problem
 	if err := json.Unmarshal(rec.Body.Bytes(), &prob); err != nil {

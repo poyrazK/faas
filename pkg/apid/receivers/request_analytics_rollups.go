@@ -38,20 +38,21 @@ var rollupFoldedKinds = requestanalytics.FoldedKinds
 // RequestAnalyticsRollupRow is one received telemetry row, as the rollups
 // see it. Count is the row's collapsed request weight.
 type RequestAnalyticsRollupRow struct {
-	EventID      uuid.UUID
-	AccountID    uuid.UUID
-	AppID        uuid.UUID
-	DeploymentID uuid.UUID
-	ReceivedAt   time.Time
-	Route        string
-	Method       string
-	Status       int
-	LatencyMS    int
-	Count        int
-	ColdBoot     bool
-	Country      string
-	ReferrerHost string
-	UAFamily     string
+	EventID       uuid.UUID
+	AccountID     uuid.UUID
+	AppID         uuid.UUID
+	DeploymentID  uuid.UUID
+	ReceivedAt    time.Time
+	Route         string
+	Method        string
+	Status        int
+	LatencyMS     int
+	Count         int
+	ColdBoot      bool
+	ExecutionPath string
+	Country       string
+	ReferrerHost  string
+	UAFamily      string
 	// ConsumerID is empty for an anonymous request.
 	ConsumerID string
 }
@@ -169,7 +170,7 @@ func (a *RequestAnalyticsRollups) add(ctx context.Context, row RequestAnalyticsR
 		AccountID: row.AccountID, AppID: row.AppID, DeploymentID: row.DeploymentID, ReceivedAt: row.ReceivedAt,
 		Route: row.Route, Method: row.Method, Status: row.Status, LatencyMS: row.LatencyMS, Count: row.Count,
 		ColdBoot: row.ColdBoot, Country: row.Country, ReferrerHost: row.ReferrerHost, UAFamily: row.UAFamily,
-		ConsumerID: row.ConsumerID,
+		ConsumerID: row.ConsumerID, ExecutionPath: row.ExecutionPath,
 	}) {
 	case requestanalytics.Dropped:
 		a.requests.WithLabelValues("dropped").Add(float64(row.Count))
@@ -523,12 +524,16 @@ func (r *requestTelemetryReceiver) addRollup(ctx context.Context, req *apidpb.In
 		consumer = uuid.UUID(consumerID.Bytes).String()
 	}
 	method := api.NormalizeRequestAnalyticsMethod(req.GetMethod())
+	path, _, _ := requestExecutionEvidence(req)
+	if path == "" && req.GetExecutionPath() != "" {
+		path = "unknown"
+	}
 	_, err := r.rollups.add(ctx, RequestAnalyticsRollupRow{
 		EventID: eventUUID, AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
 		ReceivedAt: msToTime(req.GetReceivedAtUnixMs()), Route: req.GetRouteTemplate(), Method: method,
 		Status: int(req.GetHttpStatus()), LatencyMS: int(req.GetLatencyMs()), Count: count,
 		ColdBoot: req.GetColdBoot(), Country: req.GetCountry(), ReferrerHost: req.GetReferrerHost(),
-		UAFamily: req.GetUaFamily(), ConsumerID: consumer,
+		UAFamily: req.GetUaFamily(), ConsumerID: consumer, ExecutionPath: path,
 	})
 	return err
 }

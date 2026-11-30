@@ -120,6 +120,11 @@ func principalFrom(r *http.Request) (principal, bool) {
 // Unexported — only RequireSession stamps; only principalFrom +
 // AccountFromContext read.
 func withPrincipal(ctx context.Context, p principal) context.Context {
+	if p.Key != nil {
+		// An organization-owned key acts with its own role in the store's
+		// membership and access checks (ADR-20261129100000).
+		ctx = state.WithOrgKeyPrincipal(ctx, *p.Key)
+	}
 	return context.WithValue(ctx, principalCtxKey, p)
 }
 

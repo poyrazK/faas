@@ -2115,7 +2115,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -3356,3 +3356,4 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+var DeclaredHealthPath = declaredHealthPath

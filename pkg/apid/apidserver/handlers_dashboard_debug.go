@@ -256,6 +256,8 @@ func (s *server) renderAppDebug(w http.ResponseWriter, r *http.Request, log *slo
 		Route:             data.Route,
 		DeploymentID:      filters.DeploymentID,
 		StatusFilter:      int32(filters.Status),
+		MinStatus:         int32(filters.MinStatus),
+		Method:            filters.Method,
 		ColdBootFilter:    filters.sqlColdBootFilter(),
 		ConsumerID:        filters.sqlConsumerID(),
 		ConsumerAnonymous: filters.sqlConsumerAnonymous(),

@@ -35,22 +35,28 @@ func selectOwnedCanaryAt(p ProjectCanaryPolicyState, active, key string, now tim
 	return SelectProjectCanaryRelease(p, key, now.UTC())
 }
 func selectProjectCanaryDB(ctx context.Context, db sqlc.DBTX, appID, key string) (string, error) {
+	requested, _, err := selectProjectCanaryWithExclusivity(ctx, db, appID, key)
+	return requested, err
+}
+
+func selectProjectCanaryWithExclusivity(ctx context.Context, db sqlc.DBTX, appID, key string) (string, bool, error) {
 	row, err := sqlc.New().ReadProjectCanaryRouting(ctx, db, mustPgUUID(appID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", true, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	var p ProjectCanaryPolicyState
 	if err = json.Unmarshal(row.Policy, &p); err != nil {
-		return "", err
+		return "", false, err
 	}
 	active, err := sqlc.New().ActiveSafeProjectReleaseID(ctx, db, pgUUIDString(row.ProjectID))
 	if err != nil {
-		return "", mapErr(err)
+		return "", false, mapErr(err)
 	}
-	return selectOwnedCanary(p, active, key)
+	requested, err := selectOwnedCanary(p, active, key)
+	return requested, false, err
 }
 func (s *PgStore) ResolveProjectCanary(ctx context.Context, appID, scope, key string) (string, string, error) {
 	requested := ""
@@ -107,16 +113,23 @@ func (s invocationVersionPolicyReader) ResolveProjectCanary(ctx context.Context,
 	return s.ResolveProjectRelease(ctx, appID, scope, requested)
 }
 
-// The public routing snapshot applies the same canary to unpinned traffic.
-func (s publicRoutingPolicyReader) ResolvePublicProjectCanary(ctx context.Context, appID, scope, key string) (string, string, error) {
-	requested := ""
+// ResolvePublicProjectCanaryWithExclusivity reports whether the active
+// project graph owns all traffic in this committed routing snapshot.
+func (s publicRoutingPolicyReader) ResolvePublicProjectCanaryWithExclusivity(ctx context.Context, appID, scope, key string) (string, string, bool, error) {
+	requested, exclusive := "", false
 	if normalizedDeploymentScope(scope) == "production" {
 		var err error
-		if requested, err = selectProjectCanaryDB(ctx, s.tx, appID, key); err != nil {
-			return "", "", err
+		if requested, exclusive, err = selectProjectCanaryWithExclusivity(ctx, s.tx, appID, key); err != nil {
+			return "", "", false, err
 		}
 	}
-	return s.ResolvePublicProjectRelease(ctx, appID, scope, requested)
+	release, deployment, err := s.ResolvePublicProjectRelease(ctx, appID, scope, requested)
+	return release, deployment, exclusive && deployment != "", err
+}
+
+func (s publicRoutingPolicyReader) ResolvePublicProjectCanary(ctx context.Context, appID, scope, key string) (string, string, error) {
+	release, deployment, _, err := s.ResolvePublicProjectCanaryWithExclusivity(ctx, appID, scope, key)
+	return release, deployment, err
 }
 
 // The snapshot already holds the store lock.

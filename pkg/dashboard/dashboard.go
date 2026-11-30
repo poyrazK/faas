@@ -1139,6 +1139,9 @@ type EdgeWAFReviewView struct {
 	Reason           string
 	ExampleRequestID string
 	Excluded         bool
+	// CanExclude shows the Exclude button: likely false positives only
+	// (ADR-831 amendment 25).
+	CanExclude bool
 }
 
 // EdgeRuleEventsPageData is the filterable security-events table (ADR-964).
