@@ -83,6 +83,10 @@ func (s *stubVmmdClient) CaptureEnvironmentQualification(context.Context, *vmmdp
 	return nil, status.Error(codes.Unimplemented, "gateway stub cannot qualify workloads")
 }
 
+func (s *stubVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "gateway stub has no sandbox browsers")
+}
+
 func (s *stubVmmdClient) RestoreEnvironmentQualification(context.Context, *vmmdpb.RestoreEnvironmentQualificationRequest, ...grpc.CallOption) (*vmmdpb.RestoreEnvironmentQualificationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "gateway stub cannot restore qualification workloads")
 }

@@ -570,6 +570,10 @@ func (f *fakeVmmdClient) RetireEnvironmentQualification(context.Context, *vmmdpb
 	panic("RetireEnvironmentQualification: not stubbed")
 }
 
+func (f *fakeVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
+	panic("SaveSandboxBrowserProfile: not stubbed")
+}
+
 func (f *fakeVmmdClient) RestoreEnvironmentQualification(context.Context, *vmmdpb.RestoreEnvironmentQualificationRequest, ...grpc.CallOption) (*vmmdpb.RestoreEnvironmentQualificationResponse, error) {
 	panic("RestoreEnvironmentQualification: not stubbed")
 }
