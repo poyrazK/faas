@@ -1,8 +1,9 @@
 from typing import Literal
 
-CreateMCPContractOverrideRequestKind = Literal["contract", "tool_scan"]
+CreateMCPContractOverrideRequestKind = Literal["behavior", "contract", "tool_scan"]
 
 CREATE_MCP_CONTRACT_OVERRIDE_REQUEST_KIND_VALUES: set[CreateMCPContractOverrideRequestKind] = {
+    "behavior",
     "contract",
     "tool_scan",
 }

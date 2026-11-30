@@ -1629,6 +1629,8 @@ export type { MCPAccessPolicyExpectation } from './MCPAccessPolicyExpectation.js
 export type { MCPAdmissionEvidence } from './MCPAdmissionEvidence.js';
 export type { MCPAdmissionGateway } from './MCPAdmissionGateway.js';
 export type { MCPAdmissionHistoryResponse } from './MCPAdmissionHistoryResponse.js';
+export type { MCPBehaviorResult } from './MCPBehaviorResult.js';
+export type { MCPBehaviorRun } from './MCPBehaviorRun.js';
 export type { MCPCatalogMonitorConfig } from './MCPCatalogMonitorConfig.js';
 export type { MCPCatalogMonitorConfigRequest } from './MCPCatalogMonitorConfigRequest.js';
 export type { MCPCatalogMonitorSignal } from './MCPCatalogMonitorSignal.js';
