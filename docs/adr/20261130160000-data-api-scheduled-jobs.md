@@ -25,8 +25,9 @@ Owner decisions (2026-11-30, all recommended):
    JWT claims, so a job's request carries `gregale_access: "cron"` and
    `gregale_cron_job: "<job>"`, and `sub` only when the job names a subject
    (`--as USER`). Policies written for users see no `sub` and match nothing;
-   a function meant for jobs is `SECURITY DEFINER` or checks
-   `gregale_access`. There is no separate PostgreSQL role: the runtime
+   tables a job works on get a policy on `gregale_access = 'cron'`. The
+   function is an ordinary API RPC (`@gregale:rpc`); the API never exposes
+   `SECURITY DEFINER` functions. There is no separate PostgreSQL role: the runtime
    cannot switch to roles other than its binding login (owner role claims
    are refused by design), and the job reaches only what its function does.
 3. **Platform app crons schedule jobs.** Each job is one cron on the Data

@@ -1,6 +1,6 @@
 // adr: 20261130140000 — search tuning tools: `data-api search test` shows the
 // keyword, vector and hybrid rankings for one query side by side, and
-// `data-api search cost` reads each table's embedding usage from the AI
+// `data-api search costs` reads each table's embedding usage from the AI
 // gateway's tag usage.
 package main
 
@@ -23,7 +23,7 @@ import (
 
 const (
 	dataAPISearchTestUsage = "usage: gregale data-api search test NAME SCHEMA.TABLE QUERY [--limit N] [--show COL,...]"
-	dataAPISearchCostUsage = "usage: gregale data-api search cost NAME [--days N]"
+	dataAPISearchCostUsage = "usage: gregale data-api search costs NAME [--days N]"
 	// dataAPISearchTagKey is the AI usage tag the runtime puts on each
 	// embedding call: data_api_table=<table>.
 	dataAPISearchTagKey = "data_api_table"
@@ -226,7 +226,7 @@ type dataAPISearchCostReceipt struct {
 }
 
 func cmdDataAPISearchCost(args []string) int {
-	fs := newFlagSet("data-api search cost", flag.ContinueOnError)
+	fs := newFlagSet("data-api search costs", flag.ContinueOnError)
 	days := fs.Int("days", 7, "UTC days to sum, ending today, 1 to 31")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *days < 1 || *days > 31 {
 		PrintUsage(os.Stderr, dataAPISearchCostUsage, "data-api")

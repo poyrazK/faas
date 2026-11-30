@@ -1,4 +1,4 @@
-// adr: 20261129210000 — data-api hooks on/off/actions deliver a table's row
+// adr: 20261129210000 — data-api hooks subscribe/unsubscribe/actions deliver a table's row
 // changes to an app webhook without code.
 package main_test
 
@@ -216,7 +216,7 @@ func TestDataAPIHooksTestQueuesASampleForTheWebhook(t *testing.T) {
 	if err != nil || queued.ID != "d-1" || fake.tests["h-1"].Op != "delete" {
 		t.Fatalf("%+v %v %+v", queued, err, fake.tests)
 	}
-	if _, err := main.DataAPIHooksTest(context.Background(), client, "shop-data", "https://example.com/plain", api.DataAPIChangeWebhookTestRequest{}); err == nil || !strings.Contains(err.Error(), "hooks on") {
+	if _, err := main.DataAPIHooksTest(context.Background(), client, "shop-data", "https://example.com/plain", api.DataAPIChangeWebhookTestRequest{}); err == nil || !strings.Contains(err.Error(), "hooks subscribe") {
 		t.Fatalf("a webhook without change rules: %v", err)
 	}
 }

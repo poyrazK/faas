@@ -19,7 +19,7 @@ var dataAPIChangeTypeSuffix = map[string]string{"insert": ".inserted", "update":
 // marked "test". It never describes a real row.
 func SamplePayload(hook state.AppWebhook, req api.DataAPIChangeWebhookTestRequest, id string, now time.Time) (json.RawMessage, error) {
 	if hook.DataChange == nil || len(hook.DataChange.Rules) == 0 {
-		return nil, errors.New("this webhook has no data change rules; add one with `gregale data-api hooks on`")
+		return nil, errors.New("this webhook has no data change rules; add one with `gregale data-api hooks subscribe`")
 	}
 	rule := hook.DataChange.Rules[0]
 	if req.Table != "" {

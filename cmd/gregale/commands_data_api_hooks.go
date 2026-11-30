@@ -41,7 +41,7 @@ type dataAPIHooksReceipt struct {
 
 func cmdDataAPIHooks(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale data-api hooks <sql|enable|status|disable|on|off|actions|test>", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api hooks <sql|enable|status|disable|subscribe|unsubscribe|actions|test>", "data-api")
 		return 1
 	}
 	switch args[0] {
@@ -49,9 +49,9 @@ func cmdDataAPIHooks(args []string) int {
 		return cmdDataAPIHooksSQL(args[1:])
 	case "enable", "status", "disable":
 		return cmdDataAPIHooksSetting(args[0], args[1:])
-	case "on":
+	case "subscribe":
 		return cmdDataAPIHooksOn(args[1:])
-	case "off":
+	case "unsubscribe":
 		return cmdDataAPIHooksOff(args[1:])
 	case "actions":
 		return cmdDataAPIHooksActions(args[1:])

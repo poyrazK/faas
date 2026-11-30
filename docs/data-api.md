@@ -1772,7 +1772,7 @@ changes at a webhook. Hook the table and enable change hooks first (steps 1
 and 2 above), then:
 
 ```sh
-gregale data-api hooks on shop-data api.orders update --changed status \
+gregale data-api hooks subscribe shop-data api.orders update --changed status \
   --webhook https://example.com/hooks/orders
 ```
 
@@ -1791,7 +1791,7 @@ JSON (`5`, `true`, `null`, `"7"`) keeps its type and anything else is a
 string; numbers match by value, so `5` matches `5.0`.
 
 ```sh
-gregale data-api hooks on shop-data api.orders update --changed status \
+gregale data-api hooks subscribe shop-data api.orders update --changed status \
   --where status=paid --where region=eu --webhook https://example.com/hooks/paid
 ```
 
@@ -1805,12 +1805,12 @@ gregale data-api hooks test shop-data --webhook https://example.com/hooks/paid
 
 ```sh
 gregale data-api hooks actions shop-data          # what goes where
-gregale data-api hooks off shop-data api.orders   # stop sending a table
+gregale data-api hooks unsubscribe shop-data api.orders   # stop sending a table
 ```
 
 Each matching change is one delivery of the `data_api.change` event, signed
 ([verify it](webhook-receiver-verification.md)), retried and logged like
-every app webhook: `gregale webhooks deliveries` shows them. The body is the
+every app webhook: `gregale webhook deliveries` shows them. The body is the
 change event, so deduplicate by `id`:
 
 ```json
@@ -2024,8 +2024,8 @@ Every embedding call, indexing rows and embedding queries alike, is tagged
 with its table, so you can see where AI spend goes:
 
 ```sh
-gregale data-api search cost shop-data            # last 7 days (UTC)
-gregale data-api search cost shop-data --days 30
+gregale data-api search costs shop-data            # last 7 days (UTC)
+gregale data-api search costs shop-data --days 30
 ```
 
 It sums the usage of the app's AI integrations by the `data_api_table` tag:
@@ -2033,23 +2033,73 @@ calls, input tokens and cost per table. Runtimes deployed before this release
 do not tag their calls; `gregale data-api deploy` upgrades it. See
 [ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
 
+## Row history
+
+Keep a record of who changed which columns of a row, and when: for support
+("what was this order's address before?") and audits. Add it per table:
+
+```sh
+gregale data-api history add api.orders
+gregale data-api history add api.users --exclude password_hash --keep 365d
+gregale data-api deploy shop-data
+```
+
+From then on every insert, update and delete is recorded in the same
+transaction. Read a row's history, newest first:
+
+```ts
+const { data } = await db.rpc('history_orders', { row_key: { id: 42 }, max_entries: 20 })
+// [{ op: 'update', changed: ['status'], old_values: { status: 'paid' }, new_values: { status: 'shipped' },
+//    actor_access: 'user', actor_sub: 'user_123', request_id: '…', changed_at: '…' }, …]
+```
+
+```sh
+gregale data-api history show shop-data api.orders id=42
+```
+
+- **What is kept.** Inserts keep the new row, deletes the old row, updates
+  only the columns that changed (old and new values). Vector and tsvector
+  columns and `--exclude` columns are never recorded; an update that changes
+  only those writes nothing. An entry over 64 KiB keeps the changed column
+  names without values.
+- **Who.** Each entry names the actor: a user's `sub`, a server key
+  (`server`), a scheduled job (`cron` and the job's name), or `sql` with the
+  database user for changes made outside the API, plus the API request id to
+  find in the logs.
+- **Who can read it.** Whoever can read the row now, under its own
+  policies, can read its history; nobody else, through the API or SQL. A
+  deleted row's history is readable only by server keys and scheduled jobs.
+  `max_entries` (up to 200) and `before_id` page through long histories.
+- **Retention.** `--keep 90d` deletes entries older than 90 days as the table
+  is written (a batch now and then); without it entries are kept. Rerun
+  `history add` to change `--exclude` or `--keep`.
+- `history show` reads through the [MCP data tools](#agent-access-through-mcp)
+  as their subject, so turn them on first
+  (`gregale data-api configure shop-data --mcp on --mcp-read-only`).
+  The table needs a primary key.
+
+See [ADR 20261130180000](adr/20261130180000-data-api-row-history.md).
+
 ## Scheduled jobs
 
 Run database work on a schedule, such as deleting expired sessions every
 night or rolling up yesterday's orders, without another app. A job calls one
 function your API exposes, with fixed arguments:
 
-1. Write the function in a migration, in an exposed schema:
+1. Write the function in a migration, in an exposed schema, with a policy
+   that lets jobs do the work:
 
    ```sql
+   create policy jobs_clean_sessions on api.sessions for all
+     using (current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access' = 'cron');
+
    create function api.delete_expired_sessions(days int default 30)
-   returns int language sql security definer set search_path = '' as $$
+   returns int language sql as $$
      with gone as (
        delete from api.sessions where expires_at < now() - make_interval(days => days) returning 1
      ) select count(*)::int from gone
    $$;
-   revoke execute on function api.delete_expired_sessions(int) from public;
-   grant execute on function api.delete_expired_sessions(int) to your_data_api_login;
+   comment on function api.delete_expired_sessions(int) is '@gregale:rpc';
    ```
 
 2. Schedule it, try it, and check its runs:
@@ -2066,9 +2116,9 @@ function your API exposes, with fixed arguments:
 - **Who the job is.** A job is not the owner. It runs as the API's login role
   with the claims `gregale_access = 'cron'` and `gregale_cron_job = 'cleanup'`,
   and with `sub` only when you add `--as USER`. Policies written for users
-  match nothing for a job without `--as`, so a function meant for jobs is
-  `security definer` (as above) or checks the claim:
-  `current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access' = 'cron'`.
+  match nothing for a job without `--as`, so give jobs their own policy on
+  the claim, as above. The function must be an API RPC (`@gregale:rpc`, not
+  `security definer`), like any function the API calls.
 - **Schedules.** `--schedule` takes 5 cron fields; `--timezone` an IANA name
   (default UTC). Each job is one cron on the Data API app, so it counts toward
   your plan's crons (the Free plan has none), skips a run while the previous
@@ -2079,7 +2129,7 @@ function your API exposes, with fixed arguments:
   array becomes its row count.
 - **Failures.** A run fails when the function raises or the API cannot run it
   (no such job, or a function the API does not expose). `--alert CHANNEL`
-  (a notification channel's id or name, from `gregale channels add`) sends an
+  (a notification channel's id or name, from `gregale alert channel create`) sends an
   alert after `--alert-after N` failed runs in 24 hours (default 1); `--alert
   off` removes it.
 - **Changing a job.** Rerun `cron add` with the same job name. The definition

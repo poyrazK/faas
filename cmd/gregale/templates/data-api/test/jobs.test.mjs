@@ -93,6 +93,7 @@ test('a platform cron runs the defined function as the cron identity', async t =
   assert.equal(call.claims.gregale_access, 'cron')
   assert.equal(call.claims.gregale_cron_job, 'cleanup')
   assert.equal(call.claims.sub, undefined, 'no subject unless the job names one')
+  assert.equal(call.claims.gregale_request_id, ran.headers.get('x-request-id'), 'row history records the run\'s request')
 
   assert.equal((await fire('/__gregale/jobs/digest?call=api.cleanup_sessions&as=svc-digest')).status, 200)
   assert.equal(received.at(-1).claims.sub, 'svc-digest')

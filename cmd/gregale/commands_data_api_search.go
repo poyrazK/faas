@@ -80,7 +80,7 @@ func cmdDataAPISearch(args []string) int {
 	if len(args) > 0 && args[0] == "test" {
 		return cmdDataAPISearchTest(args[1:])
 	}
-	if len(args) > 0 && args[0] == "cost" {
+	if len(args) > 0 && args[0] == "costs" {
 		return cmdDataAPISearchCost(args[1:])
 	}
 	if len(args) == 0 || args[0] != "add" {

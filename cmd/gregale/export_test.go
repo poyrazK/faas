@@ -3408,3 +3408,18 @@ var (
 	DataAPICronRunsText     = dataAPICronRunsText
 	DataAPICronRemove       = dataAPICronRemove
 )
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow = dataAPIHistoryShow
+	DataAPIHistoryText = dataAPIHistoryText
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}

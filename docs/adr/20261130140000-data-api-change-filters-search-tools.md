@@ -31,7 +31,7 @@ chosen.
    (delete). A missing row or column does not match. Numbers compare by
    value (`big.Rat`); strings, booleans and null compare exactly. No ranges
    or expressions: equality covers the stated need and keeps matching cheap
-   and predictable. CLI: `hooks on --where COL=VALUE` (repeatable; a value
+   and predictable. CLI: `hooks subscribe --where COL=VALUE` (repeatable; a value
    that parses as a JSON scalar keeps its type, anything else is a string).
    No migration: the rule lives in the existing `data_change_filter` jsonb.
 2. **Test deliveries.** `POST /v1/apps/{slug}/webhooks/{id}/data-change-test`
@@ -49,7 +49,7 @@ chosen.
    needs the MCP data tools on; no apid route or runtime path is added.
    Missing functions show as not set up; vectors and tsvectors are never
    printed.
-4. **`data-api search cost`.** The runtime adds `data_api_table=<table>` to
+4. **`data-api search costs`.** The runtime adds `data_api_table=<table>` to
    the AI tags of every embedding call (indexing and queries). The CLI sums
    the tag usage exports of the app's AI integrations for that key over
    1–31 UTC days and prints calls, input tokens and cost per table (integer
@@ -65,5 +65,5 @@ chosen.
 - Release order: apid N-1 ignores unknown JSON fields, so it would store a
   rule without its `when` and deliver every change of the table. apid must
   roll out before a CLI that sends `--where` (control plane before CLI
-  release, the normal order). `search cost` shows nothing for runtimes
+  release, the normal order). `search costs` shows nothing for runtimes
   deployed before this change; the output says to run `data-api deploy`.

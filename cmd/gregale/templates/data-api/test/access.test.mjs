@@ -226,7 +226,7 @@ test('anonymous budgets apply by default when the owner set no rate limit', asyn
 test('server keys sign server claims, may act for a subject and stay out of browsers', async t => {
   const { state, send } = await fixture(t)
   assert.equal((await send('/rest/v1/notes', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
-  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_server_key', 'role'])
+  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_request_id', 'gregale_server_key', 'role'])
   assert.equal(state.calls[0].claims.gregale_access, 'server')
   assert.equal(state.calls[0].claims.gregale_server_key, 'a')
   assert.equal((await send('/rest/v1/rpc/save_note', { method: 'POST', headers: { Authorization: `Bearer ${keyB}`, 'X-Gregale-Subject': 'user-42' } })).status, 200)

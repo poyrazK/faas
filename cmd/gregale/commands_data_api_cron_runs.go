@@ -234,7 +234,7 @@ func dataAPICronRemove(ctx context.Context, client *api.Client, slug, name strin
 	}
 	err = client.UnsetSecretWithScope(ctx, slug, dataAPIJobSecretPrefix+strings.ToUpper(name), api.DefaultEnvScope)
 	var problem *api.APIError
-	if err != nil && !(errors.As(err, &problem) && problem.Problem.Status == 404) {
+	if err != nil && (!errors.As(err, &problem) || problem.Problem.Status != 404) {
 		return fmt.Errorf("delete the job's definition: %w", err)
 	}
 	return nil

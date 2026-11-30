@@ -55,10 +55,10 @@ Details:
 - The delivery's payload is the change event: `id`, `type`
   (`SCHEMA.TABLE.inserted|updated|deleted`), `time` and `data` as change
   hooks publish it. Receivers deduplicate by `id`.
-- CLI: `gregale data-api hooks on NAME SCHEMA.TABLE [OPS...] --webhook URL
+- CLI: `gregale data-api hooks subscribe NAME SCHEMA.TABLE [OPS...] --webhook URL
   [--changed COLS]` adds the rule to the app's webhook for the URL (a rule
   for the same table is replaced) or creates a webhook for row changes only
-  and shows its signing secret once; `hooks off NAME SCHEMA.TABLE
+  and shows its signing secret once; `hooks unsubscribe NAME SCHEMA.TABLE
   [--webhook URL]` removes it, deleting a webhook that received nothing
   else; `hooks actions NAME` lists them. A webhook that receives every
   standard event (empty filter) is refused rather than narrowed silently.

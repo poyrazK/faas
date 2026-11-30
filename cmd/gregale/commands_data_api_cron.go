@@ -306,7 +306,7 @@ func dataAPIAlertChannels(ctx context.Context, client *api.Client, wanted []stri
 			}
 		}
 		if len(match) != 1 {
-			return nil, fmt.Errorf("no single notification channel %q; add one with `gregale channels add --name NAME --kind email|slack|pagerduty`", want)
+			return nil, fmt.Errorf("no single notification channel %q; add one with `gregale alert channel create --name NAME --kind email|slack|pagerduty`", want)
 		}
 		ids = append(ids, match[0])
 	}

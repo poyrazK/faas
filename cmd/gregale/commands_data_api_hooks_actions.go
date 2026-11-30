@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	dataAPIHooksOnUsage      = "usage: gregale data-api hooks on NAME SCHEMA.TABLE [insert|update|delete ...] --webhook URL [--changed COL,...] [--where COL=VALUE ...] [--secret SECRET]"
+	dataAPIHooksOnUsage      = "usage: gregale data-api hooks subscribe NAME SCHEMA.TABLE [insert|update|delete ...] --webhook URL [--changed COL,...] [--where COL=VALUE ...] [--secret SECRET]"
 	dataAPIHooksTestUsage    = "usage: gregale data-api hooks test NAME --webhook URL [--table SCHEMA.TABLE] [--op insert|update|delete]"
-	dataAPIHooksOffUsage     = "usage: gregale data-api hooks off NAME SCHEMA.TABLE [--webhook URL]"
+	dataAPIHooksOffUsage     = "usage: gregale data-api hooks unsubscribe NAME SCHEMA.TABLE [--webhook URL]"
 	dataAPIHooksActionsUsage = "usage: gregale data-api hooks actions NAME"
 )
 
@@ -47,7 +47,7 @@ type dataAPIHookActionsReceipt struct {
 }
 
 func cmdDataAPIHooksOn(args []string) int {
-	fs := newFlagSet("data-api hooks on", flag.ContinueOnError)
+	fs := newFlagSet("data-api hooks subscribe", flag.ContinueOnError)
 	webhook := fs.String("webhook", "", "the URL to deliver changes to (an existing webhook of the app gains the rule)")
 	changed := fs.String("changed", "", "deliver updates only when one of these columns changed (comma-separated)")
 	secret := fs.String("secret", "", "signing secret for a new webhook (generated when empty)")
@@ -127,7 +127,7 @@ func cmdDataAPIHooksTest(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(queued))
 	}
-	_, _ = fmt.Fprintf(osStdout, "Queued a test change for %s (delivery %s). It is marked \"test\": true.\nCheck it with `gregale webhooks deliveries %s --app %s`.\n",
+	_, _ = fmt.Fprintf(osStdout, "Queued a test change for %s (delivery %s). It is marked \"test\": true.\nCheck it with `gregale webhook deliveries %s --app %s`.\n",
 		queued.Destination, queued.ID, queued.WebhookID, fs.Arg(0))
 	return 0
 }
@@ -140,13 +140,13 @@ func dataAPIHooksTest(ctx context.Context, client *api.Client, slug, target stri
 	}
 	hook, ok := dataAPIWebhookFor(hooks, target)
 	if !ok || hook.DataChange == nil {
-		return api.DeliverAppEventResponse{}, fmt.Errorf("%s has no webhook with change rules for %s; add one with `gregale data-api hooks on`", slug, target)
+		return api.DeliverAppEventResponse{}, fmt.Errorf("%s has no webhook with change rules for %s; add one with `gregale data-api hooks subscribe`", slug, target)
 	}
 	return client.TestAppWebhookDataChange(ctx, slug, hook.ID, req)
 }
 
 func cmdDataAPIHooksOff(args []string) int {
-	fs := newFlagSet("data-api hooks off", flag.ContinueOnError)
+	fs := newFlagSet("data-api hooks unsubscribe", flag.ContinueOnError)
 	webhook := fs.String("webhook", "", "only this webhook (default: every webhook with a rule for the table)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) {
 		PrintUsage(os.Stderr, dataAPIHooksOffUsage, "data-api")
@@ -193,7 +193,7 @@ func dataAPIHooksOn(ctx context.Context, client *api.Client, slug, target, secre
 	var row api.AppWebhookResponse
 	if existing, ok := dataAPIWebhookFor(hooks, target); ok {
 		if len(existing.EventFilter) == 0 {
-			return receipt, fmt.Errorf("webhook %s receives every standard event; choose another URL, or list its events with `gregale webhooks update --app %s --event ... %s` first", existing.ID, slug, existing.ID)
+			return receipt, fmt.Errorf("webhook %s receives every standard event; choose another URL, or list its events with `gregale webhook update --app %s --event ... %s` first", existing.ID, slug, existing.ID)
 		}
 		rules := []api.AppWebhookDataChangeRule{rule}
 		if existing.DataChange != nil {
@@ -322,7 +322,7 @@ func printDataAPIHookActions(verb string, receipt dataAPIHookActionsReceipt) int
 func dataAPIHookActionsText(verb string, receipt dataAPIHookActionsReceipt) string {
 	var b strings.Builder
 	if len(receipt.Actions) == 0 {
-		fmt.Fprintf(&b, "%s has no change actions. Add one with `gregale data-api hooks on %s api.TABLE --webhook URL`.\n", receipt.App, receipt.App)
+		fmt.Fprintf(&b, "%s has no change actions. Add one with `gregale data-api hooks subscribe %s api.TABLE --webhook URL`.\n", receipt.App, receipt.App)
 	}
 	for _, action := range receipt.Actions {
 		state := ""

@@ -70,7 +70,7 @@ export class EmbeddingError extends Error {
 // embed calls the gateway's OpenAI-format embeddings endpoint. Models that
 // can shorten their vectors (text-embedding-3) are asked for the column's
 // length; any other model must already return it. Calls are tagged with the
-// table, so `data-api search cost` reads each table's usage from the AI
+// table, so `data-api search costs` reads each table's usage from the AI
 // gateway's tag usage (ADR-20261130140000).
 export function embedTags(kind, target) {
   const table = identifier.test(target?.table ?? '') ? `,data_api_table=${target.table}` : ''

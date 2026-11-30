@@ -10,8 +10,9 @@ import (
 )
 
 // GA inventory rows: MCP data tools on a Data API (ADR-20261129150000),
-// embeddings done by the Data API (ADR-20261129170000 and amendment 1) and
-// scheduled jobs (ADR-20261130160000). One database serves every story,
+// embeddings done by the Data API (ADR-20261129170000 and amendment 1),
+// scheduled jobs (ADR-20261130160000) and row history (ADR-20261130180000).
+// One database serves every story,
 // because creating one takes most of the run.
 
 // dataAPISearchSQL is the journey's own table: rows a server key may read
@@ -55,6 +56,8 @@ LANGUAGE sql AS $$
 $$;
 CREATE FUNCTION api.journey_broken_job() RETURNS int
 LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'journey job fails on purpose'; END $$;
+COMMENT ON FUNCTION api.journey_expire_sessions(int) IS '@gregale:rpc';
+COMMENT ON FUNCTION api.journey_broken_job() IS '@gregale:rpc';
 `
 
 // dataAPIAgentsSearchJourney is the state the steps share.
@@ -140,6 +143,8 @@ func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(migrations, "sql", "0101_journey_jobs.sql"), []byte(dataAPIJobsSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Row history (ADR-20261130180000) records what the cleanup job deletes.
+	j.tg.ok(t, time.Minute, "data-api", "history", "add", "api.journey_sessions", "--migrations", migrations)
 	j.tg.ok(t, time.Minute, "data-api", "search", "add", "api.journey_docs", "--embed-with", "text-embedding-3-small",
 		"--source", "title,body", "--migrations", migrations)
 	files, _ := filepath.Glob(filepath.Join(migrations, "sql", "*_search_journey_docs.sql"))
@@ -281,6 +286,7 @@ func (j *dataAPIAgentsSearchJourney) scheduledJob(t *testing.T) {
 	if strings.Contains(rows, "old-1") || strings.Contains(rows, "old-2") || !strings.Contains(rows, `"live"`) {
 		t.Fatalf("the cleanup job should delete only the expired sessions: %s", tail(rows, 400))
 	}
+	j.deletedSessionHistory(t)
 	runs := j.tg.ok(t, time.Minute, "data-api", "cron", "runs", j.app, "cleanup").stdout
 	if !strings.Contains(string(runs), "success") {
 		t.Fatalf("cron runs does not show the successful run: %s", tail(string(runs), 400))
@@ -298,6 +304,20 @@ func (j *dataAPIAgentsSearchJourney) scheduledJob(t *testing.T) {
 	crons := j.tg.ok(t, time.Minute, "cron", "list", "--app", j.app).stdout
 	if strings.Contains(string(crons), "/__gregale/jobs/") {
 		t.Fatalf("removed jobs still have crons: %s", tail(string(crons), 400))
+	}
+}
+
+// deletedSessionHistory reads a deleted session's history: the server key
+// sees it, and the delete names the job that made it.
+func (j *dataAPIAgentsSearchJourney) deletedSessionHistory(t *testing.T) {
+	args, _ := json.Marshal(map[string]any{"row_key": map[string]any{"id": "old-1"}})
+	out := j.mcp.callTool(t, "gregale_call_data_function", map[string]any{"app": j.app, "function": "history_journey_sessions", "arguments": json.RawMessage(args)})
+	if !strings.Contains(out, `"op":"delete"`) || !strings.Contains(out, `"actor_access":"cron"`) || !strings.Contains(out, `"actor_job":"cleanup"`) {
+		t.Fatalf("the deleted session's history should show the cleanup job's delete: %s", tail(out, 600))
+	}
+	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
+	if !strings.Contains(shown, "delete") || !strings.Contains(shown, "cleanup") {
+		t.Fatalf("history show does not show the delete by the job: %s", tail(shown, 600))
 	}
 }
 

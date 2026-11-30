@@ -6319,11 +6319,26 @@ var cliCommands = []cliCommand{
 						{Name: "limit", Value: "N", Short: "results per ranking, 1 to 20 (default 5)"},
 						{Name: "show", Value: "COL[,...]", Short: "columns to print per result (default id and the first text column)"},
 					}, Examples: []string{"gregale data-api search test shop-data api.docs \"refund policy\"", "gregale data-api search test shop-data api.docs \"how long do refunds take\" --show id,title --limit 10"}},
-				{Name: "cost", Short: "Show embedding calls, tokens and cost per table", Positionals: []string{"<name>"},
+				{Name: "costs", Short: "Show embedding calls, tokens and cost per table", Positionals: []string{"<name>"},
 					Notes: []string{"Reads the app's AI integrations' usage by the data_api_table tag the runtime adds to every embedding call, indexing and search queries alike."}, Flags: []cliFlag{
 						{Name: "days", Value: "N", Short: "UTC days to sum, ending today, 1 to 31 (default 7)"},
-					}, Examples: []string{"gregale data-api search cost shop-data", "gregale data-api search cost shop-data --days 30"}},
+					}, Examples: []string{"gregale data-api search costs shop-data", "gregale data-api search costs shop-data --days 30"}},
 				{Name: "status", Short: "Show embedding progress the Data API last reported, without waking it", Positionals: []string{"<name>"}, Notes: []string{"Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute."}, Examples: []string{"gregale data-api search status shop-data"}},
+			}},
+			{Name: "history", Short: "Row history: who changed which columns of a row, and when", Subcommands: []cliSub{
+				{Name: "add", Short: "Write a migration recording every change to a table", Positionals: []string{"<schema.table>"}, Notes: []string{
+					"Writes migrations/sql/NNNN_history_<table>.sql: a trigger records inserts, updates (changed columns only) and deletes with who made them (user sub, server key, job, or SQL session) and the request id.",
+					"Read a row's history with <schema>.history_<table>(row_key => '{\"id\": 1}'): callers see the history of rows they can read now; a deleted row's history only server keys and jobs see.",
+					"Vectors and tsvectors are never recorded. The table needs a primary key."}, Flags: []cliFlag{
+					{Name: "exclude", Value: "COLUMNS", Short: "comma-separated columns never recorded, such as password_hash"},
+					{Name: "keep", Value: "DURATION", Short: "delete entries older than this, 1d to 3650d (default: keep forever)"},
+					{Name: "migrations", Value: "DIR", Short: "migration directory whose sql/ receives the file (default ./migrations)"},
+					{Name: "print", Short: "print the migration instead of writing it"},
+				}, Examples: []string{"gregale data-api history add api.orders", "gregale data-api history add api.users --exclude password_hash --keep 365d"}},
+				{Name: "show", Short: "Print a row's history as a timeline of changes", Positionals: []string{"<name>", "<schema.table>", "<col=value>..."}, Notes: []string{
+					"Reads through the MCP data tools as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only)."}, Flags: []cliFlag{
+					{Name: "limit", Value: "N", Short: "entries to show, newest first, 1 to 200 (default 20)"},
+				}, Examples: []string{"gregale data-api history show shop-data api.orders id=42"}},
 			}},
 			{Name: "cron", Short: "Scheduled jobs: call an exposed function on a schedule", Subcommands: []cliSub{
 				{Name: "add", Short: "Schedule a job, or change one", Positionals: []string{"<name>", "<job>"}, Notes: []string{
@@ -6426,18 +6441,18 @@ var cliCommands = []cliCommand{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 					{Name: "no-restart", Short: "store settings without a fresh restart"},
 				}},
-				{Name: "on", Short: "Deliver a table's row changes to a webhook, without code", Positionals: []string{"<name>", "<schema.table>", "[insert|update|delete...]"},
+				{Name: "subscribe", Short: "Deliver a table's row changes to a webhook, without code", Positionals: []string{"<name>", "<schema.table>", "[insert|update|delete...]"},
 					Notes: []string{"An existing webhook of the app for the URL gains the rule (a rule for the same table is replaced); otherwise a webhook for row changes only is created and its signing secret shown once.",
 						"Deliveries are data_api.change events signed, retried and logged like every app webhook. The table must be hooked and change hooks enabled."}, Flags: []cliFlag{
 						{Name: "webhook", Value: "URL", Short: "the URL to deliver changes to (required)"},
 						{Name: "changed", Value: "COL[,...]", Short: "deliver updates only when one of these columns changed"},
 						{Name: "where", Value: "COL=VALUE", Short: "deliver only rows holding this value (repeatable; the old row for deletes)"},
 						{Name: "secret", Value: "SECRET", Short: "signing secret for a new webhook (generated when empty)"},
-					}, Examples: []string{"gregale data-api hooks on shop-data api.orders update --changed status --where status=paid --webhook https://example.com/orders", "gregale data-api hooks on shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/"}},
-				{Name: "off", Short: "Stop delivering a table's row changes to webhooks", Positionals: []string{"<name>", "<schema.table>"},
+					}, Examples: []string{"gregale data-api hooks subscribe shop-data api.orders update --changed status --where status=paid --webhook https://example.com/orders", "gregale data-api hooks subscribe shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/"}},
+				{Name: "unsubscribe", Short: "Stop delivering a table's row changes to webhooks", Positionals: []string{"<name>", "<schema.table>"},
 					Notes: []string{"A webhook left without rules stops receiving row changes; one that received nothing else is deleted."}, Flags: []cliFlag{
 						{Name: "webhook", Value: "URL", Short: "only this webhook (default: every webhook with a rule for the table)"},
-					}, Examples: []string{"gregale data-api hooks off shop-data api.orders"}},
+					}, Examples: []string{"gregale data-api hooks unsubscribe shop-data api.orders"}},
 				{Name: "actions", Short: "List the webhooks that receive row changes and their rules", Positionals: []string{"<name>"}},
 				{Name: "test", Short: "Send a sample change to a webhook to check the receiver", Positionals: []string{"<name>"},
 					Notes: []string{"The delivery is signed and retried like a real one and carries \"test\": true; it matches one of the webhook's rules."}, Flags: []cliFlag{

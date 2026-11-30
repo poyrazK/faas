@@ -202,7 +202,7 @@ func TestDataAPICronAddStoresTheJobAndSchedulesIt(t *testing.T) {
 		t.Fatalf("--alert off: %v %+v", err, fake.alerts)
 	}
 	spec.Alert = []string{"pager"}
-	if _, err := main.DataAPICronAdd(ctx, client, "shop-data", spec); err == nil || !strings.Contains(err.Error(), "gregale channels add") {
+	if _, err := main.DataAPICronAdd(ctx, client, "shop-data", spec); err == nil || !strings.Contains(err.Error(), "gregale alert channel create") {
 		t.Fatalf("unknown channel: %v", err)
 	}
 }

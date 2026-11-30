@@ -115,7 +115,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       const parsed = jobRequest(req.url)
       if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
       return admitted(req, res, async () => {
-        const answer = await jobs.run(parsed)
+        const answer = await jobs.run(parsed, requestID(res))
         markJob(res, { name: parsed.name, function: answer.body.function, error: answer.body.error?.code })
         if (answer.status === 200) return healthResponse(res, 200, answer.body)
         const { code, ...extra } = answer.body
@@ -316,6 +316,9 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         delete claims.gregale_storage
         delete claims.gregale_storage_actor
         claims.gregale_access = access
+        // Row history (ADR-20261130180000) records the request a change came from.
+        delete claims.gregale_request_id
+        claims.gregale_request_id = requestID(res)
         if (serverKeySlot) claims.gregale_server_key = serverKeySlot
         // A caller cannot extend or enable the internal SQL retry deadline.
         delete claims.gregale_sql_deadline

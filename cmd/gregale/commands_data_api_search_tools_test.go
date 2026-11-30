@@ -1,5 +1,5 @@
 // adr: 20261130140000 — data-api search test compares rankings for one query
-// and search cost sums embedding usage per table.
+// and search costs sums embedding usage per table.
 package main_test
 
 import (

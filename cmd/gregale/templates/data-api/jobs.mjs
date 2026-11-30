@@ -31,17 +31,18 @@ export function createJobs(config, { upstreamPort, now = Date.now, monotonic = (
   if (!config.jobs) return null
   const key = new TextEncoder().encode(config.secret.toString('base64url'))
 
-  const token = job => {
+  const token = (job, requestId) => {
     const claims = { role: config.role, exp: Math.ceil(now() / 1000) + Math.ceil(limits.queryMs / 1000) + 5, gregale_access: 'cron', gregale_cron_job: job.name }
+    if (requestId) claims.gregale_request_id = requestId
     if (job.subject !== null) claims.sub = job.subject
     if (config.sqlDeadline) claims.gregale_sql_deadline = { version: 1, expires_at_ms: sqlDeadlineExpiry(now() + limits.queryMs), coordinated_refresh: config.coordinatedRefresh === true }
     if (config.coordinatedRefresh) claims.gregale_serving_fingerprint = config.fingerprint
     return new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(key)
   }
 
-  async function call(job) {
+  async function call(job, requestId) {
     const payload = Buffer.from(JSON.stringify(job.args))
-    const headers = { authorization: `Bearer ${await token(job)}`, accept: 'application/json', 'content-type': 'application/json', 'content-profile': job.schema, 'content-length': String(payload.length) }
+    const headers = { authorization: `Bearer ${await token(job, requestId)}`, accept: 'application/json', 'content-type': 'application/json', 'content-profile': job.schema, 'content-length': String(payload.length) }
     return new Promise(resolve => {
       const request = http.request({ hostname: '127.0.0.1', port: upstreamPort, path: `/rpc/${job.function}`, method: 'POST', signal: AbortSignal.timeout(limits.queryMs), headers }, response => {
         const chunks = []
@@ -63,7 +64,7 @@ export function createJobs(config, { upstreamPort, now = Date.now, monotonic = (
   }
 
   // run answers a job request: { status, body } for the HTTP response.
-  async function run(parsed) {
+  async function run(parsed, requestId = null) {
     const job = config.jobs.get(parsed.name)
     if (!job) return { status: 404, body: { code: 'data_api_job_unknown', detail: `no job ${parsed.name}; add it with gregale data-api cron add` } }
     const fn = `${job.schema}.${job.function}`
@@ -74,7 +75,7 @@ export function createJobs(config, { upstreamPort, now = Date.now, monotonic = (
       return { status: 404, body: { code: 'data_api_job_function_unknown', detail: `the API does not expose ${fn}` } }
     }
     const started = monotonic()
-    const answer = await call(job)
+    const answer = await call(job, requestId)
     const duration = Math.round(monotonic() - started)
     if (answer.status >= 200 && answer.status < 300) {
       return { status: 200, body: { version: 1, job: job.name, function: fn, duration_ms: duration, result: summarizeResult(answer.json) } }
