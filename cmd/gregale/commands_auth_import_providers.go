@@ -51,6 +51,8 @@ type authImportUser struct {
 	provider, legacyID, id string
 	email, phone, hash     string
 	legacy                 map[string]string
+	totp                   string
+	identities             []map[string]string
 	emailOK, phoneOK       bool
 	userMeta, appMeta      map[string]any
 	dropped                []authImportDropped
@@ -134,6 +136,12 @@ func (u *authImportUser) convert() authImportConverted {
 	if len(u.userMeta) > 0 {
 		record["user_metadata"] = u.userMeta
 	}
+	if u.totp != "" {
+		record["totp_secret"] = u.totp
+	}
+	if len(u.identities) > 0 {
+		record["identities"] = u.identities
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		out.Skip = "invalid_record"
@@ -142,6 +150,49 @@ func (u *authImportUser) convert() authImportConverted {
 	out.Record = raw
 	out.Map = authImportMapRow{Provider: u.provider, LegacyID: u.legacyID, ID: u.id, Email: u.email, Phone: u.phone}
 	return out
+}
+
+// addIdentity keeps a social sign-in the Auth app can link (GoTrue's
+// provider name), or reports one it cannot.
+func (u *authImportUser) addIdentity(provider, providerID, email string) {
+	if provider == "" || providerID == "" {
+		return
+	}
+	if !slices.Contains(authImportIdentityProviders, provider) || !authImportProviderID.MatchString(providerID) || len(u.identities) >= api.AuthImportIdentitiesMax {
+		u.drop("identities", "identity_not_imported:"+provider)
+		return
+	}
+	for _, have := range u.identities {
+		if have["provider"] == provider && have["provider_id"] == providerID {
+			return
+		}
+	}
+	identity := map[string]string{"provider": provider, "provider_id": providerID}
+	if email != "" {
+		identity["email"] = email
+	}
+	u.identities = append(u.identities, identity)
+}
+
+// authImportIdentityProviders are the sign-in providers an imported
+// identity may name, as the Auth app accepts them (admin.mjs).
+var (
+	authImportIdentityProviders = []string{"apple", "discord", "facebook", "github", "gitlab", "google"}
+	authImportProviderID        = regexp.MustCompile(`^[A-Za-z0-9._:@|-]{1,255}$`)
+	authImportTOTPSecret        = regexp.MustCompile(`^[A-Z2-7]{16,128}$`)
+	// auth0SocialProviders and cognitoSocialProviders name GoTrue's
+	// provider for each of theirs whose user id is the provider's own.
+	auth0SocialProviders   = map[string]string{"google-oauth2": "google", "github": "github", "apple": "apple", "facebook": "facebook"}
+	cognitoSocialProviders = map[string]string{"Google": "google", "Facebook": "facebook", "SignInWithApple": "apple"}
+)
+
+// normalizeTOTPSecret returns a base32 secret as the Auth app stores it, or "".
+func normalizeTOTPSecret(secret string) string {
+	secret = strings.TrimRight(strings.ToUpper(strings.ReplaceAll(secret, " ", "")), "=")
+	if !authImportTOTPSecret.MatchString(secret) {
+		return ""
+	}
+	return secret
 }
 
 // convertAuthImport reads path as the named provider's export.
@@ -176,7 +227,8 @@ type auth0ExportUser struct {
 	UserMetadata  map[string]any `json:"user_metadata"`
 	AppMetadata   map[string]any `json:"app_metadata"`
 	Identities    []struct {
-		Provider string `json:"provider"`
+		Provider string          `json:"provider"`
+		UserID   json.RawMessage `json:"user_id"`
 	} `json:"identities"`
 }
 
@@ -222,17 +274,42 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		} else if hash, ok := hashes["email:"+strings.ToLower(u.email)]; ok && u.email != "" {
 			u.setHash(hash, "auth0")
 		}
-		provider, _, _ := strings.Cut(row.UserID, "|")
-		social := !slices.Contains(auth0PasswordProviders, provider)
-		for _, identity := range row.Identities {
-			social = social || !slices.Contains(auth0PasswordProviders, identity.Provider)
-		}
-		if social {
-			u.drop("identities", "identities_not_imported")
-		}
+		convertAuth0Identities(u, row)
 		out[i] = u.convert()
 	}
 	return out, nil
+}
+
+// convertAuth0Identities links the social sign-ins an Auth0 user has: its
+// identities, or, when the export left them out, the one its user_id names.
+func convertAuth0Identities(u *authImportUser, row auth0ExportUser) {
+	type identity struct{ provider, id string }
+	var found []identity
+	for _, raw := range row.Identities {
+		var id string
+		if json.Unmarshal(raw.UserID, &id) != nil {
+			var number json.Number
+			if json.Unmarshal(raw.UserID, &number) != nil {
+				continue
+			}
+			id = number.String()
+		}
+		found = append(found, identity{raw.Provider, id})
+	}
+	if len(found) == 0 {
+		provider, id, _ := strings.Cut(row.UserID, "|")
+		found = append(found, identity{provider, id})
+	}
+	for _, each := range found {
+		if slices.Contains(auth0PasswordProviders, each.provider) {
+			continue
+		}
+		if gotrue, ok := auth0SocialProviders[each.provider]; ok {
+			u.addIdentity(gotrue, each.id, u.email)
+		} else {
+			u.drop("identities", "identity_not_imported:"+each.provider)
+		}
+	}
 }
 
 // readAuth0Hashes reads Auth0's password hash export: rows of
@@ -392,8 +469,10 @@ func convertClerkRow(record int, get func(string) string) authImportConverted {
 	default:
 		u.drop("password", "password_hasher_unsupported:"+hasher)
 	}
-	if get("totp_secret") != "" {
-		u.drop("totp_secret", "totp_secret_not_imported")
+	if secret := get("totp_secret"); secret != "" {
+		if u.totp = normalizeTOTPSecret(secret); u.totp == "" {
+			u.drop("totp_secret", "invalid_totp_secret")
+		}
 	}
 	return u.convert()
 }
@@ -471,12 +550,34 @@ func convertCognitoImport(path string) ([]authImportConverted, error) {
 				u.appMeta[custom] = value
 			}
 		}
-		if user.UserStatus == "EXTERNAL_PROVIDER" {
-			u.drop("identities", "identities_not_imported")
-		}
+		convertCognitoIdentities(u, attributes["identities"])
 		out[i] = u.convert()
 	}
 	return out, nil
+}
+
+// convertCognitoIdentities links the social sign-ins in a Cognito user's
+// identities attribute (a JSON array the user pool keeps).
+func convertCognitoIdentities(u *authImportUser, attribute string) {
+	if attribute == "" {
+		return
+	}
+	var identities []struct {
+		UserID       string `json:"userId"`
+		ProviderType string `json:"providerType"`
+		ProviderName string `json:"providerName"`
+	}
+	if json.Unmarshal([]byte(attribute), &identities) != nil {
+		u.drop("identities", "invalid_identities")
+		return
+	}
+	for _, identity := range identities {
+		if gotrue, ok := cognitoSocialProviders[identity.ProviderType]; ok {
+			u.addIdentity(gotrue, identity.UserID, u.email)
+		} else {
+			u.drop("identities", "identity_not_imported:"+identity.ProviderName)
+		}
+	}
 }
 
 // readCognitoUsers accepts list-users output ({"Users": [...]}, as printed

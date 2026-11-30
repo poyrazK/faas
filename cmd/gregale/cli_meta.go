@@ -6121,6 +6121,13 @@ var cliCommands = []cliCommand{
 				{Name: "dry-run", Short: "validate the file without importing"},
 				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 			}, Examples: []string{"gregale auth import shop-auth --file users.jsonl --dry-run", "gregale auth import shop-auth --from clerk --file clerk-users.csv --dry-run", "printf '%s' \"$ADMIN_KEY\" | gregale auth import shop-auth --from auth0 --file users.ndjson --hashes hashes.ndjson --admin-key-stdin"}},
+			{Name: "import-orgs", Short: "Import Auth0 or Clerk organizations with their members and roles", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "from", Value: "auth0|clerk", Req: true, Short: "the export's provider"},
+				{Name: "file", Value: "FILE", Req: true, Short: "organizations with their members (JSON array or JSON Lines)"},
+				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
+				{Name: "dry-run", Short: "convert and check the file without importing"},
+				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
+			}, Examples: []string{"gregale auth import-orgs shop-auth --from clerk --file clerk-orgs.json --dry-run"}},
 			{Name: "legacy", Short: "Check imported users' passwords with the provider they came from, until a cutoff", Subcommands: []cliSub{
 				{Name: "show", Short: "Show the old provider passwords are checked with, and until when", Positionals: []string{"<name>"}},
 				{Name: "set", Short: "Check imported users' passwords with Cognito or Auth0 until a date", Positionals: []string{"<name>"}, Flags: []cliFlag{

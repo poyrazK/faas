@@ -643,6 +643,42 @@ func validateAuthLegacyPassword(raw json.RawMessage) string {
 	return ""
 }
 
+// validateAuthImportExtras mirrors the Auth app's checks of an
+// authenticator secret and social identities (admin.mjs importExtras).
+func validateAuthImportExtras(record map[string]json.RawMessage) string {
+	if value, ok := record["totp_secret"]; ok {
+		var secret string
+		if json.Unmarshal(value, &secret) != nil || normalizeTOTPSecret(secret) == "" {
+			return "invalid_totp_secret"
+		}
+	}
+	value, ok := record["identities"]
+	if !ok {
+		return ""
+	}
+	var identities []map[string]string
+	if json.Unmarshal(value, &identities) != nil || len(identities) > api.AuthImportIdentitiesMax {
+		return "invalid_identities"
+	}
+	seen := map[string]bool{}
+	for _, identity := range identities {
+		for field := range identity {
+			if field != "provider" && field != "provider_id" && field != "email" {
+				return "invalid_identities"
+			}
+		}
+		if !slices.Contains(authImportIdentityProviders, identity["provider"]) {
+			return "unsupported_identity_provider"
+		}
+		key := identity["provider"] + ":" + identity["provider_id"]
+		if !authImportProviderID.MatchString(identity["provider_id"]) || seen[key] {
+			return "invalid_identities"
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
 var (
 	authImportEmail = regexp.MustCompile(`^[^\s@]+@[^\s@]+$`)
 	authImportUUID  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -657,7 +693,7 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	}
 	for field := range record {
 		switch field {
-		case "id", "email", "phone", "password_hash", "legacy_password", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
+		case "id", "email", "phone", "password_hash", "legacy_password", "totp_secret", "identities", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
 		default:
 			return "unknown_field"
 		}
@@ -689,6 +725,9 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 		if code := validateAuthLegacyPassword(value); code != "" {
 			return code
 		}
+	}
+	if code := validateAuthImportExtras(record); code != "" {
+		return code
 	}
 	for _, field := range []string{"email_confirmed", "phone_confirmed"} {
 		if value, ok := record[field]; ok {

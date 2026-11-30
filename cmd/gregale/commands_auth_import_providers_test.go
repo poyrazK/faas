@@ -82,13 +82,16 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	if legacy, _ := bob["legacy_password"].(map[string]any); legacy["hasher"] != "pbkdf2_sha256" || legacy["digest"] != "pbkdf2_sha256$720000$salt$hash" || bob["email_confirmed"] != false {
 		t.Fatalf("bob = %v", bob)
 	}
+	if bob["totp_secret"] != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("bob's authenticator secret = %v", bob["totp_secret"])
+	}
 	if dee := (*users)[3]; dee["password_hash"] != "$fbscrypt$v=1,n=14,r=8,p=1,ss=Bw==,sk=c2lnbmVy$c2FsdA==$aGFzaA==" {
 		t.Fatalf("dee = %v", dee)
 	}
 	if _, ok := phoneOnly["email"]; ok || phoneOnly["phone"] != "+442071838750" {
 		t.Fatalf("phone-only = %v", phoneOnly)
 	}
-	for _, want := range []string{"Imported 5 of 5 users", "3 users with a password from clerk", "left out password (password_hasher_unsupported:sha1_custom): 1 records, first 5", "left out totp_secret (totp_secret_not_imported): 1 records, first 2", "ID mapping: " + path + ".gregale-ids.csv"} {
+	for _, want := range []string{"Imported 5 of 5 users", "3 users with a password from clerk", "left out password (password_hasher_unsupported:sha1_custom): 1 records, first 5",  "ID mapping: " + path + ".gregale-ids.csv"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
@@ -136,7 +139,7 @@ func TestAuthImportFromAuth0MatchesHashesAndReportsSocialAndBlockedUsers(t *test
 	if result.Records != 4 || result.WithPassword != 2 || len(result.Skipped) != 1 || result.Skipped[0].Code != "blocked_user" || result.Skipped[0].Record != 3 {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(result.Dropped) != 1 || result.Dropped[0].Record != 2 || result.Dropped[0].Code != "identities_not_imported" || result.MapFile != mapOut {
+	if len(result.Dropped) != 0 || result.MapFile != mapOut {
 		t.Fatalf("dropped = %+v map=%q", result.Dropped, result.MapFile)
 	}
 	mapping, err := os.ReadFile(mapOut)
@@ -157,7 +160,8 @@ func TestAuthImportFromCognitoKeepsTheSubAsTheID(t *testing.T) {
                 {"Name": "email", "Value": "ann@example.test"},
                 {"Name": "email_verified", "Value": "true"},
                 {"Name": "given_name", "Value": "Ann"},
-                {"Name": "custom:tenant", "Value": "acme"}
+                {"Name": "custom:tenant", "Value": "acme"},
+                {"Name": "identities", "Value": "[{\"userId\":\"10987\",\"providerName\":\"Google\",\"providerType\":\"Google\"},{\"userId\":\"x\",\"providerName\":\"Corp\",\"providerType\":\"SAML\"}]"}
             ],
             "Enabled": true,
             "UserStatus": "CONFIRMED"
@@ -178,7 +182,10 @@ func TestAuthImportFromCognitoKeepsTheSubAsTheID(t *testing.T) {
 	if meta := ann["app_metadata"].(map[string]any); meta["tenant"] != "acme" || meta["legacy_id"] != "ann" || meta["legacy_provider"] != "cognito" {
 		t.Fatalf("app_metadata = %v", meta)
 	}
-	if !strings.Contains(out.String(), "0 users with a password from cognito") {
+	if identities, _ := ann["identities"].([]any); len(identities) != 1 || identities[0].(map[string]any)["provider_id"] != "10987" || identities[0].(map[string]any)["provider"] != "google" {
+		t.Fatalf("identities = %v", ann["identities"])
+	}
+	if !strings.Contains(out.String(), "0 users with a password from cognito") || !strings.Contains(out.String(), "left out identities (identity_not_imported:Corp)") {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
@@ -216,5 +223,92 @@ func TestAuthImportValidatesLegacyPasswords(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "record 1:") {
 		t.Fatalf("a valid legacy password was refused:\n%s", out.String())
+	}
+}
+
+func TestAuthImportFromAuth0LinksSocialIdentities(t *testing.T) {
+	users := fakeAuthImport(t)
+	path := writeImportFile(t, "auth0.ndjson", strings.Join([]string{
+		`{"user_id":"google-oauth2|1093","email":"g@example.test","email_verified":true,"identities":[{"provider":"google-oauth2","user_id":"1093"},{"provider":"github","user_id":583231}]}`,
+		`{"user_id":"windowslive|abc","email":"w@example.test"}`,
+	}, "\n"))
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("import = %d\n%s", code, out.String())
+	}
+	identities, _ := (*users)[0]["identities"].([]any)
+	if len(identities) != 2 || identities[1].(map[string]any)["provider_id"] != "583231" || identities[0].(map[string]any)["email"] != "g@example.test" {
+		t.Fatalf("identities = %v", (*users)[0]["identities"])
+	}
+	if _, ok := (*users)[1]["identities"]; ok || !strings.Contains(out.String(), "left out identities (identity_not_imported:windowslive): 1 records, first 2") {
+		t.Fatalf("windowslive user = %v\n%s", (*users)[1], out.String())
+	}
+}
+
+func TestAuthImportOrgsFromClerkMapsMembersRolesAndIDs(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	var sent []map[string]any
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		var body struct {
+			Organizations []map[string]any `json:"organizations"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sent = append(sent, body.Organizations...)
+		recorder := httptest.NewRecorder()
+		if r.URL.Path != "/admin/v1/orgs/import" {
+			recorder.WriteHeader(http.StatusNotFound)
+			return recorder.Result(), nil
+		}
+		main.WriteJSONTest(recorder, map[string]any{"created": 1, "existing": 0, "skipped": []any{map[string]any{"index": 1, "code": "slug_taken"}}, "members": map[string]any{"added": 2, "missing": 1, "defaulted_role": 1}})
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldStdin := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldStdin })
+	path := writeImportFile(t, "orgs.json", `{"data":[
+		{"id":"org_1","name":"Acme Inc","slug":"acme","memberships":[{"role":"org:admin","public_user_data":{"user_id":"user_a"}},{"role":"org:Billing Lead","public_user_data":{"user_id":"user_b"}},{"role":"org:member","public_user_data":{"user_id":"user_c"}}]},
+		{"id":"org_2","name":"Globex","slug":"","memberships":[]},
+		{"name":"no id"}
+	]}`)
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "clerk", "--file", path, "--admin-key-stdin"}); code != 1 {
+		t.Fatalf("import-orgs = %d (one record is invalid)\n%s", code, out.String())
+	}
+	if len(sent) != 2 {
+		t.Fatalf("sent %d organizations", len(sent))
+	}
+	acme := sent[0]
+	members := acme["members"].([]any)
+	if acme["id"] != importID("clerk", "org:org_1") || acme["slug"] != "acme" || acme["name"] != "Acme Inc" || len(members) != 3 {
+		t.Fatalf("acme = %v", acme)
+	}
+	if first := members[0].(map[string]any); first["user_id"] != importID("clerk", "user_a") || first["role"] != "admin" || members[1].(map[string]any)["role"] != "billing_lead" {
+		t.Fatalf("members = %v", members)
+	}
+	if sent[1]["slug"] != "globex" {
+		t.Fatalf("globex slug = %v", sent[1]["slug"])
+	}
+	for _, want := range []string{"Imported 1 organizations (0 already here) with 2 members", "1 members were not found", "1 members got the member role", "record 2: slug_taken", "record 3: invalid_record", "ID mapping: " + path + ".gregale-ids.csv"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestAuthImportOrgsFromAuth0DryRunListsRoles(t *testing.T) {
+	resetJSONEnv(t)
+	path := writeImportFile(t, "orgs.ndjson", `{"id":"org_x1","name":"acme","display_name":"Acme","members":[{"user_id":"auth0|1","roles":[{"id":"rol_1","name":"Admin"}]},{"user_id":"auth0|2","roles":[]}]}`)
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "auth0", "--file", path, "--dry-run"}); code != 0 {
+		t.Fatalf("dry run = %d\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "Checked 1 organizations: 1 would be imported with 2 members") || !strings.Contains(out.String(), "roles used: admin, member") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if _, err := os.Stat(path + ".gregale-ids.csv"); err == nil {
+		t.Fatal("a dry run wrote the mapping without --map-out")
 	}
 }

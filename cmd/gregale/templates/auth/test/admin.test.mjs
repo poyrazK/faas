@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { once } from 'node:events'
-import { adminKeyHashes, adminKeySummary, createAdminHandler, deleteOwnAccount, importRecord, keyAllows, newAdminKey, requiredScope, serviceToken, signingKey } from '../admin.mjs'
+import { adminKeyHashes, adminKeySummary, createAdminHandler, deleteOwnAccount, importExtras, importRecord, keyAllows, newAdminKey, requiredScope, serviceToken, signingKey } from '../admin.mjs'
 import { createServer, goTrueAdminPath } from '../server.mjs'
 
 const user = '0b5f2f0e-7a51-4d8f-8a3a-5c1b9d2e6f70'
@@ -85,6 +85,10 @@ test('validates import records and refuses plain-text passwords', () => {
     [{ email: 'not-an-email' }, 'invalid_email'],
     [{ user_metadata: { name: 'A' } }, 'missing_email_or_phone'],
     [{ phone: '2025550123' }, 'invalid_phone'],
+    [{ email: 'a@example.test', totp_secret: 'not base32!' }, 'invalid_totp_secret'],
+    [{ email: 'a@example.test', identities: [{ provider: 'myspace', provider_id: '1' }] }, 'unsupported_identity_provider'],
+    [{ email: 'a@example.test', identities: [{ provider: 'google', provider_id: '1' }, { provider: 'google', provider_id: '1' }] }, 'invalid_identities'],
+    [{ email: 'a@example.test', identities: [{ provider: 'google', provider_id: '1', token: 'x' }] }, 'invalid_identities'],
     [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }, password_hash: bcrypt }, 'conflicting_password'],
     [{ email: 'a@example.test', legacy_password: { hasher: 'crc32', digest: 'abc' } }, 'unsupported_legacy_hasher'],
     [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: 'abc' } }, 'invalid_legacy_digest'],
@@ -117,7 +121,8 @@ function fakeAdmin(handlers) {
 
 function fakePool(answer) {
   const log = []
-  return { log, query: async (sql, args) => { log.push({ sql, args }); return answer(sql, args) } }
+  const query = async (sql, args) => { log.push({ sql, args }); return answer(sql, args) }
+  return { log, query, connect: async () => ({ query, release() {} }) }
 }
 
 async function serve(t, { admin, pool, keys }) {
@@ -346,4 +351,19 @@ test('keeps an imported legacy password beside the new user, or undoes the user'
   result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'b@example.test', legacy_password: legacy }] } })
   assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'auth_unavailable' }] })
   assert.deepEqual(calls.at(-1), { method: 'DELETE', path: `/admin/users/${user}`, body: undefined })
+})
+
+test('imports an authenticator secret and social identities beside the user', async t => {
+  assert.deepEqual(importExtras({ totp_secret: 'jbsw y3dp ehpk 3pxp', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] }),
+    { totp: 'JBSWY3DPEHPK3PXP', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] })
+  const { key, hash } = newAdminKey()
+  const { admin } = fakeAdmin([[/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })]])
+  const pool = fakePool(() => ({ rows: [] }))
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', totp_secret: 'JBSWY3DPEHPK3PXP', identities: [{ provider: 'github', provider_id: '583231' }] }] } })
+  assert.deepEqual(result.body, { created: 1, skipped: [] })
+  const statements = pool.log.map(q => q.sql.trim().split(/\s+/).slice(0, 3).join(' '))
+  assert.deepEqual(statements, ['BEGIN', 'INSERT INTO auth.mfa_factors', 'INSERT INTO auth.identities', 'COMMIT'])
+  assert.deepEqual(pool.log[1].args, [user, 'JBSWY3DPEHPK3PXP'])
+  assert.deepEqual(pool.log[2].args, [user, 'github', '583231', '{"sub":"583231"}'])
 })

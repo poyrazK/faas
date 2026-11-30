@@ -1694,13 +1694,22 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
   `user_metadata`. Auth0 `app_metadata`, Clerk `public_metadata` and Cognito
   `custom:` attributes (without the prefix) go to `app_metadata`.
 - **Skipped.** Blocked Auth0 users and disabled Cognito users are skipped.
+- **Authenticator apps.** Clerk's `totp_secret` becomes a verified
+  authenticator-app factor, so those users keep their second step. Cognito
+  never exports these secrets.
+- **Social sign-ins.** Google, GitHub, Apple and Facebook sign-ins from
+  Auth0 and Cognito are linked, so the user's next sign-in with that
+  provider finds their account. Turn the provider on first
+  (`gregale auth providers enable`), with your own client ID for it.
 - **Left out, and listed by `--dry-run`:**
-  - other password hashes (such as Clerk's PBKDF2), whose users sign in with
-    a code, a link or a password reset;
-  - authenticator-app secrets;
-  - social sign-ins, which link again by verified email the first time the
-    user signs in with that provider;
+  - password hashes in other formats, whose users reset their password;
+  - other sign-in providers, such as enterprise connections;
   - Clerk `private_metadata`.
+
+A file in Gregale's own format can carry these as `"totp_secret": "JBSWY3DPEHPK3PXP"`
+and `"identities": [{"provider": "google", "provider_id": "1093…", "email": "ada@example.com"}]`
+(at most 10; providers `apple`, `discord`, `facebook`, `github`, `gitlab`,
+`google`).
 
 Clerk's PBKDF2, SHA-256 and MD5 digests, and Firebase scrypt, are kept.
 Firebase scrypt becomes a hash GoTrue verifies. The others are checked at
@@ -1759,6 +1768,38 @@ printf '%s' "$ADMIN_KEY" | gregale auth legacy send-resets shop-auth --admin-key
   stop does not email anyone twice.
 - **Afterwards.** The command stops checking passwords with the old
   provider, unless you pass `--keep-legacy`.
+
+### Organizations from Auth0 or Clerk
+
+Import users first, then their organizations:
+
+```sh
+gregale auth import-orgs shop-auth --from clerk --file clerk-orgs.json --dry-run
+printf '%s' "$ADMIN_KEY" | gregale auth import-orgs shop-auth --from clerk --file clerk-orgs.json --admin-key-stdin
+```
+
+The file is a JSON array, or JSON Lines, of organizations as each
+provider's API returns them, with each organization's members added:
+
+- **Auth0.** Organizations from `GET /api/v2/organizations`, each with a
+  `members` array from `GET /api/v2/organizations/{id}/members`. Each
+  member's `roles` come from `GET /api/v2/organizations/{id}/members/{user}/roles`.
+- **Clerk.** Organizations from `GET /v1/organizations`, a `{"data": [...]}`
+  page is fine, each with a `memberships` array from
+  `GET /v1/organizations/{id}/memberships`.
+
+How the import maps them:
+
+- **IDs.** Each organization gets an ID derived from its old one, like
+  users, and the mapping is written to `FILE.gregale-ids.csv`.
+- **Slugs.** A slug comes from Auth0's `name` or Clerk's `slug`. A slug
+  another organization already has is reported as `slug_taken`.
+- **Roles.** Roles become role names: `org:admin` becomes `admin`, and
+  `Billing Lead` becomes `billing_lead`. `--dry-run` lists the roles used.
+  Define any your app lacks in its authorization config first. A role the
+  app does not define becomes `member`, and is counted.
+- **Re-running.** Running the command again is safe: it adds only the
+  members still missing, such as users imported since.
 
 ## Current limits
 

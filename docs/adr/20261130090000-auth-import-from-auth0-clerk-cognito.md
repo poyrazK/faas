@@ -179,6 +179,24 @@ the old provider is being retired.
 3. Auth0's support export can carry MFA secrets too: `--hashes` reads them
    once this slice lands.
 
+As built (2026-11-30):
+
+1. **Social identities.** Only providers whose user id at the old provider
+   is the provider's own subject are linked: Google, GitHub, Apple,
+   Facebook (and Discord and GitLab in Gregale's own format). Others are
+   reported.
+2. **Organizations.**
+   - They need no migration. Their ids are UUIDv5 of
+     `<provider>:org:<old id>`, and the old id is kept in the mapping file
+     rather than on the row.
+   - Members are named by their imported user ids, which the CLI derives,
+     so users are imported first.
+   - A role the app does not define is not created, since roles are the
+     app's declarative `AUTH_AUTHZ`. Those members get `member` and are
+     counted, so the owner defines the role and changes them.
+3. **Auth0 MFA secrets.** Their export format is not documented. They stay
+   unsupported until a sample is available.
+
 Command naming: `gregale auth import` takes the app name as its only
 positional, so the later commands are `gregale auth legacy …` and
 `gregale auth import-orgs` rather than `auth import` subcommands.

@@ -3,6 +3,7 @@ import http from 'node:http'
 import { gotrue, limits } from './config.mjs'
 import { legacyDigestError, legacyResets } from './legacy.mjs'
 import { loadEmailTemplates } from './email.mjs'
+import { importOrgs } from './orgimport.mjs'
 import { createTestSession } from './testusers.mjs'
 import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } from './authz.mjs'
 import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
@@ -233,7 +234,7 @@ const hashFormats = [/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/, /^\$argon2(id|i|d)\
 // an email, an E.164 phone number, or both.
 export function importRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) throw new HTTPError(400, 'invalid_record')
-  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'legacy_password', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
+  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'legacy_password', 'totp_secret', 'identities', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
   if (Object.keys(record).some(k => !allowed.has(k))) throw new HTTPError(400, 'unknown_field')
   const { id, email, phone, password_hash: hash, email_confirmed: confirmed, phone_confirmed: phoneConfirmed, user_metadata: userMetadata, app_metadata: appMetadata } = record
   if (email === undefined && phone === undefined) throw new HTTPError(400, 'missing_email_or_phone')
@@ -243,6 +244,7 @@ export function importRecord(record) {
   if (hash !== undefined && (typeof hash !== 'string' || hash.length > 512 || !hashFormats.some(f => f.test(hash)))) throw new HTTPError(400, 'unsupported_password_hash')
   if (hash !== undefined && record.legacy_password !== undefined) throw new HTTPError(400, 'conflicting_password')
   importLegacyPassword(record)
+  importExtras(record)
   if (confirmed !== undefined && typeof confirmed !== 'boolean') throw new HTTPError(400, 'invalid_email_confirmed')
   if (phoneConfirmed !== undefined && typeof phoneConfirmed !== 'boolean') throw new HTTPError(400, 'invalid_phone_confirmed')
   for (const [name, value] of [['user_metadata', userMetadata], ['app_metadata', appMetadata]]) {
@@ -267,6 +269,35 @@ export function importLegacyPassword(record) {
   return { hasher: legacy.hasher, digest: legacy.digest }
 }
 
+// importIdentityProviders are the sign-in providers an imported identity
+// may name: GoTrue's, whose provider_id the old provider's id matches.
+export const importIdentityProviders = Object.freeze(['apple', 'discord', 'facebook', 'github', 'gitlab', 'google'])
+
+// importExtras returns what a record adds beside the GoTrue user
+// (ADR-20261130090000 slice 4): an authenticator-app secret, kept as a
+// verified TOTP factor, and identities a social sign-in finds the user by.
+export function importExtras(record) {
+  let totp = null
+  if (record.totp_secret !== undefined) {
+    if (typeof record.totp_secret !== 'string') throw new HTTPError(400, 'invalid_totp_secret')
+    totp = record.totp_secret.replaceAll(' ', '').toUpperCase().replace(/=+$/, '')
+    if (!/^[A-Z2-7]{16,128}$/.test(totp)) throw new HTTPError(400, 'invalid_totp_secret')
+  }
+  const identities = record.identities ?? []
+  if (!Array.isArray(identities) || identities.length > limits.importIdentities) throw new HTTPError(400, 'invalid_identities')
+  const seen = new Set()
+  for (const identity of identities) {
+    if (!identity || typeof identity !== 'object' || Object.keys(identity).some(k => !['provider', 'provider_id', 'email'].includes(k))) throw new HTTPError(400, 'invalid_identities')
+    if (!importIdentityProviders.includes(identity.provider)) throw new HTTPError(400, 'unsupported_identity_provider')
+    if (typeof identity.provider_id !== 'string' || !/^[A-Za-z0-9._:@|-]{1,255}$/.test(identity.provider_id)) throw new HTTPError(400, 'invalid_identities')
+    if (identity.email !== undefined && (typeof identity.email !== 'string' || identity.email.length > 320 || !/^[^\s@]+@[^\s@]+$/.test(identity.email))) throw new HTTPError(400, 'invalid_identities')
+    const key = `${identity.provider}:${identity.provider_id}`
+    if (seen.has(key)) throw new HTTPError(400, 'invalid_identities')
+    seen.add(key)
+  }
+  return { totp, identities: identities.map(({ provider, provider_id: id, email }) => ({ provider, provider_id: id, ...(email ? { email } : {}) })) }
+}
+
 // importKeys are the values two records of one batch must not share.
 function importKeys(record) {
   return [
@@ -289,7 +320,7 @@ async function importUsers(admin, users, pool) {
       const keys = importKeys(record)
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
-      return { index, record, legacy: importLegacyPassword(user) }
+      return { index, record, legacy: importLegacyPassword(user), extras: importExtras(user) }
     } catch (err) {
       skipped.push({ index, code: err.code })
       return null
@@ -298,11 +329,11 @@ async function importUsers(admin, users, pool) {
   let next = 0
   const worker = async () => {
     while (next < records.length) {
-      const { index, record, legacy } = records[next++]
+      const { index, record, legacy, extras } = records[next++]
       try {
         const response = await admin('POST', '/admin/users', record)
         if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: goTrueError(response).code })
-        else if (!legacy || await storeLegacyPassword(admin, pool, response.data?.id, legacy)) created++
+        else if (await storeImportExtras(admin, pool, response.data?.id, legacy, extras)) created++
         else skipped.push({ index, code: 'auth_unavailable' })
       } catch (err) {
         if (err instanceof HTTPError && err.status === 503) throw err
@@ -314,18 +345,37 @@ async function importUsers(admin, users, pool) {
   return { created, skipped: skipped.sort((a, b) => a.index - b.index) }
 }
 
-// storeLegacyPassword keeps a just-created user's legacy password. A user
-// whose digest could not be kept is deleted again, so re-running the import
-// creates them with it rather than reporting email_exists.
-async function storeLegacyPassword(admin, pool, id, { hasher, digest }) {
+// storeImportExtras keeps what a just-created user brought beside the
+// GoTrue user, in one transaction: a legacy password, an authenticator-app
+// secret (a verified TOTP factor, which GoTrue then asks for at sign-in) and
+// social identities. A user whose extras could not be kept is deleted again,
+// so re-running the import creates them whole rather than reporting
+// email_exists.
+async function storeImportExtras(admin, pool, id, legacy, { totp, identities }) {
+  if (!legacy && !totp && identities.length === 0) return true
+  let client = null
   try {
     if (!uuid.test(id ?? '')) throw new Error('GoTrue returned no user id')
-    await pool.query('INSERT INTO gregale_auth.legacy_passwords (user_id, hasher, digest) VALUES ($1, $2, $3)', [id, hasher, digest])
+    client = await pool.connect()
+    await client.query('BEGIN')
+    if (legacy) await client.query('INSERT INTO gregale_auth.legacy_passwords (user_id, hasher, digest) VALUES ($1, $2, $3)', [id, legacy.hasher, legacy.digest])
+    if (totp) {
+      await client.query(`INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, secret, created_at, updated_at)
+        VALUES (gen_random_uuid(), $1, 'Imported authenticator', 'totp', 'verified', $2, now(), now())`, [id, totp])
+    }
+    for (const identity of identities) {
+      await client.query(`INSERT INTO auth.identities (id, user_id, provider, provider_id, identity_data, created_at, updated_at)
+        VALUES (gen_random_uuid(), $1, $2, $3, $4::jsonb, now(), now())`, [id, identity.provider, identity.provider_id, JSON.stringify({ sub: identity.provider_id, ...(identity.email ? { email: identity.email } : {}) })])
+    }
+    await client.query('COMMIT')
     return true
   } catch (err) {
-    console.error(JSON.stringify({ level: 'error', event: 'legacy_password_store_failed', sqlstate: err?.code ?? null }))
+    await client?.query('ROLLBACK').catch(() => {})
+    console.error(JSON.stringify({ level: 'error', event: 'import_extras_store_failed', sqlstate: err?.code ?? null }))
     if (uuid.test(id ?? '')) await admin('DELETE', `/admin/users/${id}`).catch(() => {})
     return false
+  } finally {
+    client?.release()
   }
 }
 
@@ -442,6 +492,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
       ORDER BY o.created_at DESC, o.id LIMIT $3 OFFSET $4`, [search, likePattern(search), perPage, (page - 1) * perPage])
     return [200, { organizations: rows.map(({ total, ...org }) => org), total: rows[0]?.total ?? 0, page, per_page: perPage }]
   }
+  if (path === '/orgs/import' && method === 'POST') return [200, await importOrgs(pool, body?.organizations)]
   if (parts[0] === 'orgs' && parts.length === 3 && parts[2] === 'audit-log' && method === 'GET') {
     if (!uuid.test(parts[1])) throw new HTTPError(400, 'invalid_id')
     const { at, id, limit } = auditPage(url.searchParams)

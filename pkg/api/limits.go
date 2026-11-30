@@ -18567,6 +18567,11 @@ const (
 	// AuthLegacyResetBatch is how many reset links one `gregale auth legacy
 	// send-resets` request to the Auth app emails.
 	AuthLegacyResetBatch = 50
+	// AuthImportIdentitiesMax bounds the social identities one imported
+	// user brings; AuthOrgImportMembersMax bounds the members one imported
+	// organization brings (`gregale auth import-orgs`).
+	AuthImportIdentitiesMax = 10
+	AuthOrgImportMembersMax = 1000
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4
