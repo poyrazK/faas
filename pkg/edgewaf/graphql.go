@@ -3,6 +3,8 @@ package edgewaf
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"mime"
 	"net/url"
 	"strings"
@@ -17,9 +19,10 @@ import (
 // 942190, 932235 and 942290 read as an attack; what a client can inject is
 // in the values. Each query text becomes the string literals it contains;
 // variables, operationName and extensions are kept as sent. The gateway
-// marks a sample GraphQL only for a GraphQL endpoint (s.GraphQL), where the
-// server rejects any name outside its schema, so dropping names loses no
-// attack surface; text that is not GraphQL is scored as sent. A URI the
+// marks a sample GraphQL only for a GraphQL endpoint's path (s.GraphQL,
+// never from the client's Content-Type), where the server rejects any name
+// outside its schema and ignores comments, so dropping them loses no attack
+// surface; text that is not GraphQL is scored as sent. A URI the
 // check would not score whole is left alone, so it is still reported as
 // uninspected.
 func graphqlValues(s gateway.WAFSample) gateway.WAFSample {
@@ -46,7 +49,7 @@ func graphqlValues(s gateway.WAFSample) gateway.WAFSample {
 		body = literalsJSON(literals)
 	case jsonMediaType(mediaType):
 		var ok bool
-		if body, ok = graphqlJSONBody(s.Body); !ok {
+		if body, ok = graphqlJSONBody(s.Body, s.BodyTruncated); !ok {
 			return s
 		}
 	default:
@@ -106,12 +109,14 @@ func graphqlURI(uri string) string {
 
 // graphqlJSONBody rewrites a GraphQL-over-HTTP JSON body (one request
 // object, or a batch array of them): each "query" string becomes an array
-// of its string literals and the other members are kept. A body cut short
-// (a check reads a prefix) keeps what it holds: a member cut inside its
-// value is kept as a string of its raw bytes, so its content is still
-// scored. A body that holds no query string is not GraphQL-shaped and is
-// returned as is (ok=false).
-func graphqlJSONBody(body []byte) ([]byte, bool) {
+// of its string literals and the other members are kept. A body the check
+// cut short (truncated) keeps what it holds: a member cut inside its value
+// is kept as a string of its raw bytes, so its content is still scored.
+// Every other byte must be read: a body that is not GraphQL-shaped (no
+// query string), is not valid JSON, or holds anything after its value is
+// returned as is (ok=false) and scored as sent, so nothing a lenient
+// parser behind the gateway might read goes unscored.
+func graphqlJSONBody(body []byte, truncated bool) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -122,48 +127,78 @@ func graphqlJSONBody(body []byte) ([]byte, bool) {
 	found := false
 	switch tok {
 	case json.Delim('{'):
-		found = graphqlObject(dec, body, &out)
+		found, err = graphqlObject(dec, body, &out)
 	case json.Delim('['):
-		out.WriteByte('[')
-		for i := 0; dec.More(); i++ {
-			t, err := dec.Token()
-			if err != nil {
-				break // cut short: keep the requests read so far
-			}
-			if t != json.Delim('{') {
-				return body, false
-			}
-			if i > 0 {
-				out.WriteByte(',')
-			}
-			if graphqlObject(dec, body, &out) {
-				found = true
-			}
-		}
-		out.WriteByte(']')
+		found, err = graphqlBatch(dec, body, &out)
 	default:
 		return body, false
 	}
 	if !found {
 		return body, false
 	}
+	if err != nil {
+		if !truncated || !cutShort(err) {
+			return body, false
+		}
+		return out.Bytes(), true
+	}
+	if rest := body[dec.InputOffset():]; len(bytes.TrimSpace(rest)) > 0 {
+		return body, false
+	}
 	return out.Bytes(), true
 }
 
+// cutShort reports whether a decoder error is the body ending early.
+func cutShort(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// graphqlBatch copies a batch array (its '[' already read) to out.
+func graphqlBatch(dec *json.Decoder, body []byte, out *bytes.Buffer) (found bool, err error) {
+	out.WriteByte('[')
+	defer out.WriteByte(']')
+	for i := 0; ; i++ {
+		t, err := dec.Token()
+		if err != nil {
+			return found, err
+		}
+		if t == json.Delim(']') {
+			return found, nil
+		}
+		if t != json.Delim('{') {
+			return false, errNotGraphQL
+		}
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		f, err := graphqlObject(dec, body, out)
+		found = found || f
+		if err != nil {
+			return found, err
+		}
+	}
+}
+
+var errNotGraphQL = errors.New("not a GraphQL request")
+
 // graphqlObject copies one object's members (its '{' already read) to out,
 // the query string replaced by its literals, and closes it. It reports
-// whether the object held a query string.
-func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found bool) {
+// whether the object held a query string, and the error that stopped it
+// before the object's end.
+func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found bool, err error) {
 	out.WriteByte('{')
 	defer out.WriteByte('}')
 	for n := 0; ; n++ {
 		keyTok, err := dec.Token()
-		if err != nil || keyTok == json.Delim('}') {
-			return found
+		if err != nil {
+			return found, err
+		}
+		if keyTok == json.Delim('}') {
+			return found, nil
 		}
 		key, ok := keyTok.(string)
 		if !ok {
-			return found
+			return found, errNotGraphQL
 		}
 		if n > 0 {
 			out.WriteByte(',')
@@ -172,12 +207,16 @@ func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found boo
 		out.WriteByte(':')
 		valueAt := dec.InputOffset()
 		if key == "query" {
-			if text, ok := nextString(dec, body, valueAt); ok {
+			text, isString, err := nextString(dec, body, valueAt)
+			if isString {
 				found = true
 				if literals, ok := graphqlLiterals(text); ok {
 					out.Write(literalsJSON(literals))
 				} else {
 					writeJSONString(out, text)
+				}
+				if err != nil {
+					return found, err
 				}
 				continue
 			}
@@ -186,25 +225,26 @@ func graphqlObject(dec *json.Decoder, body []byte, out *bytes.Buffer) (found boo
 		if err := dec.Decode(&raw); err != nil {
 			// Cut inside the value: keep its raw bytes as a string.
 			writeJSONString(out, strings.TrimLeft(string(body[valueAt:]), " \t\r\n:"))
-			return found
+			return found, err
 		}
 		out.Write(raw)
 	}
 }
 
-// nextString reads the next value as a string. A string cut short by the
-// end of the body is returned as far as it goes.
-func nextString(dec *json.Decoder, body []byte, at int64) (string, bool) {
+// nextString reads the next value as a string (isString). A string cut
+// short by the end of the body is returned as far as it goes, with the
+// decoder's error.
+func nextString(dec *json.Decoder, body []byte, at int64) (text string, isString bool, err error) {
 	rest := strings.TrimLeft(string(body[at:]), " \t\r\n:")
 	if !strings.HasPrefix(rest, `"`) {
-		return "", false
+		return "", false, nil
 	}
 	tok, err := dec.Token()
-	if err == nil {
-		s, ok := tok.(string)
-		return s, ok
+	if err != nil {
+		return partialJSONString(rest), true, err
 	}
-	return partialJSONString(rest), true
+	s, ok := tok.(string)
+	return s, ok, nil
 }
 
 // partialJSONString decodes a JSON string cut before its closing quote,
@@ -306,11 +346,19 @@ func literalsJSON(literals []string) []byte {
 	if literals == nil {
 		literals = []string{}
 	}
-	b, _ := json.Marshal(literals)
-	return b
+	return marshalRaw(literals)
 }
 
 func writeJSONString(out *bytes.Buffer, s string) {
-	b, _ := json.Marshal(s)
-	out.Write(b)
+	out.Write(marshalRaw(s))
+}
+
+// marshalRaw encodes v as JSON without escaping <, > and &, so rules that
+// read the raw request body see an injected tag as sent.
+func marshalRaw(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }

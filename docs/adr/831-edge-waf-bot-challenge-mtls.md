@@ -1806,12 +1806,16 @@ SQL injection in that route's values.
   strings, decoded. Names, numbers, punctuation and comments are dropped.
   `variables`, `operationName` and `extensions` are kept as sent.
 - A GraphQL endpoint is a path in `api.EdgeWAFGraphQLDefaultPaths`
-  (`/graphql`, `/api/graphql`), a path in the rule's new `graphql_paths`
-  (exact paths, at most `api.MaxEdgeWAFGraphQLPaths`, trailing slash
-  ignored; CLI `--waf-graphql-paths`), or any request whose body is sent as
-  `application/graphql`. The user chose detection plus configuration
-  (2026-11-30): automatic for the usual paths and the GraphQL media type,
-  `graphql_paths` for anything else.
+  (`/graphql`, `/api/graphql`) or in the rule's new `graphql_paths` (exact
+  decoded paths with no `%`-escapes or white space, at most
+  `api.MaxEdgeWAFGraphQLPaths`, trailing slashes ignored; CLI
+  `--waf-graphql-paths`). The user chose detection plus configuration
+  (2026-11-30). The first draft also treated any `application/graphql`
+  body as GraphQL; review dropped that, because a client picks its own
+  `Content-Type`, and on a REST route it would have stopped the check
+  scoring the `query` URL parameter's names and comments. The path decides;
+  on a GraphQL path an `application/graphql` body is still read as a
+  query.
 - Dropping names loses no attack surface on a real GraphQL server, which
   rejects any name outside its schema before a resolver runs. A path that
   only looks like GraphQL is the risk, so query text holding a byte GraphQL
@@ -1825,19 +1829,29 @@ SQL injection in that route's values.
   sampled check alike, so a sampled detection and its penalty (amendment
   24) agree with what block would have done. A body cut by the check's
   prefix keeps what it holds: a cut query keeps its literals so far, and a
-  member cut inside its value is kept as a string of its raw bytes. A URI
-  past the inspection bound is left alone, so it is still reported as
-  uninspected (amendment 21).
+  member cut inside its value is kept as a string of its raw bytes. Only a
+  body the check cut may end early: a body with bytes after its JSON value,
+  or invalid JSON, is scored as sent, so nothing a lenient parser behind
+  the gateway reads goes unscored. Rewritten strings are not HTML-escaped,
+  so rules reading the raw body see a tag as sent. A URI past the
+  inspection bound is left alone, so it is still reported as uninspected
+  (amendment 21).
 - Platform flag `edge_waf_graphql_values` (off by default) releases it per
   account, because it changes what existing rules score on those paths.
 
 **Consequences.** The benign corpus's GraphQL GET and POST stop tripping
 942190, 932235 and 942290, sampled and in-path, so `edge_waf_inline_body`
 can be widened to GraphQL apps. SQL injection or XSS in a string literal or
-in variables is still detected, and SQL sent as `application/graphql` to a
-REST path is scored whole. Persisted queries (a hash, no query text) are
+in variables is still detected, and `application/graphql` on a REST path
+changes nothing. Persisted queries (a hash, no query text) are
 scored as before. The false-positive catalog keeps the three rules: they
 still fire where the flag is off or on a GraphQL path the rule does not
 know. Tests: `TestGraphQLLiterals`, `TestGraphQLJSONBody`, `TestGraphQLURI`,
 `TestGraphQLValues` (pkg/edgewaf), `TestWAFGraphQLRequest` (pkg/gateway),
 `TestEdgeRuleWAFActionGraphQLPaths` (pkg/api).
+
+Release: `graphql_paths` is a new optional field. An N-1 apid beside N
+rebuilds the action without it (an update, or accepting a review
+exclusion), dropping paths an N apid stored, and an N-1 gateway ignores it.
+Set `graphql_paths` only once every apid runs N; the default paths need no
+configuration.

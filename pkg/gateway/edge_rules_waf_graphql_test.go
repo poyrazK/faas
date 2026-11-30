@@ -1,8 +1,9 @@
 package gateway
 
-// adr: 831 amendment 26 — a request to a GraphQL endpoint (a default path,
-// the rule's graphql_paths, or an application/graphql body) is marked
-// GraphQL for the checks, under the platform flag edge_waf_graphql_values.
+// adr: 831 amendment 26 — a request to a GraphQL endpoint (a default path or
+// the rule's graphql_paths) is marked GraphQL for the checks, under the
+// platform flag edge_waf_graphql_values. A client's Content-Type alone never
+// marks it.
 
 import (
 	"net/http"
@@ -25,7 +26,7 @@ func TestWAFGraphQLRequest(t *testing.T) {
 		{path: "/api/graphql", want: true},
 		{path: "/query", want: true},
 		{path: "/query/", want: true},
-		{path: "/api/search", contentType: "application/graphql; charset=utf-8", want: true},
+		{path: "/api/search", contentType: "application/graphql; charset=utf-8"},
 		{path: "/api/search", contentType: "application/json"},
 		{path: "/graphqlx"},
 		{path: "/GraphQL"},

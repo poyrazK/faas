@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"sync"
 	"time"
@@ -261,13 +260,11 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 
 // wafGraphQLRequest reports whether r reaches a GraphQL endpoint (ADR-831
 // amendment 26): a path in api.EdgeWAFGraphQLDefaultPaths or the rule's
-// graphql_paths, or a body sent as application/graphql.
+// graphql_paths. The path decides, never the Content-Type: a client picks
+// its own, and application/graphql on a REST route would stop the check
+// scoring that route's names and comments.
 func wafGraphQLRequest(r *http.Request, rule *EdgeRuleWAFResolved) bool {
-	if api.EdgeWAFGraphQLPath(r.URL.Path, rule.GraphQLPaths) {
-		return true
-	}
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	return err == nil && mediaType == "application/graphql"
+	return api.EdgeWAFGraphQLPath(r.URL.Path, rule.GraphQLPaths)
 }
 
 func requestHasBody(r *http.Request) bool {

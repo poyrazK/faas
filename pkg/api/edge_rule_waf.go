@@ -45,7 +45,8 @@ type EdgeRuleWAFAction struct {
 	InspectBodyBytes int `json:"inspect_body_bytes,omitempty"`
 	// GraphQLPaths are request paths served by a GraphQL endpoint, besides
 	// /graphql and /api/graphql: checks there score a GraphQL request's
-	// values, not its query text (ADR-831 amendment 26).
+	// values, not its query text (ADR-831 amendment 26). Exact decoded
+	// paths; trailing slashes are ignored.
 	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
@@ -103,9 +104,10 @@ func (a *EdgeRuleWAFAction) validateGraphQLPaths() *Problem {
 			"waf action: graphql_paths holds at most %d paths (got %d)", MaxEdgeWAFGraphQLPaths, len(a.GraphQLPaths)))
 	}
 	for i, p := range a.GraphQLPaths {
-		if !strings.HasPrefix(p, "/") || len(p) > MaxEdgeWAFGraphQLPathBytes || strings.ContainsAny(p, "?#*") {
+		if !strings.HasPrefix(p, "/") || len(p) > MaxEdgeWAFGraphQLPathBytes || strings.ContainsAny(p, "?#*%") ||
+			strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
 			return ErrValidation(fmt.Sprintf(
-				"waf action: graphql_paths entry %q must be an exact path starting with / (no query, fragment or wildcard), at most %d bytes",
+				"waf action: graphql_paths entry %q must be an exact decoded path starting with / (no query, fragment, wildcard, %%-escape or white space), at most %d bytes",
 				p, MaxEdgeWAFGraphQLPathBytes))
 		}
 		a.GraphQLPaths[i] = edgeWAFGraphQLPathKey(p)
@@ -128,10 +130,10 @@ func EdgeWAFGraphQLPath(path string, configured []string) bool {
 }
 
 func edgeWAFGraphQLPathKey(p string) string {
-	if len(p) > 1 {
-		return strings.TrimSuffix(p, "/")
+	if k := strings.TrimRight(p, "/"); k != "" {
+		return k
 	}
-	return p
+	return "/"
 }
 
 func (a *EdgeRuleWAFAction) validateExclusions() *Problem {

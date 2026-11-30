@@ -37,7 +37,7 @@ export type EdgeRuleWAFAction = {
    */
   inspect_body_bytes?: number;
   /**
-   * Exact request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On these paths, and for bodies sent as application/graphql, checks score a GraphQL request's values (string literals in the query, and variables) instead of its query text, which the Core Rule Set reads as SQL. Query text that is not valid GraphQL is still scored as sent. A trailing slash is ignored.
+   * Exact decoded request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On these paths checks score a GraphQL request's values (string literals in the query, and variables) instead of its query text, which the Core Rule Set reads as SQL. Query text that is not valid GraphQL, and a body that is not well-formed GraphQL-over-HTTP JSON, are still scored as sent. Trailing slashes are ignored.
    */
   graphql_paths?: Array<string>;
 };

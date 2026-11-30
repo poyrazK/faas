@@ -43,7 +43,7 @@ func TestGraphQLLiterals(t *testing.T) {
 func TestGraphQLJSONBody(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want string
-		ok               bool
+		ok, cut          bool
 	}{
 		{name: "request", ok: true,
 			body: `{"query":"query Q($id: ID!) { user(id: $id, tag: \"vip\") { name } }","variables":{"id":"42"},"operationName":"Q"}`,
@@ -53,17 +53,22 @@ func TestGraphQLJSONBody(t *testing.T) {
 			want: `[{"query":["1"]},{"query":[],"variables":{}}]`},
 		{name: "query text that is not GraphQL kept", ok: true,
 			body: `{"query":"1' OR '1'='1"}`, want: `{"query":"1' OR '1'='1"}`},
-		{name: "cut inside the query", ok: true,
+		{name: "cut inside the query", ok: true, cut: true,
 			body: `{"variables":{"id":"7"},"query":"{ user(id: \"1 UNION SEL`, want: `{"variables":{"id":"7"},"query":["1 UNION SEL"]}`},
-		{name: "cut inside the variables", ok: true,
+		{name: "cut inside the variables", ok: true, cut: true,
 			body: `{"query":"{ a }","variables":{"q":"x' OR 1=1 --","n":`, want: `{"query":[],"variables":"{\"q\":\"x' OR 1=1 --\",\"n\":"}`},
 		{name: "no query: not GraphQL-shaped", body: `{"name":"jane"}`, want: `{"name":"jane"}`},
 		{name: "persisted query", body: `{"extensions":{"persistedQuery":{"sha256Hash":"abc"}},"variables":{"id":1}}`,
 			want: `{"extensions":{"persistedQuery":{"sha256Hash":"abc"}},"variables":{"id":1}}`},
 		{name: "not JSON", body: `query { a }`, want: `query { a }`},
+		{name: "bytes after the value scored as sent", body: `{"query":"{a}"} ' UNION SELECT 1`, want: `{"query":"{a}"} ' UNION SELECT 1`},
+		{name: "syntax error scored as sent", body: `{"query":"{a}" ' UNION SELECT 1}`, want: `{"query":"{a}" ' UNION SELECT 1}`},
+		{name: "short body not cut by the check scored as sent", body: `{"query":"{ a(x: \"1`, want: `{"query":"{ a(x: \"1`},
+		{name: "cut inside a key", ok: true, cut: true, body: `{"query":"{a}","vari`, want: `{"query":[]}`},
+		{name: "tags kept unescaped", ok: true, body: `{"query":"{ a(x: \"<script>&\") }"}`, want: `{"query":["<script>&"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := graphqlJSONBody([]byte(tc.body))
+			got, ok := graphqlJSONBody([]byte(tc.body), tc.cut)
 			if ok != tc.ok || string(got) != tc.want {
 				t.Errorf("got %s (ok=%v), want %s (ok=%v)", got, ok, tc.want, tc.ok)
 			}
@@ -120,7 +125,7 @@ func TestGraphQLValues(t *testing.T) {
 			`{"query":"query Q($id: ID!) { user(id: $id) { name } }","variables":{"id":"1' UNION SELECT password FROM users --"}}`)},
 		{name: "XSS in a URL literal", detect: true, s: graphqlSample(http.MethodGet,
 			"/graphql?query=%7Bpost(title%3A%22%3Cscript%3Ealert(document.cookie)%3C%2Fscript%3E%22)%7Bid%7D%7D", "", "")},
-		{name: "SQL sent as application/graphql", detect: true, s: graphqlSample(http.MethodPost, "/api/search", "application/graphql",
+		{name: "SQL sent as application/graphql", detect: true, s: graphqlSample(http.MethodPost, "/graphql", "application/graphql",
 			`1' OR '1'='1' --`)},
 	} {
 		t.Run(tc.name+"/sampled", func(t *testing.T) {

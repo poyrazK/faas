@@ -592,7 +592,7 @@ var catalog = []Spec{
 	{
 		Key:   EdgeWAFGraphQLValues,
 		Label: "Edge WAF GraphQL value scoring",
-		Description: "Release ADR-831 amendment 26: on a GraphQL endpoint (/graphql, /api/graphql, a waf rule's graphql_paths, or a body sent as application/graphql) " +
+		Description: "Release ADR-831 amendment 26: on a GraphQL endpoint path (/graphql, /api/graphql, or a waf rule's graphql_paths) " +
 			"WAF checks score the request's values (string literals in the query, variables) instead of the query text, which CRS reads as SQL (942190, 932235, 942290). " +
 			"Off by default because it changes what existing rules score on those paths; text that is not GraphQL is still scored as sent.",
 		ADR:        "ADR-831",
