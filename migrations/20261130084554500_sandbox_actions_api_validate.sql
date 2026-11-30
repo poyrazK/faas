@@ -1,7 +1,7 @@
--- filename: 20261129213334500_sandbox_actions_api_validate.sql
+-- filename: 20261130084554500_sandbox_actions_api_validate.sql
 -- migration-compat: expand
 -- ADR-20261128180713 §3: validates the action kind and origin CHECKs added
--- NOT VALID by 20261129213334300, then drops the old kind CHECK, which
+-- NOT VALID by 20261130084554300, then drops the old kind CHECK, which
 -- refuses the new kinds. Each step is its own transaction, so the
 -- validations scan under a SHARE UPDATE EXCLUSIVE lock that never blocks
 -- writes, and only the drop takes a brief exclusive lock.
@@ -20,7 +20,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check
 -- +goose Down
 SET lock_timeout = '5s';
 -- The old kind CHECK comes back NOT VALID: rows of the new kinds may exist
--- until 20261129213334300's down deletes them.
+-- until 20261130084554300's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

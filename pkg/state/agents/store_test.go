@@ -69,10 +69,10 @@ func open(t *testing.T) *pgxpool.Pool {
 	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		// ADR-20261128180713: browser profiles, then the HTTP actions API.
-		"20261129213334100_sandbox_browser_profiles.sql", "20261129213334200_sandbox_browser_profiles_idx.sql",
-		"20261129213334300_sandbox_actions_api.sql", "20261129213334400_sandbox_actions_api_idx.sql",
-		"20261129213334500_sandbox_actions_api_validate.sql", "20261129213334600_sandbox_browser_profiles_validate.sql",
-		"20261129213334700_sandbox_storage_hours_browser_profiles.sql", "20261129213334800_sandbox_storage_hours_browser_profiles_validate.sql"} {
+		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
+		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
+		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
+		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

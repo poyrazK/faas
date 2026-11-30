@@ -1,4 +1,4 @@
--- filename: 20261129213334700_sandbox_storage_hours_browser_profiles.sql
+-- filename: 20261130084554700_sandbox_storage_hours_browser_profiles.sql
 -- migration-compat: expand
 -- ADR-20261128180713 §2: the hourly storage meter also records each
 -- account's saved browser profile bytes. The previous release's sweep
