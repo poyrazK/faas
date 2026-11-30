@@ -1,7 +1,7 @@
 # ADR-20261130214124: Secret groups shared across projects and apps
 
-- Status: Proposed (owner decisions 2026-12-01 on owner, linking, values and
-  rotation; limits and permissions in §9 await confirmation)
+- Status: Accepted (owner decisions 2026-12-01, including the §9 limits and
+  permissions)
 - Date: 2026-12-01
 - Amends: ADR-1139 (project environment secrets: precedence gains two layers),
   ADR-20261128195037 (one variable model: version history covers group values)
@@ -131,13 +131,13 @@ values, as it does not open project environment secrets.
   unset NAME …` (`--from-stdin`, `--file` as `env set`), `secret-group link|
   unlink NAME (--project P --env E | --app A --env S)`. The compound noun
   joins the CLI tree's compound-word list (ADR-20261026145832).
-- Permissions (proposed): API keys need `secrets:write`. In an organization a
+- Permissions: API keys need `secrets:write`. In an organization a
   new action `org.manage_secret_groups` (owners and admins) gates creating,
   deleting and writing values; linking additionally needs the permission to
   change the target (`org.manage_project_secrets` for a project environment,
   the app's secret-write permission for an app), so a developer cannot pull a
   group into an app they cannot configure.
-- Limits (proposed; new rows in `pkg/api/limits.go`): groups per owner
+- Limits (new rows in `pkg/api/limits.go`): groups per owner
   `SecretGroupCountMax` Free 2 · Hobby 10 · Pro 50 · Scale 200; keys per group
   `SecretGroupKeyCountMax` = the plan's `ProjectSecretCountMax`; links per group
   `SecretGroupLinkCountMax` 100 on every plan. A value's size limit is the
