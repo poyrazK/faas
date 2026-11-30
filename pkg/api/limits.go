@@ -4732,6 +4732,16 @@ const (
 	OperationWorkflowDispatchResponseMaxBytes int64 = 2*OperationSubmissionMaxBytes + OperationReportBodyMaxBytes
 )
 
+// MaxAsyncInvocationResultBytes caps the result gatewayd-internal keeps for
+// an async invocation that is not a workflow step or operation (async
+// invoke, queue, delayed task, cron, event). It leaves room for the dispatch
+// envelope inside schedd's 1 MiB reply bound. A larger response still
+// completes the invocation: its stored result becomes a result_truncated
+// marker instead of the body, so a finished run is not retried. Workflow
+// steps and operations keep MaxExclusiveResultBytes and fail permanently
+// above it (2026-11-29 async review).
+const MaxAsyncInvocationResultBytes = 1<<20 - 4096
+
 // ObjectUploadAccountSlotSharePercent caps one account's share of the
 // gateway's concurrent staged transfers (at least one), so a single tenant's
 // parallel uploads leave room for others (ADR-20261023223000).
