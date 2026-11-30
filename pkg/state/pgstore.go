@@ -6260,7 +6260,18 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// Last, so the versions the deletes above recorded go too.
+	return purgeEnvironmentSecretVersionsTx(ctx, tx, projectID, slug)
+}
+
+// purgeEnvironmentSecretVersionsTx removes the retained sealed values of an
+// environment being torn down (ADR-20261128195037 §2.5).
+func purgeEnvironmentSecretVersionsTx(ctx context.Context, tx pgx.Tx, projectID, environment string) error {
+	q := sqlc.New()
+	if err := q.PurgeEnvironmentAppSecretVersions(ctx, tx, sqlc.PurgeEnvironmentAppSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(q.PurgeProjectEnvironmentSecretVersions(ctx, tx, sqlc.PurgeProjectEnvironmentSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}))
 }
 
 // ApplyProjectPlan persists a project + its member apps + crons in

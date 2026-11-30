@@ -908,6 +908,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				AnomalyThreshold: a.AnomalyThreshold,
 				ExcludeRuleIDs:   a.ExcludeRuleIDs,
 				InspectBodyBytes: a.InspectBodyBytes,
+				GraphQLPaths:     a.GraphQLPaths,
 			}
 		}
 	case state.EdgeRuleKindChallenge:

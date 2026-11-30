@@ -1911,6 +1911,8 @@ from .env_diff_kind import EnvDiffKind
 from .env_diff_response import EnvDiffResponse
 from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
+from .env_exec_response import EnvExecResponse
+from .env_exec_response_variables import EnvExecResponseVariables
 from .environment_definition import EnvironmentDefinition
 from .environment_definition_api_version import EnvironmentDefinitionApiVersion
 from .environment_definition_configuration import EnvironmentDefinitionConfiguration
@@ -9692,6 +9694,8 @@ __all__ = (
     "EnvDiffResponse",
     "EnvDiffRow",
     "EnvDiffRowCells",
+    "EnvExecResponse",
+    "EnvExecResponseVariables",
     "EnvironmentDefinition",
     "EnvironmentDefinitionApiVersion",
     "EnvironmentDefinitionConfiguration",

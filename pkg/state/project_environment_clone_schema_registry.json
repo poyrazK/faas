@@ -2744,6 +2744,23 @@
     "kind": "operational"
   },
   {
+    "table": "app_secret_versions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "ciphertext",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "scope",
+      "secret_class",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_secret_runtime_processes",
     "columns": [
       "active",
@@ -18411,6 +18428,22 @@
     }
   },
   {
+    "table": "project_environment_secret_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "environment_slug",
+      "id",
+      "key",
+      "kid",
+      "project_id",
+      "replaced_at",
+      "replaced_by",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_edge_policies",
     "columns": [
       "account_id",
@@ -20945,6 +20978,19 @@
       "granted_at",
       "granted_by_node_id",
       "node_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "secret_developer_open_audit",
+    "columns": [
+      "account_id",
+      "app_id",
+      "entries",
+      "id",
+      "opened_at",
+      "scope",
+      "user_id"
     ],
     "kind": "operational"
   },
