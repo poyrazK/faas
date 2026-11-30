@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_finding import BindingCheckFinding
+    from ..models.rollback_cache_status import RollbackCacheStatus
 
 
 T = TypeVar("T", bound="RollbackOperation")
@@ -51,6 +52,8 @@ class RollbackOperation:
     complete."""
     error: str | Unset = UNSET
     """Why a failed plain rollback did not restore the previous release; code carries the stable error code."""
+    cache: RollbackCacheStatus | Unset = UNSET
+    """Background cache work tied to the exact production rollback. The traffic switch completes independently."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -105,6 +108,10 @@ class RollbackOperation:
 
         error = self.error
 
+        cache: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cache, Unset):
+            cache = self.cache.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -138,12 +145,15 @@ class RollbackOperation:
             field_dict["recovery_ms"] = recovery_ms
         if error is not UNSET:
             field_dict["error"] = error
+        if cache is not UNSET:
+            field_dict["cache"] = cache
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_finding import BindingCheckFinding
+        from ..models.rollback_cache_status import RollbackCacheStatus
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -214,6 +224,13 @@ class RollbackOperation:
 
         error = d.pop("error", UNSET)
 
+        _cache = d.pop("cache", UNSET)
+        cache: RollbackCacheStatus | Unset
+        if isinstance(_cache, Unset):
+            cache = UNSET
+        else:
+            cache = RollbackCacheStatus.from_dict(_cache)
+
         rollback_operation = cls(
             id=id,
             app_id=app_id,
@@ -233,6 +250,7 @@ class RollbackOperation:
             trigger=trigger,
             recovery_ms=recovery_ms,
             error=error,
+            cache=cache,
         )
 
         rollback_operation.additional_properties = d

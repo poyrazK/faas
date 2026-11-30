@@ -161,6 +161,7 @@ func (s *server) getCheckedRollback(w http.ResponseWriter, r *http.Request, acct
 	if errors.Is(err, state.ErrNotFound) {
 		// ADR-1446: plain rollbacks share this receipt endpoint.
 		if plain, ok := s.plainRollbacks().Operation(r.Context(), acct.ID, app.ID, id.String()); ok {
+			plain.Cache = s.rollbackCacheStatus(r.Context(), plain)
 			writeJSON(w, http.StatusOK, plain)
 			return
 		}
@@ -171,5 +172,6 @@ func (s *server) getCheckedRollback(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not read rollback progress"))
 		return
 	}
+	operation.Cache = s.rollbackCacheStatus(r.Context(), operation)
 	writeJSON(w, http.StatusOK, operation)
 }

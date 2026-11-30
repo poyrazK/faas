@@ -15,7 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const cacheDeclareUsage = "usage: gregale edge cache GET|HEAD <path> for <duration> [--app SLUG] [--host HOST] [--stale-while-revalidate DURATION] [--stale-if-error DURATION] [--vary-on HEADER] [--priority N]"
+const cacheDeclareUsage = "usage: gregale edge cache GET|HEAD <path> for <duration> [--app SLUG] [--host HOST] [--stale-while-revalidate DURATION] [--refresh-only-when-awake] [--stale-if-error DURATION] [--vary-on HEADER] [--priority N]"
 
 const cachePurgeUsage = "usage: gregale edge cache purge [<slug> | --app SLUG] [--path GLOB | --tag TAG]"
 
@@ -26,7 +26,7 @@ const cachePurgeUsage = "usage: gregale edge cache purge [<slug> | --app SLUG] [
 //	gregale cache GET /products/:id for 30s
 func cmdCache(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, cacheDeclareUsage+"\n       "+strings.TrimPrefix(cachePurgeUsage, "usage: "), "cache")
+		PrintUsage(os.Stderr, cacheDeclareUsage+"\n       "+strings.TrimPrefix(cachePurgeUsage, "usage: ")+"\n       "+strings.TrimPrefix(cacheRefreshUsage, "usage: "), "cache")
 		return 1
 	}
 	switch strings.ToUpper(args[0]) {
@@ -34,6 +34,8 @@ func cmdCache(args []string) int {
 		return cmdCacheDeclare(args)
 	case "PURGE":
 		return cmdCachePurge(args[1:])
+	case "REFRESH":
+		return cmdCacheRefresh(args[1:])
 	default:
 		printCommandValidation(os.Stderr, "unknown cache subcommand %q\n", args[0])
 		if args[0] == subList || args[0] == "ls" {
@@ -129,12 +131,13 @@ func cmdCacheDeclare(args []string) int {
 	appFlag := fs.String("app", "", "app slug (defaults to linked project context)")
 	hostFlag := fs.String("host", "", "hostname to match (defaults to the app canonical URL)")
 	staleWhileRevalidate := fs.String("stale-while-revalidate", "0s", "serve stale while refreshing (max 5m)")
+	refreshOnlyWhenAwake := fs.Bool("refresh-only-when-awake", false, "refresh only on a running instance; requires a stale-while-revalidate window and stale-if-error 0s")
 	staleIfError := fs.String("stale-if-error", "5m", "serve stale when the origin fails (max 5m; 0s disables)")
 	priority := fs.Int("priority", 100, "match priority (lower wins)")
 	var varyOn multiFlag
 	fs.Var(&varyOn, "vary-on", "header included in the cache key (Accept-Language|Accept-Encoding; repeat)")
 
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "refresh-only-when-awake")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -194,6 +197,7 @@ func cmdCacheDeclare(args []string) int {
 	cacheAction := api.EdgeRuleCacheAction{
 		MaxAgeSeconds:               maxAge,
 		StaleWhileRevalidateSeconds: swr,
+		RefreshOnlyWhenAwake:        *refreshOnlyWhenAwake,
 		StaleIfErrorSeconds:         staleError,
 		VaryOn:                      varyOn,
 		Methods:                     []string{method},

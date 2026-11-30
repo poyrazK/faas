@@ -6455,6 +6455,9 @@ func (m *MemStore) UpdateDeploymentMinInstances(ctx context.Context, id string, 
 // step is a compare-and-swap: concurrent meterd workers cannot both advance
 // the same row.
 func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdvanceParams) (Deployment, int64, error) {
+	if params.CacheRecovery != nil {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
 	if params.ExpectedStep < 0 || params.TrafficPercent < 0 || params.TrafficPercent > 100 {
 		return Deployment{}, 0, ErrCanaryStateInvalid
 	}

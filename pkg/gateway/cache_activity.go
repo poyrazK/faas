@@ -1,0 +1,139 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	cacheActivityEdgeResponse      = "edge_response"
+	cacheActivityOriginRequest     = "origin_request"
+	cacheActivityRefreshWake       = "refresh_wake"
+	cacheActivityBypassCredentials = "bypass_credentials"
+	cacheActivityBypassRequest     = "bypass_request"
+	cacheActivityEligibleGET       = "eligible_get"
+	cacheActivityRouteWake         = "route_wake"
+	cacheActivityWakeRefilled      = "wake_refilled"
+	cacheActivityWakeRefillSkipped = "wake_refill_skipped"
+	cacheActivityWakeRefillOrigin  = "wake_refill_origin"
+	cacheActivityWakeRefillUsed    = "wake_refill_used"
+)
+
+var cacheActivityOutcomes = [...]string{
+	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake,
+	cacheActivityBypassCredentials, cacheActivityBypassRequest,
+	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
+}
+
+func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64) {
+	if m == nil || m.cacheActivitySeries == nil || appID == "" || ruleID == "" || count <= 0 {
+		return
+	}
+	ok, fresh := m.cacheActivitySeries.admit(appID, routeSeriesKey{}, ruleID, time.Now())
+	if !ok {
+		return
+	}
+	if fresh {
+		for _, known := range cacheActivityOutcomes {
+			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known)
+		}
+	}
+	m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome).Add(float64(count))
+}
+
+func (m *Metrics) dropCacheActivitySeries(appID string, rules map[string]map[routeSeriesKey]struct{}) {
+	for ruleID := range rules {
+		for _, outcome := range cacheActivityOutcomes {
+			m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome)
+		}
+	}
+}
+
+func (m *Metrics) observeCacheRuleResponse(rec *statusRecorder, decision trafficDecisionSnapshot, method string) {
+	if rec.cacheCheck != nil || rec.cacheActivityRuleID == "" {
+		return
+	}
+	appID, ruleID := rec.cacheActivityAppID, rec.cacheActivityRuleID
+	m.recordCacheActivity(appID, ruleID, cacheActivityOriginRequest, decision.attempts)
+	if method == http.MethodGet {
+		switch decision.cache {
+		case "hit", "miss", "stale_while_revalidate_served", "stale_if_error_served", "stale_while_waking":
+			m.recordCacheActivity(appID, ruleID, cacheActivityEligibleGET, 1)
+			if rec.cacheCutoverWoke {
+				m.recordCacheActivity(appID, ruleID, cacheActivityRouteWake, 1)
+			}
+		}
+	}
+	switch decision.cache {
+	case "hit", "stale_while_revalidate_served", "stale_if_error_served", "stale_while_waking":
+		m.recordCacheActivity(appID, ruleID, cacheActivityEdgeResponse, 1)
+	case "bypass_authed":
+		m.recordCacheActivity(appID, ruleID, cacheActivityBypassCredentials, 1)
+	case "bypass_uncacheable":
+		m.recordCacheActivity(appID, ruleID, cacheActivityBypassRequest, 1)
+	}
+}
+
+func (m *Metrics) observeCacheRuleRefresh(ctx context.Context, appID, ruleID, outcome string) {
+	rec, _ := ctx.Value(responseRecorderKey{}).(*statusRecorder)
+	if !isRouteProbe(ctx) && (rec == nil || rec.cacheCheck == nil) {
+		m.recordCacheActivity(appID, ruleID, outcome, 1)
+	}
+}
+
+var cacheCutoverOutcomes = [...]string{"eligible", "hit", "wake", cacheActivityWakeRefillOrigin}
+
+func (m *Metrics) observeCacheCutoverResponse(rec *statusRecorder, decision trafficDecisionSnapshot) {
+	if m == nil || m.cacheCutoverSeries == nil || rec.cacheActivityAppID == "" ||
+		rec.cacheActivityRuleID == "" || rec.cacheCutoverDeployment == "" {
+		return
+	}
+	switch decision.cache {
+	case "hit", "miss", "stale_while_revalidate_served", "stale_if_error_served", "stale_while_waking":
+	default:
+		return
+	}
+	app, host, deployment, rule := rec.cacheActivityAppID, rec.cacheCutoverHost, rec.cacheCutoverDeployment, rec.cacheActivityRuleID
+	if !m.admitCacheCutoverSeries(app, host, deployment, rule) {
+		return
+	}
+	m.responseCacheCutover.WithLabelValues(app, deployment, host, rule, "eligible").Inc()
+	if decision.cache == "hit" {
+		m.responseCacheCutover.WithLabelValues(app, deployment, host, rule, "hit").Inc()
+		m.responseCacheLastFreshHit.WithLabelValues(app, deployment, host, rule).SetToCurrentTime()
+	}
+	if rec.cacheCutoverWoke {
+		m.responseCacheCutover.WithLabelValues(app, deployment, host, rule, "wake").Inc()
+	}
+}
+
+func (m *Metrics) admitCacheCutoverSeries(app, host, deployment, rule string) bool {
+	if m == nil || m.cacheCutoverSeries == nil {
+		return false
+	}
+	// Bound the complete label tuple, including deployment and host. A
+	// customer with many releases or aliases gets the same per-node limit.
+	route := deployment + "|" + host + "|" + rule
+	ok, fresh := m.cacheCutoverSeries.admit(app, routeSeriesKey{}, route, time.Now())
+	if !ok {
+		return false
+	}
+	if fresh {
+		for _, outcome := range cacheCutoverOutcomes {
+			m.responseCacheCutover.WithLabelValues(app, deployment, host, rule, outcome)
+		}
+	}
+	return true
+}
+
+func (m *Metrics) dropCacheCutoverSeries(app string, routes map[string]map[routeSeriesKey]struct{}) {
+	for route := range routes {
+		parts := strings.SplitN(route, "|", 3)
+		m.responseCacheLastFreshHit.DeleteLabelValues(app, parts[0], parts[1], parts[2])
+		for _, outcome := range cacheCutoverOutcomes {
+			m.responseCacheCutover.DeleteLabelValues(app, parts[0], parts[1], parts[2], outcome)
+		}
+	}
+}
