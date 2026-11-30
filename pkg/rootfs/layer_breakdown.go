@@ -55,6 +55,20 @@ func withLayerBreakdown(problem error, limits api.Limits, root string, requiredM
 	return &LayerTooLargeError{Problem: p, Breakdown: b}
 }
 
+// withCeilingBreakdown is withLayerBreakdown for a full-rootfs image over
+// its plan's ceiling on file bytes (api.MaxFullRootfsLayerBytes), which
+// refuses an image whose filesystem would fit.
+func withCeilingBreakdown(problem error, limits api.Limits, root string, requiredMB int, contentBytes, ceilingBytes int64) error {
+	err := withLayerBreakdown(problem, limits, root, requiredMB, contentBytes, true)
+	var e *LayerTooLargeError
+	if errors.As(err, &e) {
+		e.Breakdown.Ceiling = true
+		e.Breakdown.CapMB = int(ceilingBytes / mib)
+		e.Breakdown.RequiredMB = int((contentBytes + mib - 1) / mib)
+	}
+	return err
+}
+
 // LargestParts walks the staged tree at root and returns its n largest
 // parts by the bytes of their regular files, largest first. A file belongs
 // to the package after the last node_modules, site-packages or
@@ -97,8 +111,13 @@ func LargestParts(root string, n int) ([]api.AppLayerPart, error) {
 }
 
 // layerPartName names the part a file at rel, a slash-separated path in the
-// staged tree, belongs to.
+// staged tree, belongs to. Image paths may be any bytes; the name is valid
+// UTF-8, since it ends up in a Postgres text column.
 func layerPartName(rel string) string {
+	return strings.ToValidUTF8(layerPartPath(rel), "?")
+}
+
+func layerPartPath(rel string) string {
 	rel = strings.TrimPrefix(rel, "upper/")
 	parts := strings.Split(rel, "/")
 	dirs := parts[:len(parts)-1]
@@ -117,9 +136,10 @@ func layerPartName(rel string) string {
 			if i+1 >= len(dirs) {
 				return strings.Join(dirs[:i+1], "/")
 			}
-			// numpy-2.1.0.dist-info belongs with numpy.
+			// numpy-2.1.0.dist-info and numpy.libs (its vendored shared
+			// libraries) belong with numpy.
 			name, _, _ := strings.Cut(dirs[i+1], "-")
-			return name
+			return strings.TrimSuffix(name, ".libs")
 		}
 	}
 	if len(dirs) < 2 {

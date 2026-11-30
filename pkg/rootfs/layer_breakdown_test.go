@@ -20,6 +20,8 @@ func TestLayerPartName(t *testing.T) {
 		{"app/node_modules/@scope/index.js", "@scope"},
 		{"usr/local/lib/python3.12/site-packages/numpy/core/x.so", "numpy"},
 		{"usr/local/lib/python3.12/site-packages/numpy-2.1.0.dist-info/RECORD", "numpy"},
+		{"usr/local/lib/python3.12/site-packages/numpy.libs/libopenblas.so", "numpy"},
+		{"app/caf\xe9/x", "app/caf?"},
 		{"usr/lib/python3/dist-packages/yaml/__init__.py", "yaml"},
 		{"usr/local/lib/python3.12/site-packages/six.py", "usr/local/lib/python3.12/site-packages"},
 		{"app/.next/static/chunk.js", "app/.next"},
@@ -99,5 +101,13 @@ func TestWithLayerBreakdown(t *testing.T) {
 	}
 	if got := withLayerBreakdown(refusal, free, filepath.Join(root, "missing"), 300, 0, false); got != refusal {
 		t.Fatalf("missing tree = %v, want the bare refusal", got)
+	}
+
+	// The full-rootfs ceiling reports file bytes against the ceiling.
+	ceiling := api.MaxFullRootfsLayerBytes[api.PlanHobby]
+	err = withCeilingBreakdown(api.ErrAppLayerTooLarge(hobby, ceiling+1), hobby, root, 300, ceiling+(10<<20), ceiling)
+	b, _ = AppLayerBreakdownOf(err)
+	if !b.Ceiling || b.CapMB != int(ceiling>>20) || b.RequiredMB != int(ceiling>>20)+10 || b.FitsPlan != api.PlanPro {
+		t.Fatalf("ceiling breakdown = %+v", b)
 	}
 }

@@ -11,6 +11,10 @@ type AppLayerBreakdown struct {
 	CapMB int
 	// RequiredMB is the filesystem size the layer needs, overhead included.
 	RequiredMB int
+	// Ceiling: the plan's full-rootfs ceiling on file bytes
+	// (MaxFullRootfsLayerBytes) refused the image, not its filesystem.
+	// CapMB is then that ceiling and RequiredMB the image's file bytes.
+	Ceiling bool
 	// Parts are the largest parts of the layer, largest first.
 	Parts []AppLayerPart
 	// FitsPlan is the smallest plan whose app filesystem holds the layer,

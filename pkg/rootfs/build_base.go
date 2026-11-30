@@ -437,7 +437,7 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	if maxBytes, ok := api.MaxFullRootfsLayerBytes[in.Plan]; ok && maxBytes > 0 {
 		if stats.ContentBytes > maxBytes {
 			sizeMB, _ := CheckCapForStaging(limits, stats)
-			return BuildResult{}, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, stats.ContentBytes), limits, staging, sizeMB, stats.ContentBytes, true)
+			return BuildResult{}, withCeilingBreakdown(api.ErrAppLayerTooLarge(limits, stats.ContentBytes), limits, staging, sizeMB, stats.ContentBytes, maxBytes)
 		}
 	}
 

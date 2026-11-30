@@ -65,11 +65,13 @@ runtime base, is capped by plan: 256 MB on Free, 512 MB on Hobby, 1 GB on
 Pro and 2 GB on Scale. Use a multi-stage Dockerfile, prune development
 dependencies, or exclude build inputs from the final stage to fit.
 
-A deployment over the cap fails with `app_layer_too_large`. The failure
-says how much the build needs, lists the five largest parts of the layer
-(dependencies by package name, such as `@prisma/engines 112 MB`, and other
-files by top-level directory, such as `app/.next`), and names the smallest
-plan whose app filesystem holds it.
+A deployment over the cap fails with `app_layer_too_large`. When the
+built image is over, the failure says how much the build needs and lists
+the five largest parts of the layer: dependencies by package name, such as
+`@prisma/engines 112 MB`, and other files by top-level directory, such as
+`app/.next`. It also names the smallest plan that holds the build. An image
+whose layers unpack to far more than the cap stops while unpacking, before
+it can be measured, and gets the general advice only.
 
 A Node app built from source on Node 24 runs on the shared Node runtime,
 and its layer holds only `/app`, when its start command is a plain command

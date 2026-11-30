@@ -3,6 +3,7 @@ package whycopy
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -26,7 +27,7 @@ func TestDecorate_AppLayerTooLarge_NamesPartsAndPlan(t *testing.T) {
 			t.Errorf("Why missing %q: %q", want, p.Why)
 		}
 	}
-	if !strings.Contains(p.Fix, "move to the pro plan, whose app filesystem holds 1536 MB: `gregale billing plan pro`") {
+	if !strings.Contains(p.Fix, "move to the pro plan, which holds it: `gregale billing plan pro`") || strings.Contains(p.Fix, "devDependencies") {
 		t.Errorf("Fix missing the plan: %q", p.Fix)
 	}
 
@@ -48,6 +49,28 @@ func TestDecorate_AppLayerTooLarge_NamesPartsAndPlan(t *testing.T) {
 	Decorate(p, api.CodeAppLayerTooBig, long)
 	if len(p.Why) > 512 {
 		t.Errorf("Why is %d bytes with long names: %q", len(p.Why), p.Why)
+	}
+
+	// A full-rootfs image over the plan's ceiling on files names that limit.
+	ceiling := api.AppLayerBreakdown{Plan: api.PlanHobby, CapMB: 256, RequiredMB: 300, Ceiling: true,
+		Parts: []api.AppLayerPart{{Name: "usr/lib", Bytes: 200 << 20}}, FitsPlan: api.PlanPro}
+	p = api.NewProblem(0, api.CodeAppLayerTooBig, "title", "detail")
+	Decorate(p, api.CodeAppLayerTooBig, ceiling)
+	if !strings.Contains(p.Why, "files take 300 MB and the hobby plan allows 256 MB of files in a full-rootfs image") {
+		t.Errorf("ceiling Why = %q", p.Why)
+	}
+
+	// Names from the image may be any bytes: the copy stays valid UTF-8,
+	// and a long name is cut on a character boundary.
+	odd := b
+	odd.Parts = []api.AppLayerPart{
+		{Name: "app/caf\xe9", Bytes: 1 << 20},
+		{Name: strings.Repeat("é", 40), Bytes: 1 << 20},
+	}
+	p = api.NewProblem(0, api.CodeAppLayerTooBig, "title", "detail")
+	Decorate(p, api.CodeAppLayerTooBig, odd)
+	if !utf8.ValidString(p.Why) {
+		t.Errorf("Why is not valid UTF-8: %q", p.Why)
 	}
 
 	// Without a breakdown the static copy stays.

@@ -22,8 +22,13 @@ whether Hobby would do or whether they need Pro.
 
 ## Decision
 
-1. When rootfs's staged-tree size check refuses a layer, it walks the
-   staged tree once more and groups file bytes into parts:
+1. When rootfs refuses a fully staged layer, it walks the staged tree
+   once more and groups file bytes into parts. That covers the staged-tree
+   size check, the mkfs size limits, and a full-rootfs image over its
+   plan's `MaxFullRootfsLayerBytes`. The ceiling refusal reports the
+   image's file bytes against that ceiling ("the hobby plan allows 256 MB
+   of files in a full-rootfs image"), because the image's filesystem would
+   have fit. The groups are:
    - A file belongs to the package after the last `node_modules`,
      `site-packages` or `dist-packages` directory in its path. That is
      `@scope/name` for scoped packages, the innermost package for nested
@@ -41,8 +46,12 @@ whether Hobby would do or whether they need Pro.
    imaged passes the breakdown to whycopy as the observed value. whycopy
    writes `why` as the size needed, the cap, and the five largest parts
    (names over 60 characters are shortened, which keeps `why` under the
-   CLI's 512-byte limit). It writes `fix` as the trim advice plus
-   `gregale billing plan <plan>` for the smallest plan that fits. The
+   CLI's 512-byte limit, and are cut on a character boundary). Image
+   paths may be any bytes, so names are made valid UTF-8, since the copy is
+   stored in a Postgres text column. It writes `fix` as runtime-neutral trim
+   advice plus `gregale billing plan <plan>` for the smallest plan that
+   fits. A Python package's `*.dist-info` and `*.libs` directories count
+   with the package. The
    deployment's `hint`/`why`/`fix` columns and the CLI renderer are the
    existing ones; no API field is added.
 

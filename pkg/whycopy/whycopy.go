@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -511,26 +512,41 @@ func OOMSuggestedRAMMB(peakMB, planMB int) int {
 func appLayerWhy(b api.AppLayerBreakdown) string {
 	names := make([]string, 0, len(b.Parts))
 	for _, part := range b.Parts {
-		name := part.Name
-		if len(name) > 60 {
-			name = "…" + name[len(name)-59:]
-		}
-		names = append(names, fmt.Sprintf("%s %s", name, layerPartSize(part.Bytes)))
+		names = append(names, fmt.Sprintf("%s %s", shortPartName(part.Name), layerPartSize(part.Bytes)))
+	}
+	if b.Ceiling {
+		return fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
+			b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 	}
 	return fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 }
 
+// shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with
+// its end (the most specific part of a path) kept and cut on a character
+// boundary. The copy goes to a Postgres text column and the CLI's 512 bytes.
+func shortPartName(name string) string {
+	name = strings.ToValidUTF8(name, "?")
+	if len(name) <= 60 {
+		return name
+	}
+	cut := len(name) - 57
+	for cut < len(name) && !utf8.RuneStart(name[cut]) {
+		cut++
+	}
+	return "…" + name[cut:]
+}
+
 // appLayerFix leads with the smallest plan that holds the layer.
 func appLayerFix(b api.AppLayerBreakdown) string {
-	trim := "• remove or replace the largest dependencies, keep build-only tools (CLIs, bundlers, test tools) in devDependencies, and keep build caches and test data out of the deployed source"
+	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
 	switch {
 	case b.FitsPlan == "":
 		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"
 	case b.FitsPlan == b.Plan:
 		return trim
 	}
-	return trim + fmt.Sprintf("\n• or move to the %s plan, whose app filesystem holds %d MB: `gregale billing plan %s`", b.FitsPlan, b.FitsCapMB, b.FitsPlan)
+	return trim + fmt.Sprintf("\n• or move to the %s plan, which holds it: `gregale billing plan %s`", b.FitsPlan, b.FitsPlan)
 }
 
 // layerPartSize prints bytes as whole MB, or KB under 1 MB.
