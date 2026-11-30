@@ -134,6 +134,7 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 	bunFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "bun-free")
 	pnpmFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "pnpm-free")
 	yarnFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "yarn-free")
+	traceFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "trace-free")
 
 	guestInit, err := os.Stat(os.Getenv("FAAS_GUEST_INIT"))
 	if err != nil {
@@ -327,4 +328,38 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 			tc.app.park(t)
 		})
 	}
+
+	// ADR-20261130205742: the app layer keeps the dependency the server
+	// loads (ms) and drops the one it never loads (typescript, about 23 MB);
+	// files outside node_modules ship as built. trace_dependencies: false
+	// in gregale.yaml ships all of node_modules.
+	t.Run("node-trace-free", func(t *testing.T) {
+		check := func(t *testing.T, wantTypescript bool) {
+			doc := traceFree.getJSON(t, "/")
+			if doc["exec"] != "/usr/local/bin/node" || doc["dep"] != float64(172800000) || doc["typescript"] != wantTypescript || doc["app"] != true {
+				t.Fatalf("GET / = %v, want ms loaded, typescript present %v, app files kept", doc, wantTypescript)
+			}
+		}
+		dep := traceFree.deploy(t, journeyFixture(t, "node-trace"), "cccccccc-0000-4000-8000-000000000020", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("trace free: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
+		if dep.RuntimeBase != "node24" {
+			t.Fatalf("runtime_base = %q, want node24", dep.RuntimeBase)
+		}
+		// typescript alone is about 23 MB of files.
+		if limit := guestInit.Size() + 8<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
+			t.Fatalf("app layer = %d bytes, want node_modules without typescript: at most %d", dep.RootfsBytes, limit)
+		}
+		check(t, false)
+		traceFree.park(t)
+		check(t, false)
+
+		full := traceFree.deploy(t, journeyFixtureWith(t, "node-trace", map[string]string{"gregale.yaml": "trace_dependencies: false\n"}),
+			"cccccccc-0000-4000-8000-000000000021", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("trace off: app layer=%d bytes", full.RootfsBytes)
+		if full.RootfsBytes < dep.RootfsBytes+16<<20 {
+			t.Fatalf("app layer with trace_dependencies: false = %d bytes, want typescript's ~23 MB more than %d", full.RootfsBytes, dep.RootfsBytes)
+		}
+		check(t, true)
+		traceFree.park(t)
+	})
 }
