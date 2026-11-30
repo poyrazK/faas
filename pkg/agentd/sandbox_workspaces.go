@@ -30,11 +30,7 @@ func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID str
 	grant := &scheddpb.SandboxRunPersistGrant{RequestId: requestID}
 	snap, problem := s.reserveSnapshot(ctx, ss)
 	if problem != nil {
-		refusal, err := json.Marshal(problem)
-		if err != nil {
-			return
-		}
-		grant.Refusal = refusal
+		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
 		ss.persists[requestID] = snap.ID
@@ -45,6 +41,15 @@ func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID str
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_PersistGrant{PersistGrant: grant}}); err != nil {
 		s.log.Warn("agentd: send persist grant failed", "sandbox_id", ss.claim.ID, "err", err)
 	}
+}
+
+// problemJSON is a refusal's problem as JSON.
+func problemJSON(p *api.Problem) []byte {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return []byte(`{"code":"internal_error"}`)
+	}
+	return b
 }
 
 // reserveSnapshot reserves room for one archive: the plan's
