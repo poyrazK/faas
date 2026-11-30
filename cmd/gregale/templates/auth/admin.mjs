@@ -321,7 +321,9 @@ async function importUsers(admin, users, pool) {
       const keys = [...importKeys(record), ...extras.identities.map(i => `identity:${i.provider}:${i.provider_id}`)]
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
-      return { index, record, legacy: importLegacyPassword(user), extras }
+      const legacy = importLegacyPassword(user)
+      const pending = legacy !== null || (record.password_hash === undefined && typeof record.app_metadata?.legacy_provider === 'string')
+      return { index, record, legacy, pending, extras }
     } catch (err) {
       skipped.push({ index, code: err.code })
       return null
@@ -330,12 +332,12 @@ async function importUsers(admin, users, pool) {
   let next = 0
   const worker = async () => {
     while (next < records.length) {
-      const { index, record, legacy, extras } = records[next++]
+      const { index, record, legacy, pending, extras } = records[next++]
       try {
         const response = await admin('POST', '/admin/users', record)
         if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: goTrueError(response).code })
         else {
-          const code = await storeImportExtras(admin, pool, response.data?.id, legacy, extras)
+          const code = await storeImportExtras(admin, pool, response.data?.id, { legacy, pending }, extras)
           if (code) skipped.push({ index, code })
           else created++
         }
@@ -350,20 +352,26 @@ async function importUsers(admin, users, pool) {
 }
 
 // storeImportExtras keeps what a just-created user brought beside the
-// GoTrue user, in one transaction: a legacy password, an authenticator-app
+// GoTrue user, in one transaction: the legacy_passwords row of a user with
+// no password of their own (GoTrue's placeholder hash, and a digest when one
+// was imported; sql/0029), an authenticator-app
 // secret (a verified TOTP factor, which GoTrue then asks for at sign-in) and
 // social identities. A user whose extras could not be kept is deleted again,
 // so re-running the import creates them whole rather than reporting
 // email_exists. It returns null, or the code the user was skipped with:
 // identity_exists when a social sign-in already belongs to another user.
-async function storeImportExtras(admin, pool, id, legacy, { totp, identities }) {
-  if (!legacy && !totp && identities.length === 0) return null
+async function storeImportExtras(admin, pool, id, { legacy, pending }, { totp, identities }) {
+  if (!pending && !totp && identities.length === 0) return null
   let client = null
   try {
     if (!uuid.test(id ?? '')) throw new Error('GoTrue returned no user id')
     client = await pool.connect()
     await client.query('BEGIN')
-    if (legacy) await client.query('INSERT INTO gregale_auth.legacy_passwords (user_id, hasher, digest) VALUES ($1, $2, $3)', [id, legacy.hasher, legacy.digest])
+    if (pending) {
+      const marked = await client.query(`INSERT INTO gregale_auth.legacy_passwords (user_id, hasher, digest, placeholder)
+        SELECT id, $2, $3, coalesce(encrypted_password, '') FROM auth.users WHERE id = $1`, [id, legacy?.hasher ?? null, legacy?.digest ?? null])
+      if (marked.rowCount !== 1) throw new Error('imported user not found')
+    }
     if (totp) {
       await client.query(`INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, secret, created_at, updated_at)
         VALUES (gen_random_uuid(), $1, 'Imported authenticator', 'totp', 'verified', $2, now(), now())`, [id, totp])

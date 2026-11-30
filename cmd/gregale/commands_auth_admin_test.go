@@ -29,6 +29,15 @@ func captureAuthStdout(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
+func captureAuthStderr(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	old := (*main.OsStderr)
+	(*main.OsStderr) = &out
+	t.Cleanup(func() { (*main.OsStderr) = old })
+	return &out
+}
+
 func TestAuthAdminKeyCreateStoresOnlyTheHash(t *testing.T) {
 	resetJSONEnv(t)
 	sealed := map[string]string{}

@@ -338,6 +338,7 @@ test('keeps an imported legacy password beside the new user, or undoes the user'
     if (sql.startsWith('INSERT INTO gregale_auth.legacy_passwords')) {
       if (fail) throw Object.assign(new Error('down'), { code: '57P01' })
       inserts.push(args)
+      return { rows: [], rowCount: 1 }
     }
     return { rows: [] }
   })
@@ -347,6 +348,13 @@ test('keeps an imported legacy password beside the new user, or undoes the user'
   assert.deepEqual(result.body, { created: 1, skipped: [] })
   assert.deepEqual(inserts, [[user, 'md5', legacy.digest]])
   assert.equal('legacy_password' in calls[0].body, false)
+  // A user from another provider without a digest is marked too, so the old
+  // provider can be asked; one whose hash GoTrue took is not.
+  const from = { legacy_provider: 'cognito', legacy_id: 'c' }
+  result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'c@example.test', app_metadata: from }, { email: 'd@example.test', app_metadata: from, password_hash: '$2a$10$' + 'a'.repeat(53) }] } })
+  assert.deepEqual(result.body, { created: 2, skipped: [] })
+  assert.deepEqual(inserts.slice(1), [[user, null, null]])
+  inserts.length = 1
   fail = true
   result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'b@example.test', legacy_password: legacy }] } })
   assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'auth_unavailable' }] })

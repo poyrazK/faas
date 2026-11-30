@@ -57,7 +57,12 @@ func cmdAuthLegacySendResets(args []string) int {
 		PrintWarn(osStderr, "stopped after %d emails: %v; run the command again to continue", result.Sent, err)
 		return renderAuthLegacyResets(result, 1)
 	}
-	if !*dryRun && !*keepLegacy {
+	// Users whose email failed keep the old provider's check until they get
+	// a link: the command is run again once the failures are fixed.
+	if len(result.Failed) > 0 && !*dryRun && !*keepLegacy {
+		PrintWarn(osStderr, "%d emails failed, so passwords are still checked with the old provider; fix them and run the command again", len(result.Failed))
+	}
+	if !*dryRun && !*keepLegacy && len(result.Failed) == 0 {
 		if result.LegacyOff, err = turnAuthLegacyOff(fs.Arg(0), *scope); err != nil {
 			PrintWarn(osStderr, "could not stop checking passwords with the old provider: %v; run `gregale auth legacy off %s`", err, fs.Arg(0))
 		}
@@ -66,8 +71,9 @@ func cmdAuthLegacySendResets(args []string) int {
 }
 
 // sendAuthLegacyResets asks the Auth app for one batch after another until
-// it reports no next cursor. Users already emailed are past the cursor, so
-// running the command again after a stop only reaches those left.
+// it reports no next cursor. The Auth app marks each user it emails and
+// picks only unmarked ones, so running the command again after a stop only
+// reaches those left; the cursor moves past failed users within one run.
 func sendAuthLegacyResets(origin, key, provider, redirectTo string, dryRun bool) (authLegacyResetsResult, error) {
 	result := authLegacyResetsResult{DryRun: dryRun, Failed: []authLegacyResetFail{}}
 	body := map[string]any{"provider": provider, "dry_run": dryRun}

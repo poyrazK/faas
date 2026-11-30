@@ -91,7 +91,7 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	if _, ok := phoneOnly["email"]; ok || phoneOnly["phone"] != "+442071838750" {
 		t.Fatalf("phone-only = %v", phoneOnly)
 	}
-	for _, want := range []string{"Imported 5 of 5 users", "3 users with a password from clerk", "left out password (password_hasher_unsupported:sha1_custom): 1 records, first 5",  "ID mapping: " + path + ".gregale-ids.csv"} {
+	for _, want := range []string{"Imported 5 of 5 users", "3 users with a password from clerk", "left out password (password_hasher_unsupported:sha1_custom): 1 records, first 5", "ID mapping: " + path + ".gregale-ids.csv"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}

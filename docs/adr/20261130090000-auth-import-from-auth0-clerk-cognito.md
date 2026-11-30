@@ -116,11 +116,20 @@ The owner chose (2026-11-30):
 1. New table `gregale_auth.legacy_passwords`:
    - `user_id uuid PRIMARY KEY REFERENCES auth.users ON DELETE CASCADE`;
    - `hasher text CHECK (hasher IN ('pbkdf2_sha256', 'pbkdf2_sha256_django',
-     'pbkdf2_sha512', 'sha256_salted', 'sha512_salted', 'scrypt', 'md5'))`;
-   - `digest text`, `created_at`.
+     'pbkdf2_sha512', 'sha256_salted', 'sha512_salted', 'scrypt', 'md5'))`
+     and `digest text`, both null when no digest was imported;
+   - `placeholder text`, `reset_sent_at`, `created_at`.
 
    The import endpoint accepts `legacy_password: {hasher, digest}` and
    stores it there instead of passing it to GoTrue.
+
+   A row marks "no password of their own yet". GoTrue v2.197.0 gives a user
+   created without a password a random one (`adminUserCreate`), so
+   `encrypted_password` is never empty. The import keeps that placeholder
+   hash in the row, for every user with a digest or a `legacy_provider` and
+   no hash GoTrue took. A row counts only while `encrypted_password` still
+   equals it, so a user who sets a password any other way is never checked
+   against the old provider again.
 2. New sealed setting `legacy_sign_in`: `{provider: cognito|auth0, …
    endpoint, client id and, for Auth0, a client secret and connection,
    until: <cutoff>}`, kept as the Auth app's `AUTH_LEGACY_*` secrets. It is
@@ -135,7 +144,11 @@ The owner chose (2026-11-30):
      (constant-time compare);
    - or, before the cutoff, a user with `app_metadata.legacy_provider`
      matching `legacy_sign_in`, verified remotely: Cognito `InitiateAuth`
-     `USER_PASSWORD_AUTH`, or the Auth0 `password-realm` grant.
+     `USER_PASSWORD_AUTH` for the imported `Username`, or the Auth0
+     `password-realm` grant. Anyone can sign up at an Auth0 database
+     connection with another user's email, so Auth0 counts only for an
+     `auth0|…` user and only when the returned ID token's `sub` is that
+     user's `legacy_id`.
 
    On success it sets the password through GoTrue's admin API (stored as
    bcrypt) and deletes the row. It then sends the grant again; when the app
@@ -158,6 +171,11 @@ still have no password. It goes through the Auth app's existing recovery
 email and send budgets, in batches of `api.AuthImportResetBatch`. It
 reports the number sent and skipped, and turns `legacy_sign_in` off, since
 the old provider is being retired.
+
+As built: each user emailed is marked (`legacy_passwords.reset_sent_at`)
+and not picked again, so a stopped run is resumed by running it again and
+no link already sent is replaced. `legacy_sign_in` is turned off only when
+no email failed.
 
 ### Slice 4: authenticator secrets, identities and organizations
 

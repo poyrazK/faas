@@ -1764,11 +1764,12 @@ printf '%s' "$ADMIN_KEY" | gregale auth legacy send-resets shop-auth --admin-key
 - **Who gets one.** Imported users with no password and an email address.
   `--provider` limits it to one source.
 - **How it is sent.** Through your email provider with your `recovery`
-  template, in batches of 50. A user is sent the email at most once within
-  your provider's idempotency window, so running the command again after a
-  stop does not email anyone twice.
-- **Afterwards.** The command stops checking passwords with the old
-  provider, unless you pass `--keep-legacy`.
+  template, in batches of 50. Each user is emailed once: running the command
+  again after a stop, or after fixing failed addresses, reaches only the
+  users not emailed yet.
+- **Afterwards.** Once every email went out, the command stops checking
+  passwords with the old provider, unless you pass `--keep-legacy`. If some
+  failed, the check stays on until a later run sends them.
 
 ### Organizations from Auth0 or Clerk
 

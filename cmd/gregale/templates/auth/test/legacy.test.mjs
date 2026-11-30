@@ -75,13 +75,27 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   assert.equal(await verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), false)
 
   const auth0 = { provider: 'auth0', domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
-  fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
-  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com' }, password, '203.0.113.7', fake.fetch), true)
+  const ann = { email: 'ann@example.com', legacy_id: 'auth0|1' }
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('auth0|1') } })
+  assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), true)
   assert.equal(fake.calls[0].url, 'https://shop.us.auth0.com/oauth/token')
   assert.deepEqual([fake.calls[0].body.username, fake.calls[0].body.realm, fake.calls[0].init.headers['auth0-forwarded-for']], ['ann@example.com', 'db', '203.0.113.7'])
   fake = fakeFetch({ status: 403, body: { error: 'mfa_required' } })
-  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com' }, password, '203.0.113.7', fake.fetch), false)
+  assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), false)
+  // Anyone can sign up at Auth0 with another user's email: only the
+  // imported account counts, and a social-only user is never asked about.
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('auth0|attacker') } })
+  assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), false)
+  fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
+  assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), false)
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('google-oauth2|1') } })
+  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com', legacy_id: 'google-oauth2|1' }, password, '203.0.113.7', fake.fetch), false)
+  assert.equal(fake.calls.length, 0)
 })
+
+function idToken(sub) {
+  return ['e30', Buffer.from(JSON.stringify({ sub })).toString('base64url'), 'sig'].join('.')
+}
 
 const id = '11111111-2222-4333-8444-555555555555'
 
@@ -116,7 +130,7 @@ test('upgrades a matching legacy digest once and keeps nothing else', async () =
 test('asks the old provider only before the cutoff and for its own users', async () => {
   const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'auth0', legacy_id: 'auth0|1', hasher: null, digest: null }
   const config = { provider: 'auth0', until: new Date('2027-01-31T00:00:00Z'), domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
-  const fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
+  const fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('auth0|1') } })
   const goTrue = fakeAdmin()
   const before = createLegacySignIn({ pool: fakePool(row), admin: goTrue.admin, config, fetch: fake.fetch, now: () => new Date('2027-01-01T00:00:00Z') })
   assert.equal((await before.check('email:ann@example.com', password, '203.0.113.7')).source, 'provider')
@@ -242,6 +256,12 @@ test('emails reset links to imported users still without a password, a batch at 
   assert.equal(ann.key, `legacy-reset-${users[0].id}`)
   assert.match(ann.message.text, /hash-u0%40example\.com|hash-u0@example\.com/)
   assert.equal(ann.message.subject, 'Reset your password')
+  // Each user sent a link is marked, so a run started again skips them; a
+  // failed one is not.
+  const marked = queries.filter(q => q.sql.startsWith('UPDATE gregale_auth.legacy_passwords SET reset_sent_at')).map(q => q.args[0])
+  assert.equal(marked.length, first.sent)
+  assert.equal(marked.includes(users[1].id), false)
+  assert.match(queries.find(q => q.sql.includes('ORDER BY u.id')).sql, /l\.reset_sent_at IS NULL/)
 
   const second = await legacyResets(context, { after: first.next })
   assert.deepEqual([second.sent, second.next], [2, null])

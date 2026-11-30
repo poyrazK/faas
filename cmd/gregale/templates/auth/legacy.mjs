@@ -31,7 +31,8 @@ export function legacyDigestError(hasher, digest) {
   if (hasher.startsWith('pbkdf2_')) {
     const match = pbkdf2Format.exec(digest)
     const family = hasher === 'pbkdf2_sha512' ? '512' : '256'
-    return match && match[1] === family && Number(match[2]) <= limits.legacyPBKDF2MaxIterations ? null : 'invalid_legacy_digest'
+    const size = family === '512' ? 64 : 32
+    return match && match[1] === family && Number(match[2]) <= limits.legacyPBKDF2MaxIterations && decodings(match[4]).some(d => d.length >= 16 && d.length <= size) ? null : 'invalid_legacy_digest'
   }
   if (hasher in plainLengths) return decodings(digest).some(d => d.length === plainLengths[hasher]) && plainFormat.test(digest) ? null : 'invalid_legacy_digest'
   if (hasher.endsWith('_salted')) {
@@ -67,11 +68,15 @@ export async function verifyLegacyPassword(hasher, digest, password) {
   if (hasher.startsWith('pbkdf2_')) {
     const [, family, iterations, salt, hash] = pbkdf2Format.exec(digest)
     const salts = [Buffer.from(salt, 'utf8'), ...(hasher === 'pbkdf2_sha256_django' ? [] : decodings(salt).filter(d => !d.equals(Buffer.from(salt, 'utf8'))))]
+    // A PBKDF2 output's first block does not depend on the length asked
+    // for, so one block per salt is derived and each encoding of the hash
+    // (at most one block long, legacyDigestError) compared with its prefix.
+    const size = family === '512' ? 64 : 32
+    const hashes = decodings(hash).filter(d => d.length >= 16 && d.length <= size)
     let match = false
-    for (const expected of decodings(hash)) {
-      for (const candidate of salts) {
-        match = same(await pbkdf2Async(secret, candidate, Number(iterations), expected.length, `sha${family}`), expected) || match
-      }
+    for (const candidate of salts) {
+      const derived = await pbkdf2Async(secret, candidate, Number(iterations), size, `sha${family}`)
+      for (const expected of hashes) match = same(derived.subarray(0, expected.length), expected) || match
     }
     return match
   }
@@ -144,7 +149,10 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
     const body = await response.json().catch(() => null)
     return response.status === 200 && typeof body?.AuthenticationResult?.AccessToken === 'string'
   }
-  if (!user.email) return false
+  // Only a user of the connection checked (auth0|…) can match: anyone may
+  // sign up there with another user's email, so the account that answers
+  // must be the one imported.
+  if (!user.email || !user.legacy_id?.startsWith('auth0|')) return false
   const response = await fetchImpl(`https://${config.domain}/oauth/token`, {
     method: 'POST', redirect: 'error', signal,
     // Auth0 attributes the attempt to the user's address when the
@@ -153,11 +161,24 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
     body: JSON.stringify({ grant_type: 'http://auth0.com/oauth/grant-type/password-realm', client_id: config.clientId, client_secret: config.clientSecret, username: user.email, password, realm: config.connection, scope: 'openid' }),
   })
   const body = await response.json().catch(() => null)
-  return response.status === 200 && typeof body?.access_token === 'string'
+  return response.status === 200 && typeof body?.access_token === 'string' && tokenSubject(body?.id_token) === user.legacy_id
+}
+
+// tokenSubject reads the sub claim of an ID token received straight from
+// the provider over TLS; its signature is not what vouches for it.
+function tokenSubject(token) {
+  if (typeof token !== 'string') return null
+  try {
+    return JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'))?.sub ?? null
+  } catch {
+    return null
+  }
 }
 
 // legacyUser finds the one imported user a sign-in subject names who has no
-// password yet, with a digest kept at import, or else the provider they came
+// password of their own yet (a legacy_passwords row whose placeholder is
+// still their password hash), with a digest kept at import, or else the
+// provider they came
 // from. Banned, deleted, SSO and anonymous users are never upgraded.
 export async function legacyUser(pool, subject) {
   const split = subject.indexOf(':')
@@ -165,11 +186,11 @@ export async function legacyUser(pool, subject) {
   if (kind !== 'email' && kind !== 'phone') return null
   const { rows } = await pool.query(`SELECT u.id, u.email, u.email_confirmed_at IS NOT NULL AS email_confirmed,
       u.raw_app_meta_data->>'legacy_provider' AS provider, u.raw_app_meta_data->>'legacy_id' AS legacy_id, l.hasher, l.digest
-    FROM auth.users u LEFT JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id
+    FROM auth.users u JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id AND l.placeholder = coalesce(u.encrypted_password, '')
     WHERE CASE WHEN $1 = 'email' THEN lower(u.email) = $2 ELSE u.phone = $2 END
-      AND coalesce(u.encrypted_password, '') = '' AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
+      AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
       AND (u.banned_until IS NULL OR u.banned_until < now())
-      AND (l.user_id IS NOT NULL OR u.raw_app_meta_data ? 'legacy_provider')
+      AND (l.hasher IS NOT NULL OR u.raw_app_meta_data ? 'legacy_provider')
     LIMIT 2`, [kind, value])
   return rows.length === 1 ? rows[0] : null
 }
@@ -221,17 +242,20 @@ export async function legacySession(admin, user) {
   return session.status === 200 && typeof session.data?.access_token === 'string' ? session.data : null
 }
 
-// legacyResetWhere picks imported users who never set a password here and
-// can get email, optionally from one provider ($1).
+// legacyResetWhere picks imported users who never set a password here, were
+// not sent a reset link yet and can get email, optionally from one provider
+// ($1).
 const legacyResetWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
-  AND coalesce(u.encrypted_password, '') = '' AND u.email IS NOT NULL AND u.email <> '' AND u.deleted_at IS NULL
+  AND EXISTS (SELECT 1 FROM gregale_auth.legacy_passwords l WHERE l.user_id = u.id AND l.reset_sent_at IS NULL AND l.placeholder = coalesce(u.encrypted_password, ''))
+  AND u.email IS NOT NULL AND u.email <> '' AND u.deleted_at IS NULL
   AND u.is_sso_user = false AND u.is_anonymous = false AND (u.banned_until IS NULL OR u.banned_until < now())`
 
 // legacyResets emails a password reset link to the next batch of imported
 // users still without a password (ADR-20261130090000 slice 3), through the
 // app's mailer and its recovery template, by id after the cursor. A dry run
-// only counts them. The idempotency key is per user, so a batch sent again
-// within the email provider's window is not delivered twice. It returns
+// only counts them. A user sent a link is marked and not picked again, so a
+// stopped run is resumed by running it again; the idempotency key is per
+// user for a send the mark missed. It returns
 // { users, sent, failed, next }, next being the cursor for the following
 // batch, or null when this was the last.
 export async function legacyResets({ pool, admin, emails, templates }, body) {
@@ -260,6 +284,7 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
         if (link.status !== 200 || typeof tokenHash !== 'string') throw new HTTPError(502, link.data?.error_code ?? 'link_failed')
         const [message] = messagesFor({ user: { email }, email_data: { email_action_type: 'recovery', token_hash: tokenHash, redirect_to: link.data?.redirect_to ?? link.data?.properties?.redirect_to ?? redirectTo } }, { api: emails.api, app: emails.app, templates: owned })
         await emails.mailer.send(message, `legacy-reset-${id}`)
+        await pool.query('UPDATE gregale_auth.legacy_passwords SET reset_sent_at = now() WHERE user_id = $1', [id])
         sent++
       } catch (err) {
         // The provider being down stops the batch; it is sent again from
