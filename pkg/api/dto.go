@@ -4586,6 +4586,9 @@ type APIKeyResponse struct {
 	Status        string   `json:"status,omitempty"`          // "active"|"grace"|"revoked"
 	RevokedAt     string   `json:"revoked_at,omitempty"`      // RFC3339
 	RotatedFromID string   `json:"rotated_from_id,omitempty"` // predecessor key id
+	// Role is the organization role an organization-owned key acts with;
+	// absent on personal keys (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Plaintext appears ONLY on the create + rotate responses, never persisted.
 	Plaintext string `json:"plaintext,omitempty"`
 	// Projects are the slugs of the projects an agent key is limited to;
@@ -4719,6 +4722,10 @@ type CreateKeyRequest struct {
 type CreateOrgAPIKeyRequest struct {
 	Label  string   `json:"label,omitempty"`
 	Scopes []string `json:"scopes,omitempty"`
+	// Role is the organization role the key acts with: admin, developer,
+	// viewer or billing. Absent means the creator's role, an owner's as
+	// admin (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Projects limits an agent key to these projects' apps, by slug
 	// (ADR-20261104085712).
 	Projects []string `json:"projects,omitempty"`

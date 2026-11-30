@@ -555,7 +555,9 @@ func TestSignIn_RejectsOtherOrigins(t *testing.T) {
 // TestOrgRemoval_EndsTheMembersAccess — removing a member stamped
 // removed_at, but LoadOrg accepted the stamped row as a membership: the
 // removed member kept their role, and the org admin key they had minted
-// invited a new admin (them again) after removal.
+// invited a new admin (them again) after removal. The organization's key now
+// outlives them as an admin key (ADR-20261129100000), which cannot invite an
+// admin, until the owner revokes it.
 func TestOrgRemoval_EndsTheMembersAccess(t *testing.T) {
 	env, _ := setupChangePlan(t, api.PlanPro, "")
 	call := func(key, method, path, body string) int {
@@ -601,17 +603,34 @@ func TestOrgRemoval_EndsTheMembersAccess(t *testing.T) {
 	if err := env.store.RemoveOrgMember(t.Context(), org.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ method, path, body string }{
-		{"GET", "/v1/orgs/offboard-team/members", ""},
-		{"GET", "/v1/orgs/offboard-team/keys", ""},
-		{"POST", "/v1/orgs/offboard-team/members", `{"email":"bob-again@example.com","role":"admin"}`},
+	for _, c := range []struct {
+		method, path, body string
+		orgKey             int
+	}{
+		{"GET", "/v1/orgs/offboard-team/members", "", http.StatusOK},
+		{"GET", "/v1/orgs/offboard-team/keys", "", http.StatusOK},
+		{"POST", "/v1/orgs/offboard-team/members", `{"email":"bob-again@example.com","role":"admin"}`, http.StatusForbidden},
 	} {
-		if code := call(bobKey, c.method, c.path, c.body); code != http.StatusUnauthorized {
-			t.Errorf("revoked org key %s %s = %d, want 401", c.method, c.path, code)
+		if code := call(bobKey, c.method, c.path, c.body); code != c.orgKey {
+			t.Errorf("organization key after its minter left %s %s = %d, want %d", c.method, c.path, code, c.orgKey)
 		}
 		if code := call(personalKey, c.method, c.path, c.body); code != http.StatusForbidden {
 			t.Errorf("removed member's personal key %s %s = %d, want 403", c.method, c.path, code)
 		}
+	}
+	keys, err := env.store.ListOrgAPIKeys(t.Context(), org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if k.AccountID == bob.ID {
+			if _, err := env.store.RevokeOrgAPIKey(t.Context(), org.ID, k.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if code := call(bobKey, "GET", "/v1/orgs/offboard-team/members", ""); code != http.StatusUnauthorized {
+		t.Errorf("revoked organization key = %d, want 401", code)
 	}
 	if code := call(personalKey, "GET", "/v1/apps", ""); code != http.StatusOK {
 		t.Errorf("personal access after removal = %d, want 200", code)

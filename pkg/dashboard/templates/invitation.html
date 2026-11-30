@@ -34,10 +34,15 @@
         }
         return body;
       }
+      const signedIn = {{.Account.Email}};
       request(endpoint).then(invitation => {
         details.textContent = 'Join ' + invitation.org_slug + ' as ' + invitation.role + '.';
         form.hidden = invitation.status !== 'pending';
         if (form.hidden) result.textContent = 'This invitation is no longer pending. Ask for a new invitation if you still need access.';
+        else if ((invitation.email || '').toLowerCase() !== signedIn.toLowerCase()) {
+          form.hidden = true;
+          result.textContent = 'This invitation is for ' + invitation.email + ', but you are signed in as ' + signedIn + '. Sign in with the invited email, or ask for an invitation to ' + signedIn + '.';
+        }
       }).catch(error => { details.textContent = error.message; });
       form.addEventListener('submit', async event => {
         event.preventDefault(); button.disabled = true;

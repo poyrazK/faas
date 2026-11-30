@@ -2038,9 +2038,15 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
+HTTP 403 Forbidden · No free seat for another invitation; Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
+
+### `org_invitation_email_mismatch`
+
+HTTP 403 Forbidden · Invitation is for another email
+
+See [Account and organization management](account.md#invitations).
 
 ### `org_invitation_expired`
 
@@ -4044,7 +4050,7 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to a filtered app list; --org does not apply to personal API keys; --org does not apply to this command
 
 See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 

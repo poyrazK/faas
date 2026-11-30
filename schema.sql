@@ -7333,6 +7333,15 @@ DECLARE
     is_personal boolean;
 BEGIN
     IF NEW.status = 'revoked' THEN RETURN NEW; END IF;
+    -- An organization-owned key outlives its minter: it may rotate (insert
+    -- with rotated_from_id) and change status without the minter being a
+    -- member. A new key still needs one (ADR-20261129100000). Nested for the
+    -- same reason as created_by_account_id below.
+    IF TG_TABLE_NAME = 'api_keys' THEN
+        IF NEW.org_role IS NOT NULL AND (TG_OP = 'UPDATE' OR NEW.rotated_from_id IS NOT NULL) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_TABLE_NAME = 'deploy_tokens' THEN
         SELECT a.org_id INTO target_org FROM apps a WHERE a.id = NEW.app_id;
     ELSE
@@ -8202,6 +8211,30 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: default_api_key_org_role(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.default_api_key_org_role() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.org_role IS NOT NULL THEN RETURN NEW; END IF;
+    IF NEW.rotated_from_id IS NOT NULL THEN
+        SELECT k.org_role, k.org_role_chosen INTO NEW.org_role, NEW.org_role_chosen
+        FROM api_keys k WHERE k.id = NEW.rotated_from_id;
+        RETURN NEW;
+    END IF;
+    IF NEW.label IS NOT DISTINCT FROM 'mcp-login' THEN RETURN NEW; END IF;
+    SELECT m.role INTO NEW.org_role
+    FROM org_memberships m JOIN orgs o ON o.id = m.org_id
+    WHERE m.org_id = NEW.org_id AND m.account_id = NEW.account_id
+      AND m.removed_at IS NULL AND o.personal_org IS FALSE;
     RETURN NEW;
 END;
 $$;
@@ -23541,6 +23574,24 @@ $$;
 
 
 --
+-- Name: narrow_org_member_keys(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.narrow_org_member_keys() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.role IS DISTINCT FROM OLD.role THEN
+        UPDATE api_keys
+        SET org_role = CASE WHEN org_role_chosen THEN org_role_narrower(org_role, NEW.role) ELSE NEW.role END
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NOT NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: native_postgres_auto_grow_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -24882,6 +24933,25 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: org_role_narrower(text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_role_narrower(a text, b text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+    SELECT CASE
+        WHEN a IS NULL OR a = b THEN b
+        WHEN b IS NULL THEN a
+        WHEN a = 'owner' THEN b
+        WHEN b = 'owner' THEN a
+        WHEN a = 'admin' THEN b
+        WHEN b = 'admin' THEN a
+        ELSE 'viewer'
+    END
+$$;
 
 
 --
@@ -28833,7 +28903,10 @@ CREATE FUNCTION public.revoke_removed_org_member_credentials() RETURNS trigger
 BEGIN
     IF NEW.removed_at IS NOT NULL AND OLD.removed_at IS NULL THEN
         UPDATE api_keys SET status = 'revoked', revoked_at = coalesce(revoked_at, now())
-        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND status <> 'revoked';
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NULL AND status <> 'revoked';
+        -- The organization's keys outlive the member, never as an owner.
+        UPDATE api_keys SET org_role = org_role_narrower(org_role, 'admin')
+        WHERE org_id = NEW.org_id AND account_id = NEW.account_id AND org_role IS NOT NULL;
         UPDATE deploy_tokens t SET status = 'revoked', revoked_at = coalesce(t.revoked_at, now())
         FROM apps a WHERE t.app_id = a.id AND a.org_id = NEW.org_id
           AND (t.account_id = NEW.account_id OR t.created_by_account_id = NEW.account_id)
@@ -34520,7 +34593,10 @@ CREATE TABLE public.api_keys (
     parent_key_id uuid,
     runs_principal_id uuid DEFAULT gen_random_uuid() NOT NULL,
     display_prefix text,
+    org_role text,
+    org_role_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT api_keys_display_prefix_chk CHECK (((display_prefix IS NULL) OR (display_prefix ~ '^fp_[a-z]+_[0-9a-f]{8}$'::text))),
+    CONSTRAINT api_keys_org_role_check CHECK (((org_role IS NULL) OR (org_role = ANY (ARRAY['owner'::text, 'admin'::text, 'developer'::text, 'viewer'::text, 'billing'::text])))),
     CONSTRAINT api_keys_scopes_vocab_v5_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'runs:read'::text, 'runs:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
     CONSTRAINT api_keys_status_check CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
@@ -96609,6 +96685,13 @@ CREATE TRIGGER api_key_rotation_copy_object_storage_grants AFTER INSERT ON publi
 
 
 --
+-- Name: api_keys api_keys_default_org_role; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER api_keys_default_org_role BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION public.default_api_key_org_role();
+
+
+--
 -- Name: api_keys api_keys_preserve_runs_principal; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -102153,6 +102236,13 @@ CREATE TRIGGER org_managed_postgres_databases_guard BEFORE UPDATE OF status, del
 --
 
 CREATE TRIGGER org_member_credentials_revoked AFTER UPDATE OF removed_at ON public.org_memberships FOR EACH ROW EXECUTE FUNCTION public.revoke_removed_org_member_credentials();
+
+
+--
+-- Name: org_memberships org_member_keys_narrowed; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER org_member_keys_narrowed AFTER UPDATE OF role ON public.org_memberships FOR EACH ROW EXECUTE FUNCTION public.narrow_org_member_keys();
 
 
 --
