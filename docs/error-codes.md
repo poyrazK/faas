@@ -2466,6 +2466,12 @@ HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
 
 See [Crons](crons.md).
 
+### `plan_cron_too_frequent`
+
+HTTP 402 Payment Required · Cron runs too often for this plan
+
+See [Crons](crons.md).
+
 ### `plan_crons_not_allowed`
 
 HTTP 402 Payment Required · Crons unavailable on this plan

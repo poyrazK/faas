@@ -2738,7 +2738,7 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodePlanFeatureGated:
 		return http.StatusPaymentRequired
-	case CodePlanCronsNotAllowed:
+	case CodePlanCronsNotAllowed, CodePlanCronTooFrequent:
 		return http.StatusPaymentRequired
 	case CodePlanCronQuota, CodePlanEventSubscriptionQuota:
 		return http.StatusForbidden
@@ -4156,6 +4156,10 @@ const CodePlanCronsNotAllowed = "plan_crons_not_allowed"
 // upsell-vs-delete copy without parsing the body.
 const CodePlanCronQuota = "plan_cron_quota"
 
+// CodePlanCronTooFrequent is the 402 for a cron schedule that fires more
+// often than the plan's CronMaxRunsPerHour (ADR-20261130160000).
+const CodePlanCronTooFrequent = "plan_cron_too_frequent"
+
 // CodePlanEventSubscriptionQuota is the 403 a deploy gets when its
 // event_triggers would leave more enabled event subscriptions than the plan's
 // per-app or per-account cap (ADR-20261031130000).
@@ -4958,11 +4962,30 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 // because the plan DOES unlock crons — the right copy is
 // "delete a cron to add another", not "upgrade to Hobby".
 func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
+	if scope == CronQuotaScopeFrequency {
+		return ErrPlanCronTooFrequent(plan, limit, observed)
+	}
 	scopeName := PlanQuotaScopeDisplayName(scope)
 	return NewProblem(http.StatusForbidden, CodePlanCronQuota,
 		"Cron limit reached",
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
+		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/crons")
+}
+
+// CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
+// that fires more often than the plan's CronMaxRunsPerHour.
+const CronQuotaScopeFrequency = "frequency"
+
+// ErrPlanCronTooFrequent refuses a cron schedule that may fire more often
+// in an hour than the plan allows (ADR-20261130160000: Free runs one cron at
+// most hourly). limit and observed are runs per hour.
+func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanCronTooFrequent,
+		"Cron runs too often for this plan",
+		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
+			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/crons")
 }

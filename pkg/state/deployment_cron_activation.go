@@ -111,7 +111,7 @@ func (m *MemStore) prepareCronActivationLocked(appID string, p DeploymentCronSta
 				}
 			}
 			accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(app.AccountID, appID))
-			if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), len(r.Desired), p); err != nil {
+			if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), r.Desired, p); err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
 		}
@@ -210,7 +210,7 @@ func (s *PgStore) prepareCronActivation(ctx context.Context, appID string, p Dep
 			if err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
-			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), len(r.Desired), p); err != nil {
+			if err = checkCronReplacementQuota(int(counts.AppCount), int(counts.AccountCount), len(current), r.Desired, p); err != nil {
 				return DeploymentCronStagingResult{}, err
 			}
 		}
@@ -523,7 +523,7 @@ func (m *MemStore) activateDeploymentCronSetLocked(appID string, p DeploymentCro
 		}
 	}
 	accountCount := m.quotaSubjectCronsLocked(m.appBillingSubjectLocked(p.AccountID, appID))
-	if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), len(p.Request.Desired), p); err != nil {
+	if err := checkCronReplacementQuota(appCount, accountCount, len(m.httpCronsLocked(appID)), p.Request.Desired, p); err != nil {
 		return err
 	}
 	_, err := m.applyDeploymentCronStagingLocked(appID, p)
