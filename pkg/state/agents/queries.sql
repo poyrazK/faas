@@ -606,7 +606,7 @@ UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 
 -- name: GetSandboxSessionClaim :one
 -- A session that starts from a persisted workspace carries its archive's
 -- key; workspace_missing marks one whose snapshot is gone or deleted.
-SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at,
+SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at, sb.created_at,
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,
@@ -618,7 +618,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
   coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
-  sb.state, sb.kind, coalesce(sb.vcpu, 0)::integer AS vcpu,
+  sb.state, sb.kind, coalesce(sb.vcpu, 0)::integer AS vcpu, sb.preset,
   coalesce(cap.id::text, '')::text AS capture_id, coalesce(cap.storage_key, '')::text AS capture_storage_key,
   coalesce(cap.vmstate_storage_key, '')::text AS capture_vmstate_storage_key, coalesce(cap.fc_version, '')::text AS capture_fc_version,
   coalesce(cap.mem_bytes, 0)::bigint AS capture_mem_bytes, coalesce(cap.node_id, '')::text AS capture_node_id,

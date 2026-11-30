@@ -90,9 +90,16 @@ func TestSandboxReattachGoesToItsNode(t *testing.T) {
 	a := sandboxAdmission()
 	a.Persistent = true
 	a.Reattach = &sched.SandboxReattach{NodeID: node, Instance: sched.SandboxInstanceID(a.SandboxID)}
+	// adr: 20261128180407 amendment 2 — a reattach boots nothing, so a VM on
+	// a base this schedd no longer enables keeps running, and the base is
+	// echoed.
+	a.Base = "ubuntu"
 	ctx, cancel := context.WithCancel(context.Background())
 	var resident bool
-	booted := func(context.Context, sched.SandboxBooted) error {
+	booted := func(_ context.Context, b sched.SandboxBooted) error {
+		if b.Base != "ubuntu" {
+			t.Errorf("reattach echoed base %q", b.Base)
+		}
 		resident = ledger.ResidentFor(a.Reattach.Instance)
 		cancel()
 		return nil

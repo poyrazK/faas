@@ -113,10 +113,12 @@ func (h *Handler) wakeDeployment(ctx context.Context, app App, deployment, scope
 				if method == WakeMethodSnapshotRestore && h.burstPressure != nil {
 					h.burstPressure.state(app.ID).settlingUntil.Store(time.Now().Add(burstInitialRestoreSettlingWindow).UnixNano())
 				}
+				recordWakeResult(wakeCtx, wakeID, method)
 				h.finishWakePageCycle(wakeCtx, app.ID, wakeID)
 				return nil
 			}, nil, nil)
 		if errors.Is(err, errWakeTargetChanged) {
+			observeWakeWait(ctx, requestExecution{}, 0)
 			continue
 		}
 		if err != nil {

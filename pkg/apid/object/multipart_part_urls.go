@@ -27,12 +27,12 @@ func (s *Service) issueObjectMultipartPartURL(r *http.Request, b state.ObjectBuc
 		return objectstorage.SignedRequest{}, err
 	}
 	c.URL.ReceiptID = ""
-	c.URL.Multipart = &state.ObjectURLMultipartPart{UploadID: u.ID, PartNumber: req.PartNumber}
+	c.URL.Multipart = &state.ObjectURLMultipartPart{UploadID: u.ID, PartNumber: req.PartNumber, ChecksumSHA256: req.Checksum.Value}
 	if c.URL.ExpiresAt.After(u.ExpiresAt) {
 		return objectstorage.SignedRequest{}, state.ErrConflict
 	}
 	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
-	out, err := objectstorage.PresignPublicMultipartPart(r.Context(), s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), u.ID, req.PartNumber, now)
+	out, err := objectstorage.PresignPublicMultipartPart(r.Context(), s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), *c.URL.Multipart, now)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}

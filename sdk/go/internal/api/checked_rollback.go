@@ -25,6 +25,15 @@ type RollbackOperation struct {
 	UpdatedAt           time.Time             `json:"updated_at"`
 	CompletedAt         *time.Time            `json:"completed_at,omitempty"`
 	AuditID             string                `json:"audit_id,omitempty"`
+	Cache               *RollbackCacheStatus  `json:"cache,omitempty"`
+}
+
+// RollbackCacheStatus tracks background cache work for this production cutover.
+type RollbackCacheStatus struct {
+	Status          string `json:"status"`
+	ReceiptID       string `json:"receipt_id,omitempty"`
+	FirstFreshHitMS *int64 `json:"first_fresh_hit_ms,omitempty"`
+	FirstHitState   string `json:"first_hit_state,omitempty"`
 }
 
 func (c *Client) CheckedRollback(ctx context.Context, slug string, request RollbackRequest) (DeploymentResponse, error) {

@@ -24,6 +24,41 @@ func (s *groupedAnalyticsContractStore) RequestTelemetryAnalyticsTimeseriesGroup
 	return []sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow{{BucketStart: pgtype.Timestamptz{Time: time.Now().UTC().Truncate(time.Hour), Valid: true}, Dimension: "DE", Requests: 1}}, nil
 }
 
+type exactRouteAnalyticsContractStore struct {
+	Store state.Store
+	arg   sqlc.RequestTelemetryAnalyticsTimeseriesParams
+}
+
+func (s *exactRouteAnalyticsContractStore) RequestTelemetryAnalyticsTimeseries(_ context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+	s.arg = arg
+	return []sqlc.RequestTelemetryAnalyticsTimeseriesRow{
+		{BucketStart: arg.ReceivedAt, Requests: 2, ErrorRequests: 1, P95Ms: 800},
+		{BucketStart: arg.ReceivedAt2, Requests: 23, P95Ms: 20},
+		{Requests: 25, ErrorRequests: 1, P95Ms: 20, P99Ms: 800},
+	}, nil
+}
+
+func TestRequestAnalyticsExactRouteWindowTotals(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app, err := (*e.Store()).CreateApp(t.Context(), state.App{AccountID: (*e.Acct()).ID, Slug: "exact-route-contract", Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &exactRouteAnalyticsContractStore{Store: *e.Store()}
+	*(*e.S()).Store() = statetest.NewStore(store)
+	r := e.Do(t, http.MethodGet, "/v1/apps/"+app.Slug+"/analytics/timeseries?since=2h&route=%2Frare&method=POST", nil, nil)
+	var wire api.RequestAnalyticsTimeseriesResponse
+	if err := json.Unmarshal(r.Body.Bytes(), &wire); r.Code != http.StatusOK || err != nil {
+		t.Fatalf("HTTP %d: %s", r.Code, r.Body)
+	}
+	if store.arg.Route != "/rare" || store.arg.Method != "POST" || len(wire.Points) != 2 {
+		t.Fatalf("route query or buckets were not preserved: %+v %+v", store.arg, wire.Points)
+	}
+	if got := wire.WindowTotals; got == nil || got.Requests != 25 || got.ErrorRatePct != 4 || got.P95MS != 20 || got.P99MS != 800 {
+		t.Fatalf("wrong window totals: %+v", got)
+	}
+}
+
 func TestAnalyticsGroupedHTTPResponseHasArrayPoints(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app, err := (*e.Store()).CreateApp(t.Context(), state.App{AccountID: (*e.Acct()).ID, Slug: "grouped-contract", Status: state.AppActive})

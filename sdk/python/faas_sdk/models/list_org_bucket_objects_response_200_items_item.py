@@ -7,6 +7,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ListOrgBucketObjectsResponse200ItemsItem")
 
 
@@ -15,6 +17,7 @@ class ListOrgBucketObjectsResponse200ItemsItem:
     key: str
     size_bytes: int
     last_modified: datetime.datetime
+    etag: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -23,6 +26,8 @@ class ListOrgBucketObjectsResponse200ItemsItem:
         size_bytes = self.size_bytes
 
         last_modified = self.last_modified.isoformat()
+
+        etag = self.etag
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -33,6 +38,9 @@ class ListOrgBucketObjectsResponse200ItemsItem:
                 "last_modified": last_modified,
             }
         )
+
+        if etag is not UNSET:
+            field_dict["etag"] = etag
 
         return field_dict
 
@@ -45,10 +53,13 @@ class ListOrgBucketObjectsResponse200ItemsItem:
 
         last_modified = datetime.datetime.fromisoformat(d.pop("last_modified"))
 
+        etag = d.pop("etag", UNSET)
+
         list_org_bucket_objects_response_200_items_item = cls(
             key=key,
             size_bytes=size_bytes,
             last_modified=last_modified,
+            etag=etag,
         )
 
         list_org_bucket_objects_response_200_items_item.additional_properties = d

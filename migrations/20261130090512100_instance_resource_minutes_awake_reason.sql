@@ -1,4 +1,4 @@
--- filename: 20261129193012100_instance_resource_minutes_awake_reason.sql
+-- filename: 20261130090512100_instance_resource_minutes_awake_reason.sql
 -- migration-compat: expand
 
 -- +goose Up

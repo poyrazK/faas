@@ -1,0 +1,54 @@
+# The Ubuntu sandbox computer (ADR-20261128180407).
+#
+# Sessions created with preset ubuntu boot this image as an image session
+# (apid FAAS_SANDBOX_UBUNTU_IMAGE names its published digest). guest-init stays
+# PID 1. Unlike agent-base (Alpine, musl), this is a glibc system, so
+# manylinux wheels, Playwright's browsers and vendor binaries work, and apt is
+# there for everything else.
+#
+# Commands run as app (uid 1000, home /home/app, guest-init's sandbox user)
+# or as root (ADR-20261027090013 §10); app has passwordless sudo, so tools that
+# call sudo work. The VM is the boundary.
+#
+# Node 22 comes from the official Debian build (Ubuntu 24.04's nodejs is 18).
+FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS node
+
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+# Issue #197 B3.6: mutable tags pinned via images/Dockerfile.lock.
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# build-essential: native npm and pip packages. python3-pip and python3-venv:
+# agents install packages; the PEP 668 marker is removed so pip installs as in
+# other sandboxes. sudo: app's passwordless root (§10). The rest are the tools
+# agents reach for in a shell.
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates curl file git jq less lsof \
+      openssh-client procps python3 python3-dev python3-pip python3-venv \
+      ripgrep sudo tzdata unzip wget xz-utils zip && \
+    rm -f /usr/lib/python3*/EXTERNALLY-MANAGED && \
+    ln -sf /usr/bin/python3 /usr/local/bin/python && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
+    node --version && npm --version
+
+# Ubuntu's image has user ubuntu at uid 1000; guest-init runs commands as
+# app at uid 1000 with home /home/app.
+RUN usermod -l app -d /home/app -m ubuntu && \
+    groupmod -n app ubuntu && \
+    echo 'app ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/app && \
+    chmod 0440 /etc/sudoers.d/app && \
+    visudo -cf /etc/sudoers.d/app && \
+    mkdir -p /workspace && \
+    chown 1000:1000 /workspace
+
+WORKDIR /workspace

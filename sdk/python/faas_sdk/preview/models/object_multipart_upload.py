@@ -8,6 +8,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.object_multipart_upload_if_none_match import (
+    ObjectMultipartUploadIfNoneMatch,
+    check_object_multipart_upload_if_none_match,
+)
 from ..models.object_multipart_upload_state import ObjectMultipartUploadState, check_object_multipart_upload_state
 from ..types import UNSET, Unset
 
@@ -31,6 +35,16 @@ class ObjectMultipartUpload:
     state: ObjectMultipartUploadState
     expires_at: datetime.datetime
     created_at: datetime.datetime
+    resume_fingerprint: str | Unset = UNSET
+    """File fingerprint bound at session creation."""
+    checksum_algorithm: str | Unset = UNSET
+    """Checksum algorithm bound when the upload was created."""
+    checksum_sha256: str | Unset = UNSET
+    """Provider-verified composite SHA-256 for a completed upload."""
+    if_match: str | Unset = UNSET
+    """Exact destination ETag bound when the upload was created."""
+    if_none_match: ObjectMultipartUploadIfNoneMatch | Unset = UNSET
+    """Create-only condition bound when the upload was created."""
     completion_error_code: str | Unset = UNSET
     """Persisted conditional completion rejection; retries retain the outcome."""
     etag: str | Unset = UNSET
@@ -62,6 +76,18 @@ class ObjectMultipartUpload:
 
         created_at = self.created_at.isoformat()
 
+        resume_fingerprint = self.resume_fingerprint
+
+        checksum_algorithm = self.checksum_algorithm
+
+        checksum_sha256 = self.checksum_sha256
+
+        if_match = self.if_match
+
+        if_none_match: str | Unset = UNSET
+        if not isinstance(self.if_none_match, Unset):
+            if_none_match = self.if_none_match
+
         completion_error_code = self.completion_error_code
 
         etag = self.etag
@@ -87,6 +113,16 @@ class ObjectMultipartUpload:
                 "created_at": created_at,
             }
         )
+        if resume_fingerprint is not UNSET:
+            field_dict["resume_fingerprint"] = resume_fingerprint
+        if checksum_algorithm is not UNSET:
+            field_dict["checksum_algorithm"] = checksum_algorithm
+        if checksum_sha256 is not UNSET:
+            field_dict["checksum_sha256"] = checksum_sha256
+        if if_match is not UNSET:
+            field_dict["if_match"] = if_match
+        if if_none_match is not UNSET:
+            field_dict["if_none_match"] = if_none_match
         if completion_error_code is not UNSET:
             field_dict["completion_error_code"] = completion_error_code
         if etag is not UNSET:
@@ -121,6 +157,21 @@ class ObjectMultipartUpload:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        resume_fingerprint = d.pop("resume_fingerprint", UNSET)
+
+        checksum_algorithm = d.pop("checksum_algorithm", UNSET)
+
+        checksum_sha256 = d.pop("checksum_sha256", UNSET)
+
+        if_match = d.pop("if_match", UNSET)
+
+        _if_none_match = d.pop("if_none_match", UNSET)
+        if_none_match: ObjectMultipartUploadIfNoneMatch | Unset
+        if isinstance(_if_none_match, Unset):
+            if_none_match = UNSET
+        else:
+            if_none_match = check_object_multipart_upload_if_none_match(_if_none_match)
+
         completion_error_code = d.pop("completion_error_code", UNSET)
 
         etag = d.pop("etag", UNSET)
@@ -144,6 +195,11 @@ class ObjectMultipartUpload:
             state=state,
             expires_at=expires_at,
             created_at=created_at,
+            resume_fingerprint=resume_fingerprint,
+            checksum_algorithm=checksum_algorithm,
+            checksum_sha256=checksum_sha256,
+            if_match=if_match,
+            if_none_match=if_none_match,
             completion_error_code=completion_error_code,
             etag=etag,
             version_id=version_id,

@@ -78,7 +78,7 @@ func (s *PgStore) StageObjectVersionInventoryPage(ctx context.Context, id, token
 	if err = saveObjectCapacityJob(ctx, tx, j); err != nil {
 		return j, err
 	}
-	n, err := q.ObjectVersionCapacityRebase(ctx, tx, sqlc.ObjectVersionCapacityRebaseParams{BucketID: mustPgUUID(j.BucketID), Bytes: j.ScannedBytes, Objects: j.ScannedVersions})
+	n, err := q.ObjectVersionCapacityRebase(ctx, tx, sqlc.ObjectVersionCapacityRebaseParams{BucketID: mustPgUUID(j.BucketID), JobID: mustPgUUID(j.ID), Bytes: j.ScannedBytes, Objects: j.ScannedVersions})
 	if err != nil {
 		return j, mapErr(err)
 	}

@@ -11,6 +11,7 @@ import type { ObjectBucket } from '../models/ObjectBucket.js';
 import type { ObjectBucketList } from '../models/ObjectBucketList.js';
 import type { ObjectBucketNotifications } from '../models/ObjectBucketNotifications.js';
 import type { ObjectBucketNotificationsRequest } from '../models/ObjectBucketNotificationsRequest.js';
+import type { ObjectBucketUploadCapacity } from '../models/ObjectBucketUploadCapacity.js';
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
@@ -567,6 +568,35 @@ export class StorageService {
     });
   }
   /**
+   * Read the available upload capacity for a bucket
+   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
+   * @returns Problem Bucket unavailable or access denied
+   * @throws ApiError
+   */
+  public static getObjectBucketUploadCapacity({
+    slug,
+    bucket,
+  }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects with opaque cursor pagination
    * Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket. An environment branch's bucket lists as the branch reads it, its own objects over its parent bucket's, keys it deleted hidden; each parent object has from_parent.
    * @returns any One page, not a bucket-wide usage or billing total
@@ -605,6 +635,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
       /**
        * In an environment branch's bucket, the object is read from the parent environment's bucket.
        */
@@ -1186,9 +1217,10 @@ export class StorageService {
    * Start or recover a resumable multipart upload
    * Requires storage:write or admin and a matching bucket grant. Gregale
    * reserves the complete declared size before creating billable provider
-   * parts. A retry with the same live bucket/key, size, and content type
-   * returns the existing session; conflicting parameters return 409. The
-   * provider upload ID remains private. Sessions expire after 24 hours.
+   * parts. A retry with the same live bucket/key, size, content type and
+   * optional resume fingerprint returns the existing session. A different
+   * or missing fingerprint on a bound upload returns 409. The provider
+   * upload ID remains private. Sessions expire after 24 hours.
    *
    * @returns ObjectMultipartUpload Existing compatible live session returned
    * @returns Problem Invalid request, stale accounting, capacity limit, access denial, or provider failure
@@ -1395,9 +1427,10 @@ export class StorageService {
    * Assemble all uploaded parts into the final object
    * Requires storage:write or admin and a matching bucket grant. Supply one
    * ETag for every part in ascending order. Completion intent is persisted
-   * before contacting the provider and recovered after crashes. An identical
-   * retry after completion returns the completed session without repeating
-   * the provider operation.
+   * before contacting the provider and recovered after crashes. The same
+   * destination condition supplied at initiation applies on every attempt.
+   * An identical retry returns the stored receipt or the same terminal
+   * failure without repeating the provider operation.
    *
    * @returns ObjectMultipartUpload Object completed; Cache-Control no-store
    * @returns Problem Invalid/missing parts, expired or conflicting session, access denial, or provider failure
@@ -1877,6 +1910,41 @@ export class StorageService {
     });
   }
   /**
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
+   * @throws ApiError
+   */
+  public static getOrgObjectBucketUploadCapacity({
+    organization,
+    slug,
+    bucket,
+  }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
+    organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects in an organization bucket
    * Owners, admins, developers and viewers can inspect bucket metadata. Requires the corresponding storage scope and current organization membership. Mutations require organization billing adoption. Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket.
    * @returns any List objects in an organization bucket. One page, not a bucket-wide usage or billing total
@@ -1920,6 +1988,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
     }>;
     next_cursor?: string;
   } | Problem> {

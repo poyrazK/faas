@@ -429,7 +429,7 @@ func (t *timeline) suggest(r *route, out api.RouteAwakeRoute) *api.RouteAwakeSug
 	every := (time.Duration(out.IntervalSeconds) * time.Second).String()
 	if cacheable {
 		return &api.RouteAwakeSuggestion{Kind: api.RouteAwakeSuggestEdgeCache, Message: fmt.Sprintf(
-			"%s %s is called about every %s by anonymous clients and keeps %s awake. Serve it from the edge cache (`gregale routes advise %s` drafts the rule): a cached response never wakes the app.",
+			"%s %s is called about every %s by anonymous clients and keeps %s awake. Serve it from the edge cache (`gregale routes advise %s` drafts the rule): a fresh cache hit skips the app.",
 			r.key.method, r.key.path, every, t.in.App, t.in.App)}
 	}
 	if out.IntervalSeconds > t.in.IdleTimeoutS {

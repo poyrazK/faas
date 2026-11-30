@@ -79,6 +79,8 @@ func TestCompanyAppAnalyticsFollowOrganizationRoles(t *testing.T) {
 		"/v1/apps/obs-team-api/metrics",
 		"/v1/apps/obs-team-api/analytics",
 		"/v1/apps/obs-team-api/analytics/timeseries",
+		"/v1/apps/obs-team-api/analytics/execution-paths",
+		"/v1/apps/obs-team-api/analytics/execution-path-history?route=%2Forders&method=GET",
 		"/v1/apps/obs-team-api/analytics/route-customers",
 	} {
 		creator := e.Do(t, http.MethodGet, path, nil, nil).Code

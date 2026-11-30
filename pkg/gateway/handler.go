@@ -39,6 +39,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/realtime"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/sched"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
@@ -1412,7 +1413,9 @@ type Handler struct {
 	// the cache itself (InvalidateByApp
 	// / InvalidateAll) and is wired by the db.Notify handler in
 	// commit 14.
-	responseCache *ResponseCache
+	responseCache    *ResponseCache
+	cacheStageLoader cacheStageLoader
+	cacheStageLoad   singleflight.Group
 	// contentObserver compares anonymous GET responses on routes without a
 	// cache rule (ADR-1188) and the bodies a cache rule stores (ADR-1199);
 	// only the outcome reaches request telemetry.
@@ -1424,7 +1427,9 @@ type Handler struct {
 	// cacheRefreshing holds the keys with a refresh in flight, so a stale
 	// hit for one neither clones its request nor parks a goroutine in
 	// cacheRefresh.Do (bug hunt 2026-10-28 O15).
-	cacheRefreshing sync.Map
+	cacheRefreshing    sync.Map
+	cacheWakeRefills   *cacheWakeRefills
+	cacheCheckVerifier *cacheCheckVerifier
 	// publicAuthUnsealer turns an APP_BASIC_AUTH secretbox
 	// sealed blob into the username/password pair the
 	// request header carries. nil = unseal disabled (unit
@@ -6386,6 +6391,7 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
+	check := h.takeCacheCheck(r)
 	w, finishGRPC := wrapGRPCPlatformErrors(w, r)
 	defer finishGRPC()
 	// One request copy per group of context values below: each WithContext
@@ -6447,7 +6453,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Status-class capture (used for metrics + slog). Doesn't buffer the body
 	// or alter the headers — strictly observability.
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r}
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, cacheCheck: check}
 	rec.trafficResponseContext = func() context.Context { return r.Context() }
 	rec.trafficResponseLongLived = func(code int) bool {
 		return (code == http.StatusSwitchingProtocols && isUpgradeRequest(r)) ||
@@ -6497,6 +6503,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		decision := trafficDecisionEvidence(r.Context(), rec.status, true)
 		requestAttrs.addDecision(decision)
 		h.metrics.observeTrafficDecision(decision)
+		h.metrics.observeCacheRuleResponse(rec, decision, r.Method)
+		if start := rec.cacheWakeRefill; start != nil {
+			if r.Method == http.MethodGet && rec.cacheCutoverWoke && decision.cache == "miss" {
+				start.target.RequestRuleID = rec.cacheActivityRuleID
+				start.target.RequestHost = hostname(r.Host)
+			}
+			h.startCacheWakeRefill(start)
+		}
+		h.metrics.observeCacheCutoverResponse(rec, decision)
 		statusHooks.run(rec.status)
 		requestAttrs.add(attribute.Int("http.status_code", rec.status))
 		requestAttrs.flush()
@@ -7517,6 +7532,12 @@ haveApp:
 	if !h.enforceTrafficRates(w, r, rec, app, deploymentSmoke) {
 		return
 	}
+	if publication, _ := r.Context().Value(cachePublicationRequestKey{}).(*cachePublicationRequest); publication != nil {
+		if asyncRule == nil && !deploymentSmoke {
+			h.prepareCachePublication(r, app, publication)
+		}
+		return
+	}
 	if served, rule := h.applyEdgeRuleCacheUnlessAsync(w, r, app, rec, asyncRule, deploymentSmoke); served {
 		return
 	} else if isNonUserTriggerClass(triggerClass) && normalizeCrawlerPolicy(app.CrawlerPolicy) == "cached" {
@@ -7697,6 +7718,9 @@ haveApp:
 		err        error
 	)
 
+	var wakeExecution requestExecution
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, &wakeExecution))
+
 	// PickWarm is the combined warm-path decision for the production backend. A
 	// routable target proves that no wake is needed, so avoid the previous
 	// HealthyCount → ensureCapacity → Pick sequence and its extra target-cache
@@ -7824,12 +7848,18 @@ haveApp:
 				}
 				wakeSpan.End()
 				r = r.WithContext(withWakePhaseTrace(r.Context(), platformWakeTrace))
+				if admittedWakeID != "" {
+					rec.cacheCutoverWoke = true
+				}
 				if admitErr != nil {
 					h.writePublicRoutingWakeError(w, r, app, rec, errors.Is(wakeCtx.Err(), context.DeadlineExceeded), admitErr)
 					return
 				}
 			} else {
 				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withStartupOOMRecorder(r.Context(), &startupOOM), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
+				if admitErr == nil && !atCapacity {
+					wakeExecution.addWake(admittedWakeID, method, time.Since(platformWakeStart))
+				}
 			}
 			settled := false
 			if admitErr == nil && atCapacity {
@@ -8071,7 +8101,8 @@ haveApp:
 			attribute.String("deployment_id", pick.ColdBucket),
 		)
 		//nolint:contextcheck // request ctx at handler boundary; this is the wake-fan-out retry branch.
-		bucketWakeID, bucketMethod, _, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
+		admitStart := time.Now()
+		bucketWakeID, bucketMethod, atCapacity, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
 		fanoutSpan.SetAttributes(
 			attribute.String("wake_id", bucketWakeID),
 			attribute.String("wake_method", bucketMethod.String()),
@@ -8090,6 +8121,11 @@ haveApp:
 		} else if bucketWakeID != "" {
 			cold, wakeID, wakeMethod = true, bucketWakeID, bucketMethod
 		}
+		if bucketErr == nil && !atCapacity {
+			wakeExecution.addWake(bucketWakeID, bucketMethod, time.Since(admitStart))
+		} else {
+			wakeExecution.ambiguous = true
+		}
 		pick = h.pickAfterCapacity(app, preferredInstanceID, versionKey)
 	}
 	if !pick.OK {
@@ -8097,6 +8133,7 @@ haveApp:
 		// capacity for instances this gateway cannot route to yet, or every
 		// cached instance was evicted since. Only a true count of live
 		// instances is the customer's limit (#5709).
+		wakeExecution.ambiguous = true
 		var wakeErr error
 		pick, wakeErr = h.settleAtCapacity(r.Context(), app, "", limits, effectiveAppConcurrencyLimit(app, limits.MaxConcurrency), func() PickResult {
 			return h.pickAfterCapacity(app, preferredInstanceID, versionKey)
@@ -8210,6 +8247,11 @@ haveApp:
 		return
 	}
 	servedDeploymentID = target.DeploymentID
+	if waitedForBurst {
+		wakeExecution.ambiguous = true
+	}
+	execution := wakeExecution.finish(cold || !platformWakeStart.IsZero())
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, execution))
 	r = h.applyDeploymentRouteLifecycle(w, r, app, target.DeploymentID, declaredPath, declaredMethod)
 	if !deploymentSmoke && app.RevisionPinTTLSeconds > 0 && target.DeploymentID != "" {
 		w.Header().Set(api.RevisionHeader, target.DeploymentID)
@@ -8767,6 +8809,11 @@ haveApp:
 	}
 	h.recordPreAuthFailedResponse(r, rec.status)
 	h.recordPreAuthTargetResponse(r, rec, app)
+	if h.cacheWakeRefills != nil && (wakeID != "" || target.WakeID != "") &&
+		rec.status >= 200 && rec.status < 300 && !rec.isPlatformResponse() && !deploymentSmoke && rec.cacheCheck == nil && r.Context().Err() == nil &&
+		!isRouteProbe(r.Context()) && !isNonUserTriggerClass(triggerClass) {
+		rec.cacheWakeRefill = h.cacheWakeRefillStart(r.Context(), app, target, completionTarget, wakeID, time.Now())
+	}
 	h.observe(r, rec.status, app.ID, string(app.Plan), cold, completionTarget)
 	// A route probe (canary or protection-baseline health check) is the
 	// platform's request, not the customer's: it is not a customer request,
@@ -9097,6 +9144,10 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// W3C trace id so cross-service lookup is unambiguous.
 				requestTraceID = telemetryTraceID(requestID)
 			}
+			execution, _ := r.Context().Value(requestExecutionKey{}).(requestExecution)
+			if execution.path == "" {
+				execution.path = "unknown"
+			}
 			row := RequestTelemetryRow{
 				EventID:                              uuid.New(),
 				AccountID:                            acctUUID,
@@ -9110,6 +9161,9 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				TraceID:                              requestTraceID,
 				ReceivedAt:                           time.Now(),
 				WakeID:                               target.WakeID,
+				ExecutionPath:                        execution.path,
+				ExecutionWakeID:                      execution.wakeID,
+				WakeWaitMS:                           int(execution.wait.Milliseconds()),
 				InstanceID:                           target.InstanceID,
 				UAFamily:                             uaFamily,
 				ReferrerHost:                         referrerHost,
@@ -9641,7 +9695,13 @@ type statusRecorder struct {
 	trafficBudgetError       bool
 	// Retain the origin's privacy veto before response-header rules can
 	// remove it. The parked HEAD cache is shared with anonymous callers.
-	headCachePrivate bool
+	headCachePrivate                         bool
+	cacheCheck                               *cacheCheck
+	cacheActivityAppID                       string
+	cacheActivityRuleID                      string
+	cacheCutoverHost, cacheCutoverDeployment string
+	cacheCutoverWoke                         bool
+	cacheWakeRefill                          *cacheWakeRefillStart
 
 	// responseTruncated is set when the body passed the plan's cap after
 	// the status went out (truncated_response_telemetry.go).
@@ -9816,8 +9876,14 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 		// Read only the application's value. Edge header rules run afterward
 		// and cannot impersonate or overwrite the abuse target signal.
 		s.capturePreAuthTargetHeader()
+		proof := s.cacheCheckProof()
 		for _, op := range s.headerOps {
 			applyHeaderOp(s.Header(), op)
+		}
+		if proof != "" {
+			s.Header().Set(routeprobe.CacheCheckProofHeader, proof)
+			s.Header().Set("Cache-Control", "no-store")
+			markSharedCachePrivate(s.Header())
 		}
 		s.Header().Del(preAuthTargetHeader)
 		s.commitTrafficResponse(code)
@@ -10162,6 +10228,7 @@ const triggerServiceWakeAhead = sched.TriggerServiceWakeAhead
 // restores. A parked target starting to wake may itself wake its measured
 // targets ahead (ADR-977), up to the depth limit.
 func (h *Handler) ensureServiceCapacity(ctx context.Context, app App, trigger string) error {
+	ctx = withoutRequestExecution(ctx)
 	limits, ok := api.LimitsFor(app.Plan)
 	if !ok {
 		limits = api.Limits{}
@@ -10186,6 +10253,7 @@ func (h *Handler) EnsureServiceDeploymentCapacity(ctx context.Context, app App, 
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.serviceRoutingWakeMaximum(ctx, app, deploymentID)
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)
@@ -10207,6 +10275,7 @@ func (h *Handler) EnsureRevisionDeploymentCapacity(ctx context.Context, app App,
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.publicRoutingWakeMaximum(app, PublicRoutingSnapshot{SelectionReason: "revision", SelectedDeploymentID: deploymentID})
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)
@@ -10366,6 +10435,9 @@ func (h *Handler) coldStart(ctx context.Context, appID, accountID, scope string,
 				// fails before an ID is returned, discard any page visits
 				// so a later retry cannot attach them to a different wake.
 				h.finishWakePageCycle(ctx, appID, "")
+			}
+			if admitErr == nil && cold {
+				recordWakeResult(ctx, admittedWakeID, method)
 			}
 			if admitErr == nil && cold && method == WakeMethodSnapshotRestore && h.burstPressure != nil {
 				h.burstPressure.state(appID).settlingUntil.Store(time.Now().Add(burstInitialRestoreSettlingWindow).UnixNano())

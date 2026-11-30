@@ -38,6 +38,8 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
@@ -652,6 +654,7 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
 
 // AppScalePlanWarnings returns the checks `app scale --plan` prints.
@@ -2112,7 +2115,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch

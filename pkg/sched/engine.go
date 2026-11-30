@@ -5543,6 +5543,9 @@ func (e *Engine) loadPlacementSnapshotFresh(ctx context.Context, r Request) (pla
 	if r.Kind == KindAgentRun {
 		// ADR-20261027090014 §2: agent runs are admitted only on the agent pool.
 		nodes = agentPoolNodes(nodes, r.agentPool)
+		if r.basePool != nil {
+			nodes = agentPoolNodes(nodes, r.basePool)
+		}
 	}
 	// ADR-20261029085904: a node this scheduler's boots keep failing on is
 	// placed like a degraded one.

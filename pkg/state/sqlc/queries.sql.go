@@ -6870,6 +6870,47 @@ func (q *Queries) ClaimManagedPostgresResize(ctx context.Context, db DBTX, arg C
 	return i, err
 }
 
+const claimManagedPostgresRestoreDrill = `-- name: ClaimManagedPostgresRestoreDrill :one
+WITH next_run AS (
+    SELECT source_database_id, run_id FROM managed_postgres_restore_drills
+    WHERE step<>'complete' AND retry_at<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
+    ORDER BY retry_at,source_database_id,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE managed_postgres_restore_drills r
+SET lease_token=$1, lease_until=statement_timestamp()+interval '2 minutes'
+FROM next_run WHERE r.source_database_id=next_run.source_database_id AND r.run_id=next_run.run_id
+RETURNING r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+`
+
+func (q *Queries) ClaimManagedPostgresRestoreDrill(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (ManagedPostgresRestoreDrill, error) {
+	row := db.QueryRow(ctx, claimManagedPostgresRestoreDrill, leaseToken)
+	var i ManagedPostgresRestoreDrill
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.RunID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.TargetDatabaseID,
+		&i.SourceBackendID,
+		&i.SourceBackendFingerprint,
+		&i.SourceResourceID,
+		&i.PointInTime,
+		&i.ExpectTable,
+		&i.Status,
+		&i.Step,
+		&i.Code,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RetryAt,
+		&i.CheckedAt,
+		&i.CleanedAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
 const claimManagedPostgresScheduledDelete = `-- name: ClaimManagedPostgresScheduledDelete :one
 UPDATE managed_postgres_databases SET state='deleting',purge_after=$1::timestamptz,
     lease_token=$2::text,lease_until=$3::timestamptz,attempt_count=0,
@@ -11522,22 +11563,31 @@ SELECT (count(*) FILTER (WHERE status IN ('pending', 'running'))
   + CASE WHEN $1::text = '' THEN greatest(0, count(*) FILTER (WHERE status = 'awaiting_event') - $2::bigint)
          ELSE count(*) FILTER (WHERE status = 'awaiting_event') END)::bigint
 FROM workflow_runs
-WHERE app_id = $3 AND status IN ('pending', 'running', 'awaiting_event')
-  AND ($1::text = '' OR workflow_name = $1)
+WHERE workflow_runs.app_id = $3 AND workflow_runs.status IN ('pending', 'running', 'awaiting_event')
+  AND ($1::text = '' OR (workflow_runs.workflow_name = $1
+    AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'') = coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=$4::uuid),'')))
 `
 
 type CountActiveWorkflowRunsForAdmissionParams struct {
-	WorkflowName string
-	ParkedMax    int64
-	AppID        pgtype.UUID
+	WorkflowName     string
+	ParkedMax        int64
+	AppID            pgtype.UUID
+	LaneDeploymentID pgtype.UUID
 }
 
 // ADR-20261023215834: the app-wide count (no workflow name) counts runs
 // parked on an event only beyond the plan's parked allowance. A named count
 // decides schedule overlap, where a parked run is still in progress, so it
-// counts every unfinished run of that workflow.
+// counts every unfinished run of that workflow in one environment: the
+// lane of lane_deployment_id (none is production), since a stage may reuse a
+// production workflow name (ADR-20261104120000 amendment 2026-11-29).
 func (q *Queries) CountActiveWorkflowRunsForAdmission(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForAdmissionParams) (int64, error) {
-	row := db.QueryRow(ctx, countActiveWorkflowRunsForAdmission, arg.WorkflowName, arg.ParkedMax, arg.AppID)
+	row := db.QueryRow(ctx, countActiveWorkflowRunsForAdmission,
+		arg.WorkflowName,
+		arg.ParkedMax,
+		arg.AppID,
+		arg.LaneDeploymentID,
+	)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -12029,6 +12079,18 @@ func (q *Queries) CountOpenUploadSessionsByAccountApp(ctx context.Context, db DB
 	return count, err
 }
 
+const countOutstandingManagedPostgresRestoreDrills = `-- name: CountOutstandingManagedPostgresRestoreDrills :one
+SELECT count(*) FROM managed_postgres_restore_drills
+WHERE policy_subject_id=$1 AND step<>'complete'
+`
+
+func (q *Queries) CountOutstandingManagedPostgresRestoreDrills(ctx context.Context, db DBTX, policySubjectID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countOutstandingManagedPostgresRestoreDrills, policySubjectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwnedActiveOperationJobTasksForPurge = `-- name: CountOwnedActiveOperationJobTasksForPurge :one
 SELECT count(*)::bigint FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
 WHERE t.task_index=0 AND t.status IN ('queued','claimed')
@@ -12179,6 +12241,19 @@ SELECT count(*)::bigint FROM consumer_keys WHERE app_id = $1::uuid AND revoked_a
 
 func (q *Queries) CountProjectEnvironmentCloneAppConsumerKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppConsumerKeys, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneAppStoredWorkflows = `-- name: CountProjectEnvironmentCloneAppStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows WHERE app_id = $1::uuid
+`
+
+// Every environment's stored workflows of an app: the per-app plan limit
+// counts them all.
+func (q *Queries) CountProjectEnvironmentCloneAppStoredWorkflows(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneAppStoredWorkflows, appID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -12375,6 +12450,28 @@ type CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams struct {
 // does not copy.
 func (q *Queries) CountProjectEnvironmentCloneUncapturedEventSubscriptions(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedEventSubscriptionsParams) (int64, error) {
 	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedEventSubscriptions, arg.ProjectID, arg.Scope, arg.AppIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectEnvironmentCloneUncapturedStoredWorkflows = `-- name: CountProjectEnvironmentCloneUncapturedStoredWorkflows :one
+SELECT count(*)::bigint FROM stored_workflows w JOIN apps a ON a.id = w.app_id
+WHERE a.project_id = $1::uuid AND a.status <> 'deleted'
+  AND w.environment_id IS NOT DISTINCT FROM $2::uuid
+  AND NOT (w.app_id = ANY($3::uuid[]))
+`
+
+type CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams struct {
+	ProjectID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AppIds        []pgtype.UUID
+}
+
+// Stored workflows of the source environment on project apps the clone does
+// not copy.
+func (q *Queries) CountProjectEnvironmentCloneUncapturedStoredWorkflows(ctx context.Context, db DBTX, arg CountProjectEnvironmentCloneUncapturedStoredWorkflowsParams) (int64, error) {
+	row := db.QueryRow(ctx, countProjectEnvironmentCloneUncapturedStoredWorkflows, arg.ProjectID, arg.EnvironmentID, arg.AppIds)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -16709,16 +16806,18 @@ func (q *Queries) DeleteReadinessSubscription(ctx context.Context, db DBTX, arg 
 }
 
 const deleteStageWorkflowScheduleCursor = `-- name: DeleteStageWorkflowScheduleCursor :exec
-DELETE FROM stage_workflow_schedule_cursors WHERE app_id = $1 AND workflow_name = $2
+DELETE FROM stage_workflow_schedule_cursors WHERE environment_id = $1::uuid AND workflow_name = $2::text
 `
 
 type DeleteStageWorkflowScheduleCursorParams struct {
-	AppID        pgtype.UUID
-	WorkflowName string
+	EnvironmentID pgtype.UUID
+	WorkflowName  string
 }
 
+// One stage's cursor: a stage may reuse another environment's workflow name
+// (ADR-20261104120000 amendment 2026-11-29).
 func (q *Queries) DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error {
-	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.AppID, arg.WorkflowName)
+	_, err := db.Exec(ctx, deleteStageWorkflowScheduleCursor, arg.EnvironmentID, arg.WorkflowName)
 	return err
 }
 
@@ -17645,6 +17744,10 @@ WHERE clone_resource_role='target' AND (state IN ('deleting','updating') OR ($1:
     AND (lease_until IS NULL OR lease_until<=$2::timestamptz)
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_snapshot_restores r WHERE r.adopted_database_id=managed_postgres_databases.id AND r.state<>'deleted')
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=managed_postgres_databases.id AND c.state<>'retired')
+    -- Active drills reconcile their copies separately. The branch TTL still
+    -- lets the ordinary lifecycle finish an overdue purge as a backstop.
+    AND NOT EXISTS(SELECT 1 FROM managed_postgres_restore_drills r
+        WHERE r.target_database_id=managed_postgres_databases.id AND r.step<>'complete' AND managed_postgres_databases.expires_at>$2::timestamptz)
 ORDER BY CASE WHEN state='deleting' AND purge_after>$2::timestamptz AND last_error_code='deletion_hold_pending'
     THEN updated_at ELSE retry_at END,id LIMIT $4::integer
 `
@@ -30042,6 +30145,7 @@ func (q *Queries) GetManagedPostgresAccountingReconciliation(ctx context.Context
 const getManagedPostgresCustomerDatabase = `-- name: GetManagedPostgresCustomerDatabase :one
 SELECT d.id, d.account_id, d.name, d.region, d.postgres_major, d.service_class, d.availability, d.scale_to_zero, d.storage_limit_bytes, d.restore_window_seconds, d.backend_id, d.backend_fingerprint, d.provider_resource_id, d.state, d.desired_generation, d.observed_generation, d.last_error_code, d.lease_token, d.lease_until, d.created_at, d.updated_at, d.deleted_at, d.attempt_count, d.retry_at, d.restore_source_database_id, d.restore_source_resource_id, d.restore_point_in_time, d.cutover_id, d.environment_clone_operation_id, d.data_resource_id, d.clone_resource_role, d.accounting_required, d.org_id, d.purge_after, d.restore_slot_until, d.labels, d.previews, d.preview_source_database_id, d.preview_environment_id, d.preview_pr_number, d.expires_at, d.data_api_inspection_revision, d.recovery_region, d.restore_from_recovery, d.restore_recovery_timeline FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -31401,7 +31505,9 @@ SELECT count(*)::bigint AS run_count,
            ORDER BY (EXTRACT(EPOCH FROM (finished_at-started_at))*1000)::double precision
        ) FILTER (WHERE started_at IS NOT NULL AND finished_at >= started_at AND status IN ('succeeded','failed','dead')))::numeric)::bigint, 0)::bigint AS p95_duration_ms
 FROM workflow_runs
-WHERE app_id=$1::uuid AND workflow_name=$2::text
+WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+  -- Health is production's workflow's; a stage may reuse its name.
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
   AND created_at >= $3::timestamptz
   AND created_at <= $4::timestamptz
 `
@@ -31450,7 +31556,7 @@ func (q *Queries) GetStoredWorkflowHealthSummary(ctx context.Context, db DBTX, a
 }
 
 const getStoredWorkflowPublishDraftVersion = `-- name: GetStoredWorkflowPublishDraftVersion :one
-SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2
+SELECT version FROM stored_workflows WHERE app_id=$1 AND name=$2 AND environment_id IS NULL
 `
 
 type GetStoredWorkflowPublishDraftVersionParams struct {
@@ -31458,6 +31564,7 @@ type GetStoredWorkflowPublishDraftVersionParams struct {
 	Name  string
 }
 
+// Publish checks run on production's workflows (ADR-20261104120000).
 func (q *Queries) GetStoredWorkflowPublishDraftVersion(ctx context.Context, db DBTX, arg GetStoredWorkflowPublishDraftVersionParams) (int64, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowPublishDraftVersion, arg.AppID, arg.Name)
 	var version int64
@@ -31519,6 +31626,7 @@ const getStoredWorkflowQueueHealth = `-- name: GetStoredWorkflowQueueHealth :one
 WITH clock AS MATERIALIZED (SELECT now() AS at),
 app_runs AS MATERIALIZED (
  SELECT r.id,r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,r.scheduled_for,r.created_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  coalesce((r.definition_snapshot->>'max_concurrent_runs')::integer,0) AS run_limit,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond'))>clock.at) AS live,
  coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond')) AS recovery_at
@@ -31533,9 +31641,9 @@ tenant_claims AS (
  WHERE live AND operation_id IS NULL GROUP BY platform_tenant_id
 ),
 workflow_claims AS (
- SELECT workflow_name,count(*)::bigint AS active FROM app_runs
+ SELECT workflow_name,lane,count(*)::bigint AS active FROM app_runs
  WHERE live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)
- GROUP BY workflow_name
+ GROUP BY workflow_name,lane
 ),
 classified AS MATERIALIZED (
  SELECT r.id,r.status,r.created_at,
@@ -31554,14 +31662,14 @@ classified AS MATERIALIZED (
  ELSE 'ready' END::text AS reason
  FROM app_runs r CROSS JOIN clock CROSS JOIN app_claims
  LEFT JOIN tenant_claims ON tenant_claims.platform_tenant_id=r.platform_tenant_id
- LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name
- WHERE r.workflow_name=$1::text AND r.operation_id IS NULL
+ LEFT JOIN workflow_claims ON workflow_claims.workflow_name=r.workflow_name AND workflow_claims.lane=r.lane
+ WHERE r.workflow_name=$1::text AND r.lane='' AND r.operation_id IS NULL
  AND (r.status IN ('pending','awaiting_event') OR (r.status='running' AND NOT r.live))
 )
 SELECT clock.at::timestamptz AS observed_at,app_claims.running AS app_running_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND lane='' AND
   (status IN ('running','awaiting_event') OR (status='pending' AND started_at IS NOT NULL)))::bigint AS active_run_count,
- (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
+ (SELECT count(*) FROM app_runs WHERE workflow_name=$1::text AND lane='' AND status='pending' AND started_at IS NULL)::bigint AS queued_run_count,
  (SELECT count(*) FROM classified)::bigint AS waiting_run_count,
  (SELECT count(*) FROM classified WHERE due)::bigint AS due_run_count,
  (SELECT count(*) FROM classified WHERE status='running')::bigint AS stale_run_count,
@@ -31634,7 +31742,7 @@ func (q *Queries) GetStoredWorkflowQueueHealth(ctx context.Context, db DBTX, arg
 }
 
 const getStoredWorkflowRevision = `-- name: GetStoredWorkflowRevision :one
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions WHERE app_id=$1 AND name=$2 AND version=$3
 `
 
 type GetStoredWorkflowRevisionParams struct {
@@ -31643,6 +31751,8 @@ type GetStoredWorkflowRevisionParams struct {
 	Version int64
 }
 
+// Versions come from one sequence, so (app, name, version) is one revision
+// even when a stage reuses a production name; apid checks its environment.
 func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg GetStoredWorkflowRevisionParams) (StoredWorkflowRevision, error) {
 	row := db.QueryRow(ctx, getStoredWorkflowRevision, arg.AppID, arg.Name, arg.Version)
 	var i StoredWorkflowRevision
@@ -31657,6 +31767,7 @@ func (q *Queries) GetStoredWorkflowRevision(ctx context.Context, db DBTX, arg Ge
 		&i.PublishedByApiKeyID,
 		&i.CheckEvidence,
 		&i.EnvironmentID,
+		&i.EnvironmentKey,
 	)
 	return i, err
 }
@@ -31907,6 +32018,7 @@ const getWorkflowRecoveryTarget = `-- name: GetWorkflowRecoveryTarget :one
 WITH current_run AS (SELECT id, app_id, workflow_name, status, current_step, input, output, definition_snapshot, scheduled_for, started_at, finished_at, last_error, created_at, updated_at, lease_until, operation_id, resume_count, cancelled_at, platform_tenant_id, create_idempotency_key, create_request_fingerprint, deployment_id FROM workflow_runs WHERE id=$1::uuid),
 app_runs AS MATERIALIZED (
  SELECT r.workflow_name,r.platform_tenant_id,r.operation_id,r.status,r.started_at,
+ coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'') AS lane,
  (r.status='running' AND coalesce(r.lease_until,r.updated_at+($2::bigint*interval '1 millisecond'))>now()) AS live
  FROM workflow_runs r JOIN current_run selected ON selected.app_id=r.app_id
  WHERE r.status IN ('pending','running','awaiting_event')
@@ -31924,7 +32036,7 @@ SELECT now()::timestamptz AS observed_at,ac.plan,
  (SELECT count(*) FROM app_runs WHERE status='awaiting_event')::bigint AS parked_runs,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL)::bigint AS app_running,
  (SELECT count(*) FROM app_runs WHERE live AND operation_id IS NULL AND platform_tenant_id=selected.platform_tenant_id)::bigint AS tenant_running,
- (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND
+ (SELECT count(*) FROM app_runs WHERE workflow_name=selected.workflow_name AND lane=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=selected.deployment_id),'') AND
   (live OR status='awaiting_event' OR (status='pending' AND started_at IS NOT NULL)))::bigint AS workflow_active
 FROM current_run selected JOIN apps a ON a.id=selected.app_id JOIN app_resource_accounts ac ON ac.app_id = a.id
 `
@@ -37625,6 +37737,53 @@ func (q *Queries) InsertManagedPostgresResize(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const insertManagedPostgresRestoreDrill = `-- name: InsertManagedPostgresRestoreDrill :execrows
+INSERT INTO managed_postgres_restore_drills(source_database_id,run_id,account_id,org_id,policy_subject_id,target_database_id,
+    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,created_at,expires_at,retry_at)
+SELECT d.id,$1,d.account_id,d.org_id,$2,$3,
+    d.backend_id,d.backend_fingerprint,$4,$5,$6,
+    statement_timestamp(),statement_timestamp()+interval '1 hour',statement_timestamp()
+FROM managed_postgres_databases d
+WHERE d.id=$7 AND d.account_id=$8 AND d.org_id=$9
+  AND d.state='ready' AND d.backend_id=$10 AND d.backend_fingerprint=$11
+  AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=$4
+ON CONFLICT (source_database_id,run_id) DO NOTHING
+`
+
+type InsertManagedPostgresRestoreDrillParams struct {
+	RunID                    pgtype.UUID
+	PolicySubjectID          pgtype.UUID
+	TargetDatabaseID         pgtype.UUID
+	SourceResourceID         string
+	PointInTime              pgtype.Timestamptz
+	ExpectTable              string
+	SourceDatabaseID         pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+}
+
+func (q *Queries) InsertManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg InsertManagedPostgresRestoreDrillParams) (int64, error) {
+	result, err := db.Exec(ctx, insertManagedPostgresRestoreDrill,
+		arg.RunID,
+		arg.PolicySubjectID,
+		arg.TargetDatabaseID,
+		arg.SourceResourceID,
+		arg.PointInTime,
+		arg.ExpectTable,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.SourceBackendID,
+		arg.SourceBackendFingerprint,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertManagedPostgresUsageImport = `-- name: InsertManagedPostgresUsageImport :exec
 INSERT INTO managed_postgres_usage_imports (
  account_id, import_id, database_id, actor_id, reason, evidence_reference, evidence_sha256,
@@ -40030,7 +40189,8 @@ INSERT INTO request_telemetry (
     node_id, region, commit_sha, deployment_tag, deployment_created_at, image_digest,
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
-    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived
+    content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
+    execution_path, execution_wake_id, wake_wait_ms
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40054,7 +40214,10 @@ INSERT INTO request_telemetry (
     $34::bool,
     $35::bool,
     $36::bool,
-    $37::bool
+    $37::bool,
+    $38::text,
+    $39::text,
+    $40::int
 )
 `
 
@@ -40096,6 +40259,9 @@ type InsertRequestTelemetryParams struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
 }
 
 // ---------------------------------------------------------------------------
@@ -40171,6 +40337,9 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.PlatformRefusal,
 		arg.DeploymentPinned,
 		arg.LongLived,
+		arg.ExecutionPath,
+		arg.ExecutionWakeID,
+		arg.WakeWaitMs,
 	)
 	return err
 }
@@ -54620,6 +54789,7 @@ func (q *Queries) ListManagedPostgresAccountingCoverage(ctx context.Context, db 
 const listManagedPostgresCustomerDatabases = `-- name: ListManagedPostgresCustomerDatabases :many
 SELECT d.id, d.account_id, d.name, d.region, d.postgres_major, d.service_class, d.availability, d.scale_to_zero, d.storage_limit_bytes, d.restore_window_seconds, d.backend_id, d.backend_fingerprint, d.provider_resource_id, d.state, d.desired_generation, d.observed_generation, d.last_error_code, d.lease_token, d.lease_until, d.created_at, d.updated_at, d.deleted_at, d.attempt_count, d.retry_at, d.restore_source_database_id, d.restore_source_resource_id, d.restore_point_in_time, d.cutover_id, d.environment_clone_operation_id, d.data_resource_id, d.clone_resource_role, d.accounting_required, d.org_id, d.purge_after, d.restore_slot_until, d.labels, d.previews, d.preview_source_database_id, d.preview_environment_id, d.preview_pr_number, d.expires_at, d.data_api_inspection_revision, d.recovery_region, d.restore_from_recovery, d.restore_recovery_timeline FROM managed_postgres_databases d
 WHERE (CASE WHEN $2::uuid IS NULL THEN d.account_id=$1 ELSE d.org_id=$2::uuid END) AND d.state<>'deleted' AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -55297,6 +55467,83 @@ func (q *Queries) ListManagedPostgresReconciliationCoverage(ctx context.Context,
 			&i.ObservedAt,
 			&i.SourceDatabaseID,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedPostgresRestoreDrills = `-- name: ListManagedPostgresRestoreDrills :many
+SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, COALESCE(
+    d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+    AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id, false
+)::boolean AS matches_current_source
+FROM managed_postgres_restore_drills r
+JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+WHERE r.source_database_id=$1 AND r.account_id=$2 AND r.org_id=$3
+  AND ($4::timestamptz IS NULL OR
+       (r.created_at,r.run_id)<($4::timestamptz,$5::uuid))
+ORDER BY r.created_at DESC,r.run_id DESC LIMIT $6::integer
+`
+
+type ListManagedPostgresRestoreDrillsParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	BeforeAt         pgtype.Timestamptz
+	BeforeRunID      pgtype.UUID
+	RowLimit         int32
+}
+
+type ListManagedPostgresRestoreDrillsRow struct {
+	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
+	MatchesCurrentSource        bool
+}
+
+func (q *Queries) ListManagedPostgresRestoreDrills(ctx context.Context, db DBTX, arg ListManagedPostgresRestoreDrillsParams) ([]ListManagedPostgresRestoreDrillsRow, error) {
+	rows, err := db.Query(ctx, listManagedPostgresRestoreDrills,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.BeforeAt,
+		arg.BeforeRunID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedPostgresRestoreDrillsRow{}
+	for rows.Next() {
+		var i ListManagedPostgresRestoreDrillsRow
+		if err := rows.Scan(
+			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrill.RunID,
+			&i.ManagedPostgresRestoreDrill.AccountID,
+			&i.ManagedPostgresRestoreDrill.OrgID,
+			&i.ManagedPostgresRestoreDrill.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrill.TargetDatabaseID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendFingerprint,
+			&i.ManagedPostgresRestoreDrill.SourceResourceID,
+			&i.ManagedPostgresRestoreDrill.PointInTime,
+			&i.ManagedPostgresRestoreDrill.ExpectTable,
+			&i.ManagedPostgresRestoreDrill.Status,
+			&i.ManagedPostgresRestoreDrill.Step,
+			&i.ManagedPostgresRestoreDrill.Code,
+			&i.ManagedPostgresRestoreDrill.CreatedAt,
+			&i.ManagedPostgresRestoreDrill.ExpiresAt,
+			&i.ManagedPostgresRestoreDrill.RetryAt,
+			&i.ManagedPostgresRestoreDrill.CheckedAt,
+			&i.ManagedPostgresRestoreDrill.CleanedAt,
+			&i.ManagedPostgresRestoreDrill.LeaseToken,
+			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+			&i.MatchesCurrentSource,
 		); err != nil {
 			return nil, err
 		}
@@ -57957,30 +58204,33 @@ WHERE app_id = $1
   -- Route labels carry their method ("GET /checkout"). A filter that is a
   -- bare path ("/checkout") matches the path under every method.
   AND ($6::text = '' OR route = $6::text
-       OR (left($6::text, 1) = '/' AND split_part(route, ' ', 2) = $6::text))
+       OR ($7::text = '' AND left($6::text, 1) = '/'
+           AND split_part(route, ' ', 2) = $6::text))
+  AND ($7::text = '' OR request_analytics_method(method) = $7::text)
+  AND ($8::int = 0 OR status >= $8::int)
   -- Filters are explicit query parameters so sqlc keeps the generated
   -- params stable. The cursor stores the same values and the handler
   -- rejects a page walk when they change.
-  AND ($7::text = ''
-       OR deployment_id = NULLIF($7::text, '')::uuid)
-  AND ($8::int = 0
-       OR status = $8::int)
-  AND ($9::int = -1
-       OR cold_boot = ($9::int = 1))
+  AND ($9::text = ''
+       OR deployment_id = NULLIF($9::text, '')::uuid)
+  AND ($10::int = 0
+       OR status = $10::int)
+  AND ($11::int = -1
+       OR cold_boot = ($11::int = 1))
   AND (
-       ($10::boolean AND consumer_id IS NULL)
+       ($12::boolean AND consumer_id IS NULL)
        OR (
-           NOT $10::boolean
+           NOT $12::boolean
            AND (
-               $11::text = ''
-               OR consumer_id = NULLIF($11::text, '')::uuid
+               $13::text = ''
+               OR consumer_id = NULLIF($13::text, '')::uuid
            )
        )
   )
-  AND ($12::int = 0
-       OR latency_ms >= $12::int)
+  AND ($14::int = 0
+       OR latency_ms >= $14::int)
 ORDER BY received_at DESC, id DESC
-LIMIT $13::int
+LIMIT $15::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -57990,6 +58240,8 @@ type ListRequestTelemetryByAppParams struct {
 	CursorReceivedAt  pgtype.Timestamptz
 	CursorID          pgtype.UUID
 	Route             string
+	Method            string
+	MinStatus         int32
 	DeploymentID      string
 	StatusFilter      int32
 	ColdBootFilter    int32
@@ -58039,6 +58291,8 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.CursorReceivedAt,
 		arg.CursorID,
 		arg.Route,
+		arg.Method,
+		arg.MinStatus,
 		arg.DeploymentID,
 		arg.StatusFilter,
 		arg.ColdBootFilter,
@@ -59202,7 +59456,7 @@ func (q *Queries) ListSoonestExpiringCustomDomainCerts(ctx context.Context, db D
 }
 
 const listStageStoredWorkflows = `-- name: ListStageStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id=$2 ORDER BY name
 `
 
 type ListStageStoredWorkflowsParams struct {
@@ -59231,6 +59485,7 @@ func (q *Queries) ListStageStoredWorkflows(ctx context.Context, db DBTX, arg Lis
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59447,6 +59702,7 @@ SELECT COALESCE(s.foreach_parent, s.step_name) AS step_name,
 FROM workflow_runs r
 JOIN workflow_steps s ON s.run_id=r.id
 WHERE r.app_id=$1::uuid AND r.workflow_name=$2::text
+  AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=r.deployment_id),'')=''
   AND r.created_at >= $3::timestamptz
   AND r.created_at <= $4::timestamptz
   AND r.status IN ('failed','dead') AND s.status IN ('failed','dead')
@@ -59499,21 +59755,24 @@ const listStoredWorkflowHealthRecentRuns = `-- name: ListStoredWorkflowHealthRec
 WITH recent AS (
     (SELECT 'latest'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'success'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz AND status='succeeded'
      ORDER BY created_at DESC, id DESC LIMIT 1)
     UNION ALL
     (SELECT 'failure'::text AS kind, id, status, created_at, finished_at
      FROM workflow_runs
-     WHERE app_id=$1::uuid AND workflow_name=$2::text
+     WHERE workflow_runs.app_id=$1::uuid AND workflow_runs.workflow_name=$2::text
+       AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=workflow_runs.deployment_id),'')=''
        AND created_at >= $3::timestamptz
        AND created_at <= $4::timestamptz AND status IN ('failed','dead')
      ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -59600,7 +59859,7 @@ func (q *Queries) ListStoredWorkflowNamesOutsideEnvironment(ctx context.Context,
 }
 
 const listStoredWorkflowRevisions = `-- name: ListStoredWorkflowRevisions :many
-SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id FROM stored_workflow_revisions
+SELECT app_id, name, version, definition, recorded_at, legacy_snapshot, published_by_account_id, published_by_api_key_id, check_evidence, environment_id, environment_key FROM stored_workflow_revisions
 WHERE app_id=$1 AND name=$2
   AND environment_id IS NOT DISTINCT FROM $3::uuid
 ORDER BY version DESC
@@ -59643,6 +59902,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 			&i.PublishedByApiKeyID,
 			&i.CheckEvidence,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -59655,7 +59915,7 @@ func (q *Queries) ListStoredWorkflowRevisions(ctx context.Context, db DBTX, arg 
 }
 
 const listStoredWorkflows = `-- name: ListStoredWorkflows :many
-SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows WHERE app_id=$1 AND environment_id IS NULL ORDER BY name
 `
 
 // Production's workflows; a stage's are read by ListStageStoredWorkflows
@@ -59681,6 +59941,7 @@ func (q *Queries) ListStoredWorkflows(ctx context.Context, db DBTX, appID pgtype
 			&i.TestSuite,
 			&i.TestReport,
 			&i.EnvironmentID,
+			&i.EnvironmentKey,
 		); err != nil {
 			return nil, err
 		}
@@ -64126,6 +64387,7 @@ func (q *Queries) LockManagedPostgresBindingAppOwner(ctx context.Context, db DBT
 const lockManagedPostgresCustomerDatabase = `-- name: LockManagedPostgresCustomerDatabase :one
 SELECT d.id FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -69651,6 +69913,7 @@ AND (
 AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
  (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
  AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+ AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
  AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
  OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+($1::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0))
 ORDER BY app_cursor.last_claimed_at ASC NULLS FIRST,scope_cursor.last_claimed_at ASC NULLS FIRST,
@@ -72867,7 +73130,9 @@ func (q *Queries) ObjectDeletionDue(ctx context.Context, db DBTX, limit int32) (
 }
 
 const objectDeletionGet = `-- name: ObjectDeletionGet :one
-SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id WHERE d.id=$1
+SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.id=$1
 `
 
 type ObjectDeletionGetRow struct {
@@ -72897,6 +73162,9 @@ type ObjectDeletionGetRow struct {
 	DeletionVerified        bool
 	AccountID               pgtype.UUID
 	AppID                   pgtype.UUID
+	ProtectionReason        string
+	ObservedAt              pgtype.Timestamptz
+	RetainUntil             pgtype.Timestamptz
 }
 
 func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID) (ObjectDeletionGetRow, error) {
@@ -72929,6 +73197,9 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.DeletionVerified,
 		&i.AccountID,
 		&i.AppID,
+		&i.ProtectionReason,
+		&i.ObservedAt,
+		&i.RetainUntil,
 	)
 	return i, err
 }
@@ -73053,8 +73324,8 @@ func (q *Queries) ObjectDeletionSave(ctx context.Context, db DBTX, arg ObjectDel
 
 const objectGatewayUploadInsert = `-- name: ObjectGatewayUploadInsert :one
 INSERT INTO object_upload_completions
- (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',$10::text,$11::text,$12::text,$13::uuid,$14::uuid,$15::jsonb,$16::jsonb,now()+make_interval(secs=>$17::int),$18::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ (id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,status,write_phase,origin,source_key,source_etag,source_bucket_id,source_copy_grant_id,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision,checksum_sha256)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','prepared',$10::text,$11::text,$12::text,$13::uuid,$14::uuid,$15::jsonb,$16::jsonb,now()+make_interval(secs=>$17::int),$18::bigint,$19::text) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectGatewayUploadInsertParams struct {
@@ -73076,6 +73347,7 @@ type ObjectGatewayUploadInsertParams struct {
 	ProtectionSnapshot        []byte
 	RetrySeconds              int32
 	EncryptionDefaultRevision int64
+	ChecksumSha256            string
 }
 
 func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg ObjectGatewayUploadInsertParams) (ObjectUploadCompletion, error) {
@@ -73098,6 +73370,7 @@ func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg Ob
 		arg.ProtectionSnapshot,
 		arg.RetrySeconds,
 		arg.EncryptionDefaultRevision,
+		arg.ChecksumSha256,
 	)
 	var i ObjectUploadCompletion
 	err := row.Scan(
@@ -73136,6 +73409,8 @@ func (q *Queries) ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -73745,6 +74020,109 @@ func (q *Queries) ObjectLifecycleDeletionActive(ctx context.Context, db DBTX, ar
 	return active, err
 }
 
+const objectLifecycleDeletionHistoryList = `-- name: ObjectLifecycleDeletionHistoryList :many
+WITH anchor AS (
+    SELECT object_key, id FROM object_deletions
+    WHERE bucket_id=$1::uuid AND lifecycle_scan_id=$2::uuid
+      AND id=$5::uuid
+)
+SELECT d.id, d.object_key, d.selector, d.state, d.delete_marker, d.provider_status,
+       d.deletion_verified, d.last_error_code, d.updated_at,
+       (d.lifecycle_binding->>'rule_id')::text AS rule_id,
+       (d.lifecycle_binding->>'kind')::text AS rule_kind,
+       coalesce(d.lifecycle_binding->>'expected_delete_marker','')::text AS expected_delete_marker,
+       coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
+LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id
+WHERE d.bucket_id=$1::uuid AND d.lifecycle_scan_id=$2::uuid
+  AND b.account_id=$3::uuid AND b.app_id=$4::uuid
+  AND ($5::uuid IS NULL OR (d.object_key,d.id)>(SELECT object_key,id FROM anchor))
+  AND starts_with(d.object_key,$6::text)
+  AND CASE $7::text
+      WHEN '' THEN true
+      WHEN 'pending' THEN d.state IN ('prepared','dispatched')
+      WHEN 'completed' THEN d.state='completed'
+      WHEN 'deferred' THEN d.state='failed' AND d.last_error_code='object_protected'
+      WHEN 'failed' THEN d.state='failed' AND d.last_error_code<>'object_protected'
+      ELSE false
+  END
+ORDER BY d.object_key,d.id LIMIT $8::int
+`
+
+type ObjectLifecycleDeletionHistoryListParams struct {
+	BucketID  pgtype.UUID
+	ScanID    pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	CursorID  pgtype.UUID
+	KeyPrefix string
+	Outcome   string
+	PageLimit int32
+}
+
+type ObjectLifecycleDeletionHistoryListRow struct {
+	ID                   pgtype.UUID
+	ObjectKey            string
+	Selector             string
+	State                string
+	DeleteMarker         bool
+	ProviderStatus       string
+	DeletionVerified     bool
+	LastErrorCode        string
+	UpdatedAt            pgtype.Timestamptz
+	RuleID               string
+	RuleKind             string
+	ExpectedDeleteMarker string
+	ProtectionReason     string
+	ObservedAt           pgtype.Timestamptz
+	RetainUntil          pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectLifecycleDeletionHistoryList(ctx context.Context, db DBTX, arg ObjectLifecycleDeletionHistoryListParams) ([]ObjectLifecycleDeletionHistoryListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleDeletionHistoryList,
+		arg.BucketID,
+		arg.ScanID,
+		arg.AccountID,
+		arg.AppID,
+		arg.CursorID,
+		arg.KeyPrefix,
+		arg.Outcome,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleDeletionHistoryListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleDeletionHistoryListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectKey,
+			&i.Selector,
+			&i.State,
+			&i.DeleteMarker,
+			&i.ProviderStatus,
+			&i.DeletionVerified,
+			&i.LastErrorCode,
+			&i.UpdatedAt,
+			&i.RuleID,
+			&i.RuleKind,
+			&i.ExpectedDeleteMarker,
+			&i.ProtectionReason,
+			&i.ObservedAt,
+			&i.RetainUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const objectLifecycleMultipartAdmit = `-- name: ObjectLifecycleMultipartAdmit :execrows
 UPDATE object_storage_multipart_uploads SET state='aborting',lease_token=NULL,lease_until=NULL,attempt_count=0,last_error_code='',retry_at=$2,updated_at=$2,lifecycle_scan_id=$3,lifecycle_binding=$4
 WHERE id=$1 AND state='active'
@@ -73856,6 +74234,77 @@ func (q *Queries) ObjectLifecycleMultipartList(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const objectLifecycleMultipartPreviewList = `-- name: ObjectLifecycleMultipartPreviewList :many
+SELECT u.id, u.object_key, u.created_at, u.lease_until,
+       (coalesce(u.part_url_unsafe_until > $1::timestamptz, false)
+          OR EXISTS (SELECT 1 FROM object_storage_multipart_part_grants g
+                      WHERE g.upload_id = u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until > clock_timestamp()
+                     UNION ALL
+                     SELECT 1 FROM object_multipart_part_writers d
+                      WHERE d.upload_id = u.id AND d.dispatched AND NOT d.settled))::boolean AS parts_busy,
+       (SELECT coalesce(sum(g.max_bytes), 0)::bigint
+          FROM object_storage_multipart_part_grants g
+         WHERE g.upload_id = u.id AND g.cleanup_tracked) AS reserved_part_bytes
+FROM (
+    SELECT m.id, m.object_key, m.created_at, m.lease_until, m.part_url_unsafe_until
+    FROM object_storage_multipart_uploads m
+    WHERE m.account_id=$2::uuid AND m.app_id=$3::uuid AND m.bucket_id=$4::uuid
+      AND m.state='active' AND m.provider_upload_id<>'' AND m.created_at<=$1::timestamptz
+    ORDER BY m.id LIMIT $5::int
+) u
+ORDER BY u.id
+`
+
+type ObjectLifecycleMultipartPreviewListParams struct {
+	AsOf      pgtype.Timestamptz
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BucketID  pgtype.UUID
+	PageLimit int32
+}
+
+type ObjectLifecycleMultipartPreviewListRow struct {
+	ID                pgtype.UUID
+	ObjectKey         string
+	CreatedAt         pgtype.Timestamptz
+	LeaseUntil        pgtype.Timestamptz
+	PartsBusy         bool
+	ReservedPartBytes int64
+}
+
+func (q *Queries) ObjectLifecycleMultipartPreviewList(ctx context.Context, db DBTX, arg ObjectLifecycleMultipartPreviewListParams) ([]ObjectLifecycleMultipartPreviewListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleMultipartPreviewList,
+		arg.AsOf,
+		arg.AccountID,
+		arg.AppID,
+		arg.BucketID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleMultipartPreviewListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleMultipartPreviewListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectKey,
+			&i.CreatedAt,
+			&i.LeaseUntil,
+			&i.PartsBusy,
+			&i.ReservedPartBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const objectLifecyclePolicyDue = `-- name: ObjectLifecyclePolicyDue :many
 SELECT l.bucket_id FROM object_bucket_lifecycle l JOIN object_buckets b ON b.id=l.bucket_id
 WHERE b.state='ready' AND EXISTS(SELECT 1 FROM jsonb_array_elements(l.rules) r WHERE r->>'status'='Enabled')
@@ -73937,6 +74386,28 @@ func (q *Queries) ObjectLifecyclePolicySave(ctx context.Context, db DBTX, arg Ob
 	return err
 }
 
+const objectLifecycleProtectionDeferralInsert = `-- name: ObjectLifecycleProtectionDeferralInsert :exec
+INSERT INTO object_lifecycle_protection_deferrals(deletion_id,reason,observed_at,retain_until)
+VALUES ($1,$2,$3,$4)
+`
+
+type ObjectLifecycleProtectionDeferralInsertParams struct {
+	DeletionID  pgtype.UUID
+	Reason      string
+	ObservedAt  pgtype.Timestamptz
+	RetainUntil pgtype.Timestamptz
+}
+
+func (q *Queries) ObjectLifecycleProtectionDeferralInsert(ctx context.Context, db DBTX, arg ObjectLifecycleProtectionDeferralInsertParams) error {
+	_, err := db.Exec(ctx, objectLifecycleProtectionDeferralInsert,
+		arg.DeletionID,
+		arg.Reason,
+		arg.ObservedAt,
+		arg.RetainUntil,
+	)
+	return err
+}
+
 const objectLifecycleScanActive = `-- name: ObjectLifecycleScanActive :one
 SELECT id FROM object_lifecycle_scans WHERE bucket_id=$1 AND state='scanning'
 `
@@ -73997,6 +74468,133 @@ func (q *Queries) ObjectLifecycleScanGet(ctx context.Context, db DBTX, id pgtype
 		&i.AppID,
 	)
 	return i, err
+}
+
+const objectLifecycleScanHistoryList = `-- name: ObjectLifecycleScanHistoryList :many
+WITH anchor AS (
+    SELECT created_at, id FROM object_lifecycle_scans
+    WHERE bucket_id=$1::uuid AND id=$2::uuid
+), page AS (
+    SELECT s.id, s.bucket_id, s.revision, s.state, s.phase, s.scanned_keys, s.scanned_uploads,
+           s.created_at, s.updated_at, s.finished_at
+    FROM object_lifecycle_scans s JOIN object_buckets b ON b.id=s.bucket_id
+    WHERE s.bucket_id=$1::uuid AND b.account_id=$3::uuid
+      AND b.app_id=$4::uuid
+      AND ($2::uuid IS NULL OR (s.created_at,s.id)<(SELECT created_at,id FROM anchor))
+    ORDER BY s.created_at DESC, s.id DESC LIMIT $5::int
+)
+SELECT page.id, page.bucket_id, page.revision, page.state, page.phase, page.scanned_keys, page.scanned_uploads, page.created_at, page.updated_at, page.finished_at, outcomes.pending, outcomes.verified, outcomes.released_part_bytes, deletions.permanent_deletions, deletions.delete_markers_created, deletions.expired_delete_markers_removed, deletions.noncurrent_delete_markers_removed, deletions.unclassified_version_removals, deletions.current_expirations_without_marker, deletions.exact_version_absences_verified, deletions.pending_deletions, deletions.deferred_by_object_lock
+FROM page CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE u.state='aborting') AS pending,
+           count(*) FILTER (WHERE u.state='aborted') AS verified,
+           (CASE WHEN count(*) FILTER (WHERE u.state='aborted' AND r.upload_id IS NULL) > 0 THEN ''
+                 ELSE coalesce(sum(r.released_part_bytes) FILTER (WHERE u.state='aborted'), 0)::text END)::text AS released_part_bytes
+    FROM object_storage_multipart_uploads u
+    LEFT JOIN object_lifecycle_multipart_releases r ON r.upload_id=u.id
+    WHERE u.lifecycle_scan_id=page.id
+) outcomes
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE state='completed' AND
+                   ((kind='noncurrent' AND target_marker IS FALSE) OR
+                    (kind='current' AND NOT delete_marker AND provider_status NOT IN ('GCS_Enabled','GCS_Suspended')))) AS permanent_deletions,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND delete_marker) AS delete_markers_created,
+           count(*) FILTER (WHERE state='completed' AND kind='expired_marker') AS expired_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker) AS noncurrent_delete_markers_removed,
+           count(*) FILTER (WHERE state='completed' AND kind='noncurrent' AND target_marker IS NULL) AS unclassified_version_removals,
+           count(*) FILTER (WHERE state='completed' AND kind='current' AND NOT delete_marker AND provider_status IN ('GCS_Enabled','GCS_Suspended')) AS current_expirations_without_marker,
+           count(*) FILTER (WHERE state='completed' AND deletion_verified) AS exact_version_absences_verified,
+           count(*) FILTER (WHERE state IN ('prepared','dispatched')) AS pending_deletions,
+           count(*) FILTER (WHERE state='failed' AND last_error_code='object_protected') AS deferred_by_object_lock
+    FROM (
+        SELECT state, last_error_code, delete_marker, deletion_verified, provider_status,
+               lifecycle_binding->>'kind' AS kind,
+               coalesce((lifecycle_binding->>'expected_delete_marker')::bool, CASE WHEN delete_marker THEN true END) AS target_marker
+        FROM object_deletions WHERE lifecycle_scan_id=page.id AND bucket_id=page.bucket_id
+    ) receipts
+) deletions
+ORDER BY page.created_at DESC, page.id DESC
+`
+
+type ObjectLifecycleScanHistoryListParams struct {
+	BucketID  pgtype.UUID
+	CursorID  pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	PageLimit int32
+}
+
+type ObjectLifecycleScanHistoryListRow struct {
+	ID                              pgtype.UUID
+	BucketID                        pgtype.UUID
+	Revision                        int64
+	State                           string
+	Phase                           string
+	ScannedKeys                     int64
+	ScannedUploads                  int64
+	CreatedAt                       pgtype.Timestamptz
+	UpdatedAt                       pgtype.Timestamptz
+	FinishedAt                      pgtype.Timestamptz
+	Pending                         int64
+	Verified                        int64
+	ReleasedPartBytes               string
+	PermanentDeletions              int64
+	DeleteMarkersCreated            int64
+	ExpiredDeleteMarkersRemoved     int64
+	NoncurrentDeleteMarkersRemoved  int64
+	UnclassifiedVersionRemovals     int64
+	CurrentExpirationsWithoutMarker int64
+	ExactVersionAbsencesVerified    int64
+	PendingDeletions                int64
+	DeferredByObjectLock            int64
+}
+
+func (q *Queries) ObjectLifecycleScanHistoryList(ctx context.Context, db DBTX, arg ObjectLifecycleScanHistoryListParams) ([]ObjectLifecycleScanHistoryListRow, error) {
+	rows, err := db.Query(ctx, objectLifecycleScanHistoryList,
+		arg.BucketID,
+		arg.CursorID,
+		arg.AccountID,
+		arg.AppID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectLifecycleScanHistoryListRow{}
+	for rows.Next() {
+		var i ObjectLifecycleScanHistoryListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BucketID,
+			&i.Revision,
+			&i.State,
+			&i.Phase,
+			&i.ScannedKeys,
+			&i.ScannedUploads,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Pending,
+			&i.Verified,
+			&i.ReleasedPartBytes,
+			&i.PermanentDeletions,
+			&i.DeleteMarkersCreated,
+			&i.ExpiredDeleteMarkersRemoved,
+			&i.NoncurrentDeleteMarkersRemoved,
+			&i.UnclassifiedVersionRemovals,
+			&i.CurrentExpirationsWithoutMarker,
+			&i.ExactVersionAbsencesVerified,
+			&i.PendingDeletions,
+			&i.DeferredByObjectLock,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const objectLifecycleScanInsert = `-- name: ObjectLifecycleScanInsert :exec
@@ -74255,6 +74853,25 @@ func (q *Queries) ObjectMultipartCapacityLock(ctx context.Context, db DBTX, arg 
 		&i.ChecksumSnapshot,
 		&i.ChecksumVerified,
 	)
+	return i, err
+}
+
+const objectMultipartCapacitySummary = `-- name: ObjectMultipartCapacitySummary :one
+SELECT count(*) AS unfinished_uploads,
+COALESCE(sum(size_bytes) FILTER (WHERE fixed_admission), 0)::bigint AS fixed_upload_bytes
+FROM object_storage_multipart_uploads
+WHERE bucket_id=$1 AND state IN ('initiating','active','completing','completing_conditional','aborting')
+`
+
+type ObjectMultipartCapacitySummaryRow struct {
+	UnfinishedUploads int64
+	FixedUploadBytes  int64
+}
+
+func (q *Queries) ObjectMultipartCapacitySummary(ctx context.Context, db DBTX, bucketID pgtype.UUID) (ObjectMultipartCapacitySummaryRow, error) {
+	row := db.QueryRow(ctx, objectMultipartCapacitySummary, bucketID)
+	var i ObjectMultipartCapacitySummaryRow
+	err := row.Scan(&i.UnfinishedUploads, &i.FixedUploadBytes)
 	return i, err
 }
 
@@ -75399,11 +76016,18 @@ func (q *Queries) ObjectMultipartRejectResult(ctx context.Context, db DBTX, arg 
 }
 
 const objectMultipartReleaseTrackedParts = `-- name: ObjectMultipartReleaseTrackedParts :exec
-DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
+WITH released AS (
+    DELETE FROM object_storage_multipart_part_grants WHERE upload_id=$1 AND cleanup_tracked
+    RETURNING max_bytes
+)
+INSERT INTO object_lifecycle_multipart_releases(upload_id, released_part_bytes)
+SELECT id, (SELECT coalesce(sum(max_bytes), 0)::bigint FROM released)
+FROM object_storage_multipart_uploads
+WHERE id=$1 AND lifecycle_scan_id IS NOT NULL AND state='aborted'
 `
 
-func (q *Queries) ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBTX, uploadID pgtype.UUID) error {
-	_, err := db.Exec(ctx, objectMultipartReleaseTrackedParts, uploadID)
+func (q *Queries) ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, objectMultipartReleaseTrackedParts, id)
 	return err
 }
 
@@ -77603,7 +78227,7 @@ func (q *Queries) ObjectTrackedGrantUpsert(ctx context.Context, db DBTX, arg Obj
 
 const objectTrackedUploadClaim = `-- name: ObjectTrackedUploadClaim :one
 UPDATE object_upload_completions SET recovery_token=$2,recovery_lease_until=now()+make_interval(secs=>$3::int)
- WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadClaimParams struct {
@@ -77651,13 +78275,15 @@ func (q *Queries) ObjectTrackedUploadClaim(ctx context.Context, db DBTX, arg Obj
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadDispatch = `-- name: ObjectTrackedUploadDispatch :one
 UPDATE object_upload_completions SET write_phase='dispatched', encryption_dispatched=(encryption_snapshot<>'{}'), protection_dispatched=(protection_snapshot<>'{}'), recovery_retry_at=now()+make_interval(secs=>$4::int)
- WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND write_phase='prepared' RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadDispatchParams struct {
@@ -77711,12 +78337,14 @@ func (q *Queries) ObjectTrackedUploadDispatch(ctx context.Context, db DBTX, arg 
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadDue = `-- name: ObjectTrackedUploadDue :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE write_phase IN ('prepared','dispatched') AND recovery_retry_at<=now()
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE write_phase IN ('prepared','dispatched') AND recovery_retry_at<=now()
  AND (recovery_lease_until IS NULL OR recovery_lease_until<=now()) ORDER BY recovery_retry_at,id LIMIT $1
 `
 
@@ -77765,6 +78393,8 @@ func (q *Queries) ObjectTrackedUploadDue(ctx context.Context, db DBTX, limit int
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -77779,8 +78409,9 @@ func (q *Queries) ObjectTrackedUploadDue(ctx context.Context, db DBTX, limit int
 const objectTrackedUploadFinish = `-- name: ObjectTrackedUploadFinish :one
 UPDATE object_upload_completions SET status=$2,etag=$3,error_code=$4,encryption_verified=$5::boolean,protection_verified=$6::boolean,write_phase='settled',recovery_token='',recovery_lease_until=NULL,recovery_cursor='',
 	version_id=$7::text,
- recovery_versions_observed=recovery_versions_observed OR $8::boolean
- WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+ checksum_verified=$8::boolean,
+ recovery_versions_observed=recovery_versions_observed OR $9::boolean
+ WHERE id=$1 RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadFinishParams struct {
@@ -77791,6 +78422,7 @@ type ObjectTrackedUploadFinishParams struct {
 	EncryptionVerified       bool
 	ProtectionVerified       bool
 	VersionID                string
+	ChecksumVerified         bool
 	RecoveryVersionsObserved bool
 }
 
@@ -77803,6 +78435,7 @@ func (q *Queries) ObjectTrackedUploadFinish(ctx context.Context, db DBTX, arg Ob
 		arg.EncryptionVerified,
 		arg.ProtectionVerified,
 		arg.VersionID,
+		arg.ChecksumVerified,
 		arg.RecoveryVersionsObserved,
 	)
 	var i ObjectUploadCompletion
@@ -77842,12 +78475,14 @@ func (q *Queries) ObjectTrackedUploadFinish(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectTrackedUploadGet = `-- name: ObjectTrackedUploadGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND bucket_id=$3 FOR UPDATE
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND bucket_id=$3 FOR UPDATE
 `
 
 type ObjectTrackedUploadGetParams struct {
@@ -77895,6 +78530,8 @@ func (q *Queries) ObjectTrackedUploadGet(ctx context.Context, db DBTX, arg Objec
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -77902,7 +78539,7 @@ func (q *Queries) ObjectTrackedUploadGet(ctx context.Context, db DBTX, arg Objec
 const objectTrackedUploadInsert = `-- name: ObjectTrackedUploadInsert :one
 INSERT INTO object_upload_completions
  (id,route_id,account_id,app_id,bucket_id,subject_id,object_key,bytes,content_type,request_id,idempotency_key,request_fingerprint,status,write_phase,encryption_snapshot,protection_snapshot,recovery_retry_at,encryption_default_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending','prepared',$13::jsonb,$14::jsonb,now()+make_interval(secs=>$15::int),$16::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending','prepared',$13::jsonb,$14::jsonb,now()+make_interval(secs=>$15::int),$16::bigint) RETURNING id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified
 `
 
 type ObjectTrackedUploadInsertParams struct {
@@ -77980,6 +78617,8 @@ func (q *Queries) ObjectTrackedUploadInsert(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -78007,7 +78646,7 @@ func (q *Queries) ObjectTrackedUploadMutationRead(ctx context.Context, db DBTX, 
 }
 
 const objectTrackedUploadReplay = `-- name: ObjectTrackedUploadReplay :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3 AND account_id=$4 AND app_id=$5
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3 AND account_id=$4 AND app_id=$5
 `
 
 type ObjectTrackedUploadReplayParams struct {
@@ -78063,6 +78702,8 @@ func (q *Queries) ObjectTrackedUploadReplay(ctx context.Context, db DBTX, arg Ob
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -78415,7 +79056,7 @@ func (q *Queries) ObjectUploadGrantResolve(ctx context.Context, db DBTX, tokenHa
 }
 
 const objectUploadIntentGet = `-- name: ObjectUploadIntentGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE route_id=$1 AND subject_id=$2 AND idempotency_key=$3
 `
 
 type ObjectUploadIntentGetParams struct {
@@ -78463,12 +79104,14 @@ func (q *Queries) ObjectUploadIntentGet(ctx context.Context, db DBTX, arg Object
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectUploadReceiptGet = `-- name: ObjectUploadReceiptGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND route_id IS NOT DISTINCT FROM $4 AND subject_id=$5
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND route_id IS NOT DISTINCT FROM $4 AND subject_id=$5
 `
 
 type ObjectUploadReceiptGetParams struct {
@@ -78524,6 +79167,8 @@ func (q *Queries) ObjectUploadReceiptGet(ctx context.Context, db DBTX, arg Objec
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
@@ -79202,23 +79847,61 @@ func (q *Queries) ObjectVersionBucketOwned(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectVersionCapacityRebase = `-- name: ObjectVersionCapacityRebase :execrows
-UPDATE object_storage_bucket_usage SET baseline_bytes=$2,baseline_keys=$3,observed_bytes=$2,observed_keys=$3,
- granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions'
-WHERE bucket_id=$1 AND EXISTS(SELECT 1 FROM object_buckets WHERE id=$1 AND state='ready')
+UPDATE object_storage_bucket_usage SET baseline_bytes=$1,baseline_keys=$2,observed_bytes=$1,observed_keys=$2,
+ granted_bytes=0,granted_keys=0,observed_at=now(),attempt_at=now(),token='',lease_until=NULL,inventory_scope='all_versions',
+ version_breakdown_observed_at=CASE WHEN totals.known THEN now() END,
+ current_version_bytes=CASE WHEN totals.known THEN totals.current_bytes END,
+ retained_version_bytes=CASE WHEN totals.known THEN totals.retained_bytes END,
+ delete_marker_bytes=CASE WHEN totals.known THEN totals.marker_bytes END
+FROM (
+    SELECT count(*)=count(inventory_kind) AND count(*)=$2::bigint AS known,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='current'),0)::bigint AS current_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='retained'),0)::bigint AS retained_bytes,
+           coalesce(sum(bytes) FILTER (WHERE inventory_kind='delete_marker'),0)::bigint AS marker_bytes
+    FROM object_storage_version_inventory_entries WHERE job_id=$4
+) totals
+WHERE bucket_id=$3 AND EXISTS(SELECT 1 FROM object_buckets WHERE id=$3 AND state='ready')
 `
 
 type ObjectVersionCapacityRebaseParams struct {
-	BucketID pgtype.UUID
 	Bytes    int64
 	Objects  int64
+	BucketID pgtype.UUID
+	JobID    pgtype.UUID
 }
 
 func (q *Queries) ObjectVersionCapacityRebase(ctx context.Context, db DBTX, arg ObjectVersionCapacityRebaseParams) (int64, error) {
-	result, err := db.Exec(ctx, objectVersionCapacityRebase, arg.BucketID, arg.Bytes, arg.Objects)
+	result, err := db.Exec(ctx, objectVersionCapacityRebase,
+		arg.Bytes,
+		arg.Objects,
+		arg.BucketID,
+		arg.JobID,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const objectVersionInventoryBreakdown = `-- name: ObjectVersionInventoryBreakdown :one
+SELECT coalesce(current_version_bytes,0)::bigint AS current_bytes,
+       coalesce(retained_version_bytes,0)::bigint AS retained_bytes,
+       coalesce(delete_marker_bytes,0)::bigint AS marker_bytes
+FROM object_storage_bucket_usage
+WHERE bucket_id=$1 AND inventory_scope='all_versions' AND version_breakdown_observed_at=observed_at
+`
+
+type ObjectVersionInventoryBreakdownRow struct {
+	CurrentBytes  int64
+	RetainedBytes int64
+	MarkerBytes   int64
+}
+
+func (q *Queries) ObjectVersionInventoryBreakdown(ctx context.Context, db DBTX, bucketID pgtype.UUID) (ObjectVersionInventoryBreakdownRow, error) {
+	row := db.QueryRow(ctx, objectVersionInventoryBreakdown, bucketID)
+	var i ObjectVersionInventoryBreakdownRow
+	err := row.Scan(&i.CurrentBytes, &i.RetainedBytes, &i.MarkerBytes)
+	return i, err
 }
 
 const objectVersionInventoryCursorInsert = `-- name: ObjectVersionInventoryCursorInsert :exec
@@ -79254,8 +79937,8 @@ func (q *Queries) ObjectVersionInventoryEntriesDelete(ctx context.Context, db DB
 }
 
 const objectVersionInventoryEntriesInsert = `-- name: ObjectVersionInventoryEntriesInsert :execrows
-INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes)
-SELECT $1,d.identity,d.bytes FROM jsonb_to_recordset($2::jsonb) AS d(identity text,bytes bigint)
+INSERT INTO object_storage_version_inventory_entries(job_id,identity_hash,bytes,inventory_kind)
+SELECT $1,d.identity,d.bytes,d.kind FROM jsonb_to_recordset($2::jsonb) AS d(identity text,bytes bigint,kind text)
 `
 
 type ObjectVersionInventoryEntriesInsertParams struct {
@@ -79909,7 +80592,7 @@ func (q *Queries) ObjectWriteProtectionClock(ctx context.Context, db DBTX) (pgty
 }
 
 const objectWriteReceiptGet = `-- name: ObjectWriteReceiptGet :one
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 AND write_phase <> 'untracked'
 `
 
 type ObjectWriteReceiptGetParams struct {
@@ -79963,12 +80646,14 @@ func (q *Queries) ObjectWriteReceiptGet(ctx context.Context, db DBTX, arg Object
 		&i.ProtectionSnapshot,
 		&i.ProtectionDispatched,
 		&i.ProtectionVerified,
+		&i.ChecksumSha256,
+		&i.ChecksumVerified,
 	)
 	return i, err
 }
 
 const objectWriteReceiptsList = `-- name: ObjectWriteReceiptsList :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
  AND status=$4::text
  AND (created_at,id) < (coalesce($5::timestamptz,'infinity'::timestamptz),coalesce($6::uuid,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
  ORDER BY created_at DESC,id DESC LIMIT $7::int
@@ -80037,6 +80722,8 @@ func (q *Queries) ObjectWriteReceiptsList(ctx context.Context, db DBTX, arg Obje
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -80049,7 +80736,7 @@ func (q *Queries) ObjectWriteReceiptsList(ctx context.Context, db DBTX, arg Obje
 }
 
 const objectWriteReceiptsListAll = `-- name: ObjectWriteReceiptsListAll :many
-SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
+SELECT id, route_id, account_id, app_id, bucket_id, subject_id, object_key, bytes, content_type, etag, status, error_code, request_id, created_at, idempotency_key, request_fingerprint, write_phase, recovery_token, recovery_lease_until, recovery_retry_at, origin, source_key, source_etag, recovery_cursor, recovery_versions_observed, version_id, encryption_snapshot, encryption_dispatched, encryption_verified, encryption_default_revision, source_bucket_id, source_copy_grant_id, protection_snapshot, protection_dispatched, protection_verified, checksum_sha256, checksum_verified FROM object_upload_completions WHERE account_id=$1 AND app_id=$2 AND bucket_id=$3 AND write_phase <> 'untracked'
  AND (created_at,id) < (coalesce($4::timestamptz,'infinity'::timestamptz),coalesce($5::uuid,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
  ORDER BY created_at DESC,id DESC LIMIT $6::int
 `
@@ -80115,6 +80802,8 @@ func (q *Queries) ObjectWriteReceiptsListAll(ctx context.Context, db DBTX, arg O
 			&i.ProtectionSnapshot,
 			&i.ProtectionDispatched,
 			&i.ProtectionVerified,
+			&i.ChecksumSha256,
+			&i.ChecksumVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -90262,6 +90951,60 @@ func (q *Queries) ReadInvocationWorkEnvironmentDomain(ctx context.Context, db DB
 	return environment_id, err
 }
 
+const readLatestManagedPostgresRestoreVerification = `-- name: ReadLatestManagedPostgresRestoreVerification :one
+SELECT d.id AS target_database_id, d.state AS target_state, v.point_in_time, v.verified_at
+FROM managed_postgres_databases source
+JOIN managed_postgres_databases d ON d.restore_source_database_id=source.id
+JOIN managed_postgres_restore_verifications v ON v.database_id=d.id
+WHERE source.id=$1::uuid AND source.account_id=$2::uuid
+  AND source.org_id IS NOT DISTINCT FROM $3::uuid
+  AND d.account_id=source.account_id AND d.org_id IS NOT DISTINCT FROM source.org_id
+  AND v.account_id=d.account_id
+  AND v.backend_id=source.backend_id AND v.backend_id=d.backend_id
+  AND v.backend_fingerprint=source.backend_fingerprint AND v.backend_fingerprint=d.backend_fingerprint
+  AND v.source_resource_id=COALESCE(NULLIF(source.data_resource_id,''),source.provider_resource_id)
+  AND v.source_resource_id=d.restore_source_resource_id AND v.point_in_time=d.restore_point_in_time
+  AND v.provider_resource_id=d.provider_resource_id
+  AND d.clone_resource_role='target'
+  AND d.name <> 'restore-drill-' || replace(d.id::text,'-','')
+  AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired')
+  AND (d.environment_clone_operation_id IS NULL OR EXISTS (
+        SELECT 1 FROM project_environment_clone_operations o
+        WHERE o.id=d.environment_clone_operation_id AND o.account_id=d.account_id AND o.status='ready'
+          AND EXISTS (SELECT 1 FROM project_environments e JOIN projects p ON p.id=e.project_id
+              WHERE e.project_id=o.project_id AND e.slug=o.target_environment AND p.account_id=d.account_id)
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(o.resources) r
+              WHERE r->>'kind' IN ('postgres','managed_postgres') AND r->>'source_id'=d.restore_source_database_id::text
+                AND r->>'target_id'=d.id::text AND r->>'status'='ready')))
+ORDER BY v.verified_at DESC, d.id DESC
+LIMIT 1
+`
+
+type ReadLatestManagedPostgresRestoreVerificationParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	SourceOrgID      pgtype.UUID
+}
+
+type ReadLatestManagedPostgresRestoreVerificationRow struct {
+	TargetDatabaseID pgtype.UUID
+	TargetState      string
+	PointInTime      pgtype.Timestamptz
+	VerifiedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) ReadLatestManagedPostgresRestoreVerification(ctx context.Context, db DBTX, arg ReadLatestManagedPostgresRestoreVerificationParams) (ReadLatestManagedPostgresRestoreVerificationRow, error) {
+	row := db.QueryRow(ctx, readLatestManagedPostgresRestoreVerification, arg.SourceDatabaseID, arg.AccountID, arg.SourceOrgID)
+	var i ReadLatestManagedPostgresRestoreVerificationRow
+	err := row.Scan(
+		&i.TargetDatabaseID,
+		&i.TargetState,
+		&i.PointInTime,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
 const readLifecycleAppOwner = `-- name: ReadLifecycleAppOwner :one
 SELECT account_id::text FROM apps WHERE id=$1::text::uuid
 `
@@ -91331,6 +92074,122 @@ func (q *Queries) ReadManagedPostgresResizeConflicts(ctx context.Context, db DBT
 	var i ReadManagedPostgresResizeConflictsRow
 	err := row.Scan(&i.UnfinishedBindings, &i.ReplicaBindings, &i.UnfinishedRestores)
 	return i, err
+}
+
+const readManagedPostgresRestoreDrill = `-- name: ReadManagedPostgresRestoreDrill :one
+SELECT source_database_id, run_id, account_id, org_id, policy_subject_id, target_database_id, source_backend_id, source_backend_fingerprint, source_resource_id, point_in_time, expect_table, status, step, code, created_at, expires_at, retry_at, checked_at, cleaned_at, lease_token, lease_until FROM managed_postgres_restore_drills
+WHERE source_database_id=$1 AND run_id=$2 AND account_id=$3 AND org_id=$4
+`
+
+type ReadManagedPostgresRestoreDrillParams struct {
+	SourceDatabaseID pgtype.UUID
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+func (q *Queries) ReadManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillParams) (ManagedPostgresRestoreDrill, error) {
+	row := db.QueryRow(ctx, readManagedPostgresRestoreDrill,
+		arg.SourceDatabaseID,
+		arg.RunID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i ManagedPostgresRestoreDrill
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.RunID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.TargetDatabaseID,
+		&i.SourceBackendID,
+		&i.SourceBackendFingerprint,
+		&i.SourceResourceID,
+		&i.PointInTime,
+		&i.ExpectTable,
+		&i.Status,
+		&i.Step,
+		&i.Code,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RetryAt,
+		&i.CheckedAt,
+		&i.CleanedAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
+const readManagedPostgresRestoreDrillSummary = `-- name: ReadManagedPostgresRestoreDrillSummary :many
+WITH current_runs AS NOT MATERIALIZED (
+    SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until FROM managed_postgres_restore_drills r
+    JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+    WHERE r.source_database_id=$1 AND r.account_id=$2 AND r.org_id=$3
+      AND d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+      AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id
+), selected AS (
+    (SELECT 'attempt'::text AS kind, run_id FROM current_runs ORDER BY created_at DESC,run_id DESC LIMIT 1)
+    UNION ALL
+    (SELECT 'success'::text AS kind, run_id FROM current_runs WHERE status='passed' ORDER BY checked_at DESC,run_id DESC LIMIT 1)
+)
+SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+FROM selected JOIN managed_postgres_restore_drills r ON r.source_database_id=$1 AND r.run_id=selected.run_id
+`
+
+type ReadManagedPostgresRestoreDrillSummaryParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+type ReadManagedPostgresRestoreDrillSummaryRow struct {
+	Kind                        string
+	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
+}
+
+func (q *Queries) ReadManagedPostgresRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummaryParams) ([]ReadManagedPostgresRestoreDrillSummaryRow, error) {
+	rows, err := db.Query(ctx, readManagedPostgresRestoreDrillSummary, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadManagedPostgresRestoreDrillSummaryRow{}
+	for rows.Next() {
+		var i ReadManagedPostgresRestoreDrillSummaryRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrill.RunID,
+			&i.ManagedPostgresRestoreDrill.AccountID,
+			&i.ManagedPostgresRestoreDrill.OrgID,
+			&i.ManagedPostgresRestoreDrill.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrill.TargetDatabaseID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendFingerprint,
+			&i.ManagedPostgresRestoreDrill.SourceResourceID,
+			&i.ManagedPostgresRestoreDrill.PointInTime,
+			&i.ManagedPostgresRestoreDrill.ExpectTable,
+			&i.ManagedPostgresRestoreDrill.Status,
+			&i.ManagedPostgresRestoreDrill.Step,
+			&i.ManagedPostgresRestoreDrill.Code,
+			&i.ManagedPostgresRestoreDrill.CreatedAt,
+			&i.ManagedPostgresRestoreDrill.ExpiresAt,
+			&i.ManagedPostgresRestoreDrill.RetryAt,
+			&i.ManagedPostgresRestoreDrill.CheckedAt,
+			&i.ManagedPostgresRestoreDrill.CleanedAt,
+			&i.ManagedPostgresRestoreDrill.LeaseToken,
+			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readManagedPostgresRestoreVerification = `-- name: ReadManagedPostgresRestoreVerification :one
@@ -94558,6 +95417,52 @@ func (q *Queries) ReadProjectEnvironmentCloneSourceRelease(ctx context.Context, 
 	return release_id, err
 }
 
+const readProjectEnvironmentCloneStoredWorkflows = `-- name: ReadProjectEnvironmentCloneStoredWorkflows :many
+SELECT app_id, name, version, draft, published, published_version, enabled, updated_at, test_suite, test_report, environment_id, environment_key FROM stored_workflows
+WHERE app_id = $1::uuid AND environment_id IS NOT DISTINCT FROM $2::uuid
+ORDER BY name
+`
+
+type ReadProjectEnvironmentCloneStoredWorkflowsParams struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+// One environment's stored workflows of an app (NULL is production), which a
+// full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
+func (q *Queries) ReadProjectEnvironmentCloneStoredWorkflows(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneStoredWorkflowsParams) ([]StoredWorkflow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneStoredWorkflows, arg.AppID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StoredWorkflow{}
+	for rows.Next() {
+		var i StoredWorkflow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Name,
+			&i.Version,
+			&i.Draft,
+			&i.Published,
+			&i.PublishedVersion,
+			&i.Enabled,
+			&i.UpdatedAt,
+			&i.TestSuite,
+			&i.TestReport,
+			&i.EnvironmentID,
+			&i.EnvironmentKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readProjectEnvironmentCloneTargetArtifact = `-- name: ReadProjectEnvironmentCloneTargetArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
 FROM deployments d WHERE d.id = $1::uuid
@@ -96067,10 +96972,13 @@ func (q *Queries) ReadPublicRoutingHostPin(ctx context.Context, db DBTX, arg Rea
 }
 
 const readPublicRoutingOwner = `-- name: ReadPublicRoutingOwner :one
-SELECT EXISTS (
-    SELECT 1 FROM apps WHERE id = $1::uuid AND account_id = $2::uuid
-      AND project_id IS NOT DISTINCT FROM $3::uuid AND status <> 'deleted' AND deleted_at IS NULL
-)::boolean AS verified
+SELECT (a.id IS NOT NULL)::boolean AS verified, edge.edge_stage_id, edge.revision AS cache_stage_revision
+FROM (SELECT 1) gate
+LEFT JOIN apps a ON a.id = $1::uuid AND a.account_id = $2::uuid
+    AND a.project_id IS NOT DISTINCT FROM $3::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true
 `
 
 type ReadPublicRoutingOwnerParams struct {
@@ -96079,11 +96987,17 @@ type ReadPublicRoutingOwnerParams struct {
 	ProjectID pgtype.UUID
 }
 
-func (q *Queries) ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (bool, error) {
+type ReadPublicRoutingOwnerRow struct {
+	Verified           bool
+	EdgeStageID        pgtype.UUID
+	CacheStageRevision pgtype.Int8
+}
+
+func (q *Queries) ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (ReadPublicRoutingOwnerRow, error) {
 	row := db.QueryRow(ctx, readPublicRoutingOwner, arg.AppID, arg.AccountID, arg.ProjectID)
-	var verified bool
-	err := row.Scan(&verified)
-	return verified, err
+	var i ReadPublicRoutingOwnerRow
+	err := row.Scan(&i.Verified, &i.EdgeStageID, &i.CacheStageRevision)
+	return i, err
 }
 
 const readPublicRoutingProductionWeights = `-- name: ReadPublicRoutingProductionWeights :many
@@ -96315,18 +97229,23 @@ func (q *Queries) ReadPublicRoutingViewLive(ctx context.Context, db DBTX, arg Re
 }
 
 const readPublicRoutingViewOwners = `-- name: ReadPublicRoutingViewOwners :many
-SELECT id, account_id, project_id,
+SELECT a.id, a.account_id, a.project_id, edge.edge_stage_id, edge.revision AS cache_stage_revision,
        (coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$')::boolean AS revision_pin_ttl_valid,
        (CASE WHEN coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$'
              THEN coalesce(manifest->>'revision_pin_ttl_seconds', '0')::integer > 0 ELSE false END)::boolean AS revision_pins
-FROM apps
-WHERE id = ANY($1::uuid[]) AND status <> 'deleted' AND deleted_at IS NULL
+FROM apps a
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true
+WHERE a.id = ANY($1::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL
 `
 
 type ReadPublicRoutingViewOwnersRow struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
 	ProjectID           pgtype.UUID
+	EdgeStageID         pgtype.UUID
+	CacheStageRevision  pgtype.Int8
 	RevisionPinTtlValid bool
 	RevisionPins        bool
 }
@@ -96350,6 +97269,8 @@ func (q *Queries) ReadPublicRoutingViewOwners(ctx context.Context, db DBTX, appI
 			&i.ID,
 			&i.AccountID,
 			&i.ProjectID,
+			&i.EdgeStageID,
+			&i.CacheStageRevision,
 			&i.RevisionPinTtlValid,
 			&i.RevisionPins,
 		); err != nil {
@@ -96703,6 +97624,31 @@ func (q *Queries) ReadRouteHealthGate(ctx context.Context, db DBTX, arg ReadRout
 	var gate []byte
 	err := row.Scan(&gate)
 	return gate, err
+}
+
+const readRouteHealthHistoryByKey = `-- name: ReadRouteHealthHistoryByKey :one
+SELECT entry FROM route_health_history
+ WHERE deployment_id = $1::text::uuid AND app_id = $2::text::uuid
+ AND account_id = $3::text::uuid AND decision_key = $4
+`
+
+type ReadRouteHealthHistoryByKeyParams struct {
+	DeploymentID string
+	AppID        string
+	AccountID    string
+	DecisionKey  string
+}
+
+func (q *Queries) ReadRouteHealthHistoryByKey(ctx context.Context, db DBTX, arg ReadRouteHealthHistoryByKeyParams) ([]byte, error) {
+	row := db.QueryRow(ctx, readRouteHealthHistoryByKey,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.AccountID,
+		arg.DecisionKey,
+	)
+	var entry []byte
+	err := row.Scan(&entry)
+	return entry, err
 }
 
 const readRouteHealthHistoryEntry = `-- name: ReadRouteHealthHistoryEntry :one
@@ -105969,12 +106915,12 @@ func (q *Queries) RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX,
 const requestTelemetryAnalyticsTimeseries = `-- name: RequestTelemetryAnalyticsTimeseries :many
 WITH buckets AS (
     SELECT generate_series(
-        date_bin('1 hour', $3::timestamptz, 'epoch'::timestamptz),
-        date_bin('1 hour', $4::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
-        interval '1 hour'
+        date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), $4::timestamptz, 'epoch'::timestamptz),
+        date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), $5::timestamptz - interval '1 microsecond', 'epoch'::timestamptz),
+        make_interval(mins => COALESCE(NULLIF($3::int, 0), 60))
     )::timestamptz AS bucket_start
 ), filtered AS (
-    SELECT date_bin('1 hour', received_at, 'epoch'::timestamptz) AS bucket_start,
+    SELECT date_bin(make_interval(mins => COALESCE(NULLIF($3::int, 0), 60)), received_at, 'epoch'::timestamptz) AS bucket_start,
            latency_ms,
            cold_boot,
            status,
@@ -105982,16 +106928,21 @@ WITH buckets AS (
     FROM request_telemetry
     WHERE app_id = $1
       AND account_id = $2
-      AND received_at >= $3::timestamptz
-      AND received_at <  $4::timestamptz
-      AND ($5::text = '' OR route = $5::text)
-      AND ($6::text = '' OR request_analytics_method(method) = $6::text)
+      AND received_at >= $4::timestamptz
+      AND received_at <  $5::timestamptz
+      AND ($6::text = '' OR route = $6::text)
+      AND ($7::text = '' OR request_analytics_method(method) = $7::text)
 ), latency_values AS (
     SELECT bucket_start,
            latency_ms,
            SUM(request_count)::bigint AS sample_count
     FROM filtered
     GROUP BY bucket_start, latency_ms
+    UNION ALL
+    SELECT NULL::timestamptz, latency_ms, SUM(request_count)::bigint
+    FROM filtered
+    WHERE $6::text <> ''
+    GROUP BY latency_ms
 ), ranked AS (
     SELECT bucket_start,
            latency_ms,
@@ -106013,6 +106964,13 @@ WITH buckets AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots
     FROM filtered
     GROUP BY bucket_start
+    UNION ALL
+    SELECT NULL::timestamptz,
+           COALESCE(SUM(request_count), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE status >= 400), 0)::bigint,
+           COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint
+    FROM filtered
+    WHERE $6::text <> ''
 )
 SELECT b.bucket_start,
        COALESCE(t.requests, 0)::bigint AS requests,
@@ -106024,16 +106982,23 @@ SELECT b.bucket_start,
 FROM buckets AS b
 LEFT JOIN totals AS t USING (bucket_start)
 LEFT JOIN percentiles AS p USING (bucket_start)
-ORDER BY b.bucket_start ASC
+UNION ALL
+SELECT t.bucket_start, t.requests, t.error_requests, t.cold_boots,
+       COALESCE(p.p50_ms, 0)::int, COALESCE(p.p95_ms, 0)::int, COALESCE(p.p99_ms, 0)::int
+FROM totals AS t
+LEFT JOIN percentiles AS p ON p.bucket_start IS NULL
+WHERE t.bucket_start IS NULL AND $6::text <> ''
+ORDER BY bucket_start ASC NULLS LAST
 `
 
 type RequestTelemetryAnalyticsTimeseriesParams struct {
-	AppID       pgtype.UUID
-	AccountID   pgtype.UUID
-	ReceivedAt  pgtype.Timestamptz
-	ReceivedAt2 pgtype.Timestamptz
-	Route       string
-	Method      string
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	BucketMinutes int32
+	ReceivedAt    pgtype.Timestamptz
+	ReceivedAt2   pgtype.Timestamptz
+	Route         string
+	Method        string
 }
 
 type RequestTelemetryAnalyticsTimeseriesRow struct {
@@ -106046,13 +107011,15 @@ type RequestTelemetryAnalyticsTimeseriesRow struct {
 	P99Ms         int32
 }
 
-// Zero-filled UTC hourly request analytics for customer charts. The
+// Zero-filled UTC time bucket request analytics for customer charts. The
 // recorder collapses rows by count, so all totals and percentile ranks
 // expand that weight rather than counting stored rows.
+// The null bucket carries whole-window ranks from the same filtered rows.
 func (q *Queries) RequestTelemetryAnalyticsTimeseries(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsTimeseriesParams) ([]RequestTelemetryAnalyticsTimeseriesRow, error) {
 	rows, err := db.Query(ctx, requestTelemetryAnalyticsTimeseries,
 		arg.AppID,
 		arg.AccountID,
+		arg.BucketMinutes,
 		arg.ReceivedAt,
 		arg.ReceivedAt2,
 		arg.Route,
@@ -106731,6 +107698,165 @@ func (q *Queries) RequestTelemetryErrorsByRoute(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const requestTelemetryExecutionPaths = `-- name: RequestTelemetryExecutionPaths :many
+WITH recent AS (
+    SELECT execution_path, execution_wake_id, wake_wait_ms, latency_ms, count, received_at, id,
+           CASE WHEN guest_runtime <> '__unknown__' AND guest_outcome <> 'missing'
+                THEN guest_duration_ms END AS guest_ms
+    FROM request_telemetry
+    WHERE app_id = $1
+      AND account_id = $2
+      AND ($3::uuid IS NULL OR deployment_id = $3::uuid)
+      AND received_at >= $4::timestamptz
+      AND received_at < $5::timestamptz
+      AND ($6::text = '' OR route = $6::text)
+      AND ($7::text = '' OR request_analytics_method(method) = $7::text)
+      AND (COALESCE(cardinality($8::timestamptz[]), 0) = 0
+        OR date_bin(interval '1 minute', received_at, 'epoch'::timestamptz) = ANY($8::timestamptz[]))
+      AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50001
+), samples AS (
+    SELECT CASE execution_path
+               WHEN 'warm' THEN 'warm'
+               WHEN 'snapshot_restore' THEN 'snapshot_restore'
+               WHEN 'fresh_boot' THEN 'fresh_boot'
+               ELSE 'unknown'
+           END::text AS path,
+           execution_wake_id, wake_wait_ms, guest_ms, latency_ms, count, received_at, id
+    FROM recent
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), cohorts AS (
+    SELECT path, SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE latency_ms > $9::int), 0)::bigint AS over_budget,
+           COUNT(DISTINCT NULLIF(execution_wake_id, ''))::bigint AS observed_wakes,
+           COALESCE(MAX(NULLIF(execution_wake_id, '')), '')::text AS example_wake_id
+    FROM samples
+    GROUP BY path
+), stages AS (
+    SELECT path, id, received_at, count, 'wake_wait'::text AS kind, wake_wait_ms AS ms
+    FROM samples
+    WHERE path IN ('snapshot_restore', 'fresh_boot') AND NULLIF(execution_wake_id, '') IS NOT NULL
+    UNION ALL
+    SELECT path, id, received_at, count, 'guest_execution'::text, guest_ms
+    FROM samples
+    WHERE guest_ms IS NOT NULL
+), distributions AS (
+    SELECT path, 'latency'::text AS kind, latency_ms AS ms, SUM(count)::bigint AS weight
+    FROM samples
+    GROUP BY path, latency_ms
+    UNION ALL
+    SELECT path, kind, ms, SUM(count)::bigint
+    FROM stages
+    GROUP BY path, kind, ms
+), ranks AS (
+    SELECT path, kind, ms,
+           SUM(weight) OVER (PARTITION BY path, kind ORDER BY ms) AS cumulative,
+           SUM(weight) OVER (PARTITION BY path, kind) AS total
+    FROM distributions
+), percentiles AS (
+    SELECT path,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'latency' AND cumulative * 100 >= total * 95), 0)::int AS p95_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'wake_wait' AND cumulative * 100 >= total * 95), 0)::int AS p95_wake_wait_ms,
+           COALESCE(MIN(ms) FILTER (WHERE kind = 'guest_execution' AND cumulative * 100 >= total * 95), 0)::int AS p95_guest_ms,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'wake_wait'), 0)::bigint AS wake_measured_requests,
+           COALESCE(MAX(total) FILTER (WHERE kind = 'guest_execution'), 0)::bigint AS guest_measured_requests
+    FROM ranks
+    GROUP BY path
+)
+SELECT cohorts.path, requests, over_budget, observed_wakes, example_wake_id,
+       p95_ms, p95_wake_wait_ms, p95_guest_ms, wake_measured_requests, guest_measured_requests,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'wake_wait'
+           ORDER BY ABS(ms - p95_wake_wait_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_wake_request_id,
+       COALESCE((
+           SELECT id::text FROM stages
+           WHERE stages.path = cohorts.path AND kind = 'guest_execution'
+           ORDER BY ABS(ms - p95_guest_ms), received_at DESC, id DESC LIMIT 1
+       ), '')::text AS example_guest_request_id,
+       ((SELECT COUNT(*) FROM recent) > 50000)::bool AS truncated
+FROM cohorts
+JOIN percentiles USING (path)
+ORDER BY cohorts.path
+`
+
+type RequestTelemetryExecutionPathsParams struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	DeploymentID   pgtype.UUID
+	ReceivedFrom   pgtype.Timestamptz
+	ReceivedUntil  pgtype.Timestamptz
+	Route          string
+	Method         string
+	MatchedMinutes []pgtype.Timestamptz
+	BudgetMs       int32
+}
+
+type RequestTelemetryExecutionPathsRow struct {
+	Path                  string
+	Requests              int64
+	OverBudget            int64
+	ObservedWakes         int64
+	ExampleWakeID         string
+	P95Ms                 int32
+	P95WakeWaitMs         int32
+	P95GuestMs            int32
+	WakeMeasuredRequests  int64
+	GuestMeasuredRequests int64
+	ExampleWakeRequestID  string
+	ExampleGuestRequestID string
+	Truncated             bool
+}
+
+// Keep the newest retained aggregates and explicitly report when the row
+// budget excludes older aggregates. Weights preserve the gateway's Counts.
+func (q *Queries) RequestTelemetryExecutionPaths(ctx context.Context, db DBTX, arg RequestTelemetryExecutionPathsParams) ([]RequestTelemetryExecutionPathsRow, error) {
+	rows, err := db.Query(ctx, requestTelemetryExecutionPaths,
+		arg.AppID,
+		arg.AccountID,
+		arg.DeploymentID,
+		arg.ReceivedFrom,
+		arg.ReceivedUntil,
+		arg.Route,
+		arg.Method,
+		arg.MatchedMinutes,
+		arg.BudgetMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestTelemetryExecutionPathsRow{}
+	for rows.Next() {
+		var i RequestTelemetryExecutionPathsRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Requests,
+			&i.OverBudget,
+			&i.ObservedWakes,
+			&i.ExampleWakeID,
+			&i.P95Ms,
+			&i.P95WakeWaitMs,
+			&i.P95GuestMs,
+			&i.WakeMeasuredRequests,
+			&i.GuestMeasuredRequests,
+			&i.ExampleWakeRequestID,
+			&i.ExampleGuestRequestID,
+			&i.Truncated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requestTelemetryKnownServerErrors = `-- name: RequestTelemetryKnownServerErrors :one
 WITH known AS (
     SELECT DISTINCT method, route, status
@@ -107068,6 +108194,138 @@ func (q *Queries) RequestTelemetrySharedRouteLatency(ctx context.Context, db DBT
 		&i.BaselineP95LatencyMs,
 	)
 	return i, err
+}
+
+const requestTelemetrySlowRoutes = `-- name: RequestTelemetrySlowRoutes :many
+WITH scope AS (
+    SELECT unnest($1::uuid[]) AS app_id,
+           unnest($2::uuid[]) AS account_id
+), recent AS (
+    SELECT scope.app_id, r.id, r.received_at, r.route, r.method, r.latency_ms, r.count, r.execution_path, r.execution_wake_id, r.app_row
+    FROM scope
+    CROSS JOIN LATERAL (
+        SELECT id, received_at, route, request_analytics_method(method) AS method,
+               latency_ms, count, execution_path, execution_wake_id,
+               row_number() OVER (ORDER BY received_at DESC, id DESC) AS app_row
+        FROM request_telemetry
+        WHERE app_id = scope.app_id AND account_id = scope.account_id
+          AND received_at >= $3::timestamptz
+          AND received_at < $4::timestamptz
+          AND NOT long_lived AND NOT platform_refusal AND NOT deployment_pinned
+          AND (left(route, 1) = '/' OR left(split_part(route, ' ', 2), 1) = '/')
+        ORDER BY received_at DESC, id DESC
+        LIMIT 5001
+    ) r
+), samples AS (
+    SELECT app_id, route, method, count,
+           latency_ms > $5::int AS breached,
+           execution_path, NULLIF(execution_wake_id, '') AS execution_wake_id
+    FROM recent
+    WHERE app_row <= 5000
+    ORDER BY received_at DESC, id DESC
+    LIMIT 50000
+), routes AS (
+    SELECT app_id, route, method,
+           SUM(count)::bigint AS requests,
+           COALESCE(SUM(count) FILTER (WHERE breached), 0)::bigint AS over_budget,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot') AND execution_wake_id IS NOT NULL
+           ), 0)::bigint AS over_budget_after_wake,
+           COALESCE(SUM(count) FILTER (
+               WHERE breached AND (
+                   execution_path <> 'warm'
+                   AND (execution_path NOT IN ('snapshot_restore', 'fresh_boot') OR execution_wake_id IS NULL)
+               )
+           ), 0)::bigint AS over_budget_unknown,
+           COUNT(DISTINCT execution_wake_id) FILTER (
+               WHERE breached AND execution_path IN ('snapshot_restore', 'fresh_boot')
+           )::bigint AS observed_wakes
+    FROM samples
+    GROUP BY app_id, route, method
+    HAVING bool_or(breached)
+    ORDER BY over_budget DESC, requests DESC, app_id, route, method
+    LIMIT 26
+), summary AS (
+    SELECT (COUNT(*) > 50000 OR COALESCE(bool_or(app_row > 5000), false))::bool AS sample_truncated,
+           (SELECT COALESCE(SUM(count), 0)::bigint FROM samples) AS represented_requests,
+           ((SELECT COUNT(*) FROM routes) > 25)::bool AS more_routes
+    FROM recent
+)
+SELECT COALESCE(routes.app_id::text, '')::text AS app_id,
+       COALESCE(routes.route, '')::text AS route,
+       COALESCE(routes.method, '')::text AS method,
+       COALESCE(routes.requests, 0)::bigint AS requests,
+       COALESCE(routes.over_budget, 0)::bigint AS over_budget,
+       COALESCE(routes.over_budget_after_wake, 0)::bigint AS over_budget_after_wake,
+       COALESCE(routes.over_budget_unknown, 0)::bigint AS over_budget_unknown,
+       COALESCE(routes.observed_wakes, 0)::bigint AS observed_wakes,
+       summary.sample_truncated, summary.represented_requests, summary.more_routes
+FROM summary
+LEFT JOIN routes ON true
+ORDER BY over_budget DESC, requests DESC, app_id, route, method
+LIMIT 25
+`
+
+type RequestTelemetrySlowRoutesParams struct {
+	AppIds        []pgtype.UUID
+	AccountIds    []pgtype.UUID
+	ReceivedFrom  pgtype.Timestamptz
+	ReceivedUntil pgtype.Timestamptz
+	BudgetMs      int32
+}
+
+type RequestTelemetrySlowRoutesRow struct {
+	AppID               string
+	Route               string
+	Method              string
+	Requests            int64
+	OverBudget          int64
+	OverBudgetAfterWake int64
+	OverBudgetUnknown   int64
+	ObservedWakes       int64
+	SampleTruncated     bool
+	RepresentedRequests int64
+	MoreRoutes          bool
+}
+
+// Scope pairs are selected by authorization, not caller-supplied app IDs.
+// Bound how much each app can contribute before ranking the workspace.
+func (q *Queries) RequestTelemetrySlowRoutes(ctx context.Context, db DBTX, arg RequestTelemetrySlowRoutesParams) ([]RequestTelemetrySlowRoutesRow, error) {
+	rows, err := db.Query(ctx, requestTelemetrySlowRoutes,
+		arg.AppIds,
+		arg.AccountIds,
+		arg.ReceivedFrom,
+		arg.ReceivedUntil,
+		arg.BudgetMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestTelemetrySlowRoutesRow{}
+	for rows.Next() {
+		var i RequestTelemetrySlowRoutesRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Route,
+			&i.Method,
+			&i.Requests,
+			&i.OverBudget,
+			&i.OverBudgetAfterWake,
+			&i.OverBudgetUnknown,
+			&i.ObservedWakes,
+			&i.SampleTruncated,
+			&i.RepresentedRequests,
+			&i.MoreRoutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requeueFailedWorkflowStepForRetry = `-- name: RequeueFailedWorkflowStepForRetry :execrows
@@ -111574,6 +112832,46 @@ func (q *Queries) SaveManagedPostgresCutoverVerification(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
+const saveManagedPostgresRestoreDrill = `-- name: SaveManagedPostgresRestoreDrill :execrows
+UPDATE managed_postgres_restore_drills
+SET status=$1,step=$2,code=$3,
+    checked_at=$4,cleaned_at=$5,
+    retry_at=CASE WHEN $6::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
+    lease_token=NULL,lease_until=NULL
+WHERE source_database_id=$7 AND run_id=$8
+  AND lease_token=$9 AND lease_until>statement_timestamp()
+`
+
+type SaveManagedPostgresRestoreDrillParams struct {
+	Status           string
+	Step             string
+	Code             string
+	CheckedAt        pgtype.Timestamptz
+	CleanedAt        pgtype.Timestamptz
+	Deferred         bool
+	SourceDatabaseID pgtype.UUID
+	RunID            pgtype.UUID
+	LeaseToken       pgtype.UUID
+}
+
+func (q *Queries) SaveManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg SaveManagedPostgresRestoreDrillParams) (int64, error) {
+	result, err := db.Exec(ctx, saveManagedPostgresRestoreDrill,
+		arg.Status,
+		arg.Step,
+		arg.Code,
+		arg.CheckedAt,
+		arg.CleanedAt,
+		arg.Deferred,
+		arg.SourceDatabaseID,
+		arg.RunID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveProjectReleaseCanary = `-- name: SaveProjectReleaseCanary :execrows
 UPDATE project_release_canaries SET policy=$1::jsonb,status=$2::text
 WHERE account_id=$3::uuid AND attempt_id=$4::text
@@ -111775,7 +113073,7 @@ func (q *Queries) SaveStoredWorkflow(ctx context.Context, db DBTX, arg SaveStore
 
 const saveStoredWorkflowTestReport = `-- name: SaveStoredWorkflowTestReport :execrows
 UPDATE stored_workflows SET test_report=$4
-WHERE app_id=$1 AND name=$2 AND version=$3
+WHERE app_id=$1 AND name=$2 AND version=$3 AND environment_id IS NULL
 `
 
 type SaveStoredWorkflowTestReportParams struct {
@@ -114415,22 +115713,35 @@ func (q *Queries) StopUncertainCustomerOperationWorkflow(ctx context.Context, db
 	return err
 }
 
-const storedWorkflowEnvironmentByName = `-- name: StoredWorkflowEnvironmentByName :one
-SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2
+const storedWorkflowEnvironmentsByName = `-- name: StoredWorkflowEnvironmentsByName :many
+SELECT environment_id FROM stored_workflows WHERE app_id=$1 AND name=$2 ORDER BY environment_id NULLS FIRST
 `
 
-type StoredWorkflowEnvironmentByNameParams struct {
+type StoredWorkflowEnvironmentsByNameParams struct {
 	AppID pgtype.UUID
 	Name  string
 }
 
-// Names are unique per app until the contract release, so a name finds its
-// workflow's environment (NULL is production).
-func (q *Queries) StoredWorkflowEnvironmentByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentByNameParams) (pgtype.UUID, error) {
-	row := db.QueryRow(ctx, storedWorkflowEnvironmentByName, arg.AppID, arg.Name)
-	var environment_id pgtype.UUID
-	err := row.Scan(&environment_id)
-	return environment_id, err
+// Every environment holding the app's workflow name (NULL is production):
+// after the contract release a stage may reuse a production name.
+func (q *Queries) StoredWorkflowEnvironmentsByName(ctx context.Context, db DBTX, arg StoredWorkflowEnvironmentsByNameParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, storedWorkflowEnvironmentsByName, arg.AppID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var environment_id pgtype.UUID
+		if err := rows.Scan(&environment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, environment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const storedWorkflowFailurePaused = `-- name: StoredWorkflowFailurePaused :one
@@ -119791,6 +121102,7 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs candidate WHERE candidate.id=$1::uuid 
  AND (coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)<=0 OR
   (SELECT count(*) FROM workflow_runs active WHERE active.app_id=candidate.app_id
    AND active.workflow_name=candidate.workflow_name AND active.id<>candidate.id
+   AND coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=active.deployment_id),'')=coalesce((SELECT nullif(nullif(nullif(d.scope,'default'),'production'),'') FROM deployments d WHERE d.id=candidate.deployment_id),'')
    AND (active.status='awaiting_event' OR (active.status='pending' AND active.started_at IS NOT NULL)
     OR (active.status='running' AND coalesce(active.lease_until,active.updated_at+($2::bigint*interval '1 millisecond'))>now())))<coalesce((candidate.definition_snapshot->>'max_concurrent_runs')::integer,0)))::boolean
 `

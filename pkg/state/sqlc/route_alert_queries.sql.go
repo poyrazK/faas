@@ -204,6 +204,32 @@ func (q *Queries) RouteLabelPins(ctx context.Context, db DBTX, appID string) ([]
 	return items, nil
 }
 
+const routeMonitorIncidentOpenedBy = `-- name: RouteMonitorIncidentOpenedBy :one
+SELECT id::text AS id
+FROM route_monitor_incidents
+WHERE app_id = $1::text::uuid
+  AND (status = 'open' OR closed_at >= $2)
+  AND opened_at <= $3
+ORDER BY opened_at DESC, id DESC
+LIMIT 1
+`
+
+type RouteMonitorIncidentOpenedByParams struct {
+	AppID    string
+	Since    pgtype.Timestamptz
+	OpenedBy pgtype.Timestamptz
+}
+
+// The newest of an app's monitor incidents open at any time at or after since
+// that had opened by opened_by: the incident a fired route alert links to,
+// however many opened after it fired.
+func (q *Queries) RouteMonitorIncidentOpenedBy(ctx context.Context, db DBTX, arg RouteMonitorIncidentOpenedByParams) (string, error) {
+	row := db.QueryRow(ctx, routeMonitorIncidentOpenedBy, arg.AppID, arg.Since, arg.OpenedBy)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const routeMonitorIncidentsSince = `-- name: RouteMonitorIncidentsSince :many
 SELECT id::text AS id, status, opened_at,
        COALESCE(entry #>> '{opening_report,reason}', '')::text AS reason,

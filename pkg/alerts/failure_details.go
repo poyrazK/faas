@@ -75,6 +75,9 @@ func (e *Evaluator) failureFilterTargetLive(ctx context.Context, rule state.Aler
 // Any other metric, a store without details or a read failure leaves the
 // notification without them.
 func (e *Evaluator) failureNotes(ctx context.Context, rule state.AlertRule) []string {
+	if rule.Metric == state.AlertMetricCronMissedRuns {
+		return e.cronMissedNotes(ctx, rule)
+	}
 	store, ok := e.store.(state.FailureAlertDetailer)
 	if !ok {
 		return nil

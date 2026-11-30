@@ -117,9 +117,15 @@ func objectRegistry(t *testing.T, a, b objectstorage.Provider, defaultID string)
 
 func objectRegistryWithFeed(t *testing.T, a, b objectstorage.Provider, defaultID string, feed bool) *objectstorage.Registry {
 	t.Helper()
+	return objectRegistryConfigured(t, a, b, defaultID, feed, false)
+}
+
+func objectRegistryConfigured(t *testing.T, a, b objectstorage.Provider, defaultID string, feed, conditional bool) *objectstorage.Registry {
+	t.Helper()
 	backends := []objectstorage.BackendConfig{}
 	for _, id := range []string{"external", "ceph"} {
 		backend := objectstorage.BackendConfig{ID: id, Driver: id, Region: "us-east-1", Namespace: id, Endpoint: "https://" + id + ".example.test", S3Region: "us-east-1"}
+		backend.ConditionalMultipart = conditional && id == defaultID
 		if feed {
 			backend.UsageReportsPath = "/var/spool/faas/" + id + "-usage.json"
 		}
