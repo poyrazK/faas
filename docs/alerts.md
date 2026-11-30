@@ -555,6 +555,44 @@ The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
 
+## Idle savings
+
+Two metrics tell you when an app bills more than it needs to. Both are the
+GB-hours a week the app would bill less, estimated from the last day:
+
+- `sleep_saving_gb_hours_week`: time the app stayed awake while idle, for a
+  reason you can change: its own CPU (timers, background threads, polling),
+  its own traffic (keep-alive connections, streams), or a pause setting that
+  keeps it running between requests. Time spent serving requests does not
+  count.
+- `ram_saving_gb_hours_week`: the difference between the app's `ram_mb` and
+  the smaller size its memory peak over the last week fits, with room to
+  spare, over the time it was awake. The app gets no suggestion, and the
+  metric reads 0, while it was short of memory recently.
+
+`gregale debug status <app>` shows the evidence behind both: how much of the
+last day the app was awake and why, and the suggested `ram_mb`. A running
+app bills its `ram_mb` plus 8 MB each second it is awake, so these savings
+come straight off the bill.
+
+The rules need an app, use `--window-spec 24h` and compare with `gt` or
+`gte`; they support the webhook action only. A worker does its work awake, so
+its sleep saving is not measured. A rule waits (it shows as degraded) until
+the app has a day of measurements.
+
+```bash
+gregale alert preset enable never_sleeps --app shop --channel OPS_SLACK_ID
+gregale alert preset enable ram_oversized --app shop --channel OPS_SLACK_ID
+
+# Or set your own threshold:
+gregale alert create --app shop --name "Sleeps too little" \
+  --metric sleep_saving_gb_hours_week --comparison gte --threshold 5 \
+  --window-spec 24h --channel OPS_SLACK_ID
+```
+
+Both presets fire at 1 GB-hour a week or more and wait a day before firing
+again.
+
 ## AI budget alerts
 
 `ai_budget_alerts` counts the AI budget thresholds crossed within the window

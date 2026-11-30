@@ -113,6 +113,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricAIBudgetAlerts,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
+	AlertMetricSleepSaving, AlertMetricRAMSaving,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
 	"event_recovery_notification_admission_unknown_jobs",
@@ -370,7 +371,7 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns || IsIdleSavingAlertMetric(metric) {
 		return action == "" || action == "webhook"
 	}
 	if metric == AlertMetricBootFailures {
@@ -883,6 +884,8 @@ func AlertMetricActionRestriction(metric string) string {
 		return "job failure alerts support webhook action only"
 	case AlertMetricCronMissedRuns:
 		return "missed cron run alerts support webhook action only"
+	case AlertMetricSleepSaving, AlertMetricRAMSaving:
+		return "idle saving alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"
 }
@@ -910,6 +913,45 @@ func ValidateCronMissedRunsAlert(metric, comparison string, threshold float64, a
 		return ErrAlertRuleInvalid("cron_missed_runs alerts use comparison gt or gte")
 	case threshold < 0 || threshold >= CronMissedRunsMax || threshold != float64(int(threshold)):
 		return ErrAlertRuleInvalid(fmt.Sprintf("cron_missed_runs threshold is a whole number of scheduled times from 0 to %d", CronMissedRunsMax-1))
+	}
+	return nil
+}
+
+// Idle saving alerts (ADR-20261107122928 amendment 10, ADR-045 amendment 3):
+// what the app would bill less per week, in GB-hours, by sleeping while idle
+// (AlertMetricSleepSaving: CPU or traffic of its own or its pause setting
+// kept it awake) or by running at the suggested smaller ram_mb
+// (AlertMetricRAMSaving). Read from the last api.AwakeShareWindowHours of
+// resource minutes, so rules use window_spec IdleSavingAlertWindowSpec.
+// App-scoped, production only, gt or gte, webhook action only
+// (alert_rules_idle_saving_chk); the rule degrades while the app has too
+// little evidence.
+const (
+	AlertMetricSleepSaving    = "sleep_saving_gb_hours_week"
+	AlertMetricRAMSaving      = "ram_saving_gb_hours_week"
+	IdleSavingAlertWindowSpec = "24h"
+)
+
+// IsIdleSavingAlertMetric reports whether metric is an idle saving metric.
+func IsIdleSavingAlertMetric(metric string) bool {
+	return metric == AlertMetricSleepSaving || metric == AlertMetricRAMSaving
+}
+
+// ValidateIdleSavingAlert checks an idle saving rule as it will be stored.
+// Mirrors alert_rules_idle_saving_chk.
+func ValidateIdleSavingAlert(metric, comparison, windowSpec, appID, environmentID string) *Problem {
+	if !IsIdleSavingAlertMetric(metric) {
+		return nil
+	}
+	switch {
+	case appID == "":
+		return ErrAlertRuleInvalid(metric + " alerts require an app")
+	case environmentID != "":
+		return ErrAlertRuleInvalid(metric + " alerts watch the production app; create the rule without --env")
+	case comparison != "gt" && comparison != "gte":
+		return ErrAlertRuleInvalid(metric + " alerts use comparison gt or gte")
+	case windowSpec != IdleSavingAlertWindowSpec:
+		return ErrAlertRuleInvalid(metric + " alerts use window_spec " + IdleSavingAlertWindowSpec + ": the saving is estimated from the last day")
 	}
 	return nil
 }

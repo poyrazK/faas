@@ -219,3 +219,20 @@ PR 4 as the operator-visible artifact.
   a cron's misses would undo releases for reasons outside the release.
 - **Preset.** `cron_missed`: `gte 3`, 60-minute cooldown, Hobby and up
   (Free has no crons).
+
+## Amendment 3 (2026-11-30): idle savings
+
+- **Signal.** `sleep_saving_gb_hours_week` and `ram_saving_gb_hours_week`
+  are the GB-hours a week an app would bill less by sleeping while idle or
+  running at the suggested smaller `ram_mb` (ADR-20261107122928 amendment
+  10, which defines the estimate). The value has one decimal.
+- **Shape.** `alert_rules_idle_saving_chk`: webhook action, an app, no
+  environment, `gt` or `gte`, `window_spec` `24h`: the estimate always
+  reads the last day, and a rule on another window would claim what it does
+  not measure. A rule degrades while the evidence cannot tell (less than a
+  day of resource minutes, a worker's sleep saving, no memory-pressure
+  rollup). meterd reuses an app's estimate for
+  `IdleSavingAlertRefreshMinutes` (15), since it reads up to a week of
+  minutes and rules are evaluated every tick.
+- **Presets.** `never_sleeps` and `ram_oversized`: `gte 1`, 24h, a day's
+  cooldown, category `cost`, Hobby and up.

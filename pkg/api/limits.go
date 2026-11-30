@@ -18143,6 +18143,20 @@ const (
 	// health names what kept it awake.
 	AwakeShareWindowHours        = 24
 	AwakeShareNeverSleepsPercent = 90
+	// Idle savings (ADR-20261107122928 amendment 10): what an app would bill
+	// less per week, in GB-hours of billed RAM (ram_mb + PerVMOverheadMB per
+	// running second, §4.7), estimated from the last AwakeShareWindowHours
+	// times IdleSavingWeekDays. The sleep saving counts instance seconds an
+	// app stayed awake while idle for a reason its owner can fix (CPU or
+	// traffic of its own, or a pause setting); the RAM saving counts every
+	// awake instance second at the suggested smaller ram_mb. The
+	// sleep_saving_gb_hours_week and ram_saving_gb_hours_week alert metrics
+	// read it on rules with window_spec IdleSavingAlertWindowSpec only.
+	IdleSavingWeekDays = 7
+	// IdleSavingAlertRefreshMinutes is how long the alert evaluator reuses
+	// an app's estimate: it reads up to MemoryDownsizeMaxRows minutes and
+	// moves slowly, while rules are evaluated every tick.
+	IdleSavingAlertRefreshMinutes = 15
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost

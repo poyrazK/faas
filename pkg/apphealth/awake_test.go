@@ -47,7 +47,7 @@ func TestAwakeFrom(t *testing.T) {
 		{InstanceID: "i1", Minute: now.Add(-2 * time.Minute), Samples: 30},
 		{InstanceID: "i1", Minute: now.Add(-25 * time.Hour), Samples: 60},
 	}
-	if got := awakeFrom(rows, now); !got.Known || got.AwakeSeconds != 90 || got.Reasons[api.AwakeReasonNet] != 80 || len(got.Reasons) != 1 {
+	if got := awakeFrom(rows, now); !got.Known || got.AwakeSeconds != 90 || got.InstanceSeconds != 110 || got.Reasons[api.AwakeReasonNet] != 80 || len(got.Reasons) != 1 {
 		t.Fatalf("shared minute = %+v", got)
 	}
 	// Minutes that stopped before the window are not a day asleep: recording

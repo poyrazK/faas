@@ -11,6 +11,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/financial"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
@@ -20,6 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyroles"
 	"github.com/onebox-faas/faas/pkg/objectstorage/grantrevocation"
+	"github.com/onebox-faas/faas/pkg/routeresources"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -218,6 +221,7 @@ var memDispatched = map[string]bool{
 	"RouteMonitorIncidentOpenedBy":                            true,
 	"AIBudgetAlertsSince":                                     true,
 	"CountAccountFailedJobRuns":                               true,
+	"InstanceResourceMinutes":                                 true,
 	"CountFailedCronInvocations":                              true,
 	"CronLastSuccesses":                                       true,
 	"ListCronsForApp":                                         true,
@@ -948,6 +952,18 @@ func (s *Mem) CountAccountFailedJobRuns(p0 context.Context, p1, p2 string, p3, p
 		return o.CountAccountFailedJobRuns(p0, p1, p2, p3, p4)
 	}
 	return s.MemStore.CountAccountFailedJobRuns(p0, p1, p2, p3, p4)
+}
+
+// InstanceResourceMinutes has no in-memory store behind it: without an
+// override the read fails, so resource evidence stays unknown as it does for
+// a store that keeps no minutes.
+func (s *Mem) InstanceResourceMinutes(p0 context.Context, p1 uuid.UUID, p2, p3 time.Time, p4 int) ([]routeresources.InstanceMinute, bool, error) {
+	if o, ok := s.over.(interface {
+		InstanceResourceMinutes(context.Context, uuid.UUID, time.Time, time.Time, int) ([]routeresources.InstanceMinute, bool, error)
+	}); ok {
+		return o.InstanceResourceMinutes(p0, p1, p2, p3, p4)
+	}
+	return nil, false, errors.New("statetest: no resource minutes")
 }
 
 func (s *Mem) CountFailedCronInvocations(p0 context.Context, p1, p2, p3, p4 string, p5 time.Time) (int64, error) {

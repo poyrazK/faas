@@ -18,10 +18,13 @@ import (
 type AwakeEvidence struct {
 	Known bool
 	// AwakeSeconds is how long in the window at least one instance was
-	// awake; Reasons weighs awake reasons (api.AwakeReason*) by instance
-	// awake seconds, leaving out unmeasured minutes.
-	AwakeSeconds int
-	Reasons      map[string]int
+	// awake; InstanceSeconds adds up every instance's awake seconds (two
+	// instances awake for a minute count two minutes); Reasons weighs awake
+	// reasons (api.AwakeReason*) by instance awake seconds, leaving out
+	// unmeasured minutes.
+	AwakeSeconds    int
+	InstanceSeconds int
+	Reasons         map[string]int
 }
 
 const awakeWindowSeconds = api.AwakeShareWindowHours * 3600
@@ -37,6 +40,7 @@ func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidenc
 	oldest := now
 	perMinute := map[int64]int{}
 	reasons := map[string]int{}
+	instanceSeconds := 0
 	for _, r := range rows {
 		if r.Minute.Before(oldest) {
 			oldest = r.Minute
@@ -46,6 +50,7 @@ func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidenc
 		}
 		k := r.Minute.Unix()
 		perMinute[k] = max(perMinute[k], r.Samples)
+		instanceSeconds += r.Samples
 		if r.AwakeReason != "" {
 			reasons[r.AwakeReason] += r.Samples
 		}
@@ -62,7 +67,7 @@ func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidenc
 	if !oldest.Before(from) || len(perMinute) == 0 {
 		return AwakeEvidence{}
 	}
-	return AwakeEvidence{Known: true, AwakeSeconds: min(seconds, awakeWindowSeconds), Reasons: reasons}
+	return AwakeEvidence{Known: true, AwakeSeconds: min(seconds, awakeWindowSeconds), InstanceSeconds: instanceSeconds, Reasons: reasons}
 }
 
 // Percent is the awake share of the window.

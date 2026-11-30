@@ -15,6 +15,7 @@ var alertPercentMetrics = map[string]bool{
 var alertNonNegativeMetrics = map[string]bool{
 	"latency_p50_ms": true, "latency_p95_ms": true, "latency_p99_ms": true,
 	"request_count": true, "failed_invocations": true, "oom_kills": true,
+	"sleep_saving_gb_hours_week": true, "ram_saving_gb_hours_week": true,
 	"queue_depth": true, "queue_backlog": true, "queue_oldest_age_seconds": true,
 	"log_error_lines": true, "log_warn_lines": true,
 }

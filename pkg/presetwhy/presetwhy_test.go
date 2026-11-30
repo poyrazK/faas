@@ -151,8 +151,8 @@ func TestDecorate_ZeroObservedUsesStatic(t *testing.T) {
 // stable ordering keeps the diff readable when a row is added.
 func TestCodes_SortedAndComplete(t *testing.T) {
 	codes := Codes()
-	if len(codes) != 18 {
-		t.Errorf("Codes() returned %d entries; want 18 customer-facing presets", len(codes))
+	if len(codes) != 20 {
+		t.Errorf("Codes() returned %d entries; want 20 customer-facing presets", len(codes))
 	}
 	// Spot-check the first + last (sorted) entries.
 	if codes[0] != "api_down" {

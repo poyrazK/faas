@@ -4048,6 +4048,11 @@ const (
 	// stopped running or stopped succeeding. An app rule without a cron
 	// filter reports its latest enabled cron.
 	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// AlertMetricSleepSaving and AlertMetricRAMSaving are the GB-hours a
+	// week the app would bill less by sleeping while idle or running at the
+	// suggested smaller ram_mb (ADR-20261107122928 amendment 10).
+	AlertMetricSleepSaving AlertMetric = "sleep_saving_gb_hours_week"
+	AlertMetricRAMSaving   AlertMetric = "ram_saving_gb_hours_week"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.

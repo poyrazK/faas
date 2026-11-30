@@ -165,6 +165,32 @@ var catalog = map[string]row{
 				"• check `gregale logs <slug>` for the crash at startup (missing secret, bad config, failed migration)\n• if the last deploy introduced it, roll back with `gregale rollback <slug>`\n• an app killed for memory while starting also fails to boot; if `oom_kills` fires too, raise the app's RAM"
 		},
 	},
+	"never_sleeps": {
+		Explanation: Explanation{
+			Title:   "App could sleep more",
+			Hint:    "the app stayed awake while idle long enough to bill 1 GB-hour or more a week it could save",
+			Why:     "an app that is not serving requests sleeps and bills nothing, unless something keeps it awake: CPU or traffic of its own (timers, polling, keep-alive connections) or a pause setting that keeps it running between requests. Over the last day that idle awake time adds up to 1 GB-hour or more a week",
+			Fix:     "• `gregale debug status <slug>` shows how much of the last day it was awake and why\n• move periodic work to a cron job and close idle connections\n• set `pause: between_requests` if it does no work outside requests",
+			DocsURL: "/docs/alerts#idle-savings",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("an app that is not serving requests sleeps and bills nothing, unless something keeps it awake: CPU or traffic of its own or its pause setting. Over the last day that idle awake time comes to %.1f GB-hours a week, at or past the threshold of 1", observed),
+				"• `gregale debug status <slug>` shows how much of the last day it was awake and why\n• move periodic work to a cron job and close idle connections\n• set `pause: between_requests` if it does no work outside requests"
+		},
+	},
+	"ram_oversized": {
+		Explanation: Explanation{
+			Title:   "App RAM larger than it uses",
+			Hint:    "a smaller ram_mb fits the app's memory peak and would bill 1 GB-hour or more a week less",
+			Why:     "a running app bills its ram_mb whether it uses it or not. Its memory peak over the last week, with room to spare, fits a smaller ram_mb that saves 1 GB-hour or more a week at its current awake time",
+			Fix:     "• `gregale debug status <slug>` shows the measured peak and the suggested ram_mb\n• set `ram_mb` in gregale.yaml and deploy\n• if `oom_kills` fires afterwards, raise it again",
+			DocsURL: "/docs/alerts#idle-savings",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("a running app bills its ram_mb whether it uses it or not. Its memory peak over the last week fits a smaller ram_mb that saves %.1f GB-hours a week at its current awake time, at or past the threshold of 1", observed),
+				"• `gregale debug status <slug>` shows the measured peak and the suggested ram_mb\n• set `ram_mb` in gregale.yaml and deploy\n• if `oom_kills` fires afterwards, raise it again"
+		},
+	},
 	"cron_missed": {
 		Explanation: Explanation{
 			Title:   "A cron stopped succeeding",

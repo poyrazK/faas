@@ -194,6 +194,11 @@ type Evaluator struct {
 	// sends (ADR 20261022111812).
 	testSendsPrunedAt time.Time
 
+	// idleSavings caches each app's weekly saving estimate for
+	// api.IdleSavingAlertRefreshMinutes (idle_saving.go).
+	idleSavingsMu sync.Mutex
+	idleSavings   map[string]idleSavingEntry
+
 	// channels and its companions deliver to ADR-749 notification
 	// channels; nil disables channel delivery.
 	channels         ChannelSender
@@ -1205,6 +1210,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeFailureCount(ctx, rule)
 	case state.AlertMetricCronMissedRuns:
 		return e.observeCronMissedRuns(ctx, rule)
+	case state.AlertMetricSleepSaving, state.AlertMetricRAMSaving:
+		return e.observeIdleSaving(ctx, rule)
 	case state.AlertMetricFailedDeployments:
 		// Postgres-backed. Issue #1233 / ADR-123.
 		// Walks the deployments table per migration 00349.
