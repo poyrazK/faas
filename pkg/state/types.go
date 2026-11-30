@@ -9347,6 +9347,8 @@ type EdgeRuleWAFAction struct {
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
 	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths (ADR-831 amendment 26).
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // EdgeRuleRetryAction is the kind=retry payload (ADR-201 §1).
