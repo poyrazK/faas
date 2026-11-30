@@ -150165,7 +150165,7 @@ components:
       description: "Present when the app's guest memory peak over the last 7 days, measured for at least a day at its current size, fits a smaller ram_mb with room for twice that peak. Advice only. Shown where Gregale has released memory warnings to the account."
       required: [current_mb, suggested_mb, peak_mb, window_hours, saving_percent, advice]
       properties:
-        current_mb: { type: integer, minimum: 0, description: "The app's ram_mb." }
+        current_mb: { type: integer, minimum: 0, description: "The app's ram_mb today, which the suggestion would lower." }
         suggested_mb: { type: integer, minimum: 0, description: "The smaller ram_mb, in 64 MB steps; never below 256 MB." }
         peak_mb: { type: integer, minimum: 0, description: "The highest app memory measured in the window." }
         window_hours: { type: integer, minimum: 0, description: "How much of the 7-day window was measured at the current size." }

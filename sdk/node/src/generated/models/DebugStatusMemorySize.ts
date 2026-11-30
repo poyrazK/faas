@@ -7,7 +7,7 @@
  */
 export type DebugStatusMemorySize = {
   /**
-   * The app's ram_mb.
+   * The app's ram_mb today, which the suggestion would lower.
    */
   current_mb: number;
   /**

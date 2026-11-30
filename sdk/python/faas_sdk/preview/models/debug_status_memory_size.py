@@ -18,7 +18,7 @@ class DebugStatusMemorySize:
     """
 
     current_mb: int
-    """The app's ram_mb."""
+    """The app's ram_mb today, which the suggestion would lower."""
     suggested_mb: int
     """The smaller ram_mb, in 64 MB steps; never below 256 MB."""
     peak_mb: int
