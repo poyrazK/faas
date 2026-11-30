@@ -105,3 +105,51 @@ here.
 The record is as trustworthy as the store, like ADR-638's custody receipts.
 The fingerprint re-check detects a provider-side reset or replacement, but not
 a tampered database row.
+
+## Amendment 2026-11-29: fork at the mapped LSN
+
+A production environment branch copy (2026-11-29) never verified. Its source
+was idle and was forked at its timestamp at WAL head `0/199B0A8`. About a second
+later the head had moved by one non-commit record, and every mapping of T
+returned `0/199B160`. The copy retried `restore_lineage_unavailable` for 13
+minutes until it was deleted. On an idle source the head does not come back
+without a commit, so decision 4's fresh attempts cannot succeed.
+
+A live probe on Neon in a disposable project (2026-11-29) validated the path that
+"Validation and limits" left open:
+
+- A branch created with `parent_lsn` forks exactly there. Its rows exclude a
+  commit made after T.
+- `parent_timestamp` is null in the create response. Once the branch is
+  ready, it is the last commit's time rounded to the second (before T). A
+  timestamp-created branch reports the same, so Neon's timestamp never
+  equals T and every restore already reached the historical mapping.
+- T mapped to `0/19EF978`, then to `0/19EF9D8` a few seconds later: the drift
+  above.
+
+Decision:
+
+1. For an exact source (a pinned branch) with a historical reader, the adapter
+   maps T through the independent historical connection of ADR-677 *before*
+   creating the target. It then creates the target with `parent_lsn` set to that
+   mapping, written in `pg_lsn` form, instead of `parent_timestamp`.
+2. In the same call, a target whose parent LSN equals that mapping is proven by
+   it. The adapter does not map T again, and its record (decision 1) is written
+   in that reconcile. This also covers recovering the target by name after a
+   lost create response. Any other target, such as one an earlier call made, is
+   mapped afresh as before.
+3. Custody (ADR-638) is unchanged. The receipt is still written before any
+   mapping after the fork. A source without a pinned branch, or a provider
+   without a historical reader, still forks at the timestamp.
+
+The proof is unchanged: an independent historical mapping of T equals the
+target's parent LSN. Only its timing moves, so qualification version 7 stays
+valid. If a pass ends before the target is ready, a later pass without the
+record maps afresh, under decision 4, as before.
+
+The mapping before the fork runs under the same 20 s deadline as the later
+mappings. If it fails, nothing is forked and the pass is retried: a target
+forked without it could never be proven, because Neon's timestamp never equals
+T. Persisting the fork's LSN with the creation receipt would carry the proof to
+later passes; that is left until production shows passes ending before the
+target is ready.

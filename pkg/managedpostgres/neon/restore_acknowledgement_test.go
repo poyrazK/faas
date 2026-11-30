@@ -20,7 +20,7 @@ func TestRestoreHydratesAsyncAcknowledgementWithoutRepeatingCreate(t *testing.T)
 			var provider *Provider
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			provider = testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			provider = timestampForkProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				target := branch{ID: "br-target", Name: provider.restoreBranchName(request.ResourceID)}
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v2/projects/project-source/branches":
