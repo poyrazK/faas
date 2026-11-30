@@ -1,0 +1,154 @@
+# ADR-20261130205742: Ship only the node_modules files a Node app loads
+
+Status: Proposed
+
+Extends ADR-1500 (shared-runtime source apps), ADR-20261124160000 (Next.js
+standalone output) and ADR-20261129100000 (Nitro output).
+
+## Context
+
+A Node app built from source on the shared Node runner base ships `/app`,
+and for most server apps `/app` is mostly `node_modules`. Railpack installs
+every dependency, including build tools (TypeScript, bundlers, Prisma's
+CLI for other databases, test tools, type packages), and keeps them all.
+Next.js and Nuxt apps already ship less: Next traces its server into
+`.next/standalone`, and Nitro bundles into `.output`. Every other framework
+(React Router, Astro, Express, Fastify, Hono, NestJS) ships its whole
+`node_modules`, which keeps real apps off the Free plan (256 MB app layer)
+and often off Hobby (512 MB): epic-stack's app layer is about 1,236 MB.
+
+Prisma-only trimming was measured first and rejected: at most about 80 MB of
+epic-stack, which then still fits no plan (2026-11-30).
+
+### Prototype (2026-11-30)
+
+`@vercel/nft` 0.29.4 (the tracer Next.js uses) traced each app's server
+entry, then a copy of the app was started in `node:22` with:
+
+- every file outside `node_modules` (sources, build output, `prisma/`,
+  `public/`, templates);
+- the `node_modules` files the trace found;
+- a second pass adding every entry point a traced package declares (`main`,
+  `module`, and each non-wildcard `exports` target under any condition).
+  Without it React Router failed to start: Node 22 picks
+  `@react-router/express`'s `module-sync` condition, which the tracer does
+  not know;
+- for epic-stack, the files `prisma migrate deploy` loads, traced from the
+  Prisma CLI's entry.
+
+| App | node_modules installed | Traced | Result |
+| --- | --- | --- | --- |
+| epic-stack (React Router 7, Prisma 6, Sentry) | 860 MB | 188 MB | `migrate deploy` ran; 12 routes served as on the full app, no errors |
+| Astro 5, `@astrojs/node` | 177 MB | 21 MB | serves |
+| React Router 7 starter | 88 MB | 12 MB | serves |
+| SvelteKit 2, `adapter-node` | 43 MB | 0 MB | serves (already bundled) |
+
+Keeping every package the trace touched whole was also tried: safe but
+coarse (epic-stack 546 MB).
+
+## Decision
+
+### Where it applies
+
+Every Railpack Node container build on the shared Node runner base, on every
+plan: not only apps over their plan's cap (owner's decision, 2026-11-30;
+smaller layers also mean smaller snapshots and faster cold boots). Not
+traced, because they already ship a traced or bundled tree or cannot run
+traced:
+
+- apps that ship a Next.js standalone tree or a Nitro output tree;
+- Bun starts, and Yarn Plug'n'Play installs (resolution goes through yarn's
+  loader);
+- functions and watch-mode developer images.
+
+### Entry points
+
+The builder derives the trace's entry files from the commands the app runs,
+in the build VM after the build:
+
+- the start command Railpack planned, and the release command
+  (`gregale.yaml` `release.command`, or a Procfile `release:`);
+- `node <file>` (with any Node flags), a package manager's `start` or
+  `run <script>` resolved through `package.json` one level as
+  ADR-20261124160000 amendment 5 does, `npx <bin>` and a bare
+  `node_modules/.bin` name. A bin resolves to the file its symlink points
+  at; every argument that names an existing file under `/app` is an entry
+  too (`react-router-serve ./build/server/index.js`);
+- `.ts`, `.mts` and `.cts` entries are read through Node's
+  `module.stripTypeScriptTypes`, as Node runs them.
+
+If any command does not resolve to entry files, the build does not trace and
+the app ships whole, with the reason in the build log.
+
+### What ships
+
+All of `/app` outside `node_modules`, and inside it: the traced files, the
+second-pass entry points and their traces, every traced package's
+`package.json`, and `node_modules/.bin`. The build step writes the list to
+`/app/node_modules/.gregale-trace` (paths relative to `/app`, then the
+commands it traced), last, so a list exists only when the trace finished.
+The step never fails a build.
+
+imaged keeps only the listed `node_modules` paths when:
+
+- the list is there and parses;
+- the deployment's start and release commands are among the commands the
+  build traced. A start or release set at deploy time that the build did
+  not see ships whole;
+- the app has not opted out (below).
+
+The plan cap check, layer reuse and the size breakdown (ADR-20261130120000)
+run on the trimmed layer.
+
+### Tracer delivery
+
+`@vercel/nft` and its dependencies are bundled with esbuild into one
+CommonJS file. The bundle is checked into the repo with its pinned
+`package-lock.json`, and a make target regenerates it; CI checks the bundle
+matches its lockfile. The builder writes it into the build as a Railpack
+plan asset, the way the Next.js adapter is written; the plan limit is 8 MB.
+
+### Switches
+
+- Per app: `trace_dependencies: false` in `gregale.yaml` (top level; `build:`
+  means a Dockerfile build) ships the whole `node_modules`.
+- Per builder node: `FAAS_NODE_TRACE=0` turns tracing off.
+
+### Diagnosis
+
+The build log says what was traced, for example `Node: shipping 188 MB of
+node_modules (860 MB installed), traced from node index.ts and the release
+command`. When a traced app's process exits on start with
+`ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND` for a path under
+`/app/node_modules`, the deployment's failure says the file was left out by
+dependency tracing, names it, and gives the opt-out.
+
+## Consequences
+
+- epic-stack's `/app` goes from 888 MB to 215 MB of files (its app layer was
+  about 1,236 MB): it fits Hobby; whether it fits Free is measured in
+  rollout step 2, with the release command's Prisma CLI (about 85 MB of the
+  trace) the deciding part. Astro and React Router apps drop by 85–90 %.
+- Every traced Node app's layer and snapshot shrink, including apps that
+  fit today. A file the trace misses breaks an app that deployed before;
+  the opt-out and the diagnosis above are the remedy, and the prototype
+  apps and the metal suite cover the common frameworks.
+- Files a package reads at runtime by a computed path, and packages loaded
+  by a name built at runtime (plugin systems), can be missed. nft handles
+  the common patterns (`__dirname` joins, Prisma engines, sharp's native
+  packages).
+- Ad-hoc task commands (`gregale app task run …`) run on the trimmed app
+  and can need packages the server never loads; such apps opt out.
+- The checked-in bundle is third-party code in the build path: it is pinned
+  by lockfile, rebuilt reproducibly, and reviewed like a dependency bump.
+- The size step for Next.js (ADR-20261124160000) and the Nitro selection
+  (ADR-20261129100000) are unchanged.
+
+## Rollout
+
+1. Builder: the bundle, entry derivation and the trace step (list written,
+   not yet used).
+2. imaged: keep list, opt-out, failure diagnosis; metal subtests for
+   epic-stack-like (Prisma + release command), Astro and React Router apps
+   on Free; journey cases.
+3. Docs: `docs/build.md`, framework guides.
