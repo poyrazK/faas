@@ -19,6 +19,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.route_monitor_customer_report import RouteMonitorCustomerReport
     from ..models.route_monitor_finding import RouteMonitorFinding
+    from ..models.route_monitor_regression_shadow import RouteMonitorRegressionShadow
 
 
 T = TypeVar("T", bound="RouteMonitorReport")
@@ -26,10 +27,7 @@ T = TypeVar("T", bound="RouteMonitorReport")
 
 @_attrs_define
 class RouteMonitorReport:
-    """Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited to
-    stored telemetry.
-
-    """
+    """Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored telemetry."""
 
     version: int
     app_id: UUID
@@ -49,6 +47,8 @@ class RouteMonitorReport:
     customers: RouteMonitorCustomerReport | Unset = UNSET
     """Request-time tenant or API-consumer budget summary. Identity details are redacted unless explicitly
     requested."""
+    regression_shadow: RouteMonitorRegressionShadow | Unset = UNSET
+    """Latest silent regression evaluation for the serving deployment and saved route budgets."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -95,6 +95,10 @@ class RouteMonitorReport:
         if not isinstance(self.customers, Unset):
             customers = self.customers.to_dict()
 
+        regression_shadow: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.regression_shadow, Unset):
+            regression_shadow = self.regression_shadow.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -122,6 +126,8 @@ class RouteMonitorReport:
             field_dict["observation_anchor"] = observation_anchor
         if customers is not UNSET:
             field_dict["customers"] = customers
+        if regression_shadow is not UNSET:
+            field_dict["regression_shadow"] = regression_shadow
 
         return field_dict
 
@@ -129,6 +135,7 @@ class RouteMonitorReport:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.route_monitor_customer_report import RouteMonitorCustomerReport
         from ..models.route_monitor_finding import RouteMonitorFinding
+        from ..models.route_monitor_regression_shadow import RouteMonitorRegressionShadow
 
         d = dict(src_dict)
         version = d.pop("version")
@@ -188,6 +195,13 @@ class RouteMonitorReport:
         else:
             customers = RouteMonitorCustomerReport.from_dict(_customers)
 
+        _regression_shadow = d.pop("regression_shadow", UNSET)
+        regression_shadow: RouteMonitorRegressionShadow | Unset
+        if isinstance(_regression_shadow, Unset):
+            regression_shadow = UNSET
+        else:
+            regression_shadow = RouteMonitorRegressionShadow.from_dict(_regression_shadow)
+
         route_monitor_report = cls(
             version=version,
             app_id=app_id,
@@ -205,6 +219,7 @@ class RouteMonitorReport:
             commit_sha=commit_sha,
             observation_anchor=observation_anchor,
             customers=customers,
+            regression_shadow=regression_shadow,
         )
 
         route_monitor_report.additional_properties = d

@@ -285,6 +285,16 @@ var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
 }
 
+// NonSecretColumns hold binary data that does not require a seal domain.
+var NonSecretColumns = []Column{
+	// Only a SHA-256 digest of the short-lived grant is persisted.
+	{Table: "response_cache_check_grants", Name: "digest"},
+	// These payloads contain anonymous, cache-eligible public responses.
+	{Table: "response_cache_preparations", Name: "payload"},
+	{Table: "response_cache_publication_undo", Name: "payload"},
+	{Table: "response_cache_publications", Name: "payload"},
+}
+
 // All returns every domain in registry order.
 func All() []Spec {
 	out := make([]Spec, len(registry))

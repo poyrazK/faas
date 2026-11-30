@@ -3,15 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * The span a point-in-time restore from this database can target now. Absent while the database cannot be restored from.
+ * Retention-based time bounds for a restore from the source database.
  */
 export type ManagedPostgresRestoreRange = {
   /**
-   * The later of the database's creation and the start of its restore window.
+   * The later of database creation and the start of the window used to compute these bounds.
    */
   earliest: string;
   /**
-   * When the response was made; a restore point must be before it.
+   * Time at which the bounds were evaluated. The upper bound is exclusive.
    */
   latest: string;
 };

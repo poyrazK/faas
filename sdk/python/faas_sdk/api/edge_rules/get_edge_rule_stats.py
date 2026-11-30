@@ -17,6 +17,7 @@ def _get_kwargs(
     *,
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
+    cache_activity: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -28,6 +29,8 @@ def _get_kwargs(
     params["window"] = json_window
 
     params["series"] = series
+
+    params["cache_activity"] = cache_activity
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -93,6 +96,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
+    cache_activity: bool | Unset = False,
 ) -> Response[EdgeRuleStatsResponse | Problem]:
     """Per-rule match counts for an app over a window.
 
@@ -105,6 +109,7 @@ def sync_detailed(
         slug (str):
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
+        cache_activity (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -118,6 +123,7 @@ def sync_detailed(
         slug=slug,
         window=window,
         series=series,
+        cache_activity=cache_activity,
     )
 
     response = client.get_httpx_client().request(
@@ -133,6 +139,7 @@ def sync(
     client: AuthenticatedClient | Client,
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
+    cache_activity: bool | Unset = False,
 ) -> EdgeRuleStatsResponse | Problem | None:
     """Per-rule match counts for an app over a window.
 
@@ -145,6 +152,7 @@ def sync(
         slug (str):
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
+        cache_activity (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +167,7 @@ def sync(
         client=client,
         window=window,
         series=series,
+        cache_activity=cache_activity,
     ).parsed
 
 
@@ -168,6 +177,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
+    cache_activity: bool | Unset = False,
 ) -> Response[EdgeRuleStatsResponse | Problem]:
     """Per-rule match counts for an app over a window.
 
@@ -180,6 +190,7 @@ async def asyncio_detailed(
         slug (str):
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
+        cache_activity (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,6 +204,7 @@ async def asyncio_detailed(
         slug=slug,
         window=window,
         series=series,
+        cache_activity=cache_activity,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -206,6 +218,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
+    cache_activity: bool | Unset = False,
 ) -> EdgeRuleStatsResponse | Problem | None:
     """Per-rule match counts for an app over a window.
 
@@ -218,6 +231,7 @@ async def asyncio(
         slug (str):
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
+        cache_activity (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -233,5 +247,6 @@ async def asyncio(
             client=client,
             window=window,
             series=series,
+            cache_activity=cache_activity,
         )
     ).parsed

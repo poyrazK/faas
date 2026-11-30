@@ -31,6 +31,8 @@ class OrgAppSummary:
     """Runtime identifier for functions when configured."""
     project_id: UUID | Unset = UNSET
     """Parent project as a canonical hyphenated UUID. Omitted when the app is standalone."""
+    url: str | Unset = UNSET
+    """The app's public address."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +52,8 @@ class OrgAppSummary:
         if not isinstance(self.project_id, Unset):
             project_id = str(self.project_id)
 
+        url = self.url
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -65,6 +69,8 @@ class OrgAppSummary:
             field_dict["runtime"] = runtime
         if project_id is not UNSET:
             field_dict["project_id"] = project_id
+        if url is not UNSET:
+            field_dict["url"] = url
 
         return field_dict
 
@@ -90,6 +96,8 @@ class OrgAppSummary:
         else:
             project_id = UUID(_project_id)
 
+        url = d.pop("url", UNSET)
+
         org_app_summary = cls(
             id=id,
             slug=slug,
@@ -98,6 +106,7 @@ class OrgAppSummary:
             created_at=created_at,
             runtime=runtime,
             project_id=project_id,
+            url=url,
         )
 
         org_app_summary.additional_properties = d

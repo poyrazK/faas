@@ -23,7 +23,7 @@ Scheduled prewarm         3                1h 30m    1%
 Unattributed                               49m       0%     min instances, pruned history
 
 Suggestions
-  GET /health is called about every 1m0s by anonymous clients and keeps my-api awake. Serve it from the edge cache (`gregale routes advise my-api` drafts the rule): a cached response never wakes the app.
+  GET /health is called about every 1m0s by anonymous clients and keeps my-api awake. Serve it from the edge cache (`gregale routes advise my-api` drafts the rule): a fresh cache hit skips the app.
 ```
 
 The report only reads. The API is `GET /v1/apps/{slug}/routes/awake`. It needs
@@ -79,7 +79,7 @@ fires more often than the idle timeout.
 
 | Kind | Suggested when | What to do |
 | --- | --- | --- |
-| `edge_cache` | Almost all requests are anonymous `GET` or `HEAD` requests, such as an uptime monitor or a public status endpoint. | Cache the route at the edge. `gregale routes advise` drafts the rule; a cached response is served without waking the app, and your monitor still sees the edge answer. |
+| `edge_cache` | Almost all requests are anonymous `GET` or `HEAD` requests, such as an uptime monitor or a public status endpoint. | Cache the route at the edge. `gregale routes advise` drafts the rule; a fresh cache hit skips the app, and your monitor still sees the edge answer. |
 | `call_less_often` | A client, usually a poller with credentials, calls the route more often than your idle timeout. | Call it less often than the idle timeout, or push changes to the client instead of being polled. |
 | `run_less_often` | A cron job fires at a steady interval shorter than your idle timeout and keeps the app awake for at least 10% of its awake time. | Run the job less often than the idle timeout. The app then parks between runs, and each run wakes it. |
 

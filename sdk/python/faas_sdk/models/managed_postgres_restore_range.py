@@ -12,15 +12,12 @@ T = TypeVar("T", bound="ManagedPostgresRestoreRange")
 
 @_attrs_define
 class ManagedPostgresRestoreRange:
-    """The span a point-in-time restore from this database can target now. Absent while the database cannot be restored
-    from.
-
-    """
+    """Retention-based time bounds for a restore from the source database."""
 
     earliest: datetime.datetime
-    """The later of the database's creation and the start of its restore window."""
+    """The later of database creation and the start of the window used to compute these bounds."""
     latest: datetime.datetime
-    """When the response was made; a restore point must be before it."""
+    """Time at which the bounds were evaluated. The upper bound is exclusive."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

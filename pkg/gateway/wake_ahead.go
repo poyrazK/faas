@@ -454,7 +454,8 @@ func (h *Handler) noteColdWake(ctx context.Context, appID string) {
 	}
 	// The wake-ahead outlives the request that started it, so it keeps the
 	// request's values (trace) but not its cancellation.
-	go h.runWakeAhead(context.WithoutCancel(ctx), appID, depth+1)
+	// It never reports into the request's execution record (another app's wake).
+	go h.runWakeAhead(withoutRequestExecution(context.WithoutCancel(ctx)), appID, depth+1)
 }
 
 func (h *Handler) runWakeAhead(parent context.Context, appID string, depth int) {

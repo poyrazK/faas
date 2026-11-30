@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/onebox-faas/faas/pkg/deploydiff"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 // Shared, additive CLI metadata. The underlying plans retain their own
@@ -19,12 +20,13 @@ type cliPreviewSummary struct {
 	AppSource     string `json:"app_source,omitempty"`
 	// Target says whether the deploy creates the app or replaces the release
 	// of an existing one, and whether this directory is linked to it.
-	Target            string `json:"target,omitempty"`
-	Environment       string `json:"environment"`
-	EnvironmentSource string `json:"environment_source,omitempty"`
-	Source            string `json:"source,omitempty"`
-	LocalChanges      string `json:"local_changes,omitempty"`
-	Limits            string `json:"limits"`
+	Target            string                                    `json:"target,omitempty"`
+	Environment       string                                    `json:"environment"`
+	EnvironmentSource string                                    `json:"environment_source,omitempty"`
+	Source            string                                    `json:"source,omitempty"`
+	LocalChanges      string                                    `json:"local_changes,omitempty"`
+	Limits            string                                    `json:"limits"`
+	PostgresCapacity  *postgresdiagnosis.RolloutCapacityPreview `json:"postgres_capacity,omitempty"`
 }
 
 func newCLIPreview(verification, app, environment, source, changes, limits string) *cliPreviewSummary {
@@ -82,6 +84,9 @@ func renderCLIPreview(w io.Writer, preview *cliPreviewSummary) {
 		_, _ = fmt.Fprintf(w, "  Local changes: %s\n", preview.LocalChanges)
 	}
 	_, _ = fmt.Fprintf(w, "  Limits: %s\n", preview.Limits)
+	if preview.PostgresCapacity != nil {
+		renderDeployPostgresCapacity(w, preview.PostgresCapacity)
+	}
 }
 
 func withPreviewSource(value, source string) string {

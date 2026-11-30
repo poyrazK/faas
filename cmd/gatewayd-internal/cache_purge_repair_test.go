@@ -112,3 +112,89 @@ func TestRepairDurableResponseCachePurgesRejectsMalformedEntry(t *testing.T) {
 		t.Fatalf("cursor %d invalidations=%+v; malformed entry must not apply or advance", lastID, inv)
 	}
 }
+
+type cacheReplayStoreFake struct {
+	responseCachePurgeRepairStoreFake
+	publications []state.CachePublicationReplay
+	acknowledged map[int64]bool
+}
+
+func (f *cacheReplayStoreFake) ListPendingCachePublications(_ context.Context, _ string, after, through int64) ([]state.CachePublicationReplay, error) {
+	var rows []state.CachePublicationReplay
+	for _, row := range f.publications {
+		if row.Revision > after && row.Revision <= through && !f.acknowledged[row.Revision] {
+			rows = append(rows, row)
+			if len(rows) == 8 {
+				break
+			}
+		}
+	}
+	return rows, nil
+}
+
+func (f *cacheReplayStoreFake) AcknowledgeCachePublication(_ context.Context, _ string, revision int64) error {
+	f.acknowledged[revision] = true
+	return nil
+}
+
+func (*cacheReplayStoreFake) ReportCachePublicationReplaySupport(context.Context, string) error {
+	return nil
+}
+
+type cacheReplayInvalidatorFake struct {
+	responseCachePurgeRepairInvalidatorFake
+	rejectRevision int64
+	applied        []int64
+}
+
+func (f *cacheReplayInvalidatorFake) ApplyResponseCachePublication(_ string, revision int64, _ []byte) error {
+	if revision == f.rejectRevision {
+		return errors.New("publication write refused")
+	}
+	f.applied = append(f.applied, revision)
+	return nil
+}
+
+func TestFailedCachePublicationDoesNotBlockLaterPurgesOrPublications(t *testing.T) {
+	ctx := t.Context()
+	store := &cacheReplayStoreFake{
+		responseCachePurgeRepairStoreFake: responseCachePurgeRepairStoreFake{changes: []state.ResponseCachePurgeChange{
+			{ID: 1, AppID: "shop", PathGlob: "/inventory", Publication: true},
+			{ID: 2, AppID: "shop", PathGlob: "/pricing", Publication: true},
+			{ID: 3, AppID: "other-app", PathGlob: "/catalog", Publication: true},
+			{ID: 4, AppID: "other-app", PathGlob: "/terms"},
+		}},
+		publications: []state.CachePublicationReplay{
+			{Revision: 1, AppID: "shop", Payload: []byte("inventory")},
+			{Revision: 2, AppID: "shop", Payload: []byte("pricing")},
+			{Revision: 3, AppID: "other-app", Payload: []byte("catalog")},
+		},
+		acknowledged: make(map[int64]bool),
+	}
+	inv := &cacheReplayInvalidatorFake{rejectRevision: 2}
+	var purgeID, publicationID int64
+	if _, err := repairDurableResponseCachePurges(ctx, store, inv, &purgeID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if purgeID != 4 || len(inv.paths) != 1 || inv.paths[0] != "other-app:/terms" {
+		t.Fatalf("purge progress %d, invalidations %v", purgeID, inv.paths)
+	}
+	if err := replayCachePublications(ctx, store, inv, "node", &publicationID, purgeID); err == nil ||
+		publicationID != 3 || len(inv.applied) != 2 || !store.acknowledged[1] || store.acknowledged[2] || !store.acknowledged[3] {
+		t.Fatalf("cursor %d, writes %v, acknowledgments %v, error %v", publicationID, inv.applied, store.acknowledged, err)
+	}
+
+	store.changes = append(store.changes, state.ResponseCachePurgeChange{ID: 5, AppID: "another-app", Tag: "news"})
+	if _, err := repairDurableResponseCachePurges(ctx, store, inv, &purgeID, nil); err != nil ||
+		purgeID != 5 || len(inv.tags) != 1 || inv.tags[0] != "another-app:news" {
+		t.Fatalf("next purge progress %d, invalidations %v, error %v", purgeID, inv.tags, err)
+	}
+	inv.rejectRevision = 0
+	if err := replayCachePublications(ctx, store, inv, "node", &publicationID, purgeID); err != nil || publicationID != 0 {
+		t.Fatalf("empty page reset progress %d, error %v", publicationID, err)
+	}
+	if err := replayCachePublications(ctx, store, inv, "node", &publicationID, purgeID); err != nil ||
+		publicationID != 2 || len(inv.applied) != 3 || inv.applied[2] != 2 || !store.acknowledged[2] {
+		t.Fatalf("publication retry progress %d, writes %v, acknowledgments %v, error %v", publicationID, inv.applied, store.acknowledged, err)
+	}
+}

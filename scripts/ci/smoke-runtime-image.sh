@@ -35,7 +35,8 @@ case "${runtime_image}" in
     ;;
   runner-python312|runner-python313)
     fixture_name=handler.py
-    fixture_body='print("runtime-smoke-ok")'
+    # zoneinfo needs the system tz database; Django's USE_TZ pages fail without it.
+    fixture_body='import zoneinfo; zoneinfo.ZoneInfo("UTC"); zoneinfo.ZoneInfo("Europe/Istanbul"); print("runtime-smoke-ok")'
     runtime_command=(/usr/local/bin/python3 "/tmp/gregale-runtime-smoke/${fixture_name}")
     ;;
   runner-go124|runner-go124-alpine)

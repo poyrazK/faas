@@ -158,7 +158,7 @@ func TestSavedScalePlanRetainsVersionOneFields(t *testing.T) {
 	_, restore := main.CaptureStdout(t)
 	defer restore()
 	ram := 256
-	if code := main.CmdAppScalePlan(client, main.EnvironmentAppClient{Client: client}, "sample-app", "", api.UpdateAppRequest{RAMMB: &ram}, path, nil); code != 0 {
+	if code := main.CmdAppScalePlan(client, main.EnvironmentAppClient{Client: client}, "sample-app", "", api.UpdateAppRequest{RAMMB: &ram}, path, nil, 0); code != 0 {
 		t.Fatalf("save scale plan exit=%d", code)
 	}
 	body, err := os.ReadFile(path)
