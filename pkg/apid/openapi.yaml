@@ -26117,7 +26117,8 @@ paths:
         listing also serves an MCP registry server.json. The tools are
         scanned for prompt injection; high-severity findings refuse the
         publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-        unless scan_review_reason says why they are safe.
+        unless scan_review_reason says why they are safe. behavior_checks
+        stores example calls every production deploy must pass.
       requestBody:
         required: true
         content:
@@ -135101,6 +135102,16 @@ components:
           maximum: 65536
           default: 8192
           description: Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values use more of the app's inspection budget.
+        graphql_paths:
+          type: array
+          maxItems: 8
+          description: >-
+            Exact decoded request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On
+            these paths checks score a GraphQL request's values (string literals in the query, and variables)
+            instead of its query text, which the Core Rule Set reads as SQL. Query text that is not valid
+            GraphQL, and a body that is not well-formed GraphQL-over-HTTP JSON, are still scored as sent.
+            Trailing slashes are ignored.
+          items: { type: string, pattern: '^/[^?#*%\s]*$', maxLength: 256 }
     EdgeRuleChallengeAction:
       description: |
         Asks browsers on matched routes to prove they run a real browser
@@ -139933,6 +139944,11 @@ components:
         drop_contract: { type: boolean, description: "Republish without a contract, which ends the tool contract gate. Exclusive with contract." }
         probe_secret: { type: string, maxLength: 128, pattern: '^[A-Za-z][A-Za-z0-9_]*$', description: "App secret holding a bearer token the gate sends when listing a candidate's tools, for a server that checks credentials itself. Needs a contract, sent or kept; empty on a republish that keeps the contract keeps the current one." }
         scan_review_reason: { type: string, maxLength: 512, description: "Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked)." }
+        behavior_checks:
+          type: object
+          description: "Example calls with expected results, in the gregale-mcp.tests.json format (version 1, at most 20 cases, 65,536 bytes), that every production deploy must pass; a deploy that fails one is refused with mcp_behavior_failed unless a behavior override admits it. Cases are tool, resource or prompt calls (no auth cases). Tool cases may call only tools whose annotations declare readOnlyHint: true. Results match as a JSON subset unless a case sets match: exact. Needs a contract. Without it (or with null) a republish keeps the stored checks, unless drop_behavior_checks is set."
+          additionalProperties: true
+        drop_behavior_checks: { type: boolean, description: "Remove the listing's behavior checks. Exclusive with behavior_checks." }
     MCPListingResponse:
       description: "A sold MCP server's published listing, as its owner sees it."
       type: object
@@ -139954,6 +139970,11 @@ components:
         contract_sha256: { type: string, description: "The published tool contract's digest; absent when the listing is not gated." }
         probe_secret: { type: string, description: "The app secret the gate sends as a bearer token." }
         tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
+        behavior_checks:
+          type: object
+          description: "The stored behavior checks, every comparison's match explicit."
+          additionalProperties: true
+        behavior_checks_sha256: { type: string, description: "SHA-256 of the stored behavior checks." }
     MCPToolScan:
       description: "A deterministic tool safety scan of the tool, prompt and resource text clients' models read."
       type: object
@@ -140059,13 +140080,38 @@ components:
         tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
         tool_scan_new_high: { type: integer, description: "High scan findings the baseline had not reviewed; they need a tool_scan override." }
         tool_scan_overridden: { type: boolean }
+        behavior: { $ref: '#/components/schemas/MCPBehaviorRun' }
+        behavior_overridden: { type: boolean, description: "A behavior override admitted the failed checks." }
+    MCPBehaviorRun:
+      description: "One production candidate's run of the listing's behavior checks."
+      type: object
+      required: [checks_sha256, passed, failed, results]
+      properties:
+        checks_sha256: { type: string, description: "SHA-256 of the checks that ran." }
+        passed: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/MCPBehaviorResult' }
+    MCPBehaviorResult:
+      description: "One behavior check's outcome. Response values are never shown."
+      type: object
+      required: [name, kind, status]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [tool, resource, prompt] }
+        target: { type: string }
+        status: { type: string, enum: [passed, failed] }
+        code: { type: string, enum: [result_mismatch, tool_error, tool_not_found, tool_not_read_only, operation_failed, timeout, not_run], description: "Why the check failed." }
+        path: { type: string, description: "For result_mismatch, the JSON path where the result first differed." }
     MCPContractOverride:
-      description: "An audited permission for one breaking or unverified candidate (kind contract) or one candidate with unreviewed high tool safety scan findings (kind tool_scan)."
+      description: "An audited permission for one breaking or unverified candidate (kind contract), one candidate with unreviewed high tool safety scan findings (kind tool_scan) or one that failed the listing's behavior checks (kind behavior)."
       type: object
       required: [id, kind, reason, created_by, created_at, expires_at]
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [contract, tool_scan] }
+        kind: { type: string, enum: [contract, tool_scan, behavior] }
         reason: { type: string }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
@@ -140079,7 +140125,7 @@ components:
         reason: { type: string, minLength: 1, maxLength: 512 }
         expires_in_seconds: { type: integer, minimum: 60, maximum: 86400, description: "Defaults to 3600." }
         deployment_id: { type: string, format: uuid, description: "Bind the override to one of the app's deployments; without it the app's next breaking production candidate uses it, or an unverified one late in its recovery window." }
-        kind: { type: string, enum: [contract, tool_scan], description: "contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings." }
+        kind: { type: string, enum: [contract, tool_scan, behavior], description: "contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings; behavior admits failed behavior checks." }
     MCPContractResponse:
       description: "The tool contract a listed MCP server's production deploys are held to."
       type: object
@@ -140092,6 +140138,8 @@ components:
         tools: { type: array, items: { type: string } }
         probe_secret: { type: string }
         baseline_tool_scan: { $ref: '#/components/schemas/MCPToolScan' }
+        behavior_checks: { type: integer, description: "How many behavior checks each production candidate runs." }
+        behavior_checks_sha256: { type: string }
         checks:
           type: array
           maxItems: 20
