@@ -46,7 +46,7 @@ func topLevelUsage(showAll, showOperator bool) string {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
-		b.WriteString("  gregale start\n  gregale start ./my-api\n  gregale deploy --preview\n")
+		b.WriteString("  gregale start\n  gregale deploy --preview\n")
 		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
 	}
 	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
@@ -647,6 +647,8 @@ func run(args []string) (status int) {
 		return cmdSandboxTemplates(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-browser":
+		return cmdSandboxBrowser(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

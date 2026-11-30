@@ -24,7 +24,7 @@ func TestRestoreCreationReceiptSurvivesFailedVerification(t *testing.T) {
 			var saved managedpostgres.CreationAcknowledgement
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
-			provider = testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			provider = timestampForkProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				target := branch{ID: "br-target", ProjectID: "project-source", ParentID: "br-source", Name: provider.restoreBranchName(request.ResourceID), InitSource: "parent-data", CurrentState: "ready", CreatedAt: point.Add(time.Minute).Format(time.RFC3339Nano)}
 				if mode != "missing_point" {
 					target.ParentTimestamp = point.Add(time.Second).Format(time.RFC3339Nano)

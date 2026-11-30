@@ -2,6 +2,7 @@ package neon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -29,7 +30,7 @@ func TestLSNRestoreResolvesPinnedSourceHistoryAcrossRecovery(t *testing.T) {
 			point := time.Date(2026, 10, 7, 8, 5, 45, 0, time.UTC)
 			request := managedpostgres.RestoreRequest{ResourceID: "logical-target", SourceResourceID: "project-source/br-source",
 				Spec: testDatabaseSpec(), PointInTime: point, IdempotencyKey: "restore"}
-			posts, mappings, custodyWrites := 0, 0, 0
+			posts, mappings, custodyWrites, mappedBeforeFork := 0, 0, 0, 0
 			var provider *Provider
 			// The provider can issue requests concurrently, so the fake
 			// server's shared target and post count are guarded by mu.
@@ -52,6 +53,15 @@ func TestLSNRestoreResolvesPinnedSourceHistoryAcrossRecovery(t *testing.T) {
 					writeResponse(t, w, http.StatusOK, map[string]any{"branches": branches})
 				case "POST /api/v2/projects/project-source/branches":
 					posts++
+					mappedBeforeFork = mappings
+					var payload createBranchRequest
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Error(err)
+					}
+					// The fork is at the mapped LSN, in pg_lsn form, not at a timestamp.
+					if payload.Branch.ParentLSN != "0/1E25788" || payload.Branch.ParentTimestamp != "" || payload.Branch.ParentID != "br-source" {
+						t.Errorf("fork request = %+v, want parent_lsn 0/1E25788 only", payload.Branch)
+					}
 					if mode == "lost_ack" {
 						w.WriteHeader(http.StatusBadGateway)
 					} else {
@@ -89,7 +99,9 @@ func TestLSNRestoreResolvesPinnedSourceHistoryAcrossRecovery(t *testing.T) {
 			}
 			observed, err := provider.RestoreWithCreationReceipt(t.Context(), request, accepted, func(_ context.Context, a managedpostgres.CreationAcknowledgement) error {
 				custodyWrites++
-				if a.ProviderResourceID != "project-source/br-target" || a.SourceResourceID != request.SourceResourceID || mappings != 0 {
+				// Custody precedes every mapping after the fork; the one
+				// mapping before it chose the fork's LSN.
+				if a.ProviderResourceID != "project-source/br-target" || a.SourceResourceID != request.SourceResourceID || mappings != mappedBeforeFork {
 					t.Fatal("creation was not checkpointed before historical verification")
 				}
 				return nil
@@ -184,7 +196,7 @@ func TestLSNRestoreRejectsUnverifiedOrChangedHistory(t *testing.T) {
 					return "0/1234", nil
 				}
 			}}
-			observed, err := provider.observeRestoredBranch(t.Context(), "project-source", "br-source", "restore", target, managedpostgres.RestoreRequest{PointInTime: point})
+			observed, err := provider.observeRestoredBranch(t.Context(), "project-source", "br-source", "restore", target, managedpostgres.RestoreRequest{PointInTime: point}, "")
 			if err == nil || observed.RestoreLineage != nil || observed.ProviderResourceID != "" || observed.RestoreVerification != nil {
 				t.Fatalf("unverified history adopted: %+v, %v", observed, err)
 			}

@@ -32,9 +32,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -54,6 +54,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -1075,15 +1076,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	rec := httptest.NewRecorder()
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
+	resultLimit := invocationResultLimit(inv)
+	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
@@ -1115,6 +1121,14 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	} else {
 		inv.Result = nil
+	}
+	if rec.truncated() || len(inv.Result) > resultLimit {
+		observed := max(rec.total, int64(len(inv.Result)))
+		if publish && strictInvocationResult(inv) {
+			inv.Result = nil
+			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
+		}
+		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
 	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
 		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
@@ -3052,6 +3066,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// sides intentionally share deps.responseCache so a deploy or rule update
 	// invalidates the exact cache serving customer traffic.
 	handler.WithResponseCache(deps.responseCache)
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheWakeRefill(ctx, deps.pgStore)
+	}
 	if deps.declaredRoutesMatcher != nil {
 		// A nil pointer in the interface would defeat the handler's nil checks.
 		handler.WithDeclaredRouteMatcher(deps.declaredRoutesMatcher)
@@ -3721,6 +3738,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				if row.Count < 1 {
 					req.Count = 1
 				}
+				if sum, most, ok := row.ExactLatency(); ok {
+					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
+				}
 				if err := stream.Send(req); err != nil {
 					_ = stream.CloseSend()
 					_ = rtCli.Close()
@@ -3820,6 +3840,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"ring_size", 4096,
 			"flush_interval", 5*time.Second,
 			"apid_target", apidRTTarget)
+	}
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheStageLoader(deps.pgStore.ReadCommittedCacheStage)
+		handler.WithCacheCheckVerifier(deps.pgStore.ConsumeCacheCheck)
+		go watchCachePublications(ctx, deps.pgStore, handler, log)
+		if deps.trafficSession != nil {
+			go watchCacheStages(ctx, deps.pgStore, deps.responseCache, deps.trafficSession, log)
+		}
 	}
 
 	// SIGHUP = "drop in-memory rate-limit buckets". Operators use this after
@@ -4353,6 +4381,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			})
 			if strings.HasSuffix(r.URL.Path, "/streaming-cap") {
 				internalStreamingCapHandler(deps.edgeRulesMatcher, resolve, log).ServeHTTP(w, r)
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, "/cache-preflight") || strings.HasSuffix(r.URL.Path, "/cache-preflight/start") || strings.HasSuffix(r.URL.Path, "/cache-preflight/prepare") {
+				responseChecker.CachePreflight(w, r, handler)
 				return
 			}
 			if strings.HasSuffix(r.URL.Path, "/response-check") {

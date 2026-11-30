@@ -9141,6 +9141,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -9341,6 +9342,8 @@ type EdgeRuleWAFAction struct {
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
 	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// GraphQLPaths (ADR-831 amendment 26).
+	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
 
 // EdgeRuleRetryAction is the kind=retry payload (ADR-201 §1).

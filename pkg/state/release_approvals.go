@@ -107,19 +107,20 @@ const (
 // ReleaseApprovalEvent is one notification about a release's approval,
 // recorded once per release and event; Payload is the message snapshot.
 type ReleaseApprovalEvent struct {
-	ID            string
-	AccountID     string
-	AppID         string
-	DeploymentID  string
-	Event         string
-	ChannelIDs    []string
-	Payload       json.RawMessage
-	State         string
-	Attempts      int
-	NextAttemptAt time.Time
-	LastError     string
-	CreatedAt     time.Time
-	DeliveredAt   *time.Time
+	CachePublicationID string
+	ID                 string
+	AccountID          string
+	AppID              string
+	DeploymentID       string
+	Event              string
+	ChannelIDs         []string
+	Payload            json.RawMessage
+	State              string
+	Attempts           int
+	NextAttemptAt      time.Time
+	LastError          string
+	CreatedAt          time.Time
+	DeliveredAt        *time.Time
 }
 
 // ReleaseApprovalEventAttempt is the outcome of one delivery attempt: State

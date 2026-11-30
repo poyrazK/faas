@@ -105,13 +105,16 @@ def sync_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[InvokeResponse | Problem]:
-    """Sync-invoke an app; long-poll for the result.
+    r"""Sync-invoke an app; long-poll for the result.
 
      Enqueues an invocation row and waits for the drain to drive it
     to a terminal state. Server-side cap is 30s on paid plans, 5s
     on Free. Returns 503 (long_poll_timeout) when the cap elapses;
     the customer can immediately re-call /v1/invocations/{id}
-    to pick up the eventual result.
+    to pick up the eventual result. API keys require `apps:invoke`,
+    `deploy:write`, or `admin`. A result larger than 1 MiB minus
+    4 KiB is stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -150,13 +153,16 @@ def sync(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> InvokeResponse | Problem | None:
-    """Sync-invoke an app; long-poll for the result.
+    r"""Sync-invoke an app; long-poll for the result.
 
      Enqueues an invocation row and waits for the drain to drive it
     to a terminal state. Server-side cap is 30s on paid plans, 5s
     on Free. Returns 503 (long_poll_timeout) when the cap elapses;
     the customer can immediately re-call /v1/invocations/{id}
-    to pick up the eventual result.
+    to pick up the eventual result. API keys require `apps:invoke`,
+    `deploy:write`, or `admin`. A result larger than 1 MiB minus
+    4 KiB is stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -190,13 +196,16 @@ async def asyncio_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[InvokeResponse | Problem]:
-    """Sync-invoke an app; long-poll for the result.
+    r"""Sync-invoke an app; long-poll for the result.
 
      Enqueues an invocation row and waits for the drain to drive it
     to a terminal state. Server-side cap is 30s on paid plans, 5s
     on Free. Returns 503 (long_poll_timeout) when the cap elapses;
     the customer can immediately re-call /v1/invocations/{id}
-    to pick up the eventual result.
+    to pick up the eventual result. API keys require `apps:invoke`,
+    `deploy:write`, or `admin`. A result larger than 1 MiB minus
+    4 KiB is stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):
@@ -233,13 +242,16 @@ async def asyncio(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> InvokeResponse | Problem | None:
-    """Sync-invoke an app; long-poll for the result.
+    r"""Sync-invoke an app; long-poll for the result.
 
      Enqueues an invocation row and waits for the drain to drive it
     to a terminal state. Server-side cap is 30s on paid plans, 5s
     on Free. Returns 503 (long_poll_timeout) when the cap elapses;
     the customer can immediately re-call /v1/invocations/{id}
-    to pick up the eventual result.
+    to pick up the eventual result. API keys require `apps:invoke`,
+    `deploy:write`, or `admin`. A result larger than 1 MiB minus
+    4 KiB is stored as `{\"result_truncated\": true, \"result_bytes\": N,
+    \"limit_bytes\": L}`.
 
     Args:
         slug (str):

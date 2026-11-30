@@ -3399,6 +3399,16 @@ func (b *PGBackend) InvalidateResponseCacheByApp(appID string) {
 	b.refreshResponseCacheMetrics()
 }
 
+// InvalidateResponseCacheForDeploymentChange keeps staged groups private
+// until the newly committed routing view proves which one can serve.
+func (b *PGBackend) InvalidateResponseCacheForDeploymentChange(appID string) {
+	if b == nil || b.responseCache == nil {
+		return
+	}
+	_ = b.responseCache.invalidateByApp(appID, true)
+	b.refreshResponseCacheMetrics()
+}
+
 // PurgeResponseCacheByApp is the error-reporting variant used by the durable
 // explicit-purge path. Other invalidation callers retain their best-effort
 // contract, while a purge watermark advances only after both tiers succeed.

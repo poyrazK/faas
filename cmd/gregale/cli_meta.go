@@ -4365,6 +4365,7 @@ var cliCommands = []cliCommand{
 				{Name: "waf-anomaly-threshold", Short: "kind=waf: anomaly score that counts as a detection, 1..100 (default 5)", Value: "N"},
 				{Name: "waf-exclude-rules", Short: "kind=waf: comma-separated CRS rule IDs left out of scoring", Value: "IDS"},
 				{Name: "waf-inspect-body-bytes", Short: "kind=waf: request body bytes to inspect, 1..65536 (default 8192)", Value: "BYTES"},
+				{Name: "waf-graphql-paths", Short: "kind=waf: comma-separated GraphQL endpoint paths besides /graphql and /api/graphql", Value: "PATHS"},
 				{Name: "challenge-difficulty", Short: "kind=challenge: proof-of-work difficulty in leading zero bits, 10..22 (default 16)", Value: "BITS"},
 				{Name: "challenge-pass-ttl", Short: "kind=challenge: seconds a solved challenge lets the browser through, 300..86400 (default 3600)", Value: "SECONDS"},
 				{Name: "challenge-max-difficulty", Short: "kind=challenge: raise the difficulty up to this many bits, at most 22, while the rule serves far more challenge pages than usual (default: fixed)", Value: "BITS"},
@@ -4389,6 +4390,7 @@ var cliCommands = []cliCommand{
 				{Name: "throttle-key-field", Short: "kind=throttle: composite key field (ip|country|api_key|consumer_id|jwt_subject|jwt_claim|method|path|header:<name>; repeat)", Value: "FIELD"},
 				{Name: "throttle-count-status", Short: "kind=throttle: charge the bucket only for responses with this status (repeat)", Value: "CODE"},
 				{Name: "cache-stale-if-error-seconds", Short: "kind=cache: serve stale on origin failure (default 300; 0 disables; max 300)", Value: "SECONDS"},
+				{Name: "cache-refresh-only-when-awake", Short: "kind=cache: refresh only on a running instance. Requires stale-while-revalidate and stale-if-error 0", Bool: true},
 				{Name: "total-deadline-ms", Short: "kind=budget: total deadline from public ingress, including upload, wake and queue", Value: "MS"},
 				{Name: "budget-allow-override-header", Short: "kind=budget: header allowed to override the budget", Value: "HEADER"},
 				{Name: "retry-allow-non-idempotent", Short: "kind=retry: allow POST/PATCH replay when Idempotency-Key is honored"},
@@ -4485,6 +4487,7 @@ var cliCommands = []cliCommand{
 				{Name: "cache-max-age-seconds", Short: "kind=cache: fresh window", Value: "SECONDS"},
 				{Name: "cache-stale-while-revalidate-seconds", Short: "kind=cache: stale-while-revalidate window", Value: "SECONDS"},
 				{Name: "cache-stale-if-error-seconds", Short: "kind=cache: serve stale on origin failure (default 300; 0 disables)", Value: "SECONDS"},
+				{Name: "cache-refresh-only-when-awake", Short: "kind=cache: refresh only on a running instance. Requires stale-while-revalidate and stale-if-error 0", Bool: true},
 				{Name: "cache-vary-on", Short: "kind=cache: header to vary on (repeatable)", Value: "HEADER", Repeatable: true},
 				{Name: "cache-methods", Short: "kind=cache: cacheable method (repeatable)", Value: "METHOD", Repeatable: true},
 				{Name: "budget-ms", Short: "kind=budget: per-request wall-clock budget", Value: "MS"},
@@ -4517,6 +4520,7 @@ var cliCommands = []cliCommand{
 				{Name: "waf-anomaly-threshold", Short: "kind=waf: anomaly score that counts as a detection, 1..100 (default 5)", Value: "N"},
 				{Name: "waf-exclude-rules", Short: "kind=waf: comma-separated CRS rule IDs left out of scoring", Value: "IDS"},
 				{Name: "waf-inspect-body-bytes", Short: "kind=waf: request body bytes to inspect, 1..65536 (default 8192)", Value: "BYTES"},
+				{Name: "waf-graphql-paths", Short: "kind=waf: comma-separated GraphQL endpoint paths besides /graphql and /api/graphql", Value: "PATHS"},
 				{Name: "challenge-difficulty", Short: "kind=challenge: proof-of-work difficulty in leading zero bits, 10..22 (default 16)", Value: "BITS"},
 				{Name: "challenge-pass-ttl", Short: "kind=challenge: seconds a solved challenge lets the browser through, 300..86400 (default 3600)", Value: "SECONDS"},
 				{Name: "challenge-max-difficulty", Short: "kind=challenge: raise the difficulty up to this many bits, at most 22, while the rule serves far more challenge pages than usual (default: fixed)", Value: "BITS"},
@@ -5210,6 +5214,22 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
+		},
+	},
+	{
+		// ADR-20261128180713: live view and saved browser profiles.
+		Name:    "sandbox-browser",
+		DocSlug: "sandbox-browser",
+		Short:   "Watch or take over a sandbox browser, and manage its saved profiles",
+		Subcommands: []cliSub{
+			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
+				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
+				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
+				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
+			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved browser profiles and the session holding each"},
+				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
 		},
 	},
 	{
@@ -6708,7 +6728,7 @@ var cliCommands = []cliCommand{
 				{Name: "scope", Short: "exact app binding scope (defaults to the linked environment or default)", Value: "SCOPE"},
 				{Name: "since", Short: "lookback such as 30m or 2h (default 30m)", Value: "DURATION"},
 			}, Notes: []string{"Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.", "Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status."},
-				Examples: []string{"gregale postgres incident orders --app checkout --since 30m --json"}},
+				Examples: []string{"gregale postgres incident get orders --app checkout --since 30m --json"}},
 			{Name: "capacity", Short: "Preview managed PostgreSQL connection demand", Subcommands: []cliSub{
 				{Name: "plan", Short: "Compare a proposed rollout with the database connection budget", Positionals: []string{"<database>"}, Flags: []cliFlag{
 					{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
@@ -6735,7 +6755,7 @@ var cliCommands = []cliCommand{
 					{Name: "app", Short: "app slug to include in the report", Value: "SLUG"},
 					{Name: "root", Short: "app source directory relative to the Git repository root (default .)", Value: "DIR"},
 				}, Notes: []string{"Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable."},
-					Examples: []string{"gregale postgres migration preflight --app checkout --base-ref origin/main --head-ref HEAD --json"}},
+					Examples: []string{"gregale postgres migration check --app checkout --base-ref origin/main --head-ref HEAD --json"}},
 				{Name: "run", Short: "Start a managed PostgreSQL migration rehearsal (preview)", Flags: []cliFlag{
 					{Name: "app", Short: "app that owns the migration binding", Value: "SLUG", Req: true},
 					{Name: "plan", Short: "SQL rehearsal plan with an explicit attempt ID", Value: "FILE", Req: true},
@@ -6924,21 +6944,21 @@ var cliCommands = []cliCommand{
 				{Name: "timeout", Short: "with --wait, how long to wait (default 10m)", Value: "DURATION"},
 				{Name: "poll-interval", Short: "with --wait, time between status reads (default 2s)", Value: "DURATION"},
 			}, Notes: []string{"Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.", "Reuse the run ID with the same restore point and table check to retry safely."},
-				Examples: []string{"gregale postgres restore-drill-run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json"}},
+				Examples: []string{"gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json"}},
 			{Name: "restore-drill-status", Short: "Read PostgreSQL restore drill progress", Positionals: []string{"<database>", "<run_id>"}},
 			{Name: "restore-drill-list", Short: "List restore drill attempts, newest recorded first", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "page size from 1 to 100 (default 20)", Value: "N"},
 				{Name: "cursor", Short: "next_cursor from the previous page for this database", Value: "UUID"},
-			}, Examples: []string{"gregale postgres restore-drill-list orders --json"}},
+			}, Examples: []string{"gregale postgres drill list orders --json"}},
 			{Name: "restore-drill-check", Short: "Check restore drill freshness for CI", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "max-age", Short: "maximum age of the latest drill's successful SQL check, such as 7d", Req: true, Value: "DURATION"},
 			}, Notes: []string{"Reads recorded evidence and leaves the database idle.", "Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked."},
-				Examples: []string{"gregale postgres restore-drill-check orders --max-age 7d --json"}},
+				Examples: []string{"gregale postgres drill check orders --max-age 7d --json"}},
 			{Name: "restore-drill-plan", Short: "Preview restore drill eligibility and branch capacity", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "point-in-time", Short: "restore point to validate (defaults to a suggested point)", Value: "RFC3339"},
 				{Name: "expect-table", Short: "table the future drill should check", Value: "SCHEMA.TABLE"},
 			}, Notes: []string{"Reads provider and catalog metadata and leaves the database idle.", "Read status and command_args to act on the plan."},
-				Examples: []string{"gregale postgres restore-drill-plan orders --expect-table public.orders --json"}},
+				Examples: []string{"gregale postgres drill plan orders --expect-table public.orders --json"}},
 			{Name: "branch", Short: "Make, list and delete copy-on-write branches of a database", Notes: []string{
 				"A branch is a restore: a new database that shares its source's storage until written to. `gregale postgres branch <database> <name>` is `branch create`.",
 				"It counts toward the plan's database limit like any restore, and may take the one restore slot past it.",
@@ -8061,7 +8081,7 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "cache",
 		DocSlug: "cache",
-		Short:   "Cache an app's responses at the edge, or purge them",
+		Short:   "Cache, refresh, or purge an app's responses at the edge",
 		Subcommands: []cliSub{
 			{Name: "GET", Short: "Cache GET responses for a route", Positionals: []string{"<path>", "for", "<duration>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
@@ -8083,6 +8103,21 @@ var cliCommands = []cliCommand{
 				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
 				{Name: "path", Short: "optional normalized request path glob", Value: "GLOB"},
 				{Name: "tag", Short: "optional cache tag", Value: "TAG"},
+			}},
+			{Name: "refresh", Short: "Publish a group of cached responses and wait for gateway confirmation", Positionals: []string{"[<slug>]"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "SLUG"},
+				{Name: "path", Short: "exact public GET path (repeat)", Value: "PATH"},
+				{Name: "rule", Short: "32-character cache rule ID (repeat when publishing)", Value: "ID"},
+				{Name: "host", Short: "verified hostname (defaults to the app's Gregale hostname)", Value: "HOST"},
+				{Name: "expect-release", Short: "expected X-Content-Version on every selected origin response", Value: "ID"},
+				{Name: "retain-previous", Short: "keep an eligible previous verified snapshot for undo", Bool: true},
+				{Name: "allow-wake", Short: "allow the refresh to wake a parked app", Bool: true},
+				{Name: "wait", Short: "maximum time for gateway confirmation (default 2m, 0 to return immediately)", Value: "DURATION"},
+				{Name: "idempotency-key", Short: "key to reuse when retrying the same submission", Value: "KEY"},
+				{Name: "receipt", Short: "resume checking a receipt with one --rule", Value: "UUID"},
+			}, Examples: []string{
+				"gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m",
+				"gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df",
 			}},
 		},
 	},

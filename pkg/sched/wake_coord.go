@@ -155,6 +155,9 @@ type CoordInstance struct {
 	ColdBoot bool
 	// StartupOOM: the app ran out of memory while this wake booted it.
 	StartupOOM bool
+	// SnapshotGrace: the wake cold-booted inside the snapshot grace
+	// (WakeResult.SnapshotGrace).
+	SnapshotGrace bool
 	// Identity is the scheduler-authored deployment and placement metadata
 	// shared with EnsureWake followers.
 	Identity api.PlatformIdentity

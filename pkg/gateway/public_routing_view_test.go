@@ -240,6 +240,7 @@ func TestViewPinnerBuildsTheExactSnapshot(t *testing.T) {
 				Release: &state.PublicRoutingReleaseView{Active: state.PublicRoutingReleaseTarget{ID: graph, DeploymentID: live}}},
 			func(s *PublicRoutingSnapshot) {
 				s.ReleaseVerdict, s.ReleaseID, s.ReleaseDeploymentID = "allowed", graph, live
+				s.ReleaseExclusive = true
 			}},
 		{"incomplete graph", production,
 			state.PublicRoutingView{Release: &state.PublicRoutingReleaseView{Active: state.PublicRoutingReleaseTarget{Err: state.ErrConflict}}},
@@ -289,7 +290,7 @@ func TestViewPinnerSplitsCanaryPerRequest(t *testing.T) {
 	seen := map[string]int{}
 	for range 1000 {
 		snapshot, err := pin(t.Context(), app, inputs)
-		if err != nil || snapshot.ReleaseVerdict != "allowed" {
+		if err != nil || snapshot.ReleaseVerdict != "allowed" || snapshot.ReleaseExclusive {
 			t.Fatalf("canary snapshot=%+v err=%v", snapshot, err)
 		}
 		seen[snapshot.ReleaseDeploymentID]++

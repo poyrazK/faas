@@ -54,11 +54,17 @@ type ResponseCache struct {
 	// first lookup and the complete fallback when the shared store is absent or
 	// unavailable.
 	shared SharedResponseCacheStore
-	// Fills hold a read lock through both tiers; purges advance the
-	// generation and wait for earlier publications before acknowledging.
+	// Fills hold a read lock through both tiers. Purges advance the generation,
+	// invalidating publication plans whose shared writes are still in flight.
 	fillMu     sync.RWMutex
 	generation uint64
-	mu         sync.Mutex
+	// Serialize shared writes for publications so concurrent retries cannot
+	// write into a revision that another attempt has already made visible.
+	publicationMu sync.Mutex
+	publications  map[CacheKey]responseCachePublicationKey
+	stages        map[cacheStageKey]stagedCacheResponses
+	stageBytes    int
+	mu            sync.Mutex
 	// data maps CacheKey → *list.Element holding *cacheEntry.
 	// list is the LRU; Front = most recently used, Back = LRU.
 	data map[string]*list.Element
@@ -105,15 +111,16 @@ type SharedResponseCacheStore interface {
 // path for matching rules and purges. RawPath is net/url's optional escaped
 // path; ForceQuery preserves a trailing '?' even when Query is empty.
 type CacheKey struct {
-	AppID          string
-	DeploymentID   string
-	RuleID         string
-	Method         string
-	NormalizedPath string
-	RawPath        string `json:",omitempty"`
-	Query          string
-	ForceQuery     bool `json:",omitempty"`
-	VaryHash       [32]byte
+	AppID               string
+	DeploymentID        string
+	RuleID              string
+	Method              string
+	NormalizedPath      string
+	RawPath             string `json:",omitempty"`
+	Query               string
+	ForceQuery          bool `json:",omitempty"`
+	VaryHash            [32]byte
+	PublicationRevision int64 `json:",omitempty"`
 }
 
 // String returns a versioned hexadecimal encoding for local and shared cache
@@ -135,6 +142,9 @@ func (k CacheKey) String() string {
 		b = binary.AppendUvarint(b, uint64(len(field)))
 		b = append(b, field...)
 	}
+	if k.PublicationRevision != 0 {
+		b = binary.AppendUvarint(b, uint64(k.PublicationRevision))
+	}
 	return "v3:" + hex.EncodeToString(b)
 }
 
@@ -150,6 +160,8 @@ func (k CacheKey) String() string {
 // ErrorUntil bound the independent stale-while-revalidate and stale-on-error
 // states; StaleUntil is their later retention boundary.
 type cacheEntry struct {
+	productionHost     string
+	wakeRefillUse      *cacheWakeRefillUse
 	encodedKey         string
 	size               int
 	servedDeploymentID string // actual origin deployment; empty for legacy entries
@@ -158,6 +170,7 @@ type cacheEntry struct {
 	header             map[string][]string
 	body               []byte
 	tags               []string
+	storedAt           time.Time // original capture time when replaying an undo
 	freshUntil         time.Time
 	revalidateUntil    time.Time
 	errorUntil         time.Time
@@ -221,7 +234,10 @@ func (c *ResponseCache) ageSeconds(entry *cacheEntry) int64 {
 	if c == nil || entry == nil || entry.ruleAction == nil {
 		return 0
 	}
-	storedAt := entry.freshUntil.Add(-time.Duration(entry.ruleAction.MaxAgeSeconds) * time.Second)
+	storedAt := entry.storedAt
+	if storedAt.IsZero() {
+		storedAt = entry.freshUntil.Add(-time.Duration(entry.ruleAction.MaxAgeSeconds) * time.Second)
+	}
 	age := c.now().Sub(storedAt)
 	if age <= 0 {
 		return 0
@@ -309,17 +325,27 @@ func (c *ResponseCache) WithSharedStore(store SharedResponseCacheStore) *Respons
 // again. The post-fresh window is small enough (≤ 5 min per
 // EdgeRuleCacheAction.StaleIfErrorSeconds) that this is
 // bounded.
-func (c *ResponseCache) Get(k CacheKey) (state string, entry *cacheEntry) {
+func (c *ResponseCache) Get(k CacheKey) (string, *cacheEntry) {
+	return c.get(k, "")
+}
+
+func (c *ResponseCache) get(k CacheKey, productionHost string) (state string, entry *cacheEntry) {
 	if c == nil {
 		return "", nil
 	}
-	fill := c.beginFill()
+	c.fillMu.RLock()
+	generation := c.generation
+	k = c.cachePublicationReadKey(k, productionHost)
 	state, entry = c.getLocal(k)
+	if entry != nil && entry.productionHost != "" && entry.productionHost != productionHost {
+		state, entry = "", nil
+	}
+	c.fillMu.RUnlock()
 	if state != "" || c.shared == nil {
 		return state, entry
 	}
 	sharedEntry, err := c.shared.Get(k)
-	if err != nil || sharedEntry == nil {
+	if err != nil || sharedEntry == nil || sharedEntry.productionHost != "" && sharedEntry.productionHost != productionHost {
 		return "", nil
 	}
 	state = c.classify(sharedEntry)
@@ -328,7 +354,7 @@ func (c *ResponseCache) Get(k CacheKey) (state string, entry *cacheEntry) {
 	}
 	c.fillMu.RLock()
 	defer c.fillMu.RUnlock()
-	if fill.generation != c.generation {
+	if generation != c.generation {
 		return "", nil
 	}
 	// Best-effort L1 hydration. A deliberately disabled/small L1 must not
@@ -422,6 +448,10 @@ func (c *ResponseCache) putWithDeployment(k CacheKey, statusCode int, header map
 	if fill != nil && (fill.cache != c || fill.generation != c.generation) {
 		return false
 	}
+	if fill != nil && fill.protectPublishedHost != "" && c.cachePublicationReadKey(k, fill.protectPublishedHost).PublicationRevision != 0 {
+		return false
+	}
+	k = c.cachePublicationKey(k)
 	if len(tags) > api.CacheTagMaxCount {
 		return false
 	}
@@ -456,6 +486,9 @@ func (c *ResponseCache) putWithDeployment(k CacheKey, statusCode int, header map
 		staleUntil:         staleUntil,
 		ruleAction:         ruleAction,
 	}
+	if fill != nil && fill.wakeRefillID != "" {
+		entry.wakeRefillUse = &cacheWakeRefillUse{wakeID: fill.wakeRefillID}
+	}
 	localStored := c.putLocal(entry)
 	sharedStored := false
 	if c.shared != nil {
@@ -479,6 +512,7 @@ func (c *ResponseCache) InvalidateByAppTag(appID, tag string) error {
 	c.fillMu.Lock()
 	defer c.fillMu.Unlock()
 	c.generation++
+	c.dropCacheStagesLocked(appID)
 	c.mu.Lock()
 	for _, el := range c.data {
 		entry := el.Value.(*cacheEntry)
@@ -551,6 +585,10 @@ func (c *ResponseCache) InvalidateByApp(appID string) {
 // the optional shared tier. Durable purge acknowledgements use this method so
 // a Redis error cannot be mistaken for a completed purge.
 func (c *ResponseCache) InvalidateByAppStrict(appID string) error {
+	return c.invalidateByApp(appID, false)
+}
+
+func (c *ResponseCache) invalidateByApp(appID string, keepStages bool) error {
 	if c == nil {
 		return nil
 	}
@@ -560,6 +598,9 @@ func (c *ResponseCache) InvalidateByAppStrict(appID string) error {
 	c.fillMu.Lock()
 	defer c.fillMu.Unlock()
 	c.generation++
+	if !keepStages {
+		c.dropCacheStagesLocked(appID)
+	}
 	c.invalidateLocalByApp(appID)
 	if c.shared != nil {
 		return c.shared.InvalidateByApp(appID)
@@ -596,6 +637,7 @@ func (c *ResponseCache) InvalidateByAppPath(appID, pathGlob string) error {
 	c.fillMu.Lock()
 	defer c.fillMu.Unlock()
 	c.generation++
+	c.dropCacheStagesLocked(appID)
 	if err := c.invalidateLocalByAppPath(appID, pathGlob); err != nil {
 		return err
 	}
@@ -643,6 +685,8 @@ func (c *ResponseCache) InvalidateAllStrict() error {
 	c.fillMu.Lock()
 	defer c.fillMu.Unlock()
 	c.generation++
+	clear(c.stages)
+	c.stageBytes = 0
 	c.mu.Lock()
 	c.data = make(map[string]*list.Element)
 	c.list = list.New()

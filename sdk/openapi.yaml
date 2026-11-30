@@ -8300,6 +8300,30 @@ paths:
         '413': {$ref: '#/components/responses/SourceTooLarge'}
         '422': {$ref: '#/components/responses/DeployFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/image-base:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getAppImageBase
+      summary: The layers of the app's latest uploaded local image.
+      description: |
+        Requires deploy:write or admin. Lists the manifest digest and layers of
+        the last OCI image archive committed for this app, so a redeploy can
+        upload only the layers it lacks with reuse_image_base. Only the
+        latest image is kept. Unavailable while local image deploys are off
+        for the account.
+      x-faas-key-scope: [admin, 'deploy:write']
+      responses:
+        '200':
+          description: The app's image base.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageBase'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/DeploymentForbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/image-published:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -11804,6 +11828,42 @@ paths:
         '503':
           description: The binding catalogs cannot enforce the promotion fence.
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+  /v1/deployments/{id}/promote-with-prepared-cache:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The deployment ID of the selected production candidate.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [deployments]
+      operationId: promoteDeploymentWithPreparedCache
+      summary: Prepare saved GET routes and move all production traffic to the candidate.
+      description: Requires deployment and cache permissions. After release and binding checks pass, captures the saved routes from the running zero-traffic candidate. Every serving gateway stages the responses before the traffic change and prepared cache publication commit together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreparedCachePromotionRequest'}
+      responses:
+        '200':
+          description: Promotion committed with the prepared cache publication.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BindingPromotionResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Preparation or a release check blocked promotion. Cache-specific failures have code cache_prepared_promotion_blocked.
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: The release checks or traffic transaction could not complete.
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/deployments/{id}/promote-with-application-ack:
     parameters:
       - name: id
@@ -11951,6 +12011,9 @@ paths:
         other rollout gates still apply. Worker-only opt-in profiling rollback
         atomically aborts the candidate and restores the exact stable predecessor
         after lease, stage, policy, evidence and binding checks.
+        A cache recovery choice applies to the exact hold_id from this release.
+        It returns 202 without moving traffic. Regular refresh is applied only
+        when Safe Deploy can advance the same release through its usual checks.
       requestBody:
         required: true
         content:
@@ -11964,6 +12027,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CanaryAdvanceResponse'
+        '202':
+          description: Cache recovery recorded for this release at its current traffic split.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deployment]
+                properties:
+                  deployment: {$ref: '#/components/schemas/DeploymentResponse'}
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403':
@@ -11973,7 +12045,7 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: Stale canary step, invalid rollout state, traffic sum conflict or enforced route gate blocked.
+          description: Stale canary step, invalid rollout state, changed or pending cache hold, traffic sum conflict or enforced route gate blocked.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -17578,6 +17650,376 @@ paths:
         '412': {$ref: '#/components/responses/EdgeRulesVersionMismatch'}
         '422': {$ref: '#/components/responses/ValidationFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/edge-rules/{id}/cache-check:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [edge_rules]
+      operationId: checkEdgeRuleCache
+      summary: Test the live response cache for an enabled rule.
+      description: |
+        Sends one anonymous GET or HEAD through Gregale's gateway. A miss
+        can reach or wake the app. The response includes only the upstream
+        HTTP status and the cache decision for the selected rule when
+        confirmed. Redirects are returned without following them.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheCheckRequest'}
+      responses:
+        '200':
+          description: Cache check result, including results with no confirmed cache decision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheCheckResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502':
+          description: The gateway request failed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503':
+          description: Live checks are unavailable on this installation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/cache-refresh-plan:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [edge_rules]
+      operationId: getCacheDeployPlan
+      summary: Read the app's automatic cache refresh plan.
+      parameters:
+        - in: query
+          name: refill_impact_rule_id
+          schema: {type: string}
+          description: Compare two 24-hour windows around the current after-wake pause for this rule.
+      responses:
+        '200':
+          description: Saved production refresh plan or a disabled plan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheDeployPlan'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    put:
+      tags: [edge_rules]
+      operationId: setCacheDeployPlan
+      summary: Save or disable automatic cache refresh after a production cutover.
+      description: Saves one group for future full production cutovers. A refresh uses the promoted deployment and only wakes it if allow_wake is enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheDeployPlan'}
+      responses:
+        '200':
+          description: Saved production refresh plan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheDeployPlan'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    patch:
+      tags: [edge_rules]
+      operationId: setCacheWakeRefillPause
+      summary: Pause or resume after-wake refill for one route in the production cache plan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheWakeRefillPause'}
+      responses:
+        '200':
+          description: The updated after-wake control and production cache plan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheDeployPlan'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/cache-preflight:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment
+        in: path
+        required: true
+        description: The running deployment whose saved cache routes will be checked.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [edge_rules]
+      operationId: checkDeploymentCache
+      summary: Check whether the saved cache routes are eligible on a production candidate.
+      description: Runs anonymous GET checks against an already-running replica of the selected zero-traffic candidate or active production canary with final-step cache preparation enabled. Canary checks update the release’s advisory route results without waking the app or publishing responses.
+      parameters:
+        - in: query
+          name: plan_version
+          schema: {type: string}
+          description: Require this saved production cache plan version for the check.
+      responses:
+        '200':
+          description: Advisory results for the candidate and saved cache refresh plan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentCachePreflight'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/cache-preflight/start:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment
+        in: path
+        required: true
+        description: The zero-traffic deployment candidate to start.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [edge_rules]
+      operationId: startDeploymentCacheCandidate
+      summary: Start a production cache candidate and wait for a ready instance.
+      description: Explicitly starts the selected zero-traffic candidate when necessary. Starting a candidate may use billable compute. Follow a successful start with the cache check using the same plan version.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartDeploymentCacheCandidateRequest'}
+      responses:
+        '204':
+          description: A ready instance of the selected candidate was confirmed.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '504':
+          description: The wait for a ready candidate expired.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/deployments/{deployment}/cache-preflight/edge-readiness:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment
+        in: path
+        required: true
+        description: The candidate whose staged responses are being tracked across gateways.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [edge_rules]
+      operationId: getDeploymentCacheStaging
+      summary: See how many serving gateways have staged a prepared promotion.
+      parameters:
+        - in: query
+          name: attempt_id
+          required: true
+          schema: {type: string, format: uuid}
+          description: The cache_attempt_id of the in-flight promotion.
+      responses:
+        '200':
+          description: Readiness counts for the prepared attempt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheStagingProgress'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/cache-preflight/prepare:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment
+        in: path
+        required: true
+        description: The running candidate whose anonymous responses will be captured.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [edge_rules]
+      operationId: prepareDeploymentCache
+      summary: Prepare the saved edge cache routes for a production candidate.
+      description: Captures anonymous GET responses from an already-running zero-traffic candidate. Responses become eligible for the shared edge cache only when that deployment takes all production traffic and the saved plan is current.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartDeploymentCacheCandidateRequest'}
+      responses:
+        '200':
+          description: Route verdicts and, when preparation succeeded, when the captured responses expire.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentCachePreflight'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment}/cache-refresh:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment
+        in: path
+        required: true
+        description: The production deployment associated with this refresh.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [edge_rules]
+      operationId: getDeploymentCacheRefresh
+      summary: Read an automatic cache refresh receipt for this deployment.
+      parameters:
+        - name: receipt_id
+          in: query
+          schema: {type: string, format: uuid}
+          description: A specific attempt. When omitted, returns the latest attempt or its undo.
+      responses:
+        '200':
+          description: Receipt for the automatic refresh or its undo.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheRefreshReceipt'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [edge_rules]
+      operationId: retryDeploymentCacheRefresh
+      summary: Retry a failed automatic cache refresh on the same production deployment.
+      description: Queues the same route group and wake policy while this deployment still serves all production traffic and the saved plan is current. Repeating a request for the same receipt returns its existing retry.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RetryDeploymentCacheRefreshRequest'}
+      responses:
+        '202':
+          description: Receipt for the retry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheRefreshReceipt'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/edge-rules/{id}/cache-refresh:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [edge_rules]
+      operationId: createCacheRefresh
+      summary: Refresh up to five public GET routes or undo a confirmed cache publish.
+      description: |
+        Queues a bounded anonymous GET for each selected cache rule. The URL
+        rule is always included. Add up to four rules for distinct exact paths
+        on the same hostname. Existing copies retain their normal expiry while
+        Gregale validates all replacements. Each serving gateway applies the
+        group together. The group can wake the app at most once when allow_wake
+        is true.
+        When an expected release ID is supplied, each origin response must
+        include one matching X-Content-Version header before the group applies.
+        Set retain_previous to keep an eligible verified snapshot. To restore
+        it without contacting the origin, send only undo_receipt_id. The
+        restore gets its own receipt and requires gateway confirmation.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheRefreshRequest'}
+      responses:
+        '202':
+          description: Refresh or undo accepted. Read its receipt to confirm activation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheRefreshReceipt'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: A refresh overlaps another publication, or the undo snapshot is unavailable.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Cache publication is unavailable on the serving gateways.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    get:
+      tags: [edge_rules]
+      operationId: getCacheRefresh
+      summary: Read a refresh-on-publish receipt.
+      parameters:
+        - name: receipt_id
+          in: query
+          description: The receipt ID from the POST. When omitted, returns the latest receipt for the rule.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Receipt with publication and gateway convergence evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheRefreshReceipt'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Cache publication status is unavailable.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/edge-rules/{id}:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -17835,6 +18277,11 @@ paths:
           in: query
           required: false
           description: Also return each rule's hourly totals.
+          schema: {type: boolean, default: false}
+        - name: cache_activity
+          in: query
+          required: false
+          description: Include observed gateway cache activity by owned cache rule.
           schema: {type: boolean, default: false}
       responses:
         '200':
@@ -19359,7 +19806,10 @@ paths:
         to a terminal state. Server-side cap is 30s on paid plans, 5s
         on Free. Returns 503 (long_poll_timeout) when the cap elapses;
         the customer can immediately re-call /v1/invocations/{id}
-        to pick up the eventual result.
+        to pick up the eventual result. API keys require `apps:invoke`,
+        `deploy:write`, or `admin`. A result larger than 1 MiB minus
+        4 KiB is stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/GregaleRevision'
@@ -20095,7 +20545,11 @@ paths:
       description: |
         Enqueues an invocation row and returns immediately with the
         id. The customer polls /v1/invocations/{id} (or uses the
-        dashboard SSE) for the eventual row state.
+        dashboard SSE) for the eventual row state. API keys require
+        `apps:invoke`, `deploy:write`, or `admin`; polling
+        /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+        stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -33508,10 +33962,22 @@ components:
       type: object
       description: Policy for a server-enforced bindings promotion; the gate is always required on this route. Stored scope policy may require a shorter age or application ACKs and disallow unsupported waivers. The response reports the effective policy.
       properties:
+        use_regular_cache_refresh: {type: boolean, description: Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run.}
         expected_serving_deployment_id: {type: string, format: uuid}
         max_verification_age: {type: string, default: 10m, description: 'Positive Go duration; maximum age of passed verification evidence.'}
         allow_unsupported: {type: boolean, default: false, description: 'Explicit queue/outbound connectivity probe waiver; coverage remains partial. Push consumer readiness and the independent 30-second poll window cannot be waived.'}
         require_application_ack: {type: boolean, default: false, description: 'Require current managed-secret application receipts; use the dedicated promote-with-application-ack route for compatibility with older servers. The dedicated route always forces true.'}
+    PreparedCachePromotionRequest:
+      description: The saved cache plan and readiness attempt to use when promoting a production candidate.
+      type: object
+      required: [cache_plan_version]
+      properties:
+        cache_attempt_id: {type: string, format: uuid, description: Caller-generated attempt ID for reading gateway readiness while promotion is in progress.}
+        cache_plan_version: {type: string, format: date-time, description: Version of the saved cache plan chosen for promotion.}
+        expected_serving_deployment_id: {type: string, format: uuid}
+        max_verification_age: {type: string}
+        allow_unsupported: {type: boolean}
+        require_application_ack: {type: boolean}
     BindingPromotionResponse:
       type: object
       description: Atomic traffic transition and the bindings check enforced at its write boundary.
@@ -37103,7 +37569,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: {type: string, format: date-time}
@@ -39922,6 +40388,20 @@ components:
         total_size: {type: integer, minimum: 1, maximum: 1073741824, description: "Total tarball bytes after gzip. Hard ceiling is 1 GiB; per-plan cap is enforced by the handler."}
         sha256_hex: {type: [string, "null"], pattern: '^[a-f0-9]{64}$', description: "Optional sha256 of the tarball for build_provenance. Server does not verify."}
         deploy_options: {$ref: '#/components/schemas/UploadDeployOptions'}
+    ImageBase:
+      type: object
+      description: "The app's latest uploaded local image: its manifest digest and the layers a redeploy may leave out with reuse_image_base."
+      required: [manifest_digest, layers]
+      properties:
+        manifest_digest: {type: string}
+        layers:
+          type: array
+          items:
+            type: object
+            required: [digest, size]
+            properties:
+              digest: {type: string}
+              size: {type: integer, format: int64}
     UploadDeployOptions:
       type: object
       additionalProperties: false
@@ -39942,6 +40422,9 @@ components:
           type: string
           maxLength: 256
           description: "Informational name of the uploaded image, such as its local tag. Only valid with source_format oci_image_archive."
+        reuse_image_base:
+          type: boolean
+          description: "The upload leaves out layers the app's image base holds (GET /v1/apps/{slug}/image-base); commit rebuilds the full archive from them, or answers 409 image_base_changed when the base no longer has one. Only valid with source_format oci_image_archive."
         scope: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$', description: "Named environment scope applied when the upload is committed; omitted uses default."}
         source_url: {type: string, maxLength: 1024, description: "Informational repository provenance URL; never fetched by the API."}
         commit_sha: {type: string, minLength: 7, maxLength: 64, pattern: '^[0-9a-f]+$', description: "Lowercase hexadecimal Git commit identifier."}
@@ -40300,6 +40783,8 @@ components:
       type: object
       required: [id, app_id, image_digest, kind, status, created_at]
       properties:
+        canary_cache_preflight: {$ref: '#/components/schemas/DeploymentCachePreflight'}
+        canary_cache_preparation: {$ref: '#/components/schemas/CanaryCachePreparation'}
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
           description: Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
@@ -40865,6 +41350,9 @@ components:
         decision:
           $ref: '#/components/schemas/RolloutDecision'
           description: "Reserved for Gregale's Safe Deploy worker. Public requests that set it are rejected with 422."
+        cache_recovery:
+          $ref: '#/components/schemas/CanaryCacheRecovery'
+          description: "Optional operator choice for the current final-step cache hold."
     RolloutDecision:
       description: "Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Aggregates only; no request payloads, routes, URLs or customer text."
       type: object
@@ -40967,6 +41455,25 @@ components:
           type: string
           maxLength: 1024
           description: Why a failed plain rollback did not restore the previous release; code carries the stable error code.
+        cache:
+          $ref: '#/components/schemas/RollbackCacheStatus'
+    RollbackCacheStatus:
+      type: object
+      description: Background cache work tied to the exact production rollback. The traffic switch completes independently.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [restoring, restored, refreshing, refreshed, failed]
+        receipt_id: {type: string, format: uuid}
+        first_hit_state:
+          type: string
+          enum: [collecting, observed, unavailable]
+          description: Whether the gateway observed a fresh cache hit within the first minute of this rollback.
+        first_fresh_hit_ms:
+          type: integer
+          minimum: 0
+          description: Milliseconds from cutover to the first observed fresh hit, sampled during the first minute.
     RollbackRequest:
       description: "Body for POST /v1/apps/{slug}/rollback. All fields optional. Without a body the handler falls back to rolling back to the most-recent superseded deployment (pre-#976 behaviour). With `target_deployment_id` set, the handler validates that the named deployment belongs to this app and is superseded or live with zero traffic."
       type: object
@@ -50544,6 +51051,46 @@ components:
         rules:
           type: array
           items: {$ref: '#/components/schemas/EdgeRuleHitStatsResponse'}
+        cache_activity: {$ref: '#/components/schemas/EdgeRuleCacheActivity'}
+    EdgeRuleCacheActivity:
+      description: Observed cache activity over the selected window, grouped by cache rule.
+      type: object
+      required: [from, until, available, rules]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        available: {type: boolean}
+        rules:
+          type: array
+          items: {$ref: '#/components/schemas/EdgeRuleCacheActivityRow'}
+    EdgeRuleCacheActivityRow:
+      description: Cache outcomes, origin requests, and app wakes attributed to a single cache rule.
+      type: object
+      required: [rule_id, edge_responses, origin_requests, refresh_wakes, bypass_credentials, bypass_request]
+      properties:
+        eligible_gets: {type: integer, minimum: 0, description: Public GET requests eligible for this cache rule.}
+        route_wakes: {type: integer, minimum: 0, description: App wakes admitted by eligible GET requests.}
+        wake_refilled: {type: integer, minimum: 0, description: Responses stored after a normal app wake.}
+        wake_refill_skipped: {type: integer, minimum: 0, description: Refill opportunities that left the existing cache entry as it was.}
+        wake_refill_origin_requests: {type: integer, minimum: 0, description: Origin GETs attempted by refill after a wake.}
+        wake_refill_used:
+          type: integer
+          minimum: 0
+          description: Distinct refilled responses observed serving a visitor while fresh.
+        rule_id: {type: string}
+        edge_responses: {type: integer, format: int64, minimum: 0}
+        origin_requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests dispatched to the app, including retries and background refreshes.
+        refresh_wakes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Background refresh admissions with a scheduler wake ID.
+        bypass_credentials: {type: integer, format: int64, minimum: 0}
+        bypass_request: {type: integer, format: int64, minimum: 0}
     EdgeRuleHitStatsResponse:
       description: One rule's match counts over the window.
       type: object
@@ -51316,6 +51863,350 @@ components:
             1 hour: a longer bench outlives most instances, so the
             breaker would be holding state about a target that no
             longer exists.
+    CacheRefreshRequest:
+      description: A request to refresh public responses or restore the previous response snapshot.
+      type: object
+      properties:
+        undo_receipt_id:
+          type: string
+          format: uuid
+          description: Undo this confirmed publish. Omit all other fields.
+        retain_previous:
+          type: boolean
+          default: false
+          description: Keep one eligible previous verified snapshot for undo. Requires expected_release_id.
+        host:
+          type: string
+          description: Exact verified hostname attached to this app. Defaults to its Gregale hostname.
+        allow_wake:
+          type: boolean
+          default: false
+          description: Allow this publish to wake a parked app.
+        expected_release_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Optional case-sensitive release ID. Every response must return this ID in one X-Content-Version header. Use visible ASCII without commas or spaces.
+        additional_rule_ids:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[0-9a-fA-F]{32}$'
+          description: Additional rules for distinct exact GET paths on the same app and hostname.
+    StartDeploymentCacheCandidateRequest:
+      description: The saved cache plan version to check before starting a deployment candidate.
+      type: object
+      required: [plan_version]
+      properties:
+        plan_version:
+          type: string
+          description: Saved plan version returned by a cache check waiting for a ready candidate.
+    CacheStagingProgress:
+      description: How many serving gateways have staged the responses for this promotion attempt.
+      type: object
+      required: [prepared, ready_gateways, serving_gateways]
+      properties:
+        prepared: {type: boolean, description: Whether this attempt has a valid snapshot awaiting promotion.}
+        ready_gateways: {type: integer, minimum: 0}
+        serving_gateways: {type: integer, minimum: 0}
+    DeploymentCachePreflight:
+      description: The saved cache routes checked on a running deployment candidate and any preparation deadline.
+      type: object
+      required: [deployment_id, plan_version, host, checked_at, routes]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        plan_version: {type: string}
+        host: {type: string}
+        checked_at: {type: string, format: date-time}
+        prepared_until:
+          type: string
+          format: date-time
+          description: When the privately prepared responses expire.
+        routes:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DeploymentCachePreflightRoute'}
+    DeploymentCachePreflightRoute:
+      description: The eligibility verdict for one saved route on a running candidate.
+      type: object
+      required: [path, result]
+      properties:
+        path: {type: string}
+        result:
+          type: string
+          enum: [eligible, needs_attention, waiting]
+        reason:
+          type: string
+          enum: [candidate_not_running, rule_changed, response_unavailable, unexpected_status, response_too_large, incomplete_response, sets_cookie, cache_control, unsupported_vary, invalid_cache_tags]
+        http_status:
+          type: integer
+          description: Status returned by the candidate, when available.
+    CacheDeployPlan:
+      description: The public routes and wake policy for automatic cache refresh after a production cutover.
+      type: object
+      required: [enabled]
+      properties:
+        refill_after_wake:
+          type: boolean
+          description: Refill missing or near-expiry routes during an existing production wake window.
+        version:
+          type: string
+          readOnly: true
+          description: Saved plan version used to identify stale candidate checks.
+        enabled:
+          type: boolean
+          description: Enable the group for future full production cutovers. False removes the saved selection.
+        host:
+          type: string
+          maxLength: 253
+          description: Exact verified production hostname. Defaults to the app's Gregale hostname.
+        rule_ids:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items: {type: string, pattern: '^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'}
+          description: Required when enabled. Distinct rules for exact public GET paths on the same hostname.
+        allow_wake: {type: boolean, default: false}
+        retain_previous:
+          type: boolean
+          default: false
+          description: Keep an eligible previously verified snapshot for undo.
+        notification_channel_ids:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: {type: string, format: uuid}
+          description: Optional Slack or email channels in this account for terminal production refresh failures and actionable canary cache holds.
+        canary_preparation_policy:
+          type: string
+          enum: [hold, regular_refresh]
+          description: "Prepare the saved group at the final production canary step. Omit to refresh after cutover. On preparation failure hold the split or continue with regular refresh."
+        wake_refill_controls:
+          type: object
+          readOnly: true
+          description: Per-rule after-wake settings keyed by cache rule ID.
+          additionalProperties: {$ref: '#/components/schemas/CacheWakeRefillControl'}
+        wake_refill_evidence:
+          type: object
+          readOnly: true
+          description: Completed freshness windows and observed use over the last seven days of the current plan.
+          additionalProperties: {$ref: '#/components/schemas/CacheWakeRefillEvidence'}
+        wake_refill_impact:
+          readOnly: true
+          $ref: '#/components/schemas/CacheWakeRefillImpact'
+    CacheWakeRefillPause:
+      description: The requested pause or resume action for a route in the saved cache plan.
+      type: object
+      required: [rule_id, paused]
+      properties:
+        rule_id: {type: string}
+        paused: {type: boolean}
+    CacheWakeRefillControl:
+      description: The current after-wake refill setting and when it changed for a route.
+      type: object
+      required: [paused, changed_at]
+      properties:
+        paused: {type: boolean}
+        changed_at: {type: string, format: date-time}
+        enabled_since: {type: string, format: date-time}
+    CacheWakeRefillEvidence:
+      description: Observed opportunities and results for refilling a route after an app wake.
+      type: object
+      required: [completed, used, suggest_pause]
+      properties:
+        completed: {type: integer, minimum: 0}
+        used: {type: integer, minimum: 0}
+        suggest_pause: {type: boolean}
+    CacheWakeRefillWindow:
+      description: Refill activity and app wakes observed during one comparison window.
+      type: object
+      required: [from, until, eligible_gets, wakes, extra_origin_gets]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        eligible_gets: {type: integer, minimum: 0}
+        wakes: {type: integer, minimum: 0}
+        extra_origin_gets: {type: integer, minimum: 0}
+    CacheWakeRefillImpact:
+      description: Refill and wake observations before and after the route was paused.
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [ready, collecting, baseline_unavailable, unavailable, low_traffic]}
+        before: {$ref: '#/components/schemas/CacheWakeRefillWindow'}
+        after: {$ref: '#/components/schemas/CacheWakeRefillWindow'}
+    CanaryCacheRecovery:
+      description: "One recovery choice for a failed preparation on this release."
+      type: object
+      required: [hold_id, action]
+      properties:
+        hold_id: {type: string, format: uuid}
+        action: {type: string, enum: [retry, regular_refresh]}
+    CanaryCachePreparation:
+      description: "Preparation and outcome for the final canary promotion."
+      type: object
+      required: [state, policy, requested_at]
+      properties:
+        state: {type: string, enum: [queued, preparing, ready, failed, prepared, regular_refresh, cancelled]}
+        policy: {type: string, enum: [hold, regular_refresh]}
+        detail: {type: string}
+        requested_at: {type: string, format: date-time}
+        checks_passed_at: {type: string, format: date-time, description: "When the final rollout checks first passed for this cache plan."}
+        prestaged: {type: boolean, description: "Preparation started during the final canary stage."}
+        ready_at: {type: string, format: date-time}
+        cutover_at: {type: string, format: date-time}
+        fresh_until: {type: string, format: date-time}
+        hold_id:
+          type: string
+          format: uuid
+          description: The exact failed preparation that can accept a recovery choice.
+        held_at: {type: string, format: date-time}
+        recovery_action: {type: string, enum: [retry, regular_refresh]}
+        recovery_at: {type: string, format: date-time}
+        recovery_actor: {type: string}
+    RetryDeploymentCacheRefreshRequest:
+      description: The failed cache refresh receipt to retry for the same production deployment.
+      type: object
+      required: [receipt_id]
+      properties:
+        receipt_id:
+          type: string
+          format: uuid
+          description: The failed automatic refresh receipt to retry.
+    CacheCutoverActivity:
+      type: object
+      required: [state]
+      description: Sampled gateway estimates for eligible GET responses in the first minute after a production cache cutover.
+      properties:
+        state: {type: string, enum: [collecting, estimated, unavailable]}
+        eligible_gets: {type: integer, format: int64, minimum: 1}
+        fresh_hits: {type: integer, format: int64, minimum: 0}
+        app_wakes: {type: integer, format: int64, minimum: 0}
+    CacheRefreshReceipt:
+      description: The outcome of a cache refresh or restore, including gateway confirmation when available.
+      type: object
+      required: [id, host, path, state, allow_wake, woke_app, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        rule_id:
+          type: string
+          description: Primary cache rule used to read the receipt or request undo.
+        deployment_id:
+          type: string
+          format: uuid
+          description: Deployment verified by an automatic refresh.
+        host: {type: string}
+        path: {type: string}
+        paths:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items:
+            type: string
+          description: All selected paths, including the primary path, for a grouped refresh.
+        expected_release_id:
+          type: string
+          maxLength: 128
+          description: The release ID the caller asked Gregale to verify.
+        observed_release_id:
+          type: string
+          maxLength: 128
+          description: The valid release ID returned by the failed route when it differs from the expected ID.
+        failed_path:
+          type: string
+          description: Path that prevented the group from publishing, when known.
+        state:
+          type: string
+          enum: [queued, waiting_for_app, refreshing, publishing, active, failed]
+        reason:
+          type: string
+          description: Reason for a failed or no-longer-current replacement.
+        allow_wake: {type: boolean}
+        woke_app: {type: boolean}
+        created_at: {type: string, format: date-time}
+        published_at:
+          type: string
+          format: date-time
+          description: When the replacement entered the gateway publication ledger.
+        prepared_at:
+          type: string
+          format: date-time
+          description: When the responses used by this receipt were prepared.
+        cutover_at:
+          type: string
+          format: date-time
+          description: When the deployment took all production traffic.
+        first_minute: {$ref: '#/components/schemas/CacheCutoverActivity'}
+        confirmed_at:
+          type: string
+          format: date-time
+          description: When the serving gateways had all acknowledged the replacement.
+        fresh_until: {type: string, format: date-time}
+        revision: {type: integer, format: int64}
+        gateway_progress: {$ref: '#/components/schemas/RuntimePolicyComponentStatus'}
+        undo: {$ref: '#/components/schemas/CacheRefreshUndo'}
+        restored_from_receipt_id:
+          type: string
+          format: uuid
+          description: Receipt whose cached responses were restored.
+        retry_of_receipt_id:
+          type: string
+          format: uuid
+          description: The failed production refresh attempt that this receipt retries.
+        retry_available:
+          type: boolean
+          description: Whether the failed attempt is eligible to be retried on its production deployment.
+    CacheRefreshUndo:
+      description: An available prior response snapshot and the deadline for restoring it.
+      type: object
+      required: [release_id, published_at, expires_at]
+      properties:
+        release_id: {type: string}
+        published_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+    CacheCheckRequest:
+      description: The hostname, path, and method for a live check of an enabled cache rule.
+      type: object
+      required: [path]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: The app's Gregale hostname or a verified custom domain attached to the app. Defaults to the Gregale hostname.
+        path:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: The concrete path and optional query string on the selected hostname.
+        method:
+          type: string
+          enum: [GET, HEAD]
+          default: GET
+    CacheCheckResult:
+      description: The HTTP status and cache decision observed during a live route check.
+      type: object
+      required: [status, outcome]
+      properties:
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: The HTTP status returned by the live request.
+        outcome:
+          type: string
+          enum: [hit, miss, stale, bypassed, unconfirmed]
+        reason:
+          type: string
+          enum: [credentials, request_ineligible, response_cache_control, different_rule, no_cache_decision]
+        age_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The age of a confirmed cached response when available.
     EdgeRuleCacheAction:
       description: |
         Edge-cache control primitive (kind=cache). Wraps the
@@ -51332,6 +52223,11 @@ components:
             window, return the cached response immediately while one
             gateway request refreshes the key in the background. Default
             0 (disabled); absolute cap 300.
+          * `refresh_only_when_awake` — optional. A background refresh
+            uses an already-running instance of the selected deployment.
+            Requires a positive stale-while-revalidate window and
+            stale-if-error set to 0. The sum of the fresh and revalidate
+            windows is the maximum response age.
           * `stale_if_error_seconds` — required. Stale-on-error window
             in seconds; 0 disables it (the API does not replace 0 with a
             default, so send 300 explicitly for the recommended
@@ -51371,6 +52267,15 @@ components:
             After the fresh window, serve stale for this many seconds
             while a single coalesced background request refreshes the
             cache key. 0 disables stale-while-revalidate.
+        refresh_only_when_awake:
+          type: boolean
+          default: false
+          description: |
+            Refresh in the background only when the selected deployment
+            is already running. On a miss or after the freshness and
+            revalidation windows expire, the request can wake the app.
+            Requires stale_while_revalidate_seconds above 0 and
+            stale_if_error_seconds set to 0.
         stale_if_error_seconds:
           type: integer
           minimum: 0
@@ -51571,6 +52476,12 @@ components:
           maximum: 65536
           default: 8192
           description: Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values use more of the app's inspection budget.
+        graphql_paths:
+          type: array
+          maxItems: 8
+          description: >-
+            Exact decoded request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On these paths checks score a GraphQL request's values (string literals in the query, and variables) instead of its query text, which the Core Rule Set reads as SQL. Query text that is not valid GraphQL, and a body that is not well-formed GraphQL-over-HTTP JSON, are still scored as sent. Trailing slashes are ignored.
+          items: {type: string, pattern: '^/[^?#*%\s]*$', maxLength: 256}
     EdgeRuleChallengeAction:
       description: |
         Asks browsers on matched routes to prove they run a real browser
@@ -52121,7 +53032,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: {type: [string, "null"], format: date-time}
@@ -52204,7 +53115,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
@@ -52235,7 +53146,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project."}
@@ -53029,6 +53940,22 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/DatabaseSwitch'}
+    ScheduledCachePreparation:
+      description: "Prepare a saved GET route group for a scheduled cutover to all traffic."
+      type: object
+      properties:
+        plan_version: {type: string, format: date-time, description: "Exact version of the saved enabled cache plan. Omit when turning preparation off."}
+        failure_policy: {type: string, enum: [hold, regular_refresh, off], default: hold, description: "Hold the release and notify its selected channels, continue with regular refresh, or remove preparation from this schedule."}
+        start_candidate: {type: boolean, description: "Allow a bounded start of the exact candidate shortly before this schedule is due. Starting it can incur compute usage."}
+    ScheduledCacheStaging:
+      description: "Private cache preparation and serving gateway readiness for a pending release."
+      type: object
+      required: [state, ready_gateways, serving_gateways]
+      properties:
+        state: {type: string, enum: [waiting, preparing, staging, ready, refresh_needed]}
+        ready_gateways: {type: integer, minimum: 0}
+        serving_gateways: {type: integer, minimum: 0}
+        fresh_until: {type: string, format: date-time}
     ScheduledRelease:
       description: "A release built ahead of time that starts its rollout at release_at."
       type: object
@@ -53050,6 +53977,14 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         started_at: {type: string, format: date-time}
+        cache_preparation: {$ref: '#/components/schemas/ScheduledCachePreparation'}
+        cache_outcome: {type: string, enum: [prepared, regular_refresh, hold], description: "Cache result once the schedule has been decided."}
+        cache_detail: {type: string, maxLength: 500, description: "Why preparation held the release or why it started with regular refresh."}
+        cache_candidate_start: {type: string, enum: [starting, already_running, started, failed], description: "Progress or result of the optional scheduled candidate start."}
+        cache_candidate_start_detail: {type: string, maxLength: 500, description: "Why the candidate start could not be confirmed."}
+        cache_staging: {$ref: '#/components/schemas/ScheduledCacheStaging'}
+        cache_used_prestage: {type: boolean, description: "The cutover used responses prepared before the scheduled time."}
+        cache_cutover_delay_reason: {type: string, enum: [candidate, cache_preparation, release_gate], description: "The first observed reason the cutover waited. Omitted if no cause was recorded."}
     ReleaseApprovalStatus:
       description: "A release's approval state."
       type: object
@@ -53072,6 +54007,7 @@ components:
       type: object
       required: [deployment_id, app, status, phase, summary, traffic_percent, created_at, events]
       properties:
+        canary_cache_preparation: {$ref: '#/components/schemas/CanaryCachePreparation'}
         deployment_id: {type: string, format: uuid}
         app: {type: string}
         revision: {type: integer, minimum: 0}
@@ -66645,7 +67581,9 @@ components:
         429 application/problem+json response. Authentication throttling uses
         `auth_rate_limited`; plan and usage limits use their specific stable
         codes such as `plan_limit_concurrency`, `quota_exhausted` and
-        `profile_investigation_limit`.
+        `profile_investigation_limit`. A full queue or backlog answers
+        `plan_queue_depth`, `plan_queue_backlog_bytes` or
+        `plan_async_backlog` with `Retry-After`: it drains as consumers work.
       headers:
         Retry-After:
           schema: {type: integer, example: 60}

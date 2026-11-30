@@ -40,6 +40,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/referrals"
 	quotasql "github.com/onebox-faas/faas/pkg/state/appquota/sqlc"
 	ownersql "github.com/onebox-faas/faas/pkg/state/resourceownership/sqlc"
+	publishdb "github.com/onebox-faas/faas/pkg/state/responsecachepublicationdb"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 	"golang.org/x/sync/semaphore"
@@ -9286,6 +9287,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, mapErr(err)
 	}
 	trafficScope := trafficTarget.Scope
+	start, starting := scheduledStartFrom(ctx, id)
+	if start.Cache != nil || guard != nil && (guard.fence.PreparedCache != nil || guard.fence.UseRegularCacheRefresh) {
+		// Use the same app advisory lock order as preparation and the
+		// publication worker, before acquiring the app and traffic rows.
+		if err := lockPreparedCachePromotion(ctx, tx, trafficTarget.AppID); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if len(reviews) > 0 {
 		if len(reviews) != 1 || reviews[0] == nil || reviews[0].AppID != trafficTarget.AppID || normalizedDeploymentScope(reviews[0].Scope) != trafficScope {
 			return Deployment{}, ErrInvalidArgument
@@ -9363,7 +9372,6 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	}
 	// ADR-20261021152201: a scheduled start is this traffic change plus the
 	// rollout stamp, under the same locks.
-	start, starting := scheduledStartFrom(ctx, id)
 	if starting {
 		if err := checkScheduledStartTx(ctx, tx, start, id); err != nil {
 			return Deployment{}, err
@@ -9380,6 +9388,22 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		  for update`,
 		appID); err != nil {
 		return Deployment{}, fmt.Errorf("state: lock sibling live rows: %w", err)
+	}
+	if start.Cache != nil {
+		// The worker rechecks the serving release after capture. Keep that
+		// supersession check true across the final traffic transaction.
+		var newerServing bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM deployments candidate JOIN deployments newer
+			  ON newer.app_id = candidate.app_id AND newer.scope = candidate.scope
+			WHERE candidate.id = $1 AND newer.status = 'live' AND newer.traffic_percent > 0
+			  AND newer.revision > candidate.revision
+		)`, id).Scan(&newerServing); err != nil {
+			return Deployment{}, fmt.Errorf("state: check scheduled release supersession: %w", err)
+		}
+		if newerServing {
+			return Deployment{}, ErrScheduledReleaseNotParked
+		}
 	}
 	// The generic traffic-split endpoint must not bypass a live canary's
 	// persisted stage and its worker/health gates. Check only after every live
@@ -9420,6 +9444,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		current, err := s.checkBindingTrafficGuard(ctx, tx, guard)
 		if err != nil {
 			return Deployment{}, err
+		}
+		if guard.fence.PreparedCache != nil && currentTrafficPercent != 0 {
+			return Deployment{}, ErrPreparedCachePromotion
 		}
 		if current.TrafficPercent == 100 {
 			if err := appendMCPAdmission(ctx, tx, admission, "accepted", ""); err != nil {
@@ -9582,6 +9609,22 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err := completeTaskRecoveryTraffic(ctx, tx, recovery); err != nil {
 		return Deployment{}, err
 	}
+	if guard != nil {
+		if guard.fence.PreparedCache != nil {
+			if err := publishPreparedCacheWithPromotion(ctx, tx, d, *guard.fence.PreparedCache); err != nil {
+				return Deployment{}, err
+			}
+		} else if guard.fence.UseRegularCacheRefresh {
+			if err := dropPendingCachePreparation(ctx, tx, d); err != nil {
+				return Deployment{}, err
+			}
+		}
+	}
+	if start.Cache != nil && start.Cache.Prepared != nil {
+		if err := publishScheduledCacheWithPromotion(ctx, tx, d, start); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("state: commit update traffic: %w", err)
 	}
@@ -9616,6 +9659,10 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 			}
 			return Deployment{}, 0, fmt.Errorf("%w: lock safe release worker lease: %w", ErrSafeReleaseLeaseUnavailable, err)
 		}
+	}
+
+	if err := lockCanaryCachePromotion(ctx, tx, id, params.ExpectedStep); err != nil {
+		return Deployment{}, 0, err
 	}
 
 	snapshot, err := pgLockCanaryRouteSnapshot(ctx, tx, id)
@@ -9779,6 +9826,28 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err := pgAuthorizeBindingRelease(ctx, tx); err != nil {
 		return Deployment{}, 0, err
 	}
+	var cache publishdb.CanaryCachePreparation
+	if params.CacheRecovery != nil && (!terminal || params.RequireSafeReleaseLease) {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
+	if terminal {
+		cache, err = pgCanaryCacheCutover(ctx, tx, dep, params, now)
+		if errors.Is(err, ErrCanaryCachePreparing) || err == nil && params.CacheRecovery != nil {
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return Deployment{}, 0, commitErr
+			}
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			if params.CacheCutover != nil {
+				*params.CacheCutover = canaryCacheView(cache)
+			}
+			return dep, 0, nil
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	newWeights := RedistributeTraffic(siblings, 100-params.TrafficPercent)
 	if terminal {
 		var manifestJSON []byte
@@ -9853,8 +9922,15 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary readback: %w", err)
 	}
+	cacheCutover, err := s.finishCanaryCacheCutover(ctx, tx, updated, cache, now)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary commit: %w", err)
+	}
+	if cacheCutover != nil && params.CacheCutover != nil {
+		*params.CacheCutover = *cacheCutover
 	}
 	return updated, auditID, nil
 }
@@ -35306,6 +35382,12 @@ func (s *PgStore) DecrementAccountAsyncInflight(ctx context.Context, accountID s
 // result_retention_until happens to be in the past. Superseded and
 // expired keyed work is terminal too; invocations_retention_due_idx
 // carries the same state predicate (ADR 20261019104819).
+//
+// The stored horizon is the producer's enqueue-time stamp, so a row is due
+// only once its window has also passed since it finished, and a failed or
+// dead-lettered row only once the failure floor has (invocationRetentionDue).
+// Rows held back by those checks are few: failures on plans whose window is
+// under the floor, and rows that ran for longer than the stamp assumed.
 func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 500
@@ -35317,8 +35399,13 @@ func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.
 		   AND result_retention_until <= $1
            AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=invocations.id)
 		   AND state in ('completed', 'failed', 'dead_letter', 'cancelled', 'superseded', 'expired')
+		   -- invocationRetentionDue: the producer's window counts from
+		   -- completion, and failures keep the failure floor.
+		   AND coalesce(completed_at, created_at) + (result_retention_until - coalesce(scheduled_at, created_at)) <= $1
+		   AND (state not in ('failed', 'dead_letter')
+		        OR coalesce(completed_at, created_at) + make_interval(secs => $3::bigint) <= $1)
 		 order by result_retention_until
-		 limit $2`, now.UTC(), limit)
+		 limit $2`, now.UTC(), limit, int64(InvocationRetentionFailureFloor/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("state: invocations reaper list: %w", err)
 	}

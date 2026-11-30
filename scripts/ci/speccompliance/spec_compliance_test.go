@@ -521,6 +521,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
 	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
 	"GET /v1/sandboxes/{id}/task":                               true,
+	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                            true,
+	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                        true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
@@ -874,6 +879,7 @@ func init() {
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
+	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
@@ -1723,13 +1729,13 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 			t.Errorf("  missing in spec: %s", r)
 		}
 		for _, r := range extraInCode {
-			t.Errorf("  extra in code (not in spec): %s", r)
+			t.Errorf("  missing in code: %s", r)
 		}
 	}
 }
 
-// scanServerRoutes parses server.go and extracts every mux.HandleFunc /
-// mux.Handle call whose first argument is a route literal "METHOD /path".
+// scanServerRoutes extracts literal mux registrations and explicit request patterns
+// assigned by handlers that dispatch overlapping routes.
 func scanServerRoutes(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
@@ -1738,21 +1744,22 @@ func scanServerRoutes(path string) ([]string, error) {
 	}
 	var routes []string
 	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+		var pattern ast.Expr
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(n.Args) > 0 {
+				pattern = n.Args[0]
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+				sel, ok := n.Lhs[0].(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "Pattern" {
+					pattern = n.Rhs[0]
+				}
+			}
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-			return true
-		}
-		if len(call.Args) == 0 {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
+		lit, ok := pattern.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
@@ -1760,13 +1767,10 @@ func scanServerRoutes(path string) ([]string, error) {
 		if err != nil {
 			return true
 		}
-		// Format: "METHOD /path" from Go 1.22+ mux, or "/path" alone.
-		sp := strings.SplitN(s, " ", 2)
-		if len(sp) != 2 {
-			return true // just a path, no method — skip (rare)
+		method, path, ok := strings.Cut(s, " ")
+		if ok {
+			routes = append(routes, strings.ToUpper(method)+" "+path)
 		}
-		method, p := strings.ToUpper(sp[0]), sp[1]
-		routes = append(routes, method+" "+p)
 		return true
 	})
 	return routes, nil
@@ -1873,9 +1877,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),        // ADR-20261031095954 runtime served by apid.
 		filepath.Join(root, "pkg", "api", "data_api_status.go"),         // ADR-20261022121642 amd 1: Data API status and change hook reports.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
-		filepath.Join(root, "pkg", "api", "compose_process.go"),   // ADR-1337 Compose process overrides for prebuilt images.
-		filepath.Join(root, "pkg", "api", "compose_resources.go"), // ADR-20261023120000 Compose deploy resources and replicas.
-		filepath.Join(root, "pkg", "api", "secret_files.go"),      // ADR-20261023090000 Compose secrets written to /run/secrets.
+		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
+		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.
+		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
+		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2244,6 +2249,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "cache_check.go"),
+		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
+		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),

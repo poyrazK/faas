@@ -659,6 +659,11 @@ message WakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 9;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 10;
 }
 
 // AdmitInstanceRequest mirrors WakeRequest for the schedule scale-out
@@ -764,6 +769,11 @@ message AdmitInstanceResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 11;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 12;
 }
 
 // Touch is one instance's most-recent request time.
@@ -1325,6 +1335,11 @@ message EnsureWakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 10;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 11;
 }
 
 message FrameworkReadyReport { string instance_id = 1; }
@@ -1463,6 +1478,8 @@ message SandboxRunStart {
   // it in AgentRunBooted.base, and agentd closes a session it is not echoed
   // for, so a schedd that does not know the field never boots the wrong one.
   string base = 27;
+  // browser_profile is the session's browser profile (ADR-20261128180713 §2).
+  SandboxBrowserProfile browser_profile = 28;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1477,7 +1494,8 @@ message SandboxRunTask {
 // SandboxRunAction is a browser action, as vmmd's RunSandboxAction.
 message SandboxRunAction {
   string action_id = 1;
-  // kind is one of navigate, click, type, press, scroll, back, snapshot:
+  // kind is one of navigate, click, type, press, scroll, back, snapshot,
+  // select, hover, wait, upload, tab_open, tab_switch or tab_close:
   // gregale-browser act <kind>. vmmd builds the command from the validated
   // fields below, never from shell text.
   string kind = 2;
@@ -1500,6 +1518,16 @@ message SandboxRunAction {
   // screenshot has the action also capture the viewport as a JPEG, which
   // vmmd stores at storagekey.SandboxScreenshot (ADR-20261117065818 §5).
   bool screenshot = 12;
+  // ADR-20261128180713 §3. values are select's options (by value or
+  // label, at most 20); wait_for is wait's condition (text, ref_gone,
+  // url_contains, load or ms) with its value in text, ref or wait_ms;
+  // paths are upload's files under /workspace (at most 10); tab is
+  // tab_switch's and tab_close's tab, from the snapshot's tabs.
+  repeated string values = 13;
+  string wait_for = 14;
+  int64 wait_ms = 15;
+  repeated string paths = 16;
+  int32 tab = 17;
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -1654,8 +1682,24 @@ message SandboxRunThawed {}
 
 // The workspace persist exchange (ADR-20261027090013 step 7), relayed
 // between vmmd and agentd: see vmmd's RunSandboxPersist* messages.
+// The browser profile a browser session starts from and saves to
+// (ADR-20261128180713 §2). An empty storage_key is a profile never saved:
+// the session starts with an empty one. sealed_key opens the archive's
+// crashcrypt key; mode is read_write (the session saves it) or read_only;
+// max_bytes bounds what is unpacked.
+message SandboxBrowserProfile {
+  string profile_id = 1;
+  string mode = 2;
+  string storage_key = 3;
+  bytes sealed_key = 4;
+  int64 max_bytes = 5;
+}
+
 message SandboxRunPersistRequested {
   string request_id = 1;
+  // kind is what the persist writes: empty is a workspace, browser_profile
+  // a browser profile save (ADR-20261128180713 §2).
+  string kind = 2;
 }
 
 message SandboxRunPersistGrant {
@@ -1674,6 +1718,8 @@ message SandboxRunPersistDone {
   int64 bytes = 3;
   string sha256 = 4;
   bool failed = 5;
+  // sealed_key is a browser profile save's crashcrypt key, sealed.
+  bytes sealed_key = 6;
 }
 
 message SandboxRunPersistRecorded {

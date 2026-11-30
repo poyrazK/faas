@@ -137,6 +137,61 @@ func TestStampNextStandalone(t *testing.T) {
 	}
 }
 
+// ADR-20261124160000 amendment 5: a build script that reaches `next build`
+// through one script it runs by name gets the adapter too.
+func TestStampNextStandaloneIndirectBuild(t *testing.T) {
+	pkgWith := func(scripts string) string {
+		return `{"scripts":{` + scripts + `,"start":"next start"},"dependencies":{"next":"^16.0.0"}}`
+	}
+	tests := []struct {
+		name    string
+		scripts string
+		stamp   bool
+	}{
+		{"run-s", `"build":"run-s db:migrate build:next","build:next":"next build","db:migrate":"drizzle-kit migrate"`, true},
+		{"npm-run-all serial option", `"build":"npm-run-all -s lint build:next","build:next":"next build --turbopack","lint":"eslint ."`, true},
+		{"run-p", `"build":"run-p build:next","build:next":"next build"`, true},
+		{"npm run chain", `"build":"npm run gen && npm run build:app","gen":"prisma generate","build:app":"next build"`, true},
+		{"pnpm shorthand", `"build":"pnpm build:app","build:app":"next build"`, true},
+		{"yarn run", `"build":"yarn run build:app","build:app":"next build"`, true},
+		{"bun run", `"build":"bun run build:app","build:app":"next build"`, true},
+		{"npm run-script", `"build":"npm run-script build:app","build:app":"next build"`, true},
+		{"or chain", `"build":"npm run lint || npm run build:app","lint":"eslint .","build:app":"next build"`, true},
+		{"semicolon chain", `"build":"npm run gen; npm run build:app","gen":"prisma generate","build:app":"next build"`, true},
+		{"npm run option first", `"build":"npm run -s build:app","build:app":"next build"`, true},
+		{"pnpm run option first", `"build":"pnpm run --silent build:app","build:app":"next build"`, true},
+		{"quoted name", `"build":"run-s \"build:next\"","build:next":"next build"`, true},
+		{"npx runner", `"build":"npx run-s build:next","build:next":"next build"`, true},
+		{"runner by path", `"build":"./node_modules/.bin/run-s build:next","build:next":"next build"`, true},
+		{"env prefix", `"build":"cross-env NODE_ENV=production npm run build:app","build:app":"next build"`, true},
+		{"two hops", `"build":"npm run a","a":"npm run b","b":"next build"`, false},
+		{"glob", `"build":"run-s build:*","build:next":"next build"`, false},
+		{"script not next", `"build":"npm run compile","compile":"tsc"`, false},
+		{"missing script", `"build":"run-s build:next"`, false},
+		{"npm without run", `"build":"npm install build:app","build:app":"next build"`, false},
+		{"npm run alone", `"build":"npm run","x":"next build"`, false},
+		{"other tool", `"build":"turbo build:app","build:app":"next build"`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stamped, err := StampNextStandalone(nextPlan(t, "npm run build"), []byte(pkgWith(tt.scripts)), testCapMB, 0)
+			if !tt.stamp {
+				if !errors.Is(err, ErrNotNextStandalone) {
+					t.Fatalf("err = %v, want the plan left alone", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := buildStep(t, stamped)["commands"].([]any)[1].(map[string]any)["cmd"]
+			if cmd != "env NEXT_ADAPTER_PATH="+nextAdapterPath+" npm run build" {
+				t.Fatalf("build command = %q", cmd)
+			}
+		})
+	}
+}
+
 func TestNextStart(t *testing.T) {
 	tests := []struct {
 		command string

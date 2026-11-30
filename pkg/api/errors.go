@@ -2029,6 +2029,11 @@ const (
 	// the listing was not published, or the candidate was not promoted
 	// (ADR-20261128135329). The problem or hosting receipt lists them.
 	CodeMCPToolScanBlocked = "mcp_tool_scan_blocked"
+	// CodeMCPBehaviorFailed means a sold MCP server's production candidate
+	// failed the behavior checks stored with its listing, so it was not
+	// promoted (ADR-20261129075023). The hosting receipt lists the failed
+	// checks.
+	CodeMCPBehaviorFailed = "mcp_behavior_failed"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2377,6 +2382,12 @@ const MaxOrgSlugLen = 32
 // 500 — a reconstructed Problem is never served without a real status.
 func StatusForCode(code string) int {
 	switch code {
+	case CodeCachePreflightPlanChanged:
+		return http.StatusConflict
+	case CodeCacheCandidateStartCapacity, CodeCacheCandidateStartFailed:
+		return http.StatusServiceUnavailable
+	case CodeCacheCandidateStartTimeout:
+		return http.StatusGatewayTimeout
 	case CodeProfileGateBlocked, CodeRegressionChanged, CodeReleaseReviewChanged, CodeGitHubAccountConflict,
 		CodeGitHubInstallationChoiceRequired, CodeGitHubInstallationRequired,
 		CodeBillingEmailInUse, CodeBillingContactMember, CodeBillingSubscriptionEnding, CodeDevDebugNotDeveloperEnvironment:
@@ -2587,6 +2598,7 @@ func StatusForCode(code string) int {
 		CodeDeploymentVerificationContractFailed,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
+		CodeMCPBehaviorFailed,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -2711,9 +2723,9 @@ func StatusForCode(code string) int {
 		return http.StatusNotFound
 	case CodeCliAuthUnavailable, CodeBrowserApprovalUnavailable, CodeSecretEntryUnavailable:
 		return http.StatusGone
-	case CodePlanQueueDepth, CodePlanDelayedCap, CodePlanQueueBacklogBytes:
+	case CodePlanDelayedCap:
 		return http.StatusForbidden
-	case CodePlanAsyncBacklog, CodeFunctionSendRateLimited:
+	case CodePlanQueueDepth, CodePlanQueueBacklogBytes, CodePlanAsyncBacklog, CodeFunctionSendRateLimited:
 		return http.StatusTooManyRequests
 	case CodePlanSourceBytes:
 		return http.StatusRequestEntityTooLarge
@@ -7282,11 +7294,16 @@ func EdgeRuleSetETag(version int) string {
 // the plan cap. Observed is the current live count (matching the
 // response payload so dashboards can render the gauge without a
 // second round-trip).
+//
+// A full queue drains as consumers work, so it is a 429 with Retry-After
+// like the async backlog, not a 403 a client would treat as final
+// (2026-11-29 async review).
 func ErrPlanQueueDepth(limit, observed int) *Problem {
-	return NewProblem(http.StatusForbidden, CodePlanQueueDepth,
+	return NewProblem(http.StatusTooManyRequests, CodePlanQueueDepth,
 		"Per-app queue depth exceeded",
-		fmt.Sprintf("the plan caps this app at %d pending + dispatching rows; observed %d.", limit, observed)).
+		fmt.Sprintf("the plan caps this app at %d pending + dispatching rows; observed %d. Retry after the queue drains.", limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithHeader("Retry-After", "60").
 		WithDocs(docsBase + "/event-driven#queue-depth")
 }
 
@@ -7307,11 +7324,15 @@ func ErrPlanAsyncBacklog(limit, observed int) *Problem {
 // pending queue messages already hold the plan's
 // MaxQueueBacklogBytesPerAccount (ADR-20261022105723). Observed is the
 // payload bytes they hold.
+//
+// The backlog drains, so it is a 429 with Retry-After (2026-11-29 async
+// review).
 func ErrPlanQueueBacklogBytes(limit, observed int64) *Problem {
-	return NewProblem(http.StatusForbidden, CodePlanQueueBacklogBytes,
+	return NewProblem(http.StatusTooManyRequests, CodePlanQueueBacklogBytes,
 		"Account queue backlog full",
-		fmt.Sprintf("the plan caps this account's pending queue messages, async invocations and delayed tasks at %d bytes; observed %d.", limit, observed)).
+		fmt.Sprintf("the plan caps this account's pending queue messages, async invocations and delayed tasks at %d bytes; observed %d. Retry after the backlog drains.", limit, observed)).
 		WithLimit(limit, observed).
+		WithHeader("Retry-After", "60").
 		WithDocs(docsBase + "/event-driven#queue-backlog")
 }
 
