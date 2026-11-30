@@ -20,6 +20,10 @@ export type RouteMonitorWebhookPayload = {
   status: 'open' | 'recovered';
   checked_at: string;
   incident_path: string;
+  /**
+   * Dashboard path opening this saved incident in Analytics. Shared by opening and recovery notifications.
+   */
+  dashboard_path?: string;
   customer_impact?: RouteMonitorCustomerImpact;
   escalation?: RouteMonitorWebhookEscalation;
 };

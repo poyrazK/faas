@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -89,25 +90,46 @@ func (s *server) requestAnalyticsSampledMeasures(ctx context.Context, arg sqlc.R
 	return rows, ok
 }
 
-func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, route, method string) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, route, method string, bucket time.Duration) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, *sqlc.RequestTelemetryAnalyticsSummaryRow, error) {
+	var bucketMinutes int32
+	if bucket < time.Hour {
+		bucketMinutes = int32(bucket / time.Minute)
+	}
 	if reader, ok := analyticsrollup.Covers(ctx, s.store, app.ID, window.From); ok {
 		groups, err := analyticsrollup.Read(ctx, reader, analyticsrollup.Query{
 			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until,
-			GroupBy: "route", Route: route, Method: method, Hourly: true,
+			GroupBy: "route", Route: route, Method: method, Hourly: true, BucketMinutes: bucketMinutes,
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return analyticsrollup.Timeseries(groups, window.From, window.Until), nil
+		var total *sqlc.RequestTelemetryAnalyticsSummaryRow
+		if route != "" {
+			summary := analyticsrollup.Summary(groups)
+			total = &summary
+		}
+		return analyticsrollup.Timeseries(groups, window.From, window.Until, bucket), total, nil
 	}
-	return s.store.RequestTelemetryAnalyticsTimeseries(ctx, sqlc.RequestTelemetryAnalyticsTimeseriesParams{
-		AppID:       stringToPgUUID(app.ID),
-		AccountID:   stringToPgUUID(acct.ID),
-		ReceivedAt:  pgtype.Timestamptz{Time: window.From, Valid: true},
-		ReceivedAt2: pgtype.Timestamptz{Time: window.Until, Valid: true},
-		Route:       route,
-		Method:      method,
+	rows, err := s.store.RequestTelemetryAnalyticsTimeseries(ctx, sqlc.RequestTelemetryAnalyticsTimeseriesParams{
+		AppID:         stringToPgUUID(app.ID),
+		AccountID:     stringToPgUUID(acct.ID),
+		ReceivedAt:    pgtype.Timestamptz{Time: window.From, Valid: true},
+		ReceivedAt2:   pgtype.Timestamptz{Time: window.Until, Valid: true},
+		Route:         route,
+		Method:        method,
+		BucketMinutes: bucketMinutes,
 	})
+	if err != nil || route == "" || len(rows) == 0 {
+		return rows, nil, err
+	}
+	last := rows[len(rows)-1]
+	if last.BucketStart.Valid {
+		return rows, nil, nil
+	}
+	return rows[:len(rows)-1], &sqlc.RequestTelemetryAnalyticsSummaryRow{
+		Requests: last.Requests, ErrorRequests: last.ErrorRequests, ColdBoots: last.ColdBoots,
+		P50Ms: last.P50Ms, P95Ms: last.P95Ms, P99Ms: last.P99Ms,
+	}, nil
 }
 
 func (s *server) requestAnalyticsGroupedTimeseriesRows(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy, route, method string) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error) {

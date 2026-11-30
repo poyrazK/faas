@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -586,6 +587,66 @@ func TestPGHandler_DebuggerRequestListCursorWalkIsStable(t *testing.T) {
 		} else if !listed.Complete || listed.NextCursor != "" {
 			t.Fatalf("final cursor page metadata = %+v, want complete without cursor", listed)
 		}
+	}
+}
+
+func TestPGHandler_DebuggerSelectedWindowMatchesAnalytics(t *testing.T) {
+	e := setupPGHandler(t, api.PlanPro)
+	app := seedPGApp(t, e, "pg-debugger-selected-window")
+	from := time.Now().UTC().Truncate(5 * time.Minute).Add(-15 * time.Minute)
+	until := from.Add(10 * time.Minute)
+	const route = "POST /checkout"
+	for _, sample := range []struct {
+		at     time.Time
+		method string
+		status int32
+	}{
+		{from.Add(-time.Minute), "POST", 500},
+		{from, "POST", 500},
+		{from.Add(2 * time.Minute), "GET", 500},
+		{from.Add(3 * time.Minute), "POST", 200},
+		{until, "POST", 503},
+	} {
+		if err := e.store.InsertRequestTelemetry(t.Context(), sqlc.InsertRequestTelemetryParams{
+			AccountID: stringToPgUUID(e.acct.ID), AppID: stringToPgUUID(app.ID),
+			DeploymentID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+			Route:        route, Method: sample.method, Status: sample.status, LatencyMs: 120,
+			ReceivedAt: pgtype.Timestamptz{Time: sample.at, Valid: true}, Count: 1,
+			UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prefix := "/v1/apps/" + app.Slug
+	values := url.Values{"from": {from.Format(time.RFC3339)}, "until": {until.Format(time.RFC3339)}, "route": {route}, "method": {"POST"}, "min_status": {"400"}, "limit": {"1"}}
+	rec := e.do(t, http.MethodGet, prefix+"/debug/requests?"+values.Encode(), nil, nil)
+	var listed api.DebugTelemetryListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("debugger status = %d: %s", rec.Code, rec.Body)
+	}
+	if !listed.Complete || len(listed.Requests) != 1 ||
+		listed.Requests[0].Status != 500 || listed.Requests[0].ReceivedAt != from.Format(time.RFC3339) ||
+		listed.Filters.Method != "POST" || listed.Filters.MinStatus != 400 {
+		t.Fatalf("debugger rows or filters did not match selected window: %+v", listed)
+	}
+
+	values.Set("since", values.Get("from"))
+	values.Del("from")
+	values.Del("min_status")
+	values.Del("limit")
+	values.Set("bucket", "5m")
+	rec = e.do(t, http.MethodGet, prefix+"/analytics/timeseries?"+values.Encode(), nil, nil)
+	var series api.RequestAnalyticsTimeseriesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &series); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("analytics status = %d: %s", rec.Code, rec.Body)
+	}
+	if series.Bucket != "5m" || len(series.Points) != 2 ||
+		series.Points[0].Requests != 2 || series.Points[0].ErrorRequests != 1 ||
+		series.Points[0].P95MS != 120 || series.Points[1].Requests != 0 {
+		t.Fatalf("wrong five-minute series: %+v", series)
+	}
+	if total := series.WindowTotals; total == nil || total.Requests != 2 || total.ErrorRequests != 1 || total.ErrorRatePct != 50 || total.P95MS != 120 {
+		t.Fatalf("wrong exact-route totals: %+v", total)
 	}
 }
 

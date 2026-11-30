@@ -593,7 +593,7 @@ WHERE outbox_id = sqlc.arg(outbox_id)::bigint AND app_id = sqlc.arg(app_id)::uui
 FOR UPDATE;
 -- name: EventRecoveryPublishedVersion :one
 SELECT published_version FROM stored_workflows
-WHERE app_id=sqlc.arg(app_id)::uuid AND name=sqlc.arg(name)::text;
+WHERE app_id=sqlc.arg(app_id)::uuid AND name=sqlc.arg(name)::text AND environment_id IS NULL;
 
 -- name: EventRecoveryReplayCount :one
 WITH locked AS MATERIALIZED (

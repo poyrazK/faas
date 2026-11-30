@@ -280,6 +280,8 @@ var routeExclude = map[string]bool{
 	"POST /integrations/slack/events":                      true, // ADR-1497 signed Slack uninstall/revocation callbacks.
 	"POST /integrations/slack/issues/{app_id}":             true, // ADR-1496 Slack-signed provider callback; no account credentials
 	"GET /dashboard/apps/{slug}/issues/responses":          true, // ADR-1495 authenticated browser-only response inbox
+	"GET /dashboard/orgs/{slug}/transfer":                  true, // ADR-20261128150000 browser-only ownership transfer confirm page
+	"GET /dashboard/orgs/{slug}/delete":                    true, // ADR-20261128150000 browser-only organization delete confirm page
 	"GET /dashboard/apps/{slug}/issues/{issue_id}/triage":  true, // ADR-1492 authenticated browser-only native response surface
 	"POST /dashboard/apps/{slug}/issues/{issue_id}/triage": true, // ADR-1492 authenticated browser-only native response surface
 
@@ -874,6 +876,11 @@ func init() {
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
+	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
+	// Client query builders; their filters are declared on the slow-route and
+	// workspace regression history routes.
+	"SlowRoutesOptions":                    true,
+	"WorkspaceRouteRegressionHistoryQuery": true,
 	// ADR-20261124094745: bodies of the consumer link path the gateway
 	// serves on an app's own host, not an apid route.
 	"LinkConsumerRequest":  true,
@@ -1001,6 +1008,7 @@ var dtoExclude = map[string]bool{
 	"ListPlatformTenantReconciliationReceiptsOptions": true, // client-only pagination query parameters, not a wire DTO
 	"ListPlatformTenantOffboardingReceiptsOptions":    true, // client-only pagination query parameters, not a wire DTO
 	"PlatformTenantActivityOptions":                   true, // client-only query parameters; the response DTOs are in the public spec
+	"ManagedPostgresRestoreDrillPlanRequest":          true, // typed query parameters; the plan response has a schema
 	"OperationMilestoneListOptions":                   true, // client-only milestone query selectors
 	"OperationListOptions":                            true, // client-only history query parameters; OperationListResponse is the wire DTO
 	"ExplainServiceBindingOptions":                    true, // client-only explanation query parameters; ServiceBindingExplanation is the wire DTO
@@ -1718,13 +1726,13 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 			t.Errorf("  missing in spec: %s", r)
 		}
 		for _, r := range extraInCode {
-			t.Errorf("  extra in code (not in spec): %s", r)
+			t.Errorf("  missing in code: %s", r)
 		}
 	}
 }
 
-// scanServerRoutes parses server.go and extracts every mux.HandleFunc /
-// mux.Handle call whose first argument is a route literal "METHOD /path".
+// scanServerRoutes extracts literal mux registrations and explicit request patterns
+// assigned by handlers that dispatch overlapping routes.
 func scanServerRoutes(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
@@ -1733,21 +1741,22 @@ func scanServerRoutes(path string) ([]string, error) {
 	}
 	var routes []string
 	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+		var pattern ast.Expr
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if ok && (sel.Sel.Name == "HandleFunc" || sel.Sel.Name == "Handle") && len(n.Args) > 0 {
+				pattern = n.Args[0]
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+				sel, ok := n.Lhs[0].(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "Pattern" {
+					pattern = n.Rhs[0]
+				}
+			}
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-			return true
-		}
-		if len(call.Args) == 0 {
-			return true
-		}
-		lit, ok := call.Args[0].(*ast.BasicLit)
+		lit, ok := pattern.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
@@ -1755,13 +1764,10 @@ func scanServerRoutes(path string) ([]string, error) {
 		if err != nil {
 			return true
 		}
-		// Format: "METHOD /path" from Go 1.22+ mux, or "/path" alone.
-		sp := strings.SplitN(s, " ", 2)
-		if len(sp) != 2 {
-			return true // just a path, no method — skip (rare)
+		method, path, ok := strings.Cut(s, " ")
+		if ok {
+			routes = append(routes, strings.ToUpper(method)+" "+path)
 		}
-		method, p := strings.ToUpper(sp[0]), sp[1]
-		routes = append(routes, method+" "+p)
 		return true
 	})
 	return routes, nil
@@ -1857,17 +1863,21 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
-		filepath.Join(root, "pkg", "api", "data_api_usage.go"),               // ADR-20261019102108 runtime usage reports and owner views.
-		filepath.Join(root, "pkg", "api", "data_api_change_events.go"),       // ADR-20261022121642 runtime change hook publications.
-		filepath.Join(root, "pkg", "api", "data_api_access.go"),              // ADR-20261016151947 access settings for live reads without a token.
-		filepath.Join(root, "pkg", "api", "data_api_inspection.go"),          // Data API inspection request and response.
-		filepath.Join(root, "pkg", "api", "data_api_contract_tasks.go"),      // ADR-20261027123814 Data API contract tasks.
-		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),             // ADR-20261031095954 runtime served by apid.
-		filepath.Join(root, "pkg", "api", "data_api_status.go"),              // ADR-20261022121642 amd 1: Data API status and change hook reports.
+		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
+		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
+		filepath.Join(root, "pkg", "api", "data_api_usage.go"),          // ADR-20261019102108 runtime usage reports and owner views.
+		filepath.Join(root, "pkg", "api", "data_api_change_events.go"),  // ADR-20261022121642 runtime change hook publications.
+		filepath.Join(root, "pkg", "api", "data_api_access.go"),         // ADR-20261016151947 access settings for live reads without a token.
+		filepath.Join(root, "pkg", "api", "data_api_inspection.go"),     // Data API inspection request and response.
+		filepath.Join(root, "pkg", "api", "data_api_contract_tasks.go"), // ADR-20261027123814 Data API contract tasks.
+		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),        // ADR-20261031095954 runtime served by apid.
+		filepath.Join(root, "pkg", "api", "data_api_status.go"),         // ADR-20261022121642 amd 1: Data API status and change hook reports.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
-		filepath.Join(root, "pkg", "api", "compose_process.go"),   // ADR-1337 Compose process overrides for prebuilt images.
-		filepath.Join(root, "pkg", "api", "compose_resources.go"), // ADR-20261023120000 Compose deploy resources and replicas.
-		filepath.Join(root, "pkg", "api", "secret_files.go"),      // ADR-20261023090000 Compose secrets written to /run/secrets.
+		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
+		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.
+		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
+		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2090,6 +2100,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "edge_rule_penalty.go"),               // rule penalty box (ADR-20261022105846)
 		filepath.Join(root, "pkg", "api", "conditions.go"),                      // resource conditions (ADR-20261030151810)
 		filepath.Join(root, "pkg", "api", "postgres_changes.go"),                // Postgres change workers (ADR-20261112140000)
+		filepath.Join(root, "pkg", "api", "app_egress_blocked.go"),              // an app's blocked outbound connections
 		filepath.Join(root, "pkg", "api", cliauthFile),
 		filepath.Join(root, "pkg", "api", "browser_approvals.go"),
 		filepath.Join(root, "pkg", "api", "source_review.go"),
@@ -2235,6 +2246,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "cache_check.go"),
+		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
+		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),
@@ -2346,6 +2360,14 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "route_lifecycle_history.go"),
 		filepath.Join(root, "pkg", "api", "route_health.go"),
 		filepath.Join(root, "pkg", "api", "route_monitor.go"),
+		filepath.Join(root, "pkg", "api", "route_monitor_regression.go"),
+		filepath.Join(root, "pkg", "api", "route_regression_evidence.go"),
+		filepath.Join(root, "pkg", "api", "route_regression_customer_impact.go"),
+		filepath.Join(root, "pkg", "api", "canary_impact.go"),
+		filepath.Join(root, "pkg", "api", "execution_path_history.go"),
+		filepath.Join(root, "pkg", "api", "release_efficiency.go"),
+		filepath.Join(root, "pkg", "api", "scenario_efficiency.go"),
+		filepath.Join(root, "pkg", "api", "slow_routes.go"),
 		filepath.Join(root, "pkg", "api", "route_client_errors.go"),
 		filepath.Join(root, "pkg", "api", "route_investigation.go"),
 		filepath.Join(root, "pkg", "api", "route_customers.go"),

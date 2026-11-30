@@ -52,6 +52,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/statelessshape"
@@ -516,6 +517,9 @@ func doctorCheckEnvRequiredForApp(path string, app *doctorAppEnv) doctorCheck {
 		return doctorCheck{Name: "env-required", Status: "ok"}
 	}
 	declared := loadDeclaredEnv(path)
+	for name := range manifestBindingEnv(path) {
+		declared[name] = true
+	}
 	if app.checked() {
 		for name := range app.Names {
 			declared[name] = true
@@ -926,6 +930,22 @@ func envRefDocumentationFile(path string) bool {
 // The legacy `.gregale/env.json` path is read as a fallback for
 // projects that pre-date the `env push` flow (the apid persistence
 // shape). Both paths union into the returned set.
+// manifestBindingEnv returns the variables gregale.yaml's database bindings
+// supply: a deploy binds each one, so code that reads DATABASE_URL (or a
+// binding's own `env:` key) is configured even though no .env names it. An
+// unreadable or invalid manifest adds nothing; deploy reports it separately.
+func manifestBindingEnv(path string) map[string]bool {
+	names := map[string]bool{}
+	m, ok, err := gregalemanifest.Load(path)
+	if err != nil || !ok || m == nil {
+		return names
+	}
+	for _, d := range m.Databases {
+		names[d.EffectiveEnvironmentKey()] = true
+	}
+	return names
+}
+
 func loadDeclaredEnv(path string) map[string]bool {
 	declared := map[string]bool{}
 	// 1. Modern path: `.env` (the customer-authored file).

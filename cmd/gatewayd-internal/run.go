@@ -3056,6 +3056,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// sides intentionally share deps.responseCache so a deploy or rule update
 	// invalidates the exact cache serving customer traffic.
 	handler.WithResponseCache(deps.responseCache)
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheWakeRefill(ctx, deps.pgStore)
+	}
 	if deps.declaredRoutesMatcher != nil {
 		// A nil pointer in the interface would defeat the handler's nil checks.
 		handler.WithDeclaredRouteMatcher(deps.declaredRoutesMatcher)
@@ -3692,6 +3695,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					ReferrerHost:                         row.ReferrerHost,
 					Country:                              row.Country,
 					WakeId:                               row.WakeID,
+					ExecutionPath:                        row.ExecutionPath,
+					ExecutionWakeId:                      row.ExecutionWakeID,
+					WakeWaitMs:                           int32(row.WakeWaitMS),
 					TraceInferred:                        row.TraceInferred,
 					PlatformRefusal:                      row.PlatformRefusal,
 					DeploymentPinned:                     row.DeploymentPinned,
@@ -3821,6 +3827,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"ring_size", 4096,
 			"flush_interval", 5*time.Second,
 			"apid_target", apidRTTarget)
+	}
+	if deps.pgStore != nil && deps.responseCache != nil {
+		handler.WithCacheStageLoader(deps.pgStore.ReadCommittedCacheStage)
+		handler.WithCacheCheckVerifier(deps.pgStore.ConsumeCacheCheck)
+		go watchCachePublications(ctx, deps.pgStore, handler, log)
+		if deps.trafficSession != nil {
+			go watchCacheStages(ctx, deps.pgStore, deps.responseCache, deps.trafficSession, log)
+		}
 	}
 
 	// SIGHUP = "drop in-memory rate-limit buckets". Operators use this after
@@ -4354,6 +4368,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			})
 			if strings.HasSuffix(r.URL.Path, "/streaming-cap") {
 				internalStreamingCapHandler(deps.edgeRulesMatcher, resolve, log).ServeHTTP(w, r)
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, "/cache-preflight") || strings.HasSuffix(r.URL.Path, "/cache-preflight/start") || strings.HasSuffix(r.URL.Path, "/cache-preflight/prepare") {
+				responseChecker.CachePreflight(w, r, handler)
 				return
 			}
 			if strings.HasSuffix(r.URL.Path, "/response-check") {

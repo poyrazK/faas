@@ -614,6 +614,7 @@ var routeExclude = map[string]bool{
 	// POST /v1/apps/{slug}/debug/requests/{req_id}/replay, exposed as
 	// ReplayAppDebugRequest in the Bearer-auth SDK.
 	"POST /dashboard/apps/{slug}/debug/requests/{req_id}/replay": true,
+	"GET /dashboard/apps/{slug}/postgres/rehearsals/{run}":       true, // Session-authenticated evidence linked from the GitHub check.
 
 	// Unified Failed Events actions are dashboard-only form posts protected
 	// by the session cookie and CSRF token. The public SDK does not model
@@ -1459,10 +1460,12 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/route-monitor/preview":                                       "PreviewRouteMonitor",
 	"GET /v1/apps/{slug}/route-monitor/report":                                         "GetRouteMonitorReport",
 	"GET /v1/apps/{slug}/route-monitor/incidents":                                      "ListRouteMonitorIncidents",
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}":                         "GetRouteRegressionEvidence",
 	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":                           "GetRouteMonitorIncident",
 	"GET /v1/apps/{slug}/route-health/gate":                                            "GetRouteHealthGate",
 	"PUT /v1/apps/{slug}/route-health/gate":                                            "SetRouteHealthGate",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}":                        "GetRouteHealthReport",
+	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/impact":                 "GetCanaryImpact",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/investigation":          "GetRouteHealthInvestigation",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history":                "ListRouteHealthHistory",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history/{decision_id}":  "GetRouteHealthHistoryEntry",
@@ -1557,6 +1560,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/outbound/integrations/{integration}/probe-policy":        "SetOutboundBindingProbePolicy",
 	"DELETE /v1/outbound/integrations/{integration}/probe-policy":     "DeleteOutboundBindingProbePolicy",
 	"POST /v1/deployments/{id}/promote-with-application-ack":          "PromoteDeploymentWithBindings",
+	"POST /v1/deployments/{id}/promote-with-prepared-cache":           "PromoteDeploymentWithPreparedCache",
 	"POST /v1/deployments/{id}/promote":                               "PromoteDeploymentWithBindings",
 	"GET /v1/apps/{slug}/bindings":                                    "GetAppBindingInventory",
 	"GET /v1/apps/{slug}/bindings/services/{service}/explanation":     "ExplainAppServiceBinding",
@@ -1703,6 +1707,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/dev/test-runs/{run_id}/postgres":                         "DeleteScenarioPostgres",
 	"POST /v1/dev/test-runs/{run_id}/suspend-resume":                     "BeginScenarioSuspendResume",
 	"GET /v1/dev/test-runs/{run_id}/suspend-resume":                      "GetScenarioSuspendResume",
+	"GET /v1/dev/test-runs/{run_id}/efficiency":                          "ScenarioEfficiency",
 	"DELETE /v1/dev/test-runs/{run_id}":                                  "DeleteScenarioTest",
 	"PUT /v1/dev/test-runs/{run_id}/chaos":                               "InjectScenarioTestChaos",
 	"DELETE /v1/dev/test-runs/{run_id}/chaos":                            "ClearScenarioTestChaos",
@@ -1722,6 +1727,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/deployment-aliases/{name}":                      "SetDeploymentAlias",
 	"DELETE /v1/apps/{slug}/deployment-aliases/{name}":                   "DeleteDeploymentAlias",
 	"GET /v1/apps/{slug}/deployments/{id}/summary":                       "GetAppDeploymentSummary",
+	"GET /v1/apps/{slug}/deployments/{id}/efficiency":                    "GetReleaseEfficiency",
 	"POST /v1/apps/{slug}/deployments/dev-source":                        "DeployDevSource",
 	"POST /v1/apps/{slug}/deployments/source-ref":                        "DeployFromSourceRef", // issue #739 / DEPLOY-PROV-4 / ADR-092; headless CI deploy
 	"GET /v1/projects":                                                   "ListProjects",
@@ -1940,6 +1946,16 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/postgres/databases/{id}":                                              "DeleteManagedPostgresDatabase",
 	"PUT /v1/postgres/databases/{id}/recovery-region":                                 "SetManagedPostgresRecoveryRegion",
 	"POST /v1/postgres/databases/{id}/restore":                                        "RestoreManagedPostgresDatabase",
+	"POST /v1/postgres/databases/{id}/restore-drill-runs":                             "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs":                              "ListManagedPostgresRestoreDrills",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}":                     "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/check":                        "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/plan":                         "PlanManagedPostgresRestoreDrill",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":         "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":          "ListManagedPostgresRestoreDrills",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/{run_id}": "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check":    "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan":     "PlanManagedPostgresRestoreDrill",
 	"POST /v1/postgres/databases/{id}/masked-branches":                                "CreateManagedPostgresMaskedBranch",
 	"POST /v1/postgres/databases/{id}/migration-check":                                "CheckManagedPostgresMigration",
 	"POST /v1/postgres/databases/{id}/migration":                                      "StartManagedPostgresMigration",
@@ -1993,6 +2009,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/postgres/cutovers/{id}/preflight":                                        "GetManagedPostgresCutoverPreflight",
 	"GET /v1/postgres/databases/{id}/connection-budget":                               "GetManagedPostgresConnectionBudget",
 	"GET /v1/apps/{slug}/data-api/connection-budget":                                  "GetAppDataAPIConnectionBudgets",
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}":                            "GetDataAPIPoolEvidence",
+	"POST /v1/apps/{slug}/postgres/rehearsals":                                        "StartPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                                   "GetPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}":                  "GetPostgresMigrationPullRequest",
 	"GET /v1/apps/{slug}/data-api/usage":                                              "GetAppDataAPIUsage",
 	"POST /v1/apps/{slug}/data-api/contract-tasks":                                    "CreateDataAPIContractTask",
 	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":                                "GetDataAPIContractTask",
@@ -2033,6 +2053,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/mcp-task-compatibility":                                   "GetAppMCPTaskCompatibilityReport",
 	"PUT /v1/apps/{slug}/mcp-task-compatibility":                                   "PutAppMCPTaskCompatibilityReport",
 	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                "RetryDeploymentMCPTaskHold",
+	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",         // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
 	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",    // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
 	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",           // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
 	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",           // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
@@ -2319,6 +2340,19 @@ var methodRouteMap = map[string]string{
 	"GET /v1/edge-rules/{id}":         "GetEdgeRule",
 	"PATCH /v1/edge-rules/{id}":       "UpdateEdgeRule",
 	"DELETE /v1/edge-rules/{id}":      "DeleteEdgeRule",
+
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-check":                            "CheckEdgeRuleCache",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                          "CreateCacheRefresh",
+	"GET /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                           "GetCacheRefresh",
+	"GET /v1/apps/{slug}/cache-refresh-plan":                                      "GetCacheDeployPlan",
+	"PUT /v1/apps/{slug}/cache-refresh-plan":                                      "SetCacheDeployPlan",
+	"PATCH /v1/apps/{slug}/cache-refresh-plan":                                    "SetCacheWakeRefillPause",
+	"GET /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                  "GetDeploymentCacheRefresh",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                 "RetryDeploymentCacheRefresh",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight":               "CheckDeploymentCache",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/start":         "StartDeploymentCacheCandidate",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/prepare":       "PrepareDeploymentCache",
+	"GET /v1/apps/{slug}/deployments/{deployment}/cache-preflight/edge-readiness": "GetDeploymentCacheStaging",
 	// ADR-961 §2 — rule-set versions and rollback.
 	"GET /v1/apps/{slug}/edge-rules/versions":           "ListEdgeRuleSetVersions",
 	"GET /v1/apps/{slug}/edge-rules/versions/{version}": "GetEdgeRuleSetVersion",
@@ -3029,17 +3063,21 @@ var methodRouteMap = map[string]string{
 	// to match the sibling per-app family (GetAppMetrics,
 	// GetAppSLO, GetAppRoutes) and use the DTO type name
 	// (AppUsageSummary) for the noun.
-	"GET /v1/apps/{slug}/wake-timeline":             "GetAppWakeTimeline",
-	"GET /v1/apps/{slug}/usage":                     "GetAppUsageSummary",
-	"GET /v1/apps/{slug}/analytics":                 "GetAppRequestAnalytics",
-	"GET /v1/apps/{slug}/analytics/timeseries":      "GetAppRequestAnalyticsTimeseries",
-	"GET /v1/apps/{slug}/analytics/route-customers": "GetAppRouteCustomerUsage",
-	"GET /v1/apps/{slug}/analytics/route-resources": "GetAppRouteResources",
-	"POST /v1/apps/{slug}/route-splits":             "CreateAppRouteSplit",
-	"GET /v1/apps/{slug}/route-splits":              "ListAppRouteSplits",
-	"GET /v1/apps/{slug}/route-splits/{id}":         "GetAppRouteSplit",
-	"DELETE /v1/apps/{slug}/route-splits/{id}":      "UndoAppRouteSplit",
-	"GET /v1/apps/{slug}/mcp-tool-insights":         "GetMCPToolInsights",
+	"GET /v1/apps/{slug}/wake-timeline":                    "GetAppWakeTimeline",
+	"GET /v1/apps/{slug}/usage":                            "GetAppUsageSummary",
+	"GET /v1/apps/{slug}/analytics":                        "GetAppRequestAnalytics",
+	"GET /v1/analytics/route-regressions":                  "ListWorkspaceRouteRegressions",
+	"GET /v1/analytics/slow-routes":                        "GetSlowRoutes",
+	"GET /v1/apps/{slug}/analytics/execution-paths":        "GetAppRequestExecutionPaths",
+	"GET /v1/apps/{slug}/analytics/execution-path-history": "GetAppExecutionPathHistory",
+	"GET /v1/apps/{slug}/analytics/timeseries":             "GetAppRequestAnalyticsTimeseries",
+	"GET /v1/apps/{slug}/analytics/route-customers":        "GetAppRouteCustomerUsage",
+	"GET /v1/apps/{slug}/analytics/route-resources":        "GetAppRouteResources",
+	"GET /v1/apps/{slug}/mcp-tool-insights":                "GetMCPToolInsights",
+	"POST /v1/apps/{slug}/route-splits":                    "CreateAppRouteSplit",
+	"GET /v1/apps/{slug}/route-splits":                     "ListAppRouteSplits",
+	"GET /v1/apps/{slug}/route-splits/{id}":                "GetAppRouteSplit",
+	"DELETE /v1/apps/{slug}/route-splits/{id}":             "UndoAppRouteSplit",
 
 	// ADR-127 / PR-A — production debugger data plane. The
 	// auto-derivation would produce GetAppsSlugDebugRequests
@@ -3287,6 +3325,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/network/private":         "GetAppPrivateNetworkAttachment",
 	"PUT /v1/apps/{slug}/network/private":         "SetAppPrivateNetworkAttachment",
 	"DELETE /v1/apps/{slug}/network/private":      "ClearAppPrivateNetworkAttachment",
+	"GET /v1/apps/{slug}/egress/blocked":          "GetAppBlockedEgress",
 	"GET /v1/networks":                            "ListPrivateNetworks",
 	"POST /v1/networks":                           "CreatePrivateNetwork",
 	"GET /v1/networks/{id}":                       "GetPrivateNetwork",

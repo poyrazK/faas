@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -297,6 +298,17 @@ func (m *MemStore) cloneEnvironmentIDLocked(projectID, slug string) (string, err
 	return "", fmt.Errorf("clone environment %q: %w", slug, ErrNotFound)
 }
 
+// cloneTargetEnvironmentIDLocked is the clone target's id for publication
+// checks: a target not created yet holds nothing, so it reads as "" and the
+// checks compare against no rows, as Postgres does.
+func (m *MemStore) cloneTargetEnvironmentIDLocked(projectID, slug string) (string, error) {
+	id, err := m.cloneEnvironmentIDLocked(projectID, slug)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	return id, err
+}
+
 // requireCloneConsumersCapturedLocked refuses a source whose environment
 // holds active consumers on project apps outside the captured workloads.
 func (m *MemStore) requireCloneConsumersCapturedLocked(projectID, environmentID string, captured map[string]bool) error {
@@ -380,7 +392,7 @@ func (m *MemStore) copyCapturedConsumersLocked(clone ProjectEnvironmentClone, ta
 }
 
 func (m *MemStore) verifyCloneConsumerPublicationLocked(op ProjectEnvironmentCloneOperation, records []projectCloneWorkloadRecord) error {
-	environmentID, err := m.cloneEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
+	environmentID, err := m.cloneTargetEnvironmentIDLocked(op.ProjectID, op.TargetEnvironment)
 	if err != nil {
 		return err
 	}

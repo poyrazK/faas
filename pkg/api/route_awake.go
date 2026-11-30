@@ -6,7 +6,7 @@ const (
 	RouteAwakePatternIrregular = "irregular"
 
 	// RouteAwakeSuggestEdgeCache: the route is anonymous, cacheable GET/HEAD
-	// traffic; a cached response never wakes the app.
+	// traffic; a fresh cache hit skips the app.
 	RouteAwakeSuggestEdgeCache = "edge_cache"
 	// RouteAwakeSuggestCallLessOften: a client calls the route more often
 	// than the idle timeout, so the app never parks.

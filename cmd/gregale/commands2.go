@@ -31,6 +31,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issues"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/secretscan"
 	"github.com/onebox-faas/faas/pkg/simpleapp"
@@ -2437,6 +2438,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// CreateApp, upload, deployment, or other write is allowed after the
 	// authenticated client is acquired.
 	dryRun := fs.Bool("dry-run", false, "run deploy preflight without uploading or changing remote state")
+	postgresCapacity := fs.Bool("postgres-capacity", false, "review PostgreSQL rollout overlap with a single-app dry run")
+	postgresPoolMax := fs.Int64("postgres-pool-max", 0, "candidate connections per replica per bound database for the PostgreSQL rollout check")
 	explainFiles := fs.Bool("explain-files", false, "with --dry-run, inspect local payload files and exclusion rules without login or remote calls")
 	// --plan is the local, no-auth preview for the simple stateless app path.
 	// Unlike --dry-run/--diff it does not compare remote state or call apid; it
@@ -2538,6 +2541,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			*image != "" || *repo != "" || *simplePlan || *dryRun || *diff || *serverDiff || *explainFiles {
 			return printErr("Invalid upload retry", errors.New("--resume-upload-id requires a directory deploy with its original idempotency key"))
 		}
+	}
+	if explicit["postgres-pool-max"] {
+		if *postgresPoolMax < 1 || *postgresPoolMax > api.PostgresPoolMaxAccepted {
+			return printErr("Invalid --postgres-pool-max", fmt.Errorf("must be between 1 and %d", api.PostgresPoolMaxAccepted))
+		}
+		*postgresCapacity = true
+	}
+	if *postgresCapacity && (*explainFiles || *simplePlan || *githubSnippet || *repo != "" || (!*dryRun && !*diff && !*serverDiff)) {
+		return printErr("Invalid PostgreSQL capacity flags", errors.New("--postgres-capacity and --postgres-pool-max require an authenticated single-app deploy preview"))
 	}
 	if *explainFiles {
 		return cmdDeploySourceFiles(ctx, deploySourceFilesOptions{path: *sourcePath, source: *sourceMode, worktree: *worktree,
@@ -2658,6 +2670,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// through to the single-app upload path and were ignored.
 	projectRequested := *deployOnly != "" || *deployExclude != "" ||
 		*deployPersistExclude || *deployShowAffected || explicit["project-slug"] || *projectDeploy
+	if *postgresCapacity && projectRequested {
+		return printErr("Invalid PostgreSQL capacity flags", errors.New("the rollout capacity check requires a single-app deploy preview"))
+	}
 	if *resumeUploadID != "" && (projectRequested || developerSync != nil) {
 		return printErr("Invalid upload retry", errors.New("--resume-upload-id requires a single app upload"))
 	}
@@ -4201,6 +4216,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		deploymentPreviewTargetSources(opts.Preview, contextDir, *name != "", explicit["environment"])
 		opts.TargetLinked = sourceLinkedTo(contextDir, slug)
 		opts.BuildPlan = buildPreviewBuildPlan(sourceDir, resolvedShape, deployRuntime, deployHandler, sourceSHA256, *image != "", *dockerfile)
+		if *postgresCapacity {
+			var commit string
+			if gitArchivePath != "" && prov != nil {
+				commit = prov.SHA
+			}
+			candidate := postgresdiagnosis.NewRolloutCandidate(*image, sourceSHA256, commit)
+			opts.PostgresCandidate, opts.PostgresPoolMax = &candidate, *postgresPoolMax
+		}
 		opts.TrafficPercent = optTrafficPercent(*trafficPercent)
 		opts.Canary = canarySpec
 		opts.Workflows = previewWorkflows
@@ -4543,6 +4566,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		if *createOnly {
 			if err := deployManifestPostgresBindings(ctx, client, slug, sourceDir, *environment); err != nil {
+				printPostgresDeployBindingDiagnosis(ctx, client, osStderr, slug, err)
 				return printErr("Manifest database bindings failed", err)
 			}
 			if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
@@ -4572,6 +4596,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		appURL = deploymentAppURL(ctx, client, slug)
 	}
 	if err := deployManifestPostgresBindings(ctx, client, slug, sourceDir, *environment); err != nil {
+		printPostgresDeployBindingDiagnosis(ctx, client, osStderr, slug, err)
 		return printErr("Manifest database bindings failed", err)
 	}
 	if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
@@ -5820,8 +5845,8 @@ func printCanaryProgress(live []api.DeploymentResponse) {
 		if d.CanaryTotalSteps <= 0 || d.RolloutState != "pending" && d.RolloutState != "rolling_out" {
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "Canary %s is rolling out at canary_step=%d (step %d of %d). Advance it with:\n  %s deployment advance %s --expected-step %d\n",
-			deploymentLabel(d), d.CanaryStep, d.CanaryStep+1, d.CanaryTotalSteps, recoveryCLI(), recoveryArgument(d.ID), d.CanaryStep)
+		_, _ = fmt.Fprintf(osStdout, "Canary %s is rolling out at canary_step=%d (step %s). Advance it with:\n  %s deployment advance %s --expected-step %d\n",
+			deploymentLabel(d), d.CanaryStep, api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps), recoveryCLI(), recoveryArgument(d.ID), d.CanaryStep)
 	}
 }
 
@@ -8733,6 +8758,7 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	code := renderDeployFailure(d)
 	printBuildFailureExcerpt(ctx, c, os.Stderr, appSlug, d)
 	if c != nil {
+		printPostgresReleaseDiagnosis(ctx, c, os.Stderr, appSlug, d)
 		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
 	}
 	return code

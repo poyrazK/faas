@@ -357,6 +357,7 @@ func cmdEdgeRulesCreate(args []string) int {
 	var cacheVaryOn, cacheMethods multiFlag
 	cacheMaxAge := fs.Int("cache-max-age-seconds", 0, "kind=cache: fresh window in seconds (default 60; max 3600)")
 	cacheStaleWhileRevalidate := fs.Int("cache-stale-while-revalidate-seconds", 0, "kind=cache: serve stale while a background refresh runs (default 0; max 300)")
+	cacheRefreshOnlyWhenAwake := fs.Bool("cache-refresh-only-when-awake", false, "kind=cache: refresh only on a running instance; requires stale-while-revalidate and stale-if-error 0")
 	cacheStaleIfError := fs.Int("cache-stale-if-error-seconds", api.ResponseCacheDefaultStaleIfErrorSeconds, "kind=cache: stale-on-error window in seconds (default 300; 0 disables; max 300)")
 	fs.Var(&cacheVaryOn, "cache-vary-on", "kind=cache: header to vary on (Accept-Language|Accept-Encoding; repeat)")
 	fs.Var(&cacheMethods, "cache-methods", "kind=cache: cacheable method (GET|HEAD; repeat; default GET,HEAD)")
@@ -517,6 +518,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		ThrottleCountStatuses:             []string(throttleCountStatuses),
 		CacheMaxAgeSeconds:                *cacheMaxAge,
 		CacheStaleWhileRevalidateSeconds:  *cacheStaleWhileRevalidate,
+		CacheRefreshOnlyWhenAwake:         *cacheRefreshOnlyWhenAwake,
 		CacheStaleIfErrorSeconds:          *cacheStaleIfError,
 		CacheVaryOn:                       cacheVaryOn,
 		CacheMethods:                      cacheMethods,
@@ -765,7 +767,7 @@ func cmdEdgeRulesGet(args []string) int {
 // passed with empty value" (send zero value). The triple-state
 // enabled flag is tracked via an enabledSet boolean.
 func cmdEdgeRulesUpdate(args []string) int {
-	flags, positional := splitArgsForFlags(args, "enable", "disable", "clear-match-headers", "cors-allow-credentials", "validate-apply-while-streaming", "validate-reject-unknown-fields", "retry-allow-non-idempotent", "jwt-require-exp", "clear-expiry", "clear-match", "clear-penalty", "template")
+	flags, positional := splitArgsForFlags(args, "enable", "disable", "clear-match-headers", "cors-allow-credentials", "validate-apply-while-streaming", "validate-reject-unknown-fields", "retry-allow-non-idempotent", "cache-refresh-only-when-awake", "jwt-require-exp", "clear-expiry", "clear-match", "clear-penalty", "template")
 	args = append(flags, positional...)
 	fs := newFlagSet("edge-rules update", flag.ContinueOnError)
 	// --app is accepted like on create; the rule id alone selects the rule,
@@ -872,6 +874,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 	var cacheVaryOn, cacheMethods multiFlag
 	cacheMaxAge := fs.Int("cache-max-age-seconds", 0, "kind=cache: new fresh window in seconds (max 3600)")
 	cacheStaleWhileRevalidate := fs.Int("cache-stale-while-revalidate-seconds", 0, "kind=cache: new stale-while-revalidate window in seconds (max 300)")
+	cacheRefreshOnlyWhenAwake := fs.Bool("cache-refresh-only-when-awake", false, "kind=cache: refresh only on a running instance; requires stale-while-revalidate and stale-if-error 0")
 	cacheStaleIfError := fs.Int("cache-stale-if-error-seconds", api.ResponseCacheDefaultStaleIfErrorSeconds, "kind=cache: new stale-on-error window in seconds (default 300; 0 disables; max 300)")
 	fs.Var(&cacheVaryOn, "cache-vary-on", "kind=cache: header to vary on (Accept-Language|Accept-Encoding; repeat)")
 	fs.Var(&cacheMethods, "cache-methods", "kind=cache: cacheable method (GET|HEAD; repeat)")
@@ -1095,6 +1098,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			ThrottleCountStatuses:             []string(throttleCountStatuses),
 			CacheMaxAgeSeconds:                *cacheMaxAge,
 			CacheStaleWhileRevalidateSeconds:  *cacheStaleWhileRevalidate,
+			CacheRefreshOnlyWhenAwake:         *cacheRefreshOnlyWhenAwake,
 			CacheStaleIfErrorSeconds:          *cacheStaleIfError,
 			CacheVaryOn:                       cacheVaryOn,
 			CacheMethods:                      cacheMethods,
@@ -1316,6 +1320,7 @@ type edgeRuleActionInputs struct {
 	// structural checks (positive, ≤ ResponseCacheMaxAgeMaxSeconds)
 	// so the local error mirrors the server's.
 	CacheMaxAgeSeconds               int
+	CacheRefreshOnlyWhenAwake        bool
 	CacheStaleWhileRevalidateSeconds int
 	CacheStaleIfErrorSeconds         int
 	CacheVaryOn                      []string
@@ -1586,18 +1591,13 @@ func buildEdgeRuleAction(kind string, in edgeRuleActionInputs) (json.RawMessage,
 		a := api.EdgeRuleCacheAction{
 			MaxAgeSeconds:               in.CacheMaxAgeSeconds,
 			StaleWhileRevalidateSeconds: in.CacheStaleWhileRevalidateSeconds,
+			RefreshOnlyWhenAwake:        in.CacheRefreshOnlyWhenAwake,
 			StaleIfErrorSeconds:         in.CacheStaleIfErrorSeconds,
 			VaryOn:                      in.CacheVaryOn,
 			Methods:                     in.CacheMethods,
 		}
-		// CLI-side default for max_age_seconds (flag == 0). The
-		// server's EdgeRuleCacheAction.Validate does NOT default
-		// stale_if_error_seconds — 0 means "disable stale-on-error"
-		// per the spec. Its 300-s default lives in the flag
-		// definitions instead, so omitting the flag still gives 300
-		// while an explicit 0 reaches the server and disables it.
-		if a.MaxAgeSeconds == 0 {
-			a.MaxAgeSeconds = api.ResponseCacheDefaultMaxAgeSeconds
+		if problem := a.Validate(); problem != nil {
+			return nil, errToError(problem)
 		}
 		return marshalAction(a)
 	case "budget":
@@ -2006,7 +2006,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		// silently skipped the action rebuild and sent a metadata-only
 		// PATCH. Kept alongside the budget/maintenance entries below.
 		"geo-allow", "geo-deny",
-		"cache-max-age-seconds", "cache-stale-while-revalidate-seconds", "cache-stale-if-error-seconds",
+		"cache-max-age-seconds", "cache-stale-while-revalidate-seconds", "cache-stale-if-error-seconds", "cache-refresh-only-when-awake",
 		"cache-vary-on", "cache-methods",
 		"budget-ms", "total-deadline-ms", "budget-allow-override-header",
 		"retry-max-attempts", "retry-allow-non-idempotent", "retry-min-remaining-ms", "retry-backoff-ms",

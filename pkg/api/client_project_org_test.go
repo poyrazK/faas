@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -13,7 +16,7 @@ func TestOrgRoute(t *testing.T) {
 		{name: "personal app create", method: "POST", path: "/v1/apps", want: "/v1/apps"},
 		{name: "personal plan", method: "PATCH", path: "/v1/account/plan", want: "/v1/account/plan"},
 		{name: "app create", org: "acme", method: "POST", path: "/v1/apps", want: "/v1/orgs/acme/apps"},
-		{name: "app list stays", org: "acme", method: "GET", path: "/v1/apps", want: "/v1/apps"},
+		{name: "personal app list refused (ListApps reads the organization list)", org: "acme", method: "GET", path: "/v1/apps?selector=team%3Dweb", refused: true},
 		{name: "app-scoped stays", org: "acme", method: "POST", path: "/v1/apps/shop/deployments", want: "/v1/apps/shop/deployments"},
 		{name: "bucket create", org: "acme", method: "POST", path: "/v1/apps/shop/buckets", want: "/v1/orgs/acme/apps/shop/buckets"},
 		{name: "plan", org: "acme", method: "PATCH", path: "/v1/account/plan", want: "/v1/orgs/acme/plan"},
@@ -88,5 +91,30 @@ func TestProjectRoute(t *testing.T) {
 				t.Fatalf("projectRoute(%q) = %q, %v; want %q", tt.path, got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestListAppsUnderOrgReadsTheOrganization pins ADR-20261128120000: under
+// --org the app list is the organization's, URL included, not the apps the
+// caller created.
+func TestListAppsUnderOrgReadsTheOrganization(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(OrgAppListResponse{Apps: []OrgAppSummary{
+			{ID: "app-1", Slug: "teammate-api", Type: "app", Status: "active", URL: "https://teammate-api.example"},
+		}})
+	}))
+	defer srv.Close()
+	apps, err := NewClient(srv.URL, "fp_live_x").WithProjectOrganization("acme").ListApps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0] != "/v1/orgs/acme/apps" {
+		t.Fatalf("requests = %v, want the organization's app list", paths)
+	}
+	if len(apps) != 1 || apps[0].Slug != "teammate-api" || apps[0].URL != "https://teammate-api.example" {
+		t.Fatalf("apps = %+v", apps)
 	}
 }

@@ -1,5 +1,7 @@
 package gateway
 
+// adr: 20261126190000
+
 import (
 	"context"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestStaleWhileWaking_ServesAndCounts(t *testing.T) {
@@ -104,6 +107,11 @@ func TestStaleWhileWaking_StartsWakeAndRefreshes(t *testing.T) {
 		if state == "fresh" && entry != nil && string(entry.body) == "hello from app" {
 			if got := atomic.LoadInt32(&b.admits); got != 1 {
 				t.Fatalf("wake admits = %d, want 1", got)
+			}
+			for _, outcome := range []string{cacheActivityRefreshWake, cacheActivityOriginRequest} {
+				if got := testutil.ToFloat64(h.metrics.responseCacheRuleActivity.WithLabelValues(app.ID, rule.ID, outcome)); got != 1 {
+					t.Errorf("cache activity %s = %g, want 1", outcome, got)
+				}
 			}
 			return
 		}

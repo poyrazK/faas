@@ -114,7 +114,7 @@ func (m *MemStore) AdmitScheduledWorkflow(_ context.Context, appID, deploymentID
 	for _, run := range m.workflowRuns {
 		if run.AppID == appID && (run.Status == WorkflowRunStatusPending || run.Status == WorkflowRunStatusRunning || run.Status == WorkflowRunStatusAwaitingEvent) {
 			admission.add(run.Status)
-			if run.WorkflowName == name {
+			if run.WorkflowName == name && m.workflowRunLaneLocked(run.DeploymentID) == "" {
 				named++
 			}
 		}
