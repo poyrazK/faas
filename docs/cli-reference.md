@@ -3047,7 +3047,7 @@ Change an app&#39;s settings
 | `--no-require-authn` | disable the per-deployment token requirement |  |
 | `--platform-tenant-required` | require verified customer identity on app traffic (Hobby and above) |  |
 | `--no-platform-tenant-required` | allow app traffic without verified customer identity |  |
-| `--maintenance` | put every request into 503 maintenance mode; queued, async and cron deliveries wait until it is off |  |
+| `--maintenance` | answer every request 503; deliveries wait |  |
 | `--no-maintenance` | resume normal request handling |  |
 | `--streaming-enabled` | enable streamed responses (plan eligibility is checked by the API) |  |
 | `--no-streaming-enabled` | use buffered responses |  |
@@ -3327,7 +3327,7 @@ Check observed network health without sending probe traffic
 
 #### app network blocked
 
-List outbound connections the egress policy blocked, with why and how to allow each
+List blocked outbound connections, with why and how to allow each
 
 `gregale app network blocked [--since <DURATION>] [--limit <N>] [<app>]`
 

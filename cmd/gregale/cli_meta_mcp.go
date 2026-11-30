@@ -303,7 +303,8 @@ func mcpCLICommand() cliCommand {
 		}},
 		{Name: "contract", Short: "Show a listed server's tool contract and allow breaking deploys", Subcommands: []cliSub{
 			{Name: "show", Short: "Show the contract, recent deploy checks and open overrides", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
-			{Name: "allow", Short: "Let the next breaking, scan-flagged or behavior-failing production deploy ship", Notes: []string{
+			{Name: "allow", Short: "Let the next flagged production deploy ship", Notes: []string{
+				"Flagged means breaking, flagged by the scan, or failing a behavior check.",
 				"Customers get the mcp.contract.changed webhook and see the change on the listing page once it is live.",
 				"Use it before a git push or gregale deploy; gregale mcp server deploy --allow-breaking --reason does both.",
 			}, Flags: []cliFlag{
