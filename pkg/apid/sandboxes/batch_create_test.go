@@ -60,10 +60,10 @@ func TestBatchCreateIsAllOrNothing(t *testing.T) {
 	f := newFixture(t)
 	f.h.Persistent = true
 	idx := api.PlanPro.PlanIndex()
-	// Room for 5 more queued sessions; a batch of 6 admits none.
-	f.store.queued = api.AgentRunQueuedPerAccount[idx] - 5
+	// Room for 2 more queued sessions; a batch of 3 admits none.
+	f.store.queued = api.AgentRunQueuedPerAccount[idx] - 2
 	var p api.Problem
-	if code := f.call(t, f.h.BatchCreate, pro(), http.MethodPost, "/v1/sandboxes:batch_create", `{"count":6,"preset":"codex"}`, "", &p); code != http.StatusTooManyRequests ||
+	if code := f.call(t, f.h.BatchCreate, pro(), http.MethodPost, "/v1/sandboxes:batch_create", `{"count":3,"preset":"codex"}`, "", &p); code != http.StatusTooManyRequests ||
 		p.Code != api.CodeAgentLimit {
 		t.Fatalf("a batch over the queued cap = %d %+v", code, p)
 	}
@@ -71,9 +71,15 @@ func TestBatchCreateIsAllOrNothing(t *testing.T) {
 		t.Fatalf("a refused batch left %d sessions, audits %v", len(f.store.sessions), f.audits)
 	}
 	f.store.queued = 0
-	body := fmt.Sprintf(`{"count":%d,"preset":"codex","kind":"persistent"}`, api.SandboxPersistentMax[idx]+1)
+	// Room for 2 more persistent sessions; a batch of 3 admits none.
+	held := api.SandboxPersistentMax[idx] - 2
+	for range held {
+		f.store.sessions = append(f.store.sessions, agentstore.Sandbox{AccountID: account, Kind: agentstore.SandboxPersistent,
+			State: agentstore.SandboxReady})
+	}
+	body := `{"count":3,"preset":"codex","kind":"persistent"}`
 	if code := f.call(t, f.h.BatchCreate, pro(), http.MethodPost, "/v1/sandboxes:batch_create", body, "", &p); code != http.StatusForbidden ||
-		p.Code != api.CodeAgentLimit || len(f.store.sessions) != 0 {
+		p.Code != api.CodeAgentLimit || len(f.store.sessions) != held {
 		t.Fatalf("a batch over the persistent cap = %d %+v, %d sessions", code, p, len(f.store.sessions))
 	}
 }

@@ -88,9 +88,9 @@ The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` a
 
 ## Batch create
 
-`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 10, Pro 50, Scale 100).
+`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
 
-In the clients: `Sandbox.createMany(20, 'base', opts)` (TypeScript) and `Sandbox.create_many(20, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(20, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 20` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
 
 ## TCP ports
 

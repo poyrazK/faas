@@ -189,7 +189,11 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	if sandboxes == nil {
 		close(sandboxDone)
 	} else {
-		sandboxSupervisor, err = startSandboxTCP(tcpCtx, log, sandboxes, nodes, supervisor.BindHost, refreshInterval, sandboxDone)
+		// The ports are open to anyone, so they take the app listeners'
+		// node-wide, per-account, idle and byte limits.
+		sandboxSupervisor, err = startSandboxTCP(tcpCtx, log, sandboxes, nodes, sandboxTCPConfig{bindHost: supervisor.BindHost,
+			refresh: refreshInterval, maxConnections: maxConnections, maxConnectionsPerAccount: maxConnectionsPerAccount,
+			limits: sandboxtcp.Limits{IdleTimeout: idleTimeout, MaxBytes: maxBytes}}, sandboxDone)
 		if err != nil {
 			tcpCancel()
 			<-serveDone
@@ -218,24 +222,35 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	}, nil
 }
 
+// sandboxTCPConfig is the sandbox supervisor's binding and limits.
+type sandboxTCPConfig struct {
+	bindHost                 string
+	refresh                  time.Duration
+	maxConnections           int
+	maxConnectionsPerAccount int
+	limits                   sandboxtcp.Limits
+}
+
 // startSandboxTCP serves sandbox sessions' public TCP ports until ctx ends,
 // closing done then, and returns once their initial snapshot is bound. It
 // keeps no TCP metrics of its own, so the app listeners' TLS gauges stay
 // theirs.
 func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp.Store, nodes *gateway.NodeClientCache,
-	bindHost string, refresh time.Duration, done chan struct{}) (*tcpd.Supervisor, error) {
+	cfg sandboxTCPConfig, done chan struct{}) (*tcpd.Supervisor, error) {
 	listeners := &sandboxtcp.Listeners{Store: sandboxes}
 	ready := make(chan struct{})
 	result := make(chan error, 1)
 	supervisor := &tcpd.Supervisor{
 		Listen:          wire.ListenInherited,
-		BindHost:        bindHost,
-		Source:          listeners,
-		Routes:          listeners,
-		Targets:         &sandboxtcp.Targets{Store: sandboxes},
-		Forwarder:       &sandboxtcp.Forwarder{Nodes: nodes},
-		RefreshInterval: refresh,
-		OnReady:         func() { close(ready) },
+		BindHost:                 cfg.bindHost,
+		Source:                   listeners,
+		Routes:                   listeners,
+		Targets:                  &sandboxtcp.Targets{Store: sandboxes},
+		Forwarder:                &sandboxtcp.Forwarder{Nodes: nodes, Limits: cfg.limits},
+		RefreshInterval:          cfg.refresh,
+		MaxConnections:           cfg.maxConnections,
+		MaxConnectionsPerAccount: cfg.maxConnectionsPerAccount,
+		OnReady:                  func() { close(ready) },
 		OnError:         func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) },
 	}
 	go func() {
@@ -248,7 +263,7 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 	}()
 	select {
 	case <-ready:
-		log.Info("gatewayd-public: sandbox public TCP ports enabled", "bind_host", bindHost)
+		log.Info("gatewayd-public: sandbox public TCP ports enabled", "bind_host", cfg.bindHost)
 		return supervisor, nil
 	case err := <-result:
 		if err == nil {

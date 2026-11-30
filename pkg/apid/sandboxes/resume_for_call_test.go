@@ -113,3 +113,38 @@ func TestResumeForCallOfAStartingSessionAnswersItsState(t *testing.T) {
 		t.Fatalf("ResumeForCall = %+v, %v", got, err)
 	}
 }
+
+// Two calls race to resume one paused session: the one whose resume finds
+// it already resuming answers that state, not "gone"; one that finds it
+// running again gets its token; only an ended one takes no calls.
+func TestResumeForCallRaceAnswersTheStateNow(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		moved func(*agentstore.Sandbox)
+		state string
+		token bool
+		gone  bool
+	}{
+		{"resuming", func(s *agentstore.Sandbox) { s.State = agentstore.SandboxResuming }, agentstore.SandboxResuming, false, false},
+		{"running again", func(s *agentstore.Sandbox) {
+			s.State, s.NodeID, s.InstanceID = agentstore.SandboxReady, "node-b", "vm-2"
+		}, agentstore.SandboxReady, true, false},
+		{"closed", func(s *agentstore.Sandbox) { s.State = agentstore.SandboxClosed }, "", false, true},
+	} {
+		f := newFixture(t)
+		sb, s := persistentSession(t, f)
+		now := f.now
+		s.State, s.PausedAt = agentstore.SandboxPaused, &now
+		f.store.resumeRace = tc.moved
+		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+		if tc.gone {
+			if !errors.Is(err, sandboxes.ErrCallGone) {
+				t.Errorf("%s: %+v, %v; want gone", tc.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got.State != tc.state || (got.Token != "") != tc.token {
+			t.Errorf("%s: %+v, %v", tc.name, got, err)
+		}
+	}
+}

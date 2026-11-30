@@ -58,7 +58,12 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 			return CallState{}, ErrResumeOff
 		}
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
-		if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxNotPausable) {
+		if errors.Is(err, agentstore.ErrSandboxNotPausable) {
+			// Another call's resume, or agentd, moved the session on
+			// since it was read: answer where it stands now.
+			return h.callStateAfterRace(ctx, acct, sandboxID)
+		}
+		if errors.Is(err, agentstore.ErrNotFound) {
 			return CallState{}, ErrCallGone
 		}
 		if errors.Is(err, agentstore.ErrSandboxPlanNoPersistent) {
@@ -72,15 +77,37 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 				"preset": sb.Preset, "implicit": true})
 		}
 		return CallState{State: resumed.State}, nil
-	case agentstore.SandboxReady, agentstore.SandboxFrozen:
-		if sb.NodeID == "" || sb.InstanceID == "" {
-			break
-		}
-		v := h.view(acct, sb, true)
-		if v.Token == "" || v.TokenExpiresAt == nil {
-			return CallState{}, errors.New("sandboxes: sign a session token")
-		}
-		return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
 	}
-	return CallState{State: sb.State}, nil
+	return h.runningCallState(acct, sb)
+}
+
+// callStateAfterRace reads a session whose resume found it no longer
+// paused. Only an ended, closing or vanished one takes no calls; one
+// resuming or running again answers its state, so the gateway keeps waiting
+// instead of telling its caller the session is gone.
+func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
+	sb, err := h.Store.Sandbox(ctx, acct.ID, sandboxID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return CallState{}, ErrCallGone
+	}
+	if err != nil {
+		return CallState{}, err
+	}
+	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
+		return CallState{}, ErrCallGone
+	}
+	return h.runningCallState(acct, sb)
+}
+
+// runningCallState answers a fresh token for a session on a VM, and its
+// state alone otherwise.
+func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox) (CallState, error) {
+	if (sb.State != agentstore.SandboxReady && sb.State != agentstore.SandboxFrozen) || sb.NodeID == "" || sb.InstanceID == "" {
+		return CallState{State: sb.State}, nil
+	}
+	v := h.view(acct, sb, true)
+	if v.Token == "" || v.TokenExpiresAt == nil {
+		return CallState{}, errors.New("sandboxes: sign a session token")
+	}
+	return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
 }

@@ -44,6 +44,9 @@ type fakeStore struct {
 	// resumeErr fails ResumeSandbox, as the store refuses a plan without
 	// persistent sessions.
 	resumeErr error
+	// resumeRace, when set, moves the session on (as a concurrent resume
+	// or agentd would) before ResumeSandbox finds it no longer paused.
+	resumeRace func(*agentstore.Sandbox)
 	// snapshots are persisted workspaces, newest first.
 	snapshots []agentstore.SandboxSnapshot
 	// ports are exposed ports by session.
@@ -245,6 +248,16 @@ func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmis
 func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
 	if f.resumeErr != nil {
 		return agentstore.Sandbox{}, f.resumeErr
+	}
+	if f.resumeRace != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		i, err := f.find(accountID, id)
+		if err != nil {
+			return agentstore.Sandbox{}, err
+		}
+		f.resumeRace(&f.sessions[i])
+		return f.sessions[i], agentstore.ErrSandboxNotPausable
 	}
 	return f.pauseOrResume(accountID, id, false)
 }

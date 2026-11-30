@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -23,9 +24,6 @@ import (
 )
 
 const (
-	// tcpPingInterval keeps an idle tunnel's intermediaries (Cloudflare
-	// drops a WebSocket quiet for 100 s) from closing it.
-	tcpPingInterval = 30 * time.Second
 	// tcpWriteTimeout bounds one WebSocket write.
 	tcpWriteTimeout = 10 * time.Second
 	// tcpReadBytes is one read from the guest port, within a frame.
@@ -114,7 +112,7 @@ func (h *Handler) tcpTunnel(w http.ResponseWriter, r *http.Request) {
 			websocket.FormatCloseMessage(websocket.CloseProtocolError, "subprotocol "+api.SandboxTCPSubprotocol+" required"), time.Now().Add(tcpWriteTimeout))
 		return
 	}
-	splice(ws, conn)
+	splice(ws, conn, h.tcpTiming.withDefaults())
 }
 
 // dialPort opens a port_connect call within the session's tunnel cap.
@@ -141,9 +139,35 @@ func (h *Handler) dialPort(ctx context.Context, c sandboxtoken.Claims, port int)
 	return conn, nil
 }
 
+// tcpTiming paces a tunnel. ping keeps an idle tunnel's intermediaries
+// (Cloudflare drops a WebSocket quiet for 100 s) from closing it; peer is
+// how long the client may stay silent, pongs included, before the tunnel is
+// taken for dead and its slot freed; closeReply bounds the wait for the
+// client's answer to the gateway's close. The zero value is the defaults;
+// tests shorten them per handler.
+type tcpTiming struct {
+	ping, peer, closeReply time.Duration
+}
+
+func (t tcpTiming) withDefaults() tcpTiming {
+	if t.ping <= 0 {
+		t.ping = 30 * time.Second
+	}
+	if t.peer <= 0 {
+		t.peer = 3 * t.ping
+	}
+	if t.closeReply <= 0 {
+		t.closeReply = 5 * time.Second
+	}
+	return t
+}
+
 // splice relays the WebSocket and the guest port until both directions are
-// done or either side fails.
-func splice(ws *websocket.Conn, conn *sandboxstream.Conn) {
+// done or either side fails. A client silent past timing.peer, a failed
+// ping, or a client that does not answer the gateway's close within
+// timing.closeReply ends the tunnel, so a dead client never holds the
+// session's slot.
+func splice(ws *websocket.Conn, conn *sandboxstream.Conn, timing tcpTiming) {
 	var wmu sync.Mutex
 	write := func(kind int, data []byte) error {
 		wmu.Lock()
@@ -151,10 +175,20 @@ func splice(ws *websocket.Conn, conn *sandboxstream.Conn) {
 		_ = ws.SetWriteDeadline(time.Now().Add(tcpWriteTimeout))
 		return ws.WriteMessage(kind, data)
 	}
+	var closing atomic.Bool
+	alive := func() {
+		if !closing.Load() {
+			_ = ws.SetReadDeadline(time.Now().Add(timing.peer))
+		}
+	}
+	alive()
+	ws.SetPongHandler(func(string) error { alive(); return nil })
 	closeWith := func(code int, reason string) {
+		closing.Store(true)
 		wmu.Lock()
 		defer wmu.Unlock()
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(tcpWriteTimeout))
+		_ = ws.SetReadDeadline(time.Now().Add(timing.closeReply))
 	}
 	done := make(chan struct{})
 	// Guest to client. The port's end closes the WebSocket.
@@ -183,7 +217,7 @@ func splice(ws *websocket.Conn, conn *sandboxstream.Conn) {
 	}()
 	// Keepalive.
 	go func() {
-		t := time.NewTicker(tcpPingInterval)
+		t := time.NewTicker(timing.ping)
 		defer t.Stop()
 		for {
 			select {
@@ -194,6 +228,9 @@ func splice(ws *websocket.Conn, conn *sandboxstream.Conn) {
 				err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(tcpWriteTimeout))
 				wmu.Unlock()
 				if err != nil {
+					// The client is gone: end the read loop and the port.
+					_ = ws.Close()
+					_ = conn.Close()
 					return
 				}
 			}
@@ -207,6 +244,7 @@ func splice(ws *websocket.Conn, conn *sandboxstream.Conn) {
 			_ = conn.Close()
 			break
 		}
+		alive()
 		if kind != websocket.BinaryMessage {
 			closeWith(websocket.CloseUnsupportedData, "binary messages only")
 			_ = conn.Close()

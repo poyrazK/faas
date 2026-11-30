@@ -12438,8 +12438,10 @@ var (
 	SandboxForkMax = [4]int{0, 1, 10, 100}
 	// SandboxBatchCreateMax bounds the sessions one batch create starts
 	// (ADR-20261027090013 item 16); the queued and persistent caps still
-	// hold for the whole batch.
-	SandboxBatchCreateMax = [4]int{0, 10, 50, 100}
+	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
+	// clients wait for every session of a batch to run, so a larger batch
+	// would leave some queued until the clients gave up on all of it.
+	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.

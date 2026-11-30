@@ -154,3 +154,35 @@ func TestUploadToAMovedSessionIsNotReplayed(t *testing.T) {
 		t.Fatalf("retry with the fresh token: status = %d, body %s", rec.Code, rec.Body)
 	}
 }
+
+// Calls waiting on one paused session with one token share apid's answers:
+// a burst costs apid about one ask per poll, not one per call.
+func TestConcurrentCallsShareResumeAsks(t *testing.T) {
+	res := &fakeResumer{pending: 2}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	c := placed()
+	c.NodeID, c.InstanceID = "", ""
+	tok := f.token(t, c)
+	const calls = 20
+	var wg sync.WaitGroup
+	codes := make(chan int, calls)
+	for range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", tok, strings.NewReader(`{"cmd":"echo hi"}`))
+			codes <- rec.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("a call answered %d", code)
+		}
+	}
+	if asked := len(res.asked()); asked > 2*3 {
+		t.Fatalf("apid asked %d times for %d calls, want about one ask per poll", asked, calls)
+	}
+}

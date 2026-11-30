@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -204,9 +205,12 @@ func (f *sandboxForward) dial(ctx context.Context) (*websocket.Conn, error) {
 
 // spliceTunnel relays a local connection and a tunnel: local bytes as binary
 // messages, the local side's end as an empty message, and the tunnel's
-// messages back until it closes.
+// messages back until it closes. A local connection that breaks (a reset)
+// closes the tunnel, so it does not hold one of the session's tunnels until
+// the guest port gives up.
 func spliceTunnel(ws *websocket.Conn, local net.Conn) error {
 	var wmu sync.Mutex
+	var localBroken atomic.Bool
 	upErr := make(chan error, 1)
 	go func() {
 		buf := make([]byte, sandboxTunnelReadBytes)
@@ -217,6 +221,7 @@ func spliceTunnel(ws *websocket.Conn, local net.Conn) error {
 				werr := ws.WriteMessage(websocket.BinaryMessage, buf[:n])
 				wmu.Unlock()
 				if werr != nil {
+					_ = ws.Close()
 					upErr <- werr
 					return
 				}
@@ -226,6 +231,13 @@ func spliceTunnel(ws *websocket.Conn, local net.Conn) error {
 					wmu.Lock()
 					_ = ws.WriteMessage(websocket.BinaryMessage, nil)
 					wmu.Unlock()
+				} else {
+					localBroken.Store(true)
+					wmu.Lock()
+					_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+						time.Now().Add(5*time.Second))
+					wmu.Unlock()
+					_ = ws.Close()
 				}
 				upErr <- nil
 				return
@@ -234,6 +246,9 @@ func spliceTunnel(ws *websocket.Conn, local net.Conn) error {
 	}()
 	for {
 		_, msg, err := ws.ReadMessage()
+		if err != nil && localBroken.Load() {
+			return nil
+		}
 		if err != nil {
 			var ce *websocket.CloseError
 			if errors.As(err, &ce) {

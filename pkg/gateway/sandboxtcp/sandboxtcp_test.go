@@ -246,3 +246,29 @@ func TestForwarderSessionCap(t *testing.T) {
 		t.Fatal("the cap was not released")
 	}
 }
+
+// A public connection quiet past its idle timeout, or past its bytes, is
+// closed both ways, so an idle stranger cannot hold the session's slots.
+func TestSpliceLimits(t *testing.T) {
+	client, clientPeer := net.Pipe()
+	guest, guestPeer := net.Pipe()
+	defer clientPeer.Close()
+	defer guestPeer.Close()
+	start := time.Now()
+	if err := sandboxtcp.Splice(context.Background(), client, guest, sandboxtcp.Limits{IdleTimeout: 100 * time.Millisecond}); !errors.Is(err, sandboxtcp.ErrIdle) {
+		t.Fatalf("idle = %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("idle cut after %s", d)
+	}
+
+	client, clientPeer = net.Pipe()
+	guest, guestPeer = net.Pipe()
+	defer clientPeer.Close()
+	defer guestPeer.Close()
+	go func() { _, _ = io.Copy(io.Discard, guestPeer) }()
+	go func() { _, _ = clientPeer.Write([]byte("0123456789")) }()
+	if err := sandboxtcp.Splice(context.Background(), client, guest, sandboxtcp.Limits{IdleTimeout: 5 * time.Second, MaxBytes: 4}); !errors.Is(err, sandboxtcp.ErrTooManyBytes) {
+		t.Fatalf("past the bytes = %v", err)
+	}
+}

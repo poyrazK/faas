@@ -13,7 +13,10 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
@@ -99,13 +102,7 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 	}
 	deadline := h.now().Add(time.Duration(api.SandboxResumeWaitSec) * time.Second)
 	for {
-		var res Resumed
-		var err error
-		if st.link != "" {
-			res, err = h.Resumer.ResumeForFileLink(ctx, st.link)
-		} else {
-			res, err = h.Resumer.ResumeForCall(ctx, st.token)
-		}
+		res, err := h.ask(ctx, st)
 		switch {
 		case errors.Is(err, ErrResumeGone):
 			return sandboxtoken.Claims{}, api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found",
@@ -156,4 +153,73 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 		case <-time.After(resumePoll):
 		}
 	}
+}
+
+const (
+	// resumeAskShare is how long one answer from apid serves every call
+	// waiting on the same credential, so calls polling out of step share
+	// it instead of each asking apid.
+	resumeAskShare = resumePoll / 2
+	// resumeAskTimeout bounds one shared ask, which outlives the caller
+	// that started it.
+	resumeAskTimeout = 10 * time.Second
+)
+
+// resumeAsks coalesces the asks of calls waiting on one session: calls with
+// the same token (or file link) share one in-flight ask and its answer for
+// resumeAskShare, so a burst of calls to a paused session costs apid one
+// ask per poll, as previews' resumes do. Keyed by the credential, never the
+// session ID alone, so a call only ever gets an answer its own token earns.
+type resumeAsks struct {
+	group singleflight.Group
+	mu    sync.Mutex
+	last  map[string]askAnswer
+}
+
+type askAnswer struct {
+	res Resumed
+	err error
+	at  time.Time
+}
+
+func (h *Handler) ask(ctx context.Context, st *callState) (Resumed, error) {
+	key := "call:" + st.token
+	if st.link != "" {
+		key = "link:" + st.link
+	}
+	// The share window is wall-clock time, not h.now(): it paces asks to
+	// apid, while h.now() is the clock tokens and deadlines are read on.
+	a := &h.resumes
+	now := time.Now()
+	a.mu.Lock()
+	if got, ok := a.last[key]; ok && now.Sub(got.at) < resumeAskShare {
+		a.mu.Unlock()
+		return got.res, got.err
+	}
+	a.mu.Unlock()
+	v, _, _ := a.group.Do(key, func() (any, error) {
+		askCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resumeAskTimeout)
+		defer cancel()
+		var ans askAnswer
+		if st.link != "" {
+			ans.res, ans.err = h.Resumer.ResumeForFileLink(askCtx, st.link)
+		} else {
+			ans.res, ans.err = h.Resumer.ResumeForCall(askCtx, st.token)
+		}
+		ans.at = time.Now()
+		a.mu.Lock()
+		if a.last == nil {
+			a.last = map[string]askAnswer{}
+		}
+		for k, old := range a.last {
+			if ans.at.Sub(old.at) >= resumeAskShare {
+				delete(a.last, k)
+			}
+		}
+		a.last[key] = ans
+		a.mu.Unlock()
+		return ans, nil
+	})
+	ans := v.(askAnswer)
+	return ans.res, ans.err
 }

@@ -7,6 +7,7 @@ package sandboxdata_test
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
 )
 
 func dialTunnel(t *testing.T, srv *httptest.Server, token, port string) (*websocket.Conn, *http.Response, error) {
@@ -115,5 +117,32 @@ func TestTCPTunnelRefusals(t *testing.T) {
 	gone.InstanceID = "vm-gone"
 	if _, resp, err := dialTunnel(t, srv, f.token(t, gone), "7"); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("a gone session: %v %+v", err, resp)
+	}
+}
+
+// A client that stops answering (a laptop asleep) is dropped after the peer
+// timeout instead of holding the tunnel and the session's slot.
+func TestTCPTunnelDropsASilentClient(t *testing.T) {
+	f := newFixture(t, func(h *sandboxdata.Handler) {
+		sandboxdata.SetTCPTimingForTest(h, 50*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond)
+	})
+	srv := httptest.NewServer(f.mux)
+	t.Cleanup(srv.Close)
+	ws, _, err := dialTunnel(t, srv, f.token(t, placed()), "7")
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	// Not reading means not answering the gateway's pings.
+	time.Sleep(time.Second)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		_, _, err = ws.ReadMessage()
+		if err != nil {
+			break
+		}
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		t.Fatal("the gateway kept a silent client's tunnel open")
 	}
 }

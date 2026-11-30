@@ -54,7 +54,9 @@ type Handler struct {
 	Log     *slog.Logger
 	Now     func() time.Time
 
-	tcp tcpConns
+	tcp       tcpConns
+	tcpTiming tcpTiming
+	resumes   resumeAsks
 }
 
 const (

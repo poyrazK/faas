@@ -15,6 +15,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -198,7 +199,8 @@ var ErrSessionConns = errors.New("sandboxtcp: the session has its most open TCP 
 // over a port_connect call, at most SandboxTCPConnsPerSession at a time per
 // session. target.AppID is the session.
 type Forwarder struct {
-	Nodes Nodes
+	Nodes  Nodes
+	Limits Limits
 	// Dial is sandboxstream.Dial unless set.
 	Dial func(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (net.Conn, error)
 
@@ -221,7 +223,7 @@ func (f *Forwarder) ServeConn(ctx context.Context, conn net.Conn, target gateway
 	if err != nil {
 		return fmt.Errorf("sandboxtcp: dial sandbox port %d: %w", target.Port, err)
 	}
-	return Splice(ctx, conn, guest)
+	return Splice(ctx, conn, guest, f.Limits)
 }
 
 func (f *Forwarder) dial(ctx context.Context, client vmmdpb.VmmdClient, target gateway.Target) (net.Conn, error) {
@@ -256,34 +258,96 @@ func (f *Forwarder) release(sandboxID string) {
 // *sandboxstream.Conn.
 type closeWriter interface{ CloseWrite() error }
 
+// Limits bound one spliced connection: IdleTimeout is the longest both
+// directions may stay quiet, MaxBytes the most bytes each direction carries.
+// Zero takes the platform's raw TCP defaults (api.StreamingIdleTimeoutDefault,
+// api.RawTCPStreamMaxBytes), as app TCP listeners have.
+type Limits struct {
+	IdleTimeout time.Duration
+	MaxBytes    int64
+}
+
+// ErrIdle and ErrTooManyBytes end a connection past its Limits.
+var (
+	ErrIdle         = errors.New("sandboxtcp: the connection was idle too long")
+	ErrTooManyBytes = errors.New("sandboxtcp: the connection carried its most bytes")
+)
+
 // Splice copies both ways until both directions end, passing each side's
 // end of stream on as a half-close, then closes guest. ctx's cancellation
-// (a drain past its grace) closes both. A guest port nothing listens on
-// is sandboxstream.ErrPortClosed.
-func Splice(ctx context.Context, client, guest net.Conn) error {
-	defer func() { _ = guest.Close() }()
-	stop := context.AfterFunc(ctx, func() {
+// (a drain past its grace), a quiet spell past limits.IdleTimeout and a
+// direction past limits.MaxBytes close both. A guest port nothing listens
+// on is sandboxstream.ErrPortClosed.
+func Splice(ctx context.Context, client, guest net.Conn, limits Limits) error {
+	idle, maxBytes := limits.IdleTimeout, limits.MaxBytes
+	if idle <= 0 {
+		idle = api.StreamingIdleTimeoutDefault
+	}
+	if maxBytes <= 0 {
+		maxBytes = api.RawTCPStreamMaxBytes
+	}
+	closeBoth := func() {
 		_ = client.Close()
 		_ = guest.Close()
-	})
+	}
+	defer func() { _ = guest.Close() }()
+	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
+	var idled atomic.Bool
+	timer := time.AfterFunc(idle, func() {
+		idled.Store(true)
+		closeBoth()
+	})
+	defer timer.Stop()
+	touch := func() { timer.Reset(idle) }
 	errs := make(chan error, 2)
 	pipe := func(dst, src net.Conn) {
-		_, err := io.Copy(dst, src)
+		err := copyLimited(dst, src, maxBytes, touch)
 		if cw, ok := dst.(closeWriter); ok && err == nil {
 			_ = cw.CloseWrite()
 		} else {
-			// A broken side ends the connection both ways.
-			_ = client.Close()
-			_ = guest.Close()
+			// A broken side, or one past its limits, ends the
+			// connection both ways.
+			closeBoth()
 		}
 		errs <- err
 	}
 	go pipe(guest, client)
 	go pipe(client, guest)
 	first, second := <-errs, <-errs
-	if errors.Is(first, sandboxstream.ErrPortClosed) || errors.Is(second, sandboxstream.ErrPortClosed) {
+	switch {
+	case errors.Is(first, sandboxstream.ErrPortClosed) || errors.Is(second, sandboxstream.ErrPortClosed):
 		return sandboxstream.ErrPortClosed
+	case errors.Is(first, ErrTooManyBytes) || errors.Is(second, ErrTooManyBytes):
+		return ErrTooManyBytes
+	case idled.Load():
+		return ErrIdle
 	}
 	return nil
+}
+
+// copyLimited copies src to dst until src ends, touching on each read and
+// failing past max bytes. src's end of stream is a nil error.
+func copyLimited(dst, src net.Conn, max int64, touch func()) error {
+	buf := make([]byte, 32<<10)
+	var total int64
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			touch()
+			total += int64(n)
+			if total > max {
+				return ErrTooManyBytes
+			}
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
