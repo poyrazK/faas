@@ -151,6 +151,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
 		plan:           in.Plan,
+		releaseCommand: sharedruntime.CommandLine(dep.ReleaseCommand),
 	}
 	if info, err := os.Stat(h.guestInitPath); err == nil {
 		release.guestInitBytes = info.Size()
@@ -405,6 +406,8 @@ type appLayerReport struct {
 	// and NitroJSON the output's nitro.json (ADR-20261129100000).
 	NitroServer bool
 	NitroJSON   []byte
+	// NodeTraceList is the builder's dependency list (ADR-20261130205742).
+	NodeTraceList []byte
 	// trackSizes fills keptSizes: the size of every file the filtered layers
 	// keep, by name, with later layers, whiteouts and hardlinks applied, as
 	// the staged tree will hold them. Only the Nitro choice reads it.
@@ -662,7 +665,8 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("write function layer %d header: %w", i, err))
 			}
 			var packageJSON bytes.Buffer
-			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
+			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20 ||
+				report != nil && name == sharedruntime.NodeTraceList && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= sharedruntime.NodeTraceMaxListBytes
 			if capture {
 				content = io.TeeReader(content, &packageJSON)
 			}
@@ -681,6 +685,8 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 			}
 			if capture && name == sharedruntime.NitroBuildInfo {
 				report.NitroJSON = packageJSON.Bytes()
+			} else if capture && name == sharedruntime.NodeTraceList {
+				report.NodeTraceList = packageJSON.Bytes()
 			} else if capture {
 				report.PackageJSON = packageJSON.Bytes()
 			}

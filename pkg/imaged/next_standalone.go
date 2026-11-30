@@ -35,6 +35,12 @@ func selectNextStandalone(layers []io.Reader) ([]io.Reader, func(), error) {
 // an error the input layers are left where they were read to and the caller
 // rewinds them.
 func selectAppTree(layers []io.Reader, keep func(string) bool, server string) ([]io.Reader, func(), error) {
+	return selectAppEntries(layers, func(hdr *tar.Header) bool { return keep(pathpkg.Clean(hdr.Name)) }, server)
+}
+
+// selectAppEntries is selectAppTree with keep deciding on the whole header.
+// An empty server requires no file.
+func selectAppEntries(layers []io.Reader, keep func(*tar.Header) bool, server string) ([]io.Reader, func(), error) {
 	tmpDir, err := os.MkdirTemp("", "faas-app-tree-")
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("create standalone layer tempdir: %w", err)
@@ -57,7 +63,7 @@ func selectAppTree(layers []io.Reader, keep func(string) bool, server string) ([
 			return fail(fmt.Errorf("create standalone layer %d: %w", i, err))
 		}
 		files = append(files, out)
-		entries, sawThis, err := copyNextStandaloneLayer(layer, out, keep, server)
+		entries, sawThis, err := copyLayerEntries(layer, out, keep, server)
 		if err != nil {
 			return fail(fmt.Errorf("standalone layer %d: %w", i, err))
 		}
@@ -72,7 +78,7 @@ func selectAppTree(layers []io.Reader, keep func(string) bool, server string) ([
 			return fail(fmt.Errorf("rewind standalone layer %d: %w", i, err))
 		}
 	}
-	if !sawServer {
+	if server != "" && !sawServer {
 		return fail(fmt.Errorf("no %s in the app layer", server))
 	}
 	readers := make([]io.Reader, len(files))
@@ -82,9 +88,10 @@ func selectAppTree(layers []io.Reader, keep func(string) bool, server string) ([
 	return readers, cleanup, nil
 }
 
-// copyNextStandaloneLayer copies one layer's entries that keep accepts to
-// out, and reports whether it copied the regular file server.
-func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) bool, server string) (int, bool, error) {
+// copyLayerEntries copies one layer's entries that keep accepts to out, and
+// reports whether it copied the regular file server. A kept hardlink must
+// point at a kept entry.
+func copyLayerEntries(layer io.Reader, out io.Writer, keep func(*tar.Header) bool, server string) (int, bool, error) {
 	zr, err := rootfs.OpenCompressedLayer(layer)
 	if err != nil {
 		return 0, false, fmt.Errorf("open layer: %w", err)
@@ -108,10 +115,10 @@ func copyNextStandaloneLayer(layer io.Reader, out io.Writer, keep func(string) b
 			return 0, false, fmt.Errorf("read layer: %w", err)
 		}
 		name := pathpkg.Clean(hdr.Name)
-		if !keep(name) {
+		if !keep(hdr) {
 			continue
 		}
-		if hdr.Typeflag == tar.TypeLink && !keep(pathpkg.Clean(hdr.Linkname)) {
+		if hdr.Typeflag == tar.TypeLink && !keep(&tar.Header{Name: hdr.Linkname, Typeflag: tar.TypeReg}) {
 			_ = tw.Close()
 			_ = zw.Close()
 			return 0, false, fmt.Errorf("hardlink %q points at a dropped entry", hdr.Linkname)

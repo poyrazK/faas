@@ -122,6 +122,9 @@ type sharedRuntimeLayers struct {
 	// OutsideApp names the first files outside /app that are not toolchain
 	// when Reason is content_outside_app.
 	OutsideApp []string
+	// NodeTrace is set when the layer keeps only the node_modules files the
+	// app's commands load (ADR-20261130205742).
+	NodeTrace bool
 }
 
 // sharedRuntimeAppLayers splits a build artifact at its runner base and
@@ -150,6 +153,10 @@ type sharedRuntimeSplit struct {
 	// reuse key names the plan.
 	plan           api.Plan
 	guestInitBytes int64
+	// releaseCommand is the deployment's release command as
+	// sharedruntime.CommandLine writes it: the builder's dependency list
+	// applies only when it traced the same one (ADR-20261130205742).
+	releaseCommand string
 	// limitsFor is api.LimitsFor when nil; tests set a small cap.
 	limitsFor func(api.Plan) (api.Limits, bool)
 }
@@ -169,6 +176,24 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(layers))
 	}
 	if releaseKeepsToolchain {
+		if !sharedruntime.PythonRuntime(runtime) {
+			// ADR-20261130205742: keep the toolchain the release needs, and
+			// only the node_modules files the commands load.
+			commands := sharedruntime.NodeTraceCommands(sharedRuntimeCommand(*manifest, app), release.releaseCommand)
+			if traced, ok := h.toolchainNodeTrace(ctx, archivePath, start, layers[start:], commands); ok {
+				return traced, nil
+			}
+			// The scan read the layers; reopen them.
+			_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+			if err != nil {
+				return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
+			}
+			if start > len(all) {
+				allCleanup()
+				return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
+			}
+			return sharedRuntimeLayers{layers: layersAsReaders(all[start:]), cleanup: allCleanup, Reason: sharedruntime.ReasonReleasePackageManager}, nil
+		}
 		return sharedRuntimeLayers{layers: layersAsReaders(layers[start:]), cleanup: func() {}, Reason: sharedruntime.ReasonReleasePackageManager}, nil
 	}
 	report := &appLayerReport{PythonInterpreter: sharedruntime.PythonInterpreter(runtime)}
@@ -264,6 +289,23 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		if report.PythonInterpreter != "" {
 			manifest.Env["PATH"] = sharedruntime.PythonRunnerPath
 			manifest.Env["VIRTUAL_ENV"] = "/app/.venv"
+		}
+		if nodeRunner {
+			// ADR-20261130205742: keep only the node_modules files the
+			// start and release commands load.
+			commands := sharedruntime.NodeTraceCommands(command, release.releaseCommand)
+			if trace, ok := nodeTraceFor(report.NodeTraceList, commands); ok {
+				traced, tracedCleanup, err := selectNodeTrace(filtered, trace)
+				if err == nil {
+					cleanup()
+					return sharedRuntimeLayers{layers: traced, cleanup: tracedCleanup, NodeTrace: true}, nil
+				}
+				h.log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug, "err", err)
+				if err := rewindLayers(filtered); err != nil {
+					cleanup()
+					return sharedRuntimeLayers{}, fmt.Errorf("rewind app layers after the dependency trace: %w", err)
+				}
+			}
 		}
 		return sharedRuntimeLayers{layers: filtered, cleanup: cleanup}, nil
 	}

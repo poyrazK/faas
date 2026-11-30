@@ -1,0 +1,183 @@
+package imaged
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	pathpkg "path"
+	"path/filepath"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/rootfs"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
+)
+
+// Node dependency trace (ADR-20261130205742): the builder lists the
+// node_modules files a Node app's start and release commands load, and
+// imaged keeps only those when the list covers the commands the deployment
+// runs. Everything outside node_modules ships as built.
+
+// nodeTraceFor parses a build's list and reports whether it covers
+// commands. An absent, unreadable or other list does not apply.
+func nodeTraceFor(list []byte, commands []string) (sharedruntime.NodeTrace, bool) {
+	if len(list) == 0 {
+		return sharedruntime.NodeTrace{}, false
+	}
+	trace, err := sharedruntime.ParseNodeTrace(list)
+	if err != nil || !trace.Covers(commands) {
+		return sharedruntime.NodeTrace{}, false
+	}
+	return trace, true
+}
+
+// nodeTraceEntry returns whether a layer entry stays: what the list keeps,
+// and inside node_modules also every symlink (pnpm's package links, which
+// cost nothing) and every whiteout (it only removes what a lower layer
+// added).
+func nodeTraceEntry(trace sharedruntime.NodeTrace) func(*tar.Header) bool {
+	keep := trace.Keeper()
+	return func(hdr *tar.Header) bool {
+		name := pathpkg.Clean(hdr.Name)
+		if keep(name) {
+			return true
+		}
+		if !strings.HasPrefix(name, "app/node_modules/") {
+			return false
+		}
+		return hdr.Typeflag == tar.TypeSymlink || strings.HasPrefix(pathpkg.Base(name), ".wh.")
+	}
+}
+
+// selectNodeTrace re-reads layers that filterAppLayers wrote and keeps the
+// entries the list keeps. On an error the input layers are left where they
+// were read to and the caller rewinds them.
+func selectNodeTrace(layers []io.Reader, trace sharedruntime.NodeTrace) ([]io.Reader, func(), error) {
+	return selectAppEntries(layers, nodeTraceEntry(trace), "")
+}
+
+// scanNodeTrace reads layers for the build's list and returns the last
+// layer's copy of it, or nil.
+func scanNodeTrace(layers []io.ReadCloser) ([]byte, error) {
+	var list []byte
+	for i, layer := range layers {
+		zr, err := rootfs.OpenCompressedLayer(layer)
+		if err != nil {
+			return nil, fmt.Errorf("open layer %d: %w", i, err)
+		}
+		tr := tar.NewReader(zr)
+		for {
+			hdr, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				_ = zr.Close()
+				return nil, fmt.Errorf("read layer %d: %w", i, err)
+			}
+			name, ok := functionAppEntryName(hdr.Name)
+			if !ok || name != sharedruntime.NodeTraceList || hdr.Typeflag != tar.TypeReg {
+				continue
+			}
+			if hdr.Size > sharedruntime.NodeTraceMaxListBytes {
+				list = nil
+				continue
+			}
+			var buf bytes.Buffer
+			if _, err := io.CopyN(&buf, tr, hdr.Size); err != nil {
+				_ = zr.Close()
+				return nil, fmt.Errorf("read dependency list in layer %d: %w", i, err)
+			}
+			list = buf.Bytes()
+		}
+		if err := zr.Close(); err != nil {
+			return nil, fmt.Errorf("close layer %d: %w", i, err)
+		}
+	}
+	return list, nil
+}
+
+// filterNodeModules copies raw artifact layers, dropping the /app/node_modules
+// entries the list does not keep; everything else, the toolchain included,
+// stays. It serves a release command that keeps the toolchain
+// (ReasonReleasePackageManager).
+func filterNodeModules(layers []io.ReadCloser, trace sharedruntime.NodeTrace) ([]io.Reader, func(), error) {
+	keep := nodeTraceEntry(trace)
+	tmpDir, err := os.MkdirTemp("", "faas-node-trace-")
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("create node trace tempdir: %w", err)
+	}
+	var files []*os.File
+	cleanup := func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+		_ = os.RemoveAll(tmpDir)
+	}
+	fail := func(err error) ([]io.Reader, func(), error) {
+		cleanup()
+		return nil, func() {}, err
+	}
+	stays := func(hdr *tar.Header) bool {
+		name, ok := functionAppEntryName(hdr.Name)
+		if !ok || (name != "app/node_modules" && !strings.HasPrefix(name, "app/node_modules/") && name != sharedruntime.NodeTraceList) {
+			return true
+		}
+		renamed := *hdr
+		renamed.Name = name
+		return keep(&renamed)
+	}
+	for i, layer := range layers {
+		out, err := os.Create(filepath.Join(tmpDir, fmt.Sprintf("layer-%03d.tar.zst", i)))
+		if err != nil {
+			return fail(fmt.Errorf("create node trace layer %d: %w", i, err))
+		}
+		files = append(files, out)
+		if _, _, err := copyLayerEntries(layer, out, stays, ""); err != nil {
+			return fail(fmt.Errorf("node trace layer %d: %w", i, err))
+		}
+		if _, err := out.Seek(0, io.SeekStart); err != nil {
+			return fail(fmt.Errorf("rewind node trace layer %d: %w", i, err))
+		}
+	}
+	readers := make([]io.Reader, len(files))
+	for i, f := range files {
+		readers[i] = f
+	}
+	return readers, cleanup, nil
+}
+
+// toolchainNodeTrace applies the list to an artifact whose layers above the
+// runner base all ship because the release command keeps the toolchain.
+// layers are those layers, which it reads once for the list; it reopens the
+// artifact at archivePath to filter them. It returns ok false, with nothing
+// to clean up, when the list is absent or does not cover commands, or the
+// artifact cannot be read again.
+func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, bool) {
+	list, err := scanNodeTrace(layers)
+	if err != nil {
+		h.log.Info("imaged: dependency list unreadable; keeping every layer", "err", err)
+		return sharedRuntimeLayers{}, false
+	}
+	trace, ok := nodeTraceFor(list, commands)
+	if !ok {
+		return sharedRuntimeLayers{}, false
+	}
+	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	if err != nil || start > len(all) {
+		if err == nil {
+			allCleanup()
+		}
+		return sharedRuntimeLayers{}, false
+	}
+	filtered, cleanup, err := filterNodeModules(all[start:], trace)
+	allCleanup()
+	if err != nil {
+		h.log.Info("imaged: dependency trace not applied; keeping every layer", "err", err)
+		return sharedRuntimeLayers{}, false
+	}
+	return sharedRuntimeLayers{layers: filtered, cleanup: cleanup, Reason: sharedruntime.ReasonReleasePackageManager, NodeTrace: true}, true
+}
