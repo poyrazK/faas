@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/inboundverify"
 	stripex "github.com/onebox-faas/faas/pkg/billing/stripe"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -59,14 +60,11 @@ func validateInboundWebhookCreate(req api.CreateInboundWebhookEndpointRequest) *
 	if !inboundWebhookNamePattern.MatchString(req.Name) {
 		return inboundWebhookProblem(http.StatusBadRequest, "name must match [a-z][a-z0-9-]{0,62}")
 	}
-	if req.Provider != string(state.InboundWebhookProviderStripe) && req.Provider != string(state.InboundWebhookProviderGeneric) {
-		return inboundWebhookProblem(http.StatusBadRequest, "provider must be stripe or generic")
+	if !state.InboundWebhookProvider(req.Provider).Known() {
+		return inboundWebhookProblem(http.StatusBadRequest, "provider must be one of "+strings.Join(api.AllowedInboundWebhookProviders, ", "))
 	}
-	if req.SigningSecret == "" || len(req.SigningSecret) > api.InboundWebhookSigningSecretMaxBytes {
-		return inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
-	}
-	if req.Provider == string(state.InboundWebhookProviderGeneric) && len(req.SigningSecret) < api.InboundWebhookGenericSecretMinBytes {
-		return inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	if problem := validateInboundWebhookSecret(req.SigningSecret, state.InboundWebhookProvider(req.Provider)); problem != nil {
+		return problem
 	}
 	return validateInboundWebhookDeliveryPath(req.DeliveryPath)
 }
@@ -241,13 +239,30 @@ func (s *server) updateInboundWebhookEndpoint(w http.ResponseWriter, r *http.Req
 }
 
 func sealInboundWebhookSecret(plaintext string, provider state.InboundWebhookProvider) ([]byte, *api.Problem) {
-	if plaintext == "" || len(plaintext) > api.InboundWebhookSigningSecretMaxBytes {
-		return nil, inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
-	}
-	if provider == state.InboundWebhookProviderGeneric && len(plaintext) < api.InboundWebhookGenericSecretMinBytes {
-		return nil, inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	if problem := validateInboundWebhookSecret(plaintext, provider); problem != nil {
+		return nil, problem
 	}
 	return sealInboundWebhookSigningSecret(plaintext)
+}
+
+// validateInboundWebhookSecret checks a signing secret on create and rotate:
+// every provider caps its length, generic needs 32 bytes and Standard
+// Webhooks its whsec_ base64 form.
+func validateInboundWebhookSecret(plaintext string, provider state.InboundWebhookProvider) *api.Problem {
+	if plaintext == "" || len(plaintext) > api.InboundWebhookSigningSecretMaxBytes {
+		return inboundWebhookProblem(http.StatusBadRequest, "signing_secret is required and must not exceed 256 bytes")
+	}
+	if provider == state.InboundWebhookProviderGeneric && len(plaintext) < api.InboundWebhookGenericSecretMinBytes {
+		return inboundWebhookProblem(http.StatusBadRequest, "generic signing_secret must contain at least 32 bytes")
+	}
+	if err := inboundverify.ValidateSecret(string(provider), plaintext); err != nil {
+		var reqErr *inboundverify.RequestError
+		if errors.As(err, &reqErr) {
+			return inboundWebhookProblem(http.StatusBadRequest, reqErr.Detail)
+		}
+		return inboundWebhookProblem(http.StatusBadRequest, err.Error())
+	}
+	return nil
 }
 
 // sealInboundWebhookSigningSecret seals an inbound webhook endpoint's
@@ -486,6 +501,27 @@ func verifyInboundWebhook(_ context.Context, endpoint state.InboundWebhookEndpoi
 			return "", "", api.ErrInboundWebhookBadGenericSignature()
 		}
 		return eventID, eventType, nil
+	default:
+		if inboundverify.Handles(string(endpoint.Provider)) {
+			return verifyProviderInboundWebhook(endpoint.Provider, headers, body, secrets, now)
+		}
+		return "", "", api.ErrCapacity("inbound webhook provider is unavailable")
+	}
+}
+
+// verifyProviderInboundWebhook checks a Standard Webhooks, GitHub or Shopify
+// delivery. A bad signature is the provider-neutral 401 Stripe deliveries
+// get; a malformed or stale delivery is a 400 naming what to fix.
+func verifyProviderInboundWebhook(provider state.InboundWebhookProvider, headers http.Header, body []byte, secrets []string, now time.Time) (string, string, *api.Problem) {
+	event, err := inboundverify.Verify(string(provider), headers, body, secrets, now, inboundWebhookSignatureTolerance)
+	var reqErr *inboundverify.RequestError
+	switch {
+	case err == nil:
+		return event.ID, event.Type, nil
+	case errors.As(err, &reqErr):
+		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook delivery", reqErr.Detail)
+	case errors.Is(err, inboundverify.ErrBadSignature):
+		return "", "", api.ErrInboundWebhookBadSignature()
 	default:
 		return "", "", api.ErrCapacity("inbound webhook provider is unavailable")
 	}

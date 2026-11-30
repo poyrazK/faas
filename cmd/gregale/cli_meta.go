@@ -719,7 +719,7 @@ var cliCommands = []cliCommand{
 				{Name: "schedule", Short: "cron schedule for --trigger cron", Value: "CRON"},
 				{Name: "queue", Short: "queue for --trigger queue (default: the function name)", Value: "NAME"},
 				{Name: "bucket", Short: "bucket for --trigger bucket", Value: "NAME"},
-				{Name: "provider", Short: "webhook provider for --trigger webhook", Value: "PROVIDER", ClosedSet: []string{"stripe", "generic"}},
+				{Name: "provider", Short: "webhook provider for --trigger webhook", Value: "PROVIDER", ClosedSet: []string{"stripe", "generic", "standard_webhooks", "github", "shopify"}},
 				{Name: "path", Short: "project directory", Value: "DIR"},
 				{Name: "dry-run", Short: "show the files without writing them"},
 			}},

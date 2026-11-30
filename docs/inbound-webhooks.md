@@ -8,7 +8,8 @@ dead-letter lifecycle. An explicitly bound workflow callback is completed
 directly instead of creating an app invocation.
 
 Use an inbound webhook endpoint to receive Stripe webhooks or any other signed
-webhook. The providers are `stripe` and `generic`. Inbound webhooks are available on
+webhook. The providers are `stripe`, `generic`, `standard_webhooks` (Standard
+Webhooks and Svix), `github` and `shopify`. Inbound webhooks are available on
 the Hobby, Pro, and Scale plans.
 
 ## Generic provider
@@ -33,6 +34,35 @@ A function declares one in code with
 `webhooks: [{ name: "generic", provider: "generic", signingSecretEnv: "GENERIC_WEBHOOK_SECRET" }]`
 (`gregale add function NAME --trigger webhook` writes it); `gregale deploy`
 prints the endpoint URL once.
+
+## Standard Webhooks, GitHub and Shopify
+
+These providers sign deliveries their own way. Gregale checks the signature
+with the endpoint's signing secret, takes the event id and type from the
+delivery, and rejects a bad signature with `401` like a Stripe delivery.
+
+| Provider | Signing secret | Event id (deduplicated) | Event type |
+|---|---|---|---|
+| `standard_webhooks` | The sender's `whsec_...` secret (the base64 of 24 to 64 bytes) | `webhook-id` | The payload's `type`, for example `invoice.paid` |
+| `github` | The webhook's secret | `X-GitHub-Delivery` | `X-GitHub-Event`, plus `.` and the payload's `action` when it has one: `pull_request.opened`, `push` |
+| `shopify` | The app's client secret | `X-Shopify-Webhook-Id` | `X-Shopify-Topic` with `/` as `.`: `orders/create` arrives as `orders.create` |
+
+- **Standard Webhooks** checks `webhook-signature` (`v1,<base64>`; any of
+  several space-separated signatures may match) over `id.timestamp.body`, and
+  refuses a `webhook-timestamp` more than 5 minutes from Gregale's clock. Svix
+  sends the same headers with an `svix-` prefix; both are accepted.
+- **GitHub** checks `X-Hub-Signature-256`. Set the webhook's content type to
+  `application/json`. GitHub's **Redeliver** keeps the
+  `X-GitHub-Delivery`, so redelivering one Gregale already accepted is
+  answered `"duplicate": true`; one Gregale refused is accepted.
+- **Shopify** checks the base64 `X-Shopify-Hmac-Sha256`.
+
+GitHub and Shopify sign no timestamp, so a captured delivery could be sent
+again. Its event id is already recorded, so Gregale answers it as a duplicate
+and does not deliver it twice.
+
+The event type is what a stored workflow binding's event type matches, so a
+binding for `pull_request.*` starts a run for every pull request action.
 
 ## Create an endpoint
 
