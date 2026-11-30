@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +35,29 @@ type RequestAnalyticsRollup struct {
 	RequestTimeMS int64
 	LatencyMaxMS  int32
 	LatencyHist   [api.RequestAnalyticsLatencyBuckets]int64
+}
+
+const executionPathKindPrefix = "route_path_"
+
+// RequestAnalyticsExecutionPathKind maps execution evidence to a bounded
+// hourly rollup dimension. Empty evidence is classified as unknown by the
+// producer only when it knows the request went through its classifier.
+func RequestAnalyticsExecutionPathKind(path string) string {
+	switch path {
+	case "warm", "snapshot_restore", "fresh_boot", "unknown":
+		return executionPathKindPrefix + path
+	default:
+		return ""
+	}
+}
+
+// RequestAnalyticsExecutionPath returns the path carried by a rollup kind.
+func RequestAnalyticsExecutionPath(kind string) string {
+	path, ok := strings.CutPrefix(kind, executionPathKindPrefix)
+	if ok && RequestAnalyticsExecutionPathKind(path) == kind {
+		return path
+	}
+	return ""
 }
 
 // RequestAnalyticsCoverage records a first covered minute and/or a pending
@@ -172,7 +197,17 @@ func addRequestAnalyticsRollupsTx(ctx context.Context, tx pgx.Tx, rows []Request
 	q := sqlc.New()
 	for start := 0; start < len(rows); start += api.RequestAnalyticsRollupFlushRowsMax {
 		end := min(start+api.RequestAnalyticsRollupFlushRowsMax, len(rows))
-		if err := q.AddRequestAnalyticsMinutes(ctx, tx, requestAnalyticsMinutesParams(rows[start:end])); err != nil {
+		chunk := rows[start:end]
+		hourOnly := func(row RequestAnalyticsRollup) bool {
+			return RequestAnalyticsExecutionPath(row.DimensionKind) != ""
+		}
+		if slices.ContainsFunc(chunk, hourOnly) {
+			chunk = slices.DeleteFunc(slices.Clone(chunk), hourOnly)
+		}
+		if len(chunk) == 0 {
+			continue
+		}
+		if err := q.AddRequestAnalyticsMinutes(ctx, tx, requestAnalyticsMinutesParams(chunk)); err != nil {
 			return fmt.Errorf("add request analytics rollups: %w", mapErr(err))
 		}
 	}
@@ -352,6 +387,14 @@ func (s *PgStore) RecordRequestAnalyticsRollupGapsFromTelemetry(ctx context.Cont
 		return fmt.Errorf("record request analytics rollup gaps from telemetry: %w", mapErr(err))
 	}
 	return nil
+}
+
+// RequestAnalyticsExecutionPathHours reads route totals and path histograms
+// under the analytics statement budget.
+func (s *PgStore) RequestAnalyticsExecutionPathHours(ctx context.Context, arg sqlc.RequestAnalyticsExecutionPathHoursParams) ([]sqlc.RequestAnalyticsExecutionPathHoursRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestAnalyticsExecutionPathHoursRow, error) {
+		return sqlc.New().RequestAnalyticsExecutionPathHours(ctx, db, arg)
+	})
 }
 
 // RequestAnalyticsRollupGroups reads rollup groups under the analytics

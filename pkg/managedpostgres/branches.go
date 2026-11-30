@@ -237,7 +237,12 @@ func (w *BranchExpirySweeper) visit(ctx context.Context, database Database) (boo
 		// purges.
 		return false, nil
 	}
-	purged, err := w.service.Delete(ctx, database.AccountID, database.ID)
+	var purged Database
+	if isRestoreDrillDatabase(database) {
+		purged, err = w.service.delete(ctx, database)
+	} else {
+		purged, err = w.service.Delete(ctx, database.AccountID, database.ID)
+	}
 	if err != nil {
 		// A binding still being deleted holds the delete; the next sweep
 		// retries.

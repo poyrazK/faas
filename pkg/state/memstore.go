@@ -3492,6 +3492,7 @@ func (m *MemStore) CreateOrgAPIKeyWithProvenance(_ context.Context, orgID, accou
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	m.assignOrgKeyRoleLocked(&k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3511,7 +3512,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -3541,6 +3542,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -3912,6 +3914,7 @@ func (m *MemStore) CreateOrgAPIKey(_ context.Context, orgID, accountID string, h
 		Status:          string(APIKeyStatusActive),
 		ExpiresAt:       expiresAt,
 	}
+	m.assignOrgKeyRoleLocked(&k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3974,7 +3977,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -4001,6 +4004,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 		Status:          string(APIKeyStatusActive),
 		RotatedFromID:   &rotatedFrom,
 	}
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -6452,6 +6456,9 @@ func (m *MemStore) UpdateDeploymentMinInstances(ctx context.Context, id string, 
 // step is a compare-and-swap: concurrent meterd workers cannot both advance
 // the same row.
 func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdvanceParams) (Deployment, int64, error) {
+	if params.CacheRecovery != nil {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
 	if params.ExpectedStep < 0 || params.TrafficPercent < 0 || params.TrafficPercent > 100 {
 		return Deployment{}, 0, ErrCanaryStateInvalid
 	}
@@ -28758,10 +28765,13 @@ func (m *MemStore) CountActiveOrgMembers(_ context.Context, orgID string) (int, 
 }
 
 // OrgMemberByAccount looks up the (org, account) row.
-func (m *MemStore) OrgMemberByAccount(_ context.Context, orgID, accountID string) (OrgMembership, error) {
+func (m *MemStore) OrgMemberByAccount(ctx context.Context, orgID, accountID string) (OrgMembership, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mem, ok := m.memberships[orgAccountKey{OrgID: orgID, AccountID: accountID}]
+	if p, isKey := orgKeyPrincipalFor(ctx, orgID, accountID); isKey {
+		return p.actingMembership(mem, ok), nil
+	}
 	if !ok {
 		return OrgMembership{}, ErrNotFound
 	}
@@ -28819,7 +28829,7 @@ func (m *MemStore) ConsumeOrgInvitation(_ context.Context, hash []byte, acceptin
 		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, acceptingAccount.Email) {
-		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationEmailMismatch
 	}
 	if err := m.checkInviterLocked(inv); err != nil {
 		return OrgMembership{}, OrgInvitation{}, err

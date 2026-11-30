@@ -57,6 +57,7 @@ func TestCmdCacheDeclare_ExactShorthandUsesLinkedApp(t *testing.T) {
 		"GET", "/products/:id", "for", "30s",
 		"--stale-while-revalidate", "1m",
 		"--stale-if-error", "0s",
+		"--refresh-only-when-awake",
 		"--vary-on", "Accept-Language",
 	}); code != 0 {
 		t.Fatalf("cache shorthand exit = %d, want 0", code)
@@ -71,7 +72,7 @@ func TestCmdCacheDeclare_ExactShorthandUsesLinkedApp(t *testing.T) {
 	if err := json.Unmarshal(got.Action, &action); err != nil {
 		t.Fatalf("decode cache action: %v", err)
 	}
-	if action.MaxAgeSeconds != 30 || action.StaleWhileRevalidateSeconds != 60 || action.StaleIfErrorSeconds != 0 {
+	if action.MaxAgeSeconds != 30 || action.StaleWhileRevalidateSeconds != 60 || action.StaleIfErrorSeconds != 0 || !action.RefreshOnlyWhenAwake {
 		t.Fatalf("cache windows = %+v", action)
 	}
 	if !reflect.DeepEqual(action.Methods, []string{"GET"}) || !reflect.DeepEqual(action.VaryOn, []string{"Accept-Language"}) {

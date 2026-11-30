@@ -23,6 +23,11 @@ import (
 var publicHiddenPathPrefixes = []string{
 	"/v1/apps/{slug}/entities",
 	"/v1/traces/{trace_id}",
+	// Scale previews use this evidence through their CLI and MCP surfaces.
+	"/v1/apps/{slug}/data-api/pool-evidence",
+	// SQL migration rehearsal remains an account-enrolled pilot.
+	"/v1/apps/{slug}/postgres/rehearsals",
+	"/dashboard/apps/{slug}/postgres/rehearsals",
 	// Monetize console workflows remain in the full spec for typed clients.
 	"/v1/account/billing-connections/stripe/setup",
 	"/v1/account/billing-run-schedule/draft",

@@ -1413,7 +1413,16 @@ type APIKey struct {
 	// cutover) bump to AuthenticateKey's signature will thread this
 	// into admission decisions; PR 6 only adds the field so the
 	// Store/handler/auth triple don't need a coordinated rename.
-	OrgID         string
+	OrgID string
+	// OrgRole is set on a shared organization's key: the key belongs to the
+	// organization and acts with this role, whether or not the member who
+	// minted it still belongs (ADR-20261129100000). The auth read loads it;
+	// other key reads leave it empty. Personal and legacy keys have none.
+	OrgRole OrgRole
+	// OrgRoleChosen: the minter picked OrgRole when minting. A chosen role
+	// only narrows with the minter; otherwise the key follows the minter's
+	// role while they are a member.
+	OrgRoleChosen bool
 	Hash          []byte
 	Label         string
 	Scopes        []string
@@ -9137,6 +9146,7 @@ type EdgeRuleBudgetAction struct {
 // constants in pkg/gateway/response_cache.go, not per-rule knobs,
 // so a single misconfigured rule cannot blow the in-memory budget.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`

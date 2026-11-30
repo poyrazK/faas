@@ -19,5 +19,9 @@ export type CreateOrgAPIKeyRequest = {
    * Kinds of action the organization's agent key must have a person approve; the organization's floor applies on top. Omit for every kind, empty for none.
    */
   approval_categories?: Array<'delete' | 'production' | 'credentials' | 'billing'>;
+  /**
+   * Organization role the key acts with. Omit for the creator's role; an owner's key acts as admin. The key belongs to the organization and keeps working when its creator leaves.
+   */
+  role?: 'admin' | 'developer' | 'viewer' | 'billing';
 };
 
