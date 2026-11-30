@@ -305,6 +305,13 @@ var catalog = map[string]Render{
 		Hint:  "the built app is larger than your plan's app filesystem",
 		Why:   "your dependencies and code go into the app's own layer, apart from the shared runtime base, and each plan caps that layer; the error names the cap and the size this build needed",
 		Fix:   "• install production dependencies only, and keep build caches, test data and other large files out of the deployed source\n• or move to a plan with a larger app filesystem",
+		Observed: func(observed any) (why, fix string) {
+			b, ok := observed.(api.AppLayerBreakdown)
+			if !ok || len(b.Parts) == 0 {
+				return "", ""
+			}
+			return appLayerWhy(b), appLayerFix(b)
+		},
 	},
 	api.CodeStageSecurityScanFindings: {
 		Title: "Security scan flagged findings",
@@ -497,4 +504,39 @@ func OOMSuggestedRAMMB(peakMB, planMB int) int {
 		return 0
 	}
 	return (want + 127) / 128 * 128
+}
+
+// appLayerWhy names what fills an app layer over its plan's cap
+// (ADR-20261130120000): the size it needs and its largest parts.
+func appLayerWhy(b api.AppLayerBreakdown) string {
+	names := make([]string, 0, len(b.Parts))
+	for _, part := range b.Parts {
+		name := part.Name
+		if len(name) > 60 {
+			name = "…" + name[len(name)-59:]
+		}
+		names = append(names, fmt.Sprintf("%s %s", name, layerPartSize(part.Bytes)))
+	}
+	return fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
+		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// appLayerFix leads with the smallest plan that holds the layer.
+func appLayerFix(b api.AppLayerBreakdown) string {
+	trim := "• remove or replace the largest dependencies, keep build-only tools (CLIs, bundlers, test tools) in devDependencies, and keep build caches and test data out of the deployed source"
+	switch {
+	case b.FitsPlan == "":
+		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"
+	case b.FitsPlan == b.Plan:
+		return trim
+	}
+	return trim + fmt.Sprintf("\n• or move to the %s plan, whose app filesystem holds %d MB: `gregale billing plan %s`", b.FitsPlan, b.FitsCapMB, b.FitsPlan)
+}
+
+// layerPartSize prints bytes as whole MB, or KB under 1 MB.
+func layerPartSize(bytes int64) string {
+	if bytes < 1<<20 {
+		return fmt.Sprintf("%d KB", (bytes+1023)>>10)
+	}
+	return fmt.Sprintf("%d MB", (bytes+(1<<19))>>20)
 }
