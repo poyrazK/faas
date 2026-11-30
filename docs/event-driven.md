@@ -521,7 +521,8 @@ from when it finished: Free 1 day, Hobby 7 days, Pro 30 days, Scale 90 days.
 This covers async invokes, queue and inbox messages, delayed tasks, cron runs,
 event deliveries, async edge routes and inbound webhooks. Async invokes and
 delayed tasks can ask for a shorter window with `retention_seconds`
-(`--retention` in the CLI).
+(`--retention` in the CLI); it also counts from when the work finished, so
+time spent waiting or retrying does not use it up.
 
 A completed queue message keeps its payload for 24 hours after a worker acks
 it; after that its history entry shows `"payload": null`, and its id, timings,
