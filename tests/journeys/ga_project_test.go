@@ -227,6 +227,20 @@ func TestMultiServiceProject(t *testing.T) {
 func projectEnvironmentEnv(t *testing.T, tg *target, s *story, project string) {
 	const env, plainKey, sealedKey = "production", "E2E_ENV_PLAIN", "E2E_ENV_SEALED"
 	sealedValue := "sealed-" + tg.runID
+	// Whatever a failed step left, remove both keys of both kinds. A missing
+	// key is fine.
+	t.Cleanup(func() {
+		if tg.keep && t.Failed() {
+			return
+		}
+		for _, args := range [][]string{
+			{"environment", "env", "unset", project, env, sealedKey},
+			{"environment", "env", "unset", project, env, plainKey},
+			{"environment", "env", "unset", project, env, "--plain", plainKey},
+		} {
+			tg.run(t, time.Minute, args...)
+		}
+	})
 	list := func(t *testing.T) (plain map[string]string, sealed map[string]bool) {
 		t.Helper()
 		res := tg.ok(t, time.Minute, "environment", "env", "list", project, env)
@@ -258,7 +272,7 @@ func projectEnvironmentEnv(t *testing.T, tg *target, s *story, project string) {
 		}
 	})
 	s.check("environment_env_unset", func(t *testing.T) {
-		tg.ok(t, time.Minute, "environment", "env", "unset", project, env, plainKey, sealedKey)
+		tg.ok(t, time.Minute, "environment", "env", "unset", project, env, sealedKey, plainKey)
 		plain, sealed := list(t)
 		if _, left := plain[plainKey]; left || sealed[plainKey] || sealed[sealedKey] {
 			t.Fatalf("after unset: plain %v, sealed %v", plain, sealed)

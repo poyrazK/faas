@@ -5,7 +5,11 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -14,13 +18,14 @@ import (
 
 // TestEnvExec covers `gregale env exec` (ADR-20261128195037 §3) on the shared
 // probe: a non-production scope's sealed and plain values reach a local
-// child process, production is refused before any code is asked for, and a
-// key without a current authenticator code is refused.
+// child process, and production is refused by the CLI and by apid.
 //
-// The run itself needs the account's authenticator: set
+// Opening values needs the account's authenticator: set
 // GREGALE_E2E_TOTP_SECRET to the base32 secret the test account enrolled
-// with. Without it the journey checks only the refusals. A wrong code counts
-// toward the account's attempt limit, so the journey sends at most one.
+// with. Without it only the checks that send no code run, so the journey
+// never spends the account's code attempts (10 per 15 minutes, reset only by
+// a correct code). With it, the wrong-code check is followed by a correct
+// code, which resets the count.
 func TestEnvExec(t *testing.T) {
 	tg := needs(t, tierSmoke, true)
 	t.Parallel()
@@ -35,24 +40,30 @@ func TestEnvExec(t *testing.T) {
 		}
 		for _, args := range [][]string{
 			{"env", "unset", "--app", slug, "--scope", scope, sealedKey},
-			{"env", "unset", "--app", slug, "--scope", scope, plainKey},
+			{"env", "unset", "--app", slug, "--scope", scope, "--plain", plainKey},
 		} {
-			if res := tg.run(t, time.Minute, args...); res.exit != 0 {
-				t.Logf("warning: cleanup %s: %s", strings.Join(args[:2], " "), tg.redact(res.problem()))
+			if res := tg.run(t, time.Minute, args...); res.exit != 0 && res.problemCode() != "not_found" {
+				t.Logf("warning: cleanup %s: %s", strings.Join(args, " "), tg.redact(res.problem()))
 			}
 		}
 	})
+	// The CLI refuses production locally, so this sends nothing; it also
+	// tells whether this CLI has `env exec` at all.
+	prod := tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", "production", "--mfa-code", "000000", "--", "true")
+	if msg := strings.ToLower(prod.problem()); prod.exit != 0 && strings.Contains(msg, "unknown") && strings.Contains(msg, "command") {
+		t.Skip("this CLI has no `env exec` (a release before #8282)")
+	}
 	s := newStory(t)
 
-	s.step("set_values", func(t *testing.T) {
-		tg.ok(t, time.Minute, "env", "set", "--app", slug, "--scope", scope, sealedKey+"="+sealedValue)
-		tg.ok(t, time.Minute, "env", "set", "--app", slug, "--scope", scope, "--plain", plainKey+"="+plainValue)
-	})
-	s.check("production_refused", func(t *testing.T) {
-		res := tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", "production", "--mfa-code", "000000", "--", "true")
+	s.step("production_refused_by_cli", func(t *testing.T) {
+		res := prod
 		if res.exit == 0 || res.problemCode() != "env_exec_production_refused" {
 			t.Fatalf("production exec = exit %d, %s; want env_exec_production_refused", res.exit, tg.redact(res.problem()))
 		}
+	})
+	s.step("set_values", func(t *testing.T) {
+		tg.ok(t, time.Minute, "env", "set", "--app", slug, "--scope", scope, sealedKey+"="+sealedValue)
+		tg.ok(t, time.Minute, "env", "set", "--app", slug, "--scope", scope, "--plain", plainKey+"="+plainValue)
 	})
 	s.check("code_required", func(t *testing.T) {
 		// No terminal and no --mfa-code: the CLI asks for the flag instead of
@@ -62,34 +73,37 @@ func TestEnvExec(t *testing.T) {
 			t.Fatalf("exec without a code = exit %d, %s; want a --mfa-code hint", res.exit, tg.redact(res.problem()))
 		}
 	})
-	totpSecret := os.Getenv("GREGALE_E2E_TOTP_SECRET")
+	totp := &totpClock{secret: os.Getenv("GREGALE_E2E_TOTP_SECRET")}
+	if totp.secret == "" {
+		s.check("exec_runs", func(t *testing.T) {
+			t.Skip("set GREGALE_E2E_TOTP_SECRET to the test account's authenticator secret to open values")
+		})
+		return
+	}
 	s.check("wrong_code_refused", func(t *testing.T) {
-		code := "000000"
-		if totpSecret != "" {
-			// Not the current code, nor a neighbouring window's.
-			code = otherThanCurrent(t, totpSecret)
-		}
-		res := tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", scope, "--mfa-code", code, "--", "true")
+		res := tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", scope, "--mfa-code", totp.wrong(t), "--", "true")
 		if strings.Contains(string(res.stdout)+string(res.stderr), sealedValue) {
 			t.Fatal("refused exec disclosed a sealed value")
 		}
-		// An account without an authenticator answers mfa_required; one with
-		// it (GREGALE_E2E_TOTP_SECRET set) must answer mfa_invalid_code.
-		switch got := res.problemCode(); {
-		case res.exit == 0:
-			t.Fatal("exec ran with a wrong code")
-		case got == "mfa_invalid_code", totpSecret == "" && got == "mfa_required":
-		default:
-			t.Fatalf("wrong code = %s; want mfa_invalid_code", tg.redact(res.problem()))
+		if res.exit == 0 || res.problemCode() != "mfa_invalid_code" {
+			t.Fatalf("wrong code = exit %d, %s; want mfa_invalid_code", res.exit, tg.redact(res.problem()))
 		}
 	})
-	s.check("exec_runs", func(t *testing.T) {
-		if totpSecret == "" {
-			t.Skip("set GREGALE_E2E_TOTP_SECRET to the test account's authenticator secret to run env exec")
+	s.step("exec_runs", func(t *testing.T) {
+		run := func() cliResult {
+			return tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", scope, "--mfa-code", totp.fresh(t), "--",
+				"sh", "-c", `printf '%s|%s' "$`+sealedKey+`" "$`+plainKey+`"`)
 		}
-		code := totpCode(t, totpSecret, time.Now())
-		res := tg.run(t, time.Minute, "env", "exec", "--app", slug, "--env", scope, "--mfa-code", code, "--",
-			"sh", "-c", `printf '%s|%s' "$`+sealedKey+`" "$`+plainKey+`"`)
+		res := run()
+		if res.problemCode() == "mfa_invalid_code" && strings.Contains(res.problem(), "already used") {
+			// Someone else used this window's code (another run, or a person
+			// signing in to the test account): wait for the next one.
+			totp.used()
+			res = run()
+		}
+		if res.problemCode() == "env_exec_unavailable" {
+			t.Skip("env exec is not enabled on this target (faas_env_exec_enabled)")
+		}
 		if res.exit != 0 {
 			t.Fatalf("env exec failed (exit %d): %s", res.exit, tg.redact(res.problem()))
 		}
@@ -100,6 +114,85 @@ func TestEnvExec(t *testing.T) {
 			t.Fatal("env exec printed a sealed value on stderr")
 		}
 	})
+	s.check("production_refused_by_apid", func(t *testing.T) {
+		// The CLI refuses production before calling; this checks apid's own
+		// refusal with a valid code, which the CLI never sends.
+		if tg.token == "" {
+			t.Skip("needs GREGALE_E2E_TOKEN (a full-access key) for a raw API call")
+		}
+		status, body := tg.envExecRaw(t, slug, "production", totp.fresh(t))
+		if status != http.StatusForbidden || !strings.Contains(body, "env_exec_production_refused") {
+			t.Fatalf("raw production exec = %d %s; want 403 env_exec_production_refused", status, tg.redact(tail(body, 500)))
+		}
+	})
+}
+
+// envExecRaw calls POST /v1/apps/{slug}/env/exec directly with an
+// authenticator code and returns the status and body.
+func (tg *target) envExecRaw(t *testing.T, slug, scope, code string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, tg.api+"/v1/apps/"+url.PathEscape(slug)+"/env/exec?scope="+url.QueryEscape(scope), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tg.token)
+	req.Header.Set("User-Agent", "gregale-e2e-journeys")
+	req.Header.Set("Gregale-MFA-Code", code)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problem struct{ Code string }
+	if json.Unmarshal(b, &problem) == nil && problem.Code == "env_exec_unavailable" {
+		t.Skip("env exec is not enabled on this target")
+	}
+	return resp.StatusCode, string(b)
+}
+
+// totpClock hands out authenticator codes without reusing a 30-second
+// window: apid accepts each window's code once per account.
+type totpClock struct {
+	secret   string
+	lastStep int64
+}
+
+func totpStep(now time.Time) int64 { return now.Unix() / 30 }
+
+// fresh waits for a window after the last one used and returns its code.
+func (c *totpClock) fresh(t *testing.T) string {
+	t.Helper()
+	for totpStep(time.Now()) <= c.lastStep {
+		time.Sleep(time.Until(time.Unix((c.lastStep+1)*30, 0)) + 200*time.Millisecond)
+	}
+	now := time.Now()
+	c.lastStep = totpStep(now)
+	return totpCode(t, c.secret, now)
+}
+
+// used marks the current window as taken by someone else.
+func (c *totpClock) used() { c.lastStep = max(c.lastStep, totpStep(time.Now())) }
+
+// wrong is a six-digit code that is not valid in the current, previous or
+// next window.
+func (c *totpClock) wrong(t *testing.T) string {
+	t.Helper()
+	now := time.Now()
+	valid := map[string]bool{}
+	for _, d := range []time.Duration{-30 * time.Second, 0, 30 * time.Second} {
+		valid[totpCode(t, c.secret, now.Add(d))] = true
+	}
+	for _, code := range []string{"000000", "111111", "222222", "333333"} {
+		if !valid[code] {
+			return code
+		}
+	}
+	t.Fatal("no invalid code found")
+	return ""
 }
 
 // totpCode is the RFC 6238 code (SHA-1, 30 s, 6 digits) for secret at now.
@@ -110,7 +203,7 @@ func totpCode(t *testing.T, secret string, now time.Time) string {
 		t.Fatalf("GREGALE_E2E_TOTP_SECRET is not base32: %v", err)
 	}
 	var counter [8]byte
-	binary.BigEndian.PutUint64(counter[:], uint64(now.Unix()/30))
+	binary.BigEndian.PutUint64(counter[:], uint64(totpStep(now)))
 	mac := hmac.New(sha1.New, key)
 	mac.Write(counter[:])
 	sum := mac.Sum(nil)
@@ -128,22 +221,4 @@ func TestTOTPCodeMatchesRFC6238(t *testing.T) {
 			t.Errorf("T=%d: %s, want %s", unix, got, want)
 		}
 	}
-}
-
-// otherThanCurrent is a six-digit code that is not valid in the current,
-// previous or next 30-second window.
-func otherThanCurrent(t *testing.T, secret string) string {
-	t.Helper()
-	now := time.Now()
-	valid := map[string]bool{}
-	for _, d := range []time.Duration{-30 * time.Second, 0, 30 * time.Second} {
-		valid[totpCode(t, secret, now.Add(d))] = true
-	}
-	for _, c := range []string{"000000", "111111", "222222", "333333"} {
-		if !valid[c] {
-			return c
-		}
-	}
-	t.Fatal("no invalid code found")
-	return ""
 }
