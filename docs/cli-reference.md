@@ -5017,6 +5017,99 @@ Read compute resize progress
 
 `gregale postgres resize status <database> <request_uuid>`
 
+### postgres drill
+
+run · status · list · check · plan
+
+#### postgres drill run
+
+Restore and check a temporary PostgreSQL copy
+
+`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
+| `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
+| `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
+```
+
+Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
+
+Reuse the run ID with the same restore point and table check to retry safely.
+
+#### postgres drill status
+
+Read PostgreSQL restore drill progress
+
+`gregale postgres drill status <database> <run_id>`
+
+#### postgres drill list
+
+List restore drill attempts, newest recorded first
+
+`gregale postgres drill list [--limit <N>] [--cursor <UUID>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | page size from 1 to 100 (default 20) |  |
+| `--cursor <UUID>` | next_cursor from the previous page for this database |  |
+
+Examples:
+
+```sh
+gregale postgres drill list orders --json
+```
+
+#### postgres drill check
+
+Check restore drill freshness for CI
+
+`gregale postgres drill check --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
+
+Examples:
+
+```sh
+gregale postgres drill check orders --max-age 7d --json
+```
+
+Reads recorded evidence and leaves the database idle.
+
+Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
+
+#### postgres drill plan
+
+Preview restore drill eligibility and branch capacity
+
+`gregale postgres drill plan [--point-in-time <RFC3339>] [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <RFC3339>` | restore point to validate (defaults to a suggested point) |  |
+| `--expect-table <SCHEMA.TABLE>` | table the future drill should check |  |
+
+Examples:
+
+```sh
+gregale postgres drill plan orders --expect-table public.orders --json
+```
+
+Reads provider and catalog metadata and leaves the database idle.
+
+Read status and command_args to act on the plan.
+
 ### postgres incident
 
 Triage a PostgreSQL incident from recorded evidence
@@ -5160,99 +5253,6 @@ Use --app and --pr together without a run ID to read the current commit pair. Us
 A successful read exits 0 by default. For CI, --require-pass needs --app, --pr, --base-sha and --head-sha. JSON includes readiness.passed, readiness.status and readiness.code.
 
 With --wait, poll only while readiness is pending. A timeout exits 3 and JSON includes wait.code=rehearsal_wait_timeout alongside the last observed status.
-
-### postgres restore-drill
-
-run · status · list · check · plan
-
-#### postgres restore-drill run
-
-Restore and check a temporary PostgreSQL copy
-
-`gregale postgres restore-drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
-| `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
-| `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
-| `--wait` | wait for the check and cleanup to finish |  |
-| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
-| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
-```
-
-Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
-
-Reuse the run ID with the same restore point and table check to retry safely.
-
-#### postgres restore-drill status
-
-Read PostgreSQL restore drill progress
-
-`gregale postgres restore-drill status <database> <run_id>`
-
-#### postgres restore-drill list
-
-List restore drill attempts, newest recorded first
-
-`gregale postgres restore-drill list [--limit <N>] [--cursor <UUID>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--limit <N>` | page size from 1 to 100 (default 20) |  |
-| `--cursor <UUID>` | next_cursor from the previous page for this database |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill list orders --json
-```
-
-#### postgres restore-drill check
-
-Check restore drill freshness for CI
-
-`gregale postgres restore-drill check --max-age <DURATION> <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
-
-Examples:
-
-```sh
-gregale postgres restore-drill check orders --max-age 7d --json
-```
-
-Reads recorded evidence and leaves the database idle.
-
-Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
-
-#### postgres restore-drill plan
-
-Preview restore drill eligibility and branch capacity
-
-`gregale postgres restore-drill plan [--point-in-time <RFC3339>] [--expect-table <SCHEMA.TABLE>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--point-in-time <RFC3339>` | restore point to validate (defaults to a suggested point) |  |
-| `--expect-table <SCHEMA.TABLE>` | table the future drill should check |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill plan orders --expect-table public.orders --json
-```
-
-Reads provider and catalog metadata and leaves the database idle.
-
-Read status and command_args to act on the plan.
 
 ### postgres list
 
