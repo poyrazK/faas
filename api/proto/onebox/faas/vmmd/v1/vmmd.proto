@@ -168,6 +168,9 @@ service Vmmd {
   // agentd has recorded the snapshot. A refused reservation is
   // FailedPrecondition carrying the limit problem.
   rpc PersistSandboxWorkspace(PersistSandboxWorkspaceRequest) returns (PersistSandboxWorkspaceResponse);
+  // SaveSandboxBrowserProfile saves a browser session's profile now
+  // (ADR-20261128180713 §2).
+  rpc SaveSandboxBrowserProfile(SaveSandboxBrowserProfileRequest) returns (SaveSandboxBrowserProfileResponse);
 
   // WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
   // The caller supplies the deadline on the gRPC context.
@@ -3696,6 +3699,9 @@ message RunSandboxStart {
   // reattach takes over a detached VM of this instance and session instead
   // of booting one; vmmd answers NotFound when it has none.
   bool reattach = 30;
+  // browser_profile is the session's browser profile, loaded before booted
+  // and saved on a clean close when read_write (ADR-20261128180713 §2).
+  RunSandboxBrowserProfile browser_profile = 31;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3703,7 +3709,8 @@ message RunSandboxStart {
 message RunSandboxAction {
   // action_id is agentd's, echoed on action_done.
   string action_id = 1;
-  // kind is one of navigate, click, type, press, scroll, back, snapshot:
+  // kind is one of navigate, click, type, press, scroll, back, snapshot,
+  // select, hover, wait, upload, tab_open, tab_switch or tab_close:
   // gregale-browser act <kind>. vmmd builds the command from the validated
   // fields below, never from shell text.
   string kind = 2;
@@ -3726,6 +3733,16 @@ message RunSandboxAction {
   // screenshot has the action also capture the viewport as a JPEG, which
   // vmmd stores at storagekey.SandboxScreenshot (ADR-20261117065818 §5).
   bool screenshot = 12;
+  // ADR-20261128180713 §3. values are select's options (by value or
+  // label, at most 20); wait_for is wait's condition (text, ref_gone,
+  // url_contains, load or ms) with its value in text, ref or wait_ms;
+  // paths are upload's files under /workspace (at most 10); tab is
+  // tab_switch's and tab_close's tab, from the snapshot's tabs.
+  repeated string values = 13;
+  string wait_for = 14;
+  int64 wait_ms = 15;
+  repeated string paths = 16;
+  int32 tab = 17;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -3947,8 +3964,24 @@ message RunSandboxThawed {}
 
 // RunSandboxPersistRequested asks agentd for room for one workspace
 // archive; request_id pairs it with the grant.
+// The browser profile a browser session starts from and saves to
+// (ADR-20261128180713 §2). An empty storage_key is a profile never saved:
+// the session starts with an empty one. sealed_key opens the archive's
+// crashcrypt key; mode is read_write (the session saves it) or read_only;
+// max_bytes bounds what is unpacked.
+message RunSandboxBrowserProfile {
+  string profile_id = 1;
+  string mode = 2;
+  string storage_key = 3;
+  bytes sealed_key = 4;
+  int64 max_bytes = 5;
+}
+
 message RunSandboxPersistRequested {
   string request_id = 1;
+  // kind is what the persist writes: empty is a workspace, browser_profile
+  // a browser profile save (ADR-20261128180713 §2).
+  string kind = 2;
 }
 
 // RunSandboxPersistGrant is agentd's answer: a snapshot reserved under
@@ -3971,6 +4004,8 @@ message RunSandboxPersistDone {
   int64 bytes = 3;
   string sha256 = 4;
   bool failed = 5;
+  // sealed_key is a browser profile save's crashcrypt key, sealed.
+  bytes sealed_key = 6;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -3978,6 +4013,18 @@ message RunSandboxPersistDone {
 message RunSandboxPersistRecorded {
   string request_id = 1;
   bool recorded = 2;
+}
+
+// SaveSandboxBrowserProfile saves a read_write browser session's profile
+// now (ADR-20261128180713 §2): the data plane's browser-profile:save.
+message SaveSandboxBrowserProfileRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+}
+
+message SaveSandboxBrowserProfileResponse {
+  int64 bytes = 1;
+  string sha256 = 2;
 }
 
 message PersistSandboxWorkspaceRequest {

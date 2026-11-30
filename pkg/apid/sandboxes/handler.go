@@ -68,6 +68,20 @@ type Handler struct {
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
+	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
+	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
+	// carry the new kinds. Off, they are sandbox_unsupported.
+	BrowserActions bool
+	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
+	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
+	// server and gateways name the preview mode. Off, it is
+	// sandbox_unsupported.
+	BrowserLive bool
+	// BrowserProfiles is FAAS_SANDBOX_BROWSER_PROFILES: browser_profile at
+	// create and the profile routes (ADR-20261128180713 §2), once vmmd
+	// loads and saves profiles and agentd reserves their saves. Off, they
+	// are sandbox_unsupported.
+	BrowserProfiles bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
@@ -483,6 +497,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotForkable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotForkable, "Sandbox cannot be forked",
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
+	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting):
+		return browserProfileProblem(err)
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")

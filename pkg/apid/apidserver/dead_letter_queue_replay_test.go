@@ -83,7 +83,7 @@ func TestDeadLetterReplayIntoFullQueueIsRefused(t *testing.T) {
 	for _, path := range []string{"/v1/apps/dlq-full-queue/dlq/" + page.Events[0].ID + "/replay", "/v1/apps/dlq-full-queue/dlq:replay_all"} {
 		rec := e.Do(t, http.MethodPost, path, nil, map[string]string{"Idempotency-Key": "full-queue-" + path})
 		var problem api.Problem
-		if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.Code != api.CodePlanQueueDepth {
+		if rec.Code != http.StatusTooManyRequests || json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.Code != api.CodePlanQueueDepth {
 			t.Fatalf("%s into a full queue: %d %s; want %s", path, rec.Code, rec.Body, api.CodePlanQueueDepth)
 		}
 	}

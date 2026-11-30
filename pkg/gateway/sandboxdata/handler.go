@@ -88,6 +88,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", h.fileChange(sandboxproto.OpFileRename))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", h.workspaceHydrate)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", h.workspacePersist)
+	mux.HandleFunc("POST /v1/sandboxes/{id}/browser-profile:save", h.browserProfileSave)
 }
 
 // claims verifies the call's session token for the session in its path.

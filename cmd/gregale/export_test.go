@@ -3359,3 +3359,5 @@ var (
 
 // MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
 var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
