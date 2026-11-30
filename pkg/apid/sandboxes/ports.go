@@ -4,10 +4,13 @@ package sandboxes
 // at https://<port>-<sandbox id>.<preview domain>, list, read and remove its
 // ports. A private port's view carries a preview token, good for that port
 // alone; a public port (SandboxPublicPreview) needs none. gatewayd-internal
-// serves the preview hosts.
+// serves the preview hosts. tcp: true also gives the port a public TCP port
+// at <FAAS_SANDBOX_TCP_HOST>:<50000-59999> (item 17), which
+// gatewayd-public's sandbox tcpd serves.
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -36,17 +39,53 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, prob)
 		return
 	}
-	idx := acct.Plan.PlanIndex()
-	port, err := h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx])
+	if prob := h.tcpProblem(acct, body); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	port, err := h.expose(r, acct, body)
 	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.port.expose", err))
+		api.WriteProblem(w, h.exposeProblem(acct, err))
 		return
 	}
 	if h.Audit != nil {
 		h.Audit(r.Context(), "sandbox.port.exposed", acct.ID, map[string]any{"sandbox_id": r.PathValue("id"), "port": port.Port,
-			"visibility": port.Visibility})
+			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort})
 	}
 	h.writePort(w, r, acct, http.StatusCreated, port)
+}
+
+func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
+	idx := acct.Plan.PlanIndex()
+	if body.TCP {
+		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility,
+			api.SandboxExposedPortsMax[idx], api.SandboxTCPPublicPortsMax[idx])
+	}
+	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx])
+}
+
+// tcpProblem refuses tcp: true where the operator serves no public TCP
+// ports, or on a plan without them (ADR-20261027090013 item 17).
+func (h *Handler) tcpProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
+	switch {
+	case !body.TCP:
+		return nil
+	case h.TCPHost == "":
+		return api.ErrSandboxUnsupported("tcp", "public TCP ports are not available on this platform yet; use gregale sandbox session port-forward")
+	case api.SandboxTCPPublicPortsMax[acct.Plan.PlanIndex()] == 0:
+		return api.ErrAgentLimit(acct.Plan, "SandboxTCPPublicPortsMax", 0, 1)
+	}
+	return nil
+}
+
+// exposeProblem answers a full public TCP port range as a capacity problem,
+// not the account's limit.
+func (h *Handler) exposeProblem(acct state.Account, err error) *api.Problem {
+	var limit *agentstore.LimitError
+	if errors.As(err, &limit) && limit.Limit == "SandboxTCPPublicPortRange" {
+		return api.ErrCapacity("every public sandbox TCP port is taken; retry later")
+	}
+	return h.problem(acct, "sandbox.port.expose", err)
 }
 
 func portRequestProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
@@ -161,8 +200,12 @@ func (h *Handler) previewsConfigured(w http.ResponseWriter) bool {
 }
 
 func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.SandboxPort {
-	return api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt,
+	out := api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt,
 		URL: "https://" + api.SandboxPreviewHost(p.Port, sandboxID, h.PreviewDomain)}
+	if p.TCPPublicPort != 0 && h.TCPHost != "" {
+		out.TCPPublicPort, out.TCPAddress = p.TCPPublicPort, net.JoinHostPort(h.TCPHost, strconv.Itoa(p.TCPPublicPort))
+	}
+	return out
 }
 
 // writePort writes a port with a preview token for a private port of a live

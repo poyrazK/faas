@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/overlay"
 	"github.com/onebox-faas/faas/pkg/scheddgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -26,8 +27,11 @@ const defaultTCPDScheddTarget = "unix:///run/faas/schedd.sock"
 
 // startTCPIngress is the production wiring for ADR-183. It remains opt-in;
 // when enabled, tcpd binds only durable listener ports marked enabled and
-// startup waits until the initial enabled-listener snapshot is bound.
-func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeStore, metrics *tcpmetrics.Metrics) (stop func(), drain func(context.Context) error, err error) {
+// startup waits until the initial enabled-listener snapshot is bound. With
+// sandboxes set (FAAS_SANDBOX_TCPD_ENABLED), a second supervisor serves
+// sandbox sessions' public TCP ports (ADR-20261027090013 item 17) over the
+// same vmmd transport.
+func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeStore, sandboxes sandboxtcp.Store, metrics *tcpmetrics.Metrics) (stop func(), drain func(context.Context) error, err error) {
 	if !envBoolOr("FAAS_TCPD_ENABLED", false) {
 		return func() {}, func(context.Context) error { return nil }, nil
 	}
@@ -180,19 +184,80 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	}
 	log.Info("gatewayd-public: raw TCP ingress enabled", "bind_host", supervisor.BindHost, "refresh_interval", refreshInterval)
 
+	var sandboxSupervisor *tcpd.Supervisor
+	sandboxDone := make(chan struct{})
+	if sandboxes == nil {
+		close(sandboxDone)
+	} else {
+		sandboxSupervisor, err = startSandboxTCP(tcpCtx, log, sandboxes, nodes, supervisor.BindHost, refreshInterval, sandboxDone)
+		if err != nil {
+			tcpCancel()
+			<-serveDone
+			<-sandboxDone
+			closeDependencies()
+			return nil, nil, err
+		}
+	}
+
 	var stopOnce sync.Once
 	stop = func() {
 		stopOnce.Do(func() {
 			tcpCancel()
 			<-serveDone
+			<-sandboxDone
 			closeDependencies()
 		})
 	}
 	return stop, func(drainCtx context.Context) error {
 		err := supervisor.Drain(drainCtx)
+		if sandboxSupervisor != nil {
+			err = errors.Join(err, sandboxSupervisor.Drain(drainCtx))
+		}
 		stop()
 		return err
 	}, nil
+}
+
+// startSandboxTCP serves sandbox sessions' public TCP ports until ctx ends,
+// closing done then, and returns once their initial snapshot is bound. It
+// keeps no TCP metrics of its own, so the app listeners' TLS gauges stay
+// theirs.
+func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp.Store, nodes *gateway.NodeClientCache,
+	bindHost string, refresh time.Duration, done chan struct{}) (*tcpd.Supervisor, error) {
+	listeners := &sandboxtcp.Listeners{Store: sandboxes}
+	ready := make(chan struct{})
+	result := make(chan error, 1)
+	supervisor := &tcpd.Supervisor{
+		Listen:          wire.ListenInherited,
+		BindHost:        bindHost,
+		Source:          listeners,
+		Routes:          listeners,
+		Targets:         &sandboxtcp.Targets{Store: sandboxes},
+		Forwarder:       &sandboxtcp.Forwarder{Nodes: nodes},
+		RefreshInterval: refresh,
+		OnReady:         func() { close(ready) },
+		OnError:         func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) },
+	}
+	go func() {
+		defer close(done)
+		err := supervisor.Serve(ctx)
+		result <- err
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Error("gatewayd-public: sandbox tcpd stopped", "err", err)
+		}
+	}()
+	select {
+	case <-ready:
+		log.Info("gatewayd-public: sandbox public TCP ports enabled", "bind_host", bindHost)
+		return supervisor, nil
+	case err := <-result:
+		if err == nil {
+			err = errors.New("sandbox tcpd stopped before its listeners were ready")
+		}
+		return nil, fmt.Errorf("gatewayd-public: start sandbox tcpd: %w", err)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func tcpCertificateProvider(directory string) (*tcpd.FileCertificateProvider, error) {

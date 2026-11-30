@@ -12419,6 +12419,11 @@ var (
 	SandboxExposedPortsMax       = [4]int{0, 2, 5, 10}
 	SandboxPreviewRequestsPerSec = [4]int{0, 20, 50, 200}
 	SandboxPublicPreview         = [4]bool{false, false, true, true}
+	// SandboxTCPPublicPortsMax bounds an account's public TCP ports: raw TCP
+	// listeners on the edge, from 50000-59999, in front of live sessions'
+	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
+	// address connects; the preview token does not apply to them.
+	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.

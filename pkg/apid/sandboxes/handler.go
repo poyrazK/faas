@@ -43,6 +43,7 @@ type Store interface {
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
 	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -59,6 +60,10 @@ type Handler struct {
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
 	PreviewDomain string
+	// TCPHost is FAAS_SANDBOX_TCP_HOST: the edge host public sandbox TCP
+	// ports listen on (ADR-20261027090013 item 17). Without it tcp: true is
+	// sandbox_unsupported.
+	TCPHost string
 	// EnsureImage gets or creates the image-run runner job caching a
 	// seller image and returns its ID and the normalized reference. Nil
 	// makes image sessions sandbox_unsupported.

@@ -27,11 +27,13 @@ const (
 // ErrSandboxNotLive is a session that has ended or is closing.
 var ErrSandboxNotLive = errors.New("agents: sandbox session is not live")
 
-// SandboxPort is one exposed port of a session.
+// SandboxPort is one exposed port of a session. TCPPublicPort is its public
+// TCP port (ADR-20261027090013 item 17), 0 when it has none.
 type SandboxPort struct {
-	Port       int
-	Visibility string
-	CreatedAt  time.Time
+	Port          int
+	Visibility    string
+	CreatedAt     time.Time
+	TCPPublicPort int
 }
 
 // ExposeSandboxPort exposes port on a live session of the account, or
@@ -39,6 +41,21 @@ type SandboxPort struct {
 // session at it is a *LimitError. ErrNotFound: no such session;
 // ErrSandboxNotLive: it has ended or is closing.
 func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int) (SandboxPort, error) {
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, 0, false)
+}
+
+// ExposeSandboxTCPPort exposes port as ExposeSandboxPort does and gives it a
+// public TCP port from 50000-59999 unless it has one (ADR-20261027090013
+// item 17); the TCP port is open to anyone whatever the preview's
+// visibility. tcpMax is the plan's SandboxTCPPublicPortsMax: an account at
+// it is a *LimitError, as is a range with no free port. Ports held by ended
+// sessions are reclaimed first. ExposeSandboxPort on the port gives its TCP
+// port up.
+func (s *Store) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (SandboxPort, error) {
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, tcpMax, true)
+}
+
+func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int, tcp bool) (SandboxPort, error) {
 	if !isUUID(sandboxID) {
 		return SandboxPort{}, ErrNotFound
 	}
@@ -58,14 +75,84 @@ func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID stri
 			return &LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: int(others)}
 		}
 		row, err := s.q.UpsertSandboxPort(ctx, tx, sqlc.UpsertSandboxPortParams{SandboxID: sandboxID, AccountID: accountID,
-			Port: int32(port), Visibility: visibility})
+			Port: int32(port), Visibility: visibility, KeepTcp: tcp})
 		if err != nil {
 			return fmt.Errorf("upsert sandbox port: %w", err)
 		}
-		out = SandboxPort{Port: int(row.Port), Visibility: row.Visibility, CreatedAt: row.CreatedAt.Time.UTC()}
+		out = SandboxPort{Port: int(row.Port), Visibility: row.Visibility, CreatedAt: row.CreatedAt.Time.UTC(), TCPPublicPort: int(row.TcpPublicPort)}
+		if !tcp || out.TCPPublicPort != 0 {
+			return nil
+		}
+		public, err := s.allocateTCPPort(ctx, tx, accountID, sandboxID, port, tcpMax)
+		if err != nil {
+			return err
+		}
+		out.TCPPublicPort = public
 		return nil
 	})
 	return out, err
+}
+
+// allocateTCPPort gives a session's port a free public TCP port, within the
+// account's tcpMax, under the allocation lock.
+func (s *Store) allocateTCPPort(ctx context.Context, tx pgx.Tx, accountID, sandboxID string, port, tcpMax int) (int, error) {
+	if err := s.q.LockSandboxTCPPublicPorts(ctx, tx); err != nil {
+		return 0, fmt.Errorf("lock sandbox TCP ports: %w", err)
+	}
+	held, err := s.q.CountAccountSandboxTCPPublicPorts(ctx, tx, sqlc.CountAccountSandboxTCPPublicPortsParams{AccountID: accountID,
+		SandboxID: sandboxID, Port: int32(port)})
+	if err != nil {
+		return 0, fmt.Errorf("count sandbox TCP ports: %w", err)
+	}
+	if int(held) >= tcpMax {
+		return 0, &LimitError{Limit: "SandboxTCPPublicPortsMax", Max: tcpMax, Observed: int(held)}
+	}
+	if _, err := s.q.ReclaimSandboxTCPPublicPorts(ctx, tx); err != nil {
+		return 0, fmt.Errorf("reclaim sandbox TCP ports: %w", err)
+	}
+	public, err := s.q.PickSandboxTCPPublicPort(ctx, tx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		size := SandboxTCPPublicPortMax - SandboxTCPPublicPortMin + 1
+		return 0, &LimitError{Limit: "SandboxTCPPublicPortRange", Max: size, Observed: size}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("pick sandbox TCP port: %w", err)
+	}
+	set, err := s.q.SetSandboxTCPPublicPort(ctx, tx, sqlc.SetSandboxTCPPublicPortParams{TcpPublicPort: public, SandboxID: sandboxID,
+		Port: int32(port)})
+	if err != nil {
+		return 0, fmt.Errorf("set sandbox TCP port: %w", err)
+	}
+	return int(set.TcpPublicPort), nil
+}
+
+// The public TCP port range of sandbox ports, apart from app TCP listeners'
+// 40000-49999; the migration's check repeats it.
+const (
+	SandboxTCPPublicPortMin = 50000
+	SandboxTCPPublicPortMax = 59999
+)
+
+// SandboxTCPListener is one public TCP port gatewayd-public binds.
+type SandboxTCPListener struct {
+	SandboxID  string
+	AccountID  string
+	Port       int
+	PublicPort int
+}
+
+// SandboxTCPListeners lists the public TCP ports of sessions that have not
+// ended, by public port.
+func (s *Store) SandboxTCPListeners(ctx context.Context) ([]SandboxTCPListener, error) {
+	rows, err := s.q.ListSandboxTCPListeners(ctx, s.pool)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox TCP listeners: %w", err)
+	}
+	out := make([]SandboxTCPListener, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxTCPListener{SandboxID: r.SandboxID, AccountID: r.AccountID, Port: int(r.Port), PublicPort: int(r.TcpPublicPort)})
+	}
+	return out, nil
 }
 
 // lockLiveSandbox holds a live session's row for the transaction.
@@ -95,7 +182,7 @@ func (s *Store) SandboxPorts(ctx context.Context, accountID, sandboxID string) (
 	}
 	out := make([]SandboxPort, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxPort{Port: int(r.Port), Visibility: r.Visibility, CreatedAt: r.CreatedAt.Time.UTC()})
+		out = append(out, SandboxPort{Port: int(r.Port), Visibility: r.Visibility, CreatedAt: r.CreatedAt.Time.UTC(), TCPPublicPort: int(r.TcpPublicPort)})
 	}
 	return out, nil
 }

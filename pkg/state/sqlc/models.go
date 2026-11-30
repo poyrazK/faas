@@ -17175,6 +17175,8 @@ type SandboxPort struct {
 	Port       int32
 	Visibility string
 	CreatedAt  pgtype.Timestamptz
+	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
+	TcpPublicPort pgtype.Int4
 }
 
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.

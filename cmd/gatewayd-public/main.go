@@ -64,6 +64,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/grpcproblem"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
@@ -79,6 +80,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/securitytxt"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/tcpmetrics"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/udpd"
@@ -315,7 +317,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// daemon (docs/adr/20261021092138-edge-store-blast-radius.md).
 	pgStore := state.NewEdgeStore(pool)
 	tcpMetrics := tcpmetrics.New(prometheus.NewRegistry(), "gatewayd_public")
-	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, tcpMetrics)
+	// ADR-20261027090013 item 17: sandbox sessions' public TCP ports, once
+	// the operator turns them on beside tcpd.
+	var sandboxTCP sandboxtcp.Store
+	if envBoolOr("FAAS_SANDBOX_TCPD_ENABLED", false) {
+		sandboxTCP = agentstore.New(pool)
+	}
+	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, sandboxTCP, tcpMetrics)
 	if err != nil {
 		return err
 	}

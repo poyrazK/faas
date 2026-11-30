@@ -314,11 +314,12 @@ type SandboxEgressPolicy struct {
 }
 
 type SandboxPort struct {
-	SandboxID  pgtype.UUID
-	AccountID  pgtype.UUID
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	SandboxID     pgtype.UUID
+	AccountID     pgtype.UUID
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort pgtype.Int4
 }
 
 type SandboxSession struct {

@@ -654,10 +654,14 @@ const (
 )
 
 // ExposeSandboxPortRequest exposes a guest port at its preview URL, or
-// changes an exposed port's visibility.
+// changes an exposed port's visibility. TCP also gives the port a public TCP
+// port on the edge, within SandboxTCPPublicPortsMax (ADR-20261027090013
+// item 17); exposing the port again without it gives the TCP port up. TCP is
+// taken only by the ports route, not at create.
 type ExposeSandboxPortRequest struct {
 	Port       int    `json:"port"`
 	Visibility string `json:"visibility,omitempty"`
+	TCP        bool   `json:"tcp,omitempty"`
 }
 
 // SandboxPort is one exposed port. URL is its preview URL. A port's view
@@ -671,6 +675,11 @@ type SandboxPort struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	PreviewToken          string     `json:"preview_token,omitempty"`
 	PreviewTokenExpiresAt *time.Time `json:"preview_token_expires_at,omitempty"`
+	// TCPPublicPort and TCPAddress (host:port) are the port's public TCP
+	// port, when it has one: open to anyone, without a preview token. A
+	// paused session refuses its connections until it resumes.
+	TCPPublicPort int    `json:"tcp_public_port,omitempty"`
+	TCPAddress    string `json:"tcp_address,omitempty"`
 }
 
 // SandboxPortList is a session's exposed ports, by port.
