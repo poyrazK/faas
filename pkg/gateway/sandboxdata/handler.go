@@ -138,8 +138,27 @@ func (h *Handler) claims(w http.ResponseWriter, r *http.Request) (sandboxtoken.C
 // its token points resumes the session first (resume.go).
 func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
 	onFrame func(frameType uint32, body []byte) error) (json.RawMessage, *api.Problem) {
+	raw, prob, _ := h.callGuest(ctx, c, req, upload, onFrame)
+	return raw, prob
+}
+
+// reach finds the session's VM as a call does, resuming a paused session.
+// Any answer from the guest, an error included, proves the VM is there, so
+// the probe does not depend on what the image's filesystem holds.
+func (h *Handler) reach(ctx context.Context, c sandboxtoken.Claims) *api.Problem {
+	_, prob, guest := h.callGuest(ctx, c, sandboxproto.Request{Op: sandboxproto.OpFileStat, Path: "."}, nil, nil)
+	if guest {
+		return nil
+	}
+	return prob
+}
+
+// callGuest is call; guest reports that the problem is the guest's own
+// error answer.
+func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
+	onFrame func(frameType uint32, body []byte) error) (raw json.RawMessage, prob *api.Problem, guest bool) {
 	if err := req.Validate(); err != nil {
-		return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": "))
+		return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": ")), false
 	}
 	st := callStateFrom(ctx)
 	if st != nil && st.claims != nil {
@@ -149,21 +168,21 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 	if !c.Placed() {
 		if !h.canResume(st) {
 			return nil, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
-				"the session is still starting; read it again for a token that reaches its VM")
+				"the session is still starting; read it again for a token that reaches its VM"), false
 		}
 		resumed, prob := h.resume(ctx, st, c, nil)
 		if prob != nil {
-			return nil, prob
+			return nil, prob, false
 		}
 		c = resumed
 	}
-	raw, prob, missed := h.callOnce(ctx, c, req, upload, onFrame)
+	raw, prob, missed, guest := h.callOnce(ctx, c, req, upload, onFrame)
 	if !missed || !h.canResume(st) {
-		return raw, prob
+		return raw, prob, guest
 	}
 	resumed, rprob := h.resume(ctx, st, c, prob)
 	if rprob != nil {
-		return nil, rprob
+		return nil, rprob, false
 	}
 	if upload != nil {
 		// The upload went to the old VM's stream and cannot be replayed.
@@ -173,36 +192,37 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 			again = "send the upload to the same link again"
 		}
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resumed",
-			"the session resumed on another VM; "+again)
+			"the session resumed on another VM; "+again), false
 	}
-	raw, prob, _ = h.callOnce(ctx, resumed, req, nil, onFrame)
-	return raw, prob
+	raw, prob, _, guest = h.callOnce(ctx, resumed, req, nil, onFrame)
+	return raw, prob, guest
 }
 
 // callOnce runs the operation on the VM c names. missed reports that no VM
 // answered there before any frame: the node is gone or does not run it.
+// guest reports that prob is the guest's error answer.
 func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
-	onFrame func(frameType uint32, body []byte) error) (raw json.RawMessage, prob *api.Problem, missed bool) {
+	onFrame func(frameType uint32, body []byte) error) (raw json.RawMessage, prob *api.Problem, missed, guest bool) {
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)
 	client, closer, ok := h.Nodes.ClientFor(dialCtx, c.NodeID)
 	cancel()
 	if !ok {
-		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true
+		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true, false
 	}
 	defer func() { _ = closer.Close() }()
 	callCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	stream, err := client.SandboxCall(callCtx)
 	if err != nil {
-		return nil, callProblem(err), false
+		return nil, callProblem(err), false, false
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, api.ErrInternal("encode the sandbox request"), false
+		return nil, api.ErrInternal("encode the sandbox request"), false, false
 	}
 	start := &vmmdpb.SandboxCallStart{Instance: c.InstanceID, SandboxId: c.SandboxID, Request: body}
 	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return nil, callProblem(err), false
+		return nil, callProblem(err), false, false
 	}
 	// The upload is sent before the answer is read, so the request body is
 	// never read after the handler returns; an early guest refusal ends the
@@ -212,19 +232,19 @@ func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandb
 	for {
 		ev, err := stream.Recv()
 		if err != nil {
-			return nil, callProblem(err), !framed && status.Code(err) == codes.NotFound
+			return nil, callProblem(err), !framed && status.Code(err) == codes.NotFound, false
 		}
 		f := ev.GetFrame()
 		switch f.GetType() {
 		case sandboxproto.FrameResult:
-			return f.GetBody(), nil, false
+			return f.GetBody(), nil, false, false
 		case sandboxproto.FrameError:
-			return nil, guestProblem(f.GetBody()), false
+			return nil, guestProblem(f.GetBody()), false, true
 		default:
 			framed = true
 			if onFrame != nil {
 				if err := onFrame(f.GetType(), f.GetBody()); err != nil {
-					return nil, api.ErrInternal("the response could not be written"), false
+					return nil, api.ErrInternal("the response could not be written"), false, false
 				}
 			}
 		}

@@ -80,7 +80,7 @@ func (h *Handler) tcpTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	// A cheap call first finds the VM, resuming a paused session, so a
 	// refusal is an HTTP answer and not a closed WebSocket.
-	if _, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpFileStat, Path: "."}, nil, nil); prob != nil {
+	if prob := h.reach(r.Context(), c); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

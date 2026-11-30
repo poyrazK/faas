@@ -67,6 +67,26 @@ func TestTCPTunnelSplicesAGuestPort(t *testing.T) {
 	}
 }
 
+// An image without the workspace directory still tunnels: the probe's
+// error answer proves the VM is there.
+func TestTCPTunnelWithoutAWorkspace(t *testing.T) {
+	f := newFixture(t)
+	f.vmmd.noWorkspace = true
+	srv := httptest.NewServer(f.mux)
+	t.Cleanup(srv.Close)
+	ws, resp, err := dialTunnel(t, srv, f.token(t, placed()), "7")
+	if err != nil {
+		t.Fatalf("dial: %v (%+v)", err, resp)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if _, msg, err := ws.ReadMessage(); err != nil || string(msg) != "hi" {
+		t.Fatalf("echo = %q %v", msg, err)
+	}
+}
+
 func TestTCPTunnelToAClosedPort(t *testing.T) {
 	f := newFixture(t)
 	srv := httptest.NewServer(f.mux)

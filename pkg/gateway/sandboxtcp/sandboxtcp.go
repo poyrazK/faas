@@ -26,12 +26,22 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/tcpd"
+	"golang.org/x/sync/singleflight"
 )
 
-// CacheTTL is how long a listener snapshot or a session's route is cached
-// for accepted connections: a port given up, or a session paused or ended,
-// stops taking connections at most this long after.
+// CacheTTL is how long a session's route is cached for accepted
+// connections: a port given up, or a session paused or ended, stops taking
+// connections at most this long after.
 const CacheTTL = 2 * time.Second
+
+// SnapshotMaxAge is how long Resolve serves the listener snapshot the
+// supervisor's refresh last stored before it reads the store itself. The
+// supervisor refreshes every few seconds, so this is only reached while its
+// reads fail; a port's session is still checked by Targets within CacheTTL.
+const SnapshotMaxAge = 5 * CacheTTL
+
+// storeReadTimeout bounds a store read shared by waiting connections.
+const storeReadTimeout = 5 * time.Second
 
 // Store reads public sandbox TCP ports and sessions' routes;
 // *agentstore.Store implements it.
@@ -50,6 +60,7 @@ type Listeners struct {
 	mu     sync.Mutex
 	at     time.Time
 	byPort map[int]tcpd.Route
+	reads  singleflight.Group
 }
 
 // ListEnabledTCPListeners lists live sessions' public TCP ports.
@@ -71,17 +82,26 @@ func (l *Listeners) ListEnabledTCPListeners(ctx context.Context) ([]state.TCPLis
 	return out, nil
 }
 
-// Resolve returns the route of a public port from a snapshot at most
-// CacheTTL old.
+// Resolve returns the route of a public port from the snapshot the
+// supervisor's last refresh stored, which also decided the ports bound, so
+// an accepted connection reads no store. A snapshot past SnapshotMaxAge is
+// read again, once for every connection waiting on it.
 func (l *Listeners) Resolve(ctx context.Context, publicPort int) (tcpd.Route, bool, error) {
 	l.mu.Lock()
-	fresh := l.byPort != nil && l.now().Sub(l.at) < CacheTTL
+	fresh := l.byPort != nil && l.now().Sub(l.at) < SnapshotMaxAge
 	route, ok := l.byPort[publicPort]
 	l.mu.Unlock()
 	if fresh {
 		return route, ok, nil
 	}
-	if _, err := l.ListEnabledTCPListeners(ctx); err != nil {
+	_, err, _ := l.reads.Do("", func() (any, error) {
+		// Not the first caller's context: its cancellation must not fail
+		// every connection sharing the read.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeReadTimeout)
+		defer cancel()
+		return l.ListEnabledTCPListeners(readCtx)
+	})
+	if err != nil {
 		return tcpd.Route{}, false, err
 	}
 	l.mu.Lock()
@@ -123,6 +143,7 @@ type Targets struct {
 
 	mu     sync.Mutex
 	routes map[string]cachedRoute
+	reads  singleflight.Group
 }
 
 type cachedRoute struct {
@@ -160,7 +181,13 @@ func (t *Targets) route(ctx context.Context, sandboxID string) (agentstore.Sandb
 	if ok && now.Before(c.expires) {
 		return c.route, c.err
 	}
-	r, err := t.Store.PreviewRoute(ctx, sandboxID)
+	// A burst of connections to one session reads its route once.
+	v, err, _ := t.reads.Do(sandboxID, func() (any, error) {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeReadTimeout)
+		defer cancel()
+		return t.Store.PreviewRoute(readCtx, sandboxID)
+	})
+	r, _ := v.(agentstore.SandboxPreviewRoute)
 	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 		return r, err
 	}

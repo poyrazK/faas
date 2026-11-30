@@ -32,9 +32,16 @@ type fakeStore struct {
 	listeners []agentstore.SandboxTCPListener
 	route     agentstore.SandboxPreviewRoute
 	routeErr  error
+	// reads counts listener reads; gate, when set, holds each until closed.
+	reads atomic.Int32
+	gate  chan struct{}
 }
 
 func (f *fakeStore) SandboxTCPListeners(context.Context) ([]agentstore.SandboxTCPListener, error) {
+	f.reads.Add(1)
+	if f.gate != nil {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]agentstore.SandboxTCPListener(nil), f.listeners...), nil
@@ -167,6 +174,47 @@ func TestPublicPortCarriesToGuest(t *testing.T) {
 			t.Fatal("the port stayed bound after it was given up")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Resolve serves the supervisor's snapshot without a store read, and a
+// snapshot past SnapshotMaxAge is read once for a burst of connections.
+func TestResolveServesTheSnapshot(t *testing.T) {
+	store := &fakeStore{listeners: []agentstore.SandboxTCPListener{{SandboxID: sandboxID, AccountID: "acct", Port: 5432, PublicPort: 50001}}}
+	now := time.Unix(1_800_000_000, 0)
+	var clock atomic.Int64
+	clock.Store(now.UnixNano())
+	listeners := &sandboxtcp.Listeners{Store: store, Now: func() time.Time { return time.Unix(0, clock.Load()) }}
+	if _, err := listeners.ListEnabledTCPListeners(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	clock.Store(now.Add(sandboxtcp.SnapshotMaxAge - time.Second).UnixNano())
+	for range 3 {
+		if route, ok, err := listeners.Resolve(context.Background(), 50001); err != nil || !ok || route.AppID != sandboxID {
+			t.Fatalf("resolve = %+v %v %v", route, ok, err)
+		}
+	}
+	if n := store.reads.Load(); n != 1 {
+		t.Fatalf("store reads = %d, want only the supervisor's", n)
+	}
+
+	clock.Store(now.Add(sandboxtcp.SnapshotMaxAge + time.Second).UnixNano())
+	store.gate = make(chan struct{})
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, ok, err := listeners.Resolve(context.Background(), 50001); err != nil || !ok {
+				t.Errorf("resolve = %v %v", ok, err)
+			}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(store.gate)
+	wg.Wait()
+	if n := store.reads.Load(); n != 2 {
+		t.Fatalf("store reads = %d, want one more for the burst", n)
 	}
 }
 

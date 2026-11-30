@@ -180,6 +180,11 @@ table inet faas {
 {% if ':' in cidr %}    ip6 saddr {{ cidr }} tcp dport 40000-49999 accept comment "raw TCP app listeners"
 {% else %}    ip saddr {{ cidr }} tcp dport 40000-49999 accept comment "raw TCP app listeners"
 {% endif -%}
+{% if (faas_sandbox_tcpd_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] -%}
+{% if ':' in cidr %}    ip6 saddr {{ cidr }} tcp dport 50000-59999 accept comment "sandbox public TCP ports (ADR-20261027090013)"
+{% else %}    ip saddr {{ cidr }} tcp dport 50000-59999 accept comment "sandbox public TCP ports (ADR-20261027090013)"
+{% endif -%}
+{% endif -%}
 {% endfor -%}
 {% endif %}{% if (faas_udpd_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] and faas_udpd_allowed_cidrs | default([]) -%}
 {% for cidr in faas_udpd_allowed_cidrs -%}

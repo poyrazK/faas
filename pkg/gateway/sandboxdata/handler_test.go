@@ -41,6 +41,8 @@ type fakeVmmd struct {
 	// persists are the persist requests seen; persistErr fails them.
 	persists   []*vmmdpb.PersistSandboxWorkspaceRequest
 	persistErr error
+	// noWorkspace makes the guest's image lack the workspace directory.
+	noWorkspace bool
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -124,6 +126,9 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 	case sandboxproto.OpFileRename:
 		return struct{}{}, nil
 	case sandboxproto.OpFileStat:
+		if req.Path == "." && f.noWorkspace {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no such file or directory"}
+		}
 		if req.Path == "." {
 			return sandboxproto.FileInfo{Path: ".", Type: "dir"}, nil
 		}

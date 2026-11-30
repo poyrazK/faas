@@ -46,6 +46,14 @@ The default ephemeral range overlaps it, so without the reservation an outbound
 connection or DNS query on the host can hold a listener's port. The same applies
 to raw UDP listeners.
 
+Sandbox sessions' public TCP ports (50000–59999, ADR-20261027090013 item 17)
+are a second opt-in: set `faas_sandbox_tcpd_enabled: true` for both the
+`nftables` and `gatewayd_public_service` roles, on top of `faas_tcpd_enabled`.
+The nftables role then admits 50000–59999 from `faas_tcpd_allowed_cidrs` and
+reserves that range from the ephemeral pool too, and gatewayd-public gets
+`FAAS_SANDBOX_TCPD_ENABLED=1`. apid advertises the ports at
+`FAAS_SANDBOX_TCP_HOST`; leave that unset until the edge is converged.
+
 A listener whose accept loop stops (for example after the gateway runs out of
 file descriptors) is rebound on the next refresh. Descriptor and buffer
 exhaustion is retried with backoff instead of stopping the loop.

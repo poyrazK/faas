@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -122,6 +123,12 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 		}
 		idleTimeout = parsed
 	}
+	// App listeners and sandbox ports draw on one connection budget.
+	capacity, err := tcpd.NewCapacity(maxConnections, maxConnectionsPerAccount)
+	if err != nil {
+		closeDependencies()
+		return nil, nil, fmt.Errorf("gatewayd-public: tcpd connection caps: %w", err)
+	}
 	refreshInterval := 2 * time.Second
 	if raw := os.Getenv("FAAS_TCPD_REFRESH_INTERVAL"); raw != "" {
 		parsed, parseErr := time.ParseDuration(raw)
@@ -135,20 +142,19 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	serveReady := make(chan struct{})
 	serveResult := make(chan error, 1)
 	supervisor := &tcpd.Supervisor{
-		Listen:                   wire.ListenInherited, // a hand-off passes the listeners on
-		BindHost:                 envOr("FAAS_TCPD_BIND_HOST", "0.0.0.0"),
-		Source:                   store,
-		Routes:                   tcpd.NewCachedRouteResolver(tcpd.ListenerStoreResolver{Store: store}, api.RawTCPLookupCacheTTL),
-		Targets:                  &tcpd.StoreTargetResolver{Instances: tcpd.NewCachedInstanceSource(store, api.RawTCPLookupCacheTTL), Admitter: sched},
-		Forwarder:                gateway.TCPForwarder{Nodes: nodes, MaxBytes: maxBytes, IdleTimeout: idleTimeout, Metrics: metrics},
-		RefreshInterval:          refreshInterval,
-		MaxConnections:           maxConnections,
-		MaxConnectionsPerAccount: maxConnectionsPerAccount,
-		Metrics:                  metrics,
-		Certificates:             certificates,
-		Observations:             store,
-		EdgeID:                   envOr("FAAS_NODE_NAME", "legacy-singlebox"),
-		OnReady:                  func() { close(serveReady) },
+		Listen:          wire.ListenInherited, // a hand-off passes the listeners on
+		BindHost:        envOr("FAAS_TCPD_BIND_HOST", "0.0.0.0"),
+		Source:          store,
+		Routes:          tcpd.NewCachedRouteResolver(tcpd.ListenerStoreResolver{Store: store}, api.RawTCPLookupCacheTTL),
+		Targets:         &tcpd.StoreTargetResolver{Instances: tcpd.NewCachedInstanceSource(store, api.RawTCPLookupCacheTTL), Admitter: sched},
+		Forwarder:       gateway.TCPForwarder{Nodes: nodes, MaxBytes: maxBytes, IdleTimeout: idleTimeout, Metrics: metrics},
+		RefreshInterval: refreshInterval,
+		Capacity:        capacity,
+		Metrics:         metrics,
+		Certificates:    certificates,
+		Observations:    store,
+		EdgeID:          envOr("FAAS_NODE_NAME", "legacy-singlebox"),
+		OnReady:         func() { close(serveReady) },
 		OnError: func(err error) {
 			log.Error("gatewayd-public: tcpd runtime error", "err", err)
 		},
@@ -189,17 +195,22 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	if sandboxes == nil {
 		close(sandboxDone)
 	} else {
-		// The ports are open to anyone, so they take the app listeners'
-		// node-wide, per-account, idle and byte limits.
+		// The ports are open to anyone, so they share the app listeners'
+		// node-wide and per-account budget and take their idle and byte
+		// limits.
 		sandboxSupervisor, err = startSandboxTCP(tcpCtx, log, sandboxes, nodes, sandboxTCPConfig{bindHost: supervisor.BindHost,
-			refresh: refreshInterval, maxConnections: maxConnections, maxConnectionsPerAccount: maxConnectionsPerAccount,
+			refresh: refreshInterval, capacity: capacity,
 			limits: sandboxtcp.Limits{IdleTimeout: idleTimeout, MaxBytes: maxBytes}}, sandboxDone)
-		if err != nil {
+		if err != nil && ctx.Err() != nil {
 			tcpCancel()
 			<-serveDone
 			<-sandboxDone
 			closeDependencies()
 			return nil, nil, err
+		}
+		if err != nil {
+			// Sandbox ports are an add-on: the app edge serves without them.
+			log.Error("gatewayd-public: sandbox public TCP ports disabled", "err", err)
 		}
 	}
 
@@ -213,45 +224,53 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 		})
 	}
 	return stop, func(drainCtx context.Context) error {
-		err := supervisor.Drain(drainCtx)
+		// Both stop accepting at once, then wait out their sessions together.
+		var sandboxErr error
+		var wg sync.WaitGroup
 		if sandboxSupervisor != nil {
-			err = errors.Join(err, sandboxSupervisor.Drain(drainCtx))
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sandboxErr = sandboxSupervisor.Drain(drainCtx)
+			}()
 		}
+		err := supervisor.Drain(drainCtx)
+		wg.Wait()
 		stop()
-		return err
+		return errors.Join(err, sandboxErr)
 	}, nil
 }
 
 // sandboxTCPConfig is the sandbox supervisor's binding and limits.
 type sandboxTCPConfig struct {
-	bindHost                 string
-	refresh                  time.Duration
-	maxConnections           int
-	maxConnectionsPerAccount int
-	limits                   sandboxtcp.Limits
+	bindHost string
+	refresh  time.Duration
+	capacity *tcpd.Capacity
+	limits   sandboxtcp.Limits
 }
 
 // startSandboxTCP serves sandbox sessions' public TCP ports until ctx ends,
-// closing done then, and returns once their initial snapshot is bound. It
-// keeps no TCP metrics of its own, so the app listeners' TLS gauges stay
-// theirs.
+// closing done then, and returns once their initial snapshot is bound. A
+// store that cannot be read yet does not hold it back: it starts with no
+// ports and binds them once a refresh reads them. It keeps no TCP metrics
+// of its own, so the app listeners' TLS gauges stay theirs.
 func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp.Store, nodes *gateway.NodeClientCache,
 	cfg sandboxTCPConfig, done chan struct{}) (*tcpd.Supervisor, error) {
 	listeners := &sandboxtcp.Listeners{Store: sandboxes}
+	onError := func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) }
 	ready := make(chan struct{})
 	result := make(chan error, 1)
 	supervisor := &tcpd.Supervisor{
-		Listen:                   wire.ListenInherited,
-		BindHost:                 cfg.bindHost,
-		Source:                   listeners,
-		Routes:                   listeners,
-		Targets:                  &sandboxtcp.Targets{Store: sandboxes},
-		Forwarder:                &sandboxtcp.Forwarder{Nodes: nodes, Limits: cfg.limits},
-		RefreshInterval:          cfg.refresh,
-		MaxConnections:           cfg.maxConnections,
-		MaxConnectionsPerAccount: cfg.maxConnectionsPerAccount,
-		OnReady:                  func() { close(ready) },
-		OnError:                  func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) },
+		Listen:          wire.ListenInherited,
+		BindHost:        cfg.bindHost,
+		Source:          &startupTolerantSource{source: listeners, onError: onError},
+		Routes:          listeners,
+		Targets:         &sandboxtcp.Targets{Store: sandboxes},
+		Forwarder:       &sandboxtcp.Forwarder{Nodes: nodes, Limits: cfg.limits},
+		RefreshInterval: cfg.refresh,
+		Capacity:        cfg.capacity,
+		OnReady:         func() { close(ready) },
+		OnError:         onError,
 	}
 	go func() {
 		defer close(done)
@@ -273,6 +292,29 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// startupTolerantSource reads source, but until a read first succeeds a
+// failed one is reported and counts as no ports, so a Postgres blip or a
+// migration not yet run at startup does not stop the supervisor. After
+// that a failed read is returned, and tcpd keeps the ports it has bound.
+type startupTolerantSource struct {
+	source  tcpd.EnabledListenerSource
+	onError func(error)
+	read    atomic.Bool
+}
+
+func (s *startupTolerantSource) ListEnabledTCPListeners(ctx context.Context) ([]state.TCPListener, error) {
+	rows, err := s.source.ListEnabledTCPListeners(ctx)
+	if err == nil {
+		s.read.Store(true)
+		return rows, nil
+	}
+	if s.read.Load() {
+		return nil, err
+	}
+	s.onError(fmt.Errorf("list sandbox TCP ports before the first read: %w", err))
+	return nil, nil
 }
 
 func tcpCertificateProvider(directory string) (*tcpd.FileCertificateProvider, error) {
