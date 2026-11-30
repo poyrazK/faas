@@ -275,9 +275,11 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		for key, value := range row.AppMetadata {
 			u.appMeta[key] = value
 		}
+		// The email fallback is for database users only: a social user with
+		// the same email is another Auth0 account and must not get its hash.
 		if hash, ok := hashes[row.UserID]; ok {
 			u.setHash(hash, "auth0")
-		} else if hash, ok := hashes["email:"+strings.ToLower(u.email)]; ok && u.email != "" {
+		} else if hash, ok := hashes["email:"+strings.ToLower(u.email)]; ok && u.email != "" && u.passwordAtProvider {
 			u.setHash(hash, "auth0")
 		}
 		convertAuth0Identities(u, row)

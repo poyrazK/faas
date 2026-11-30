@@ -403,3 +403,18 @@ test('a social sign-in claimed twice skips the later user with its own code', as
   assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'identity_exists' }, { index: 1, code: 'duplicate_in_batch' }] })
   assert.deepEqual(calls.map(c => c.method), ['POST', 'DELETE'])
 })
+
+test('a user whose extras failed and who could not be removed is reported, not hidden', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin } = fakeAdmin([
+    [/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })],
+    [/^DELETE /, () => ({ status: 503, headers: {}, data: {} })],
+  ])
+  const pool = fakePool(sql => {
+    if (sql.includes('auth.mfa_factors')) throw Object.assign(new Error('down'), { code: '57P01' })
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', totp_secret: 'JBSWY3DPEHPK3PXP' }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'extras_not_stored' }] })
+})

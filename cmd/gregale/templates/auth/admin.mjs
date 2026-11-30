@@ -392,7 +392,11 @@ async function storeImportExtras(admin, pool, id, { legacy, pending }, { totp, i
     await client?.query('ROLLBACK').catch(() => {})
     const taken = err?.code === '23505' && err?.constraint === 'identities_provider_id_provider_unique'
     if (!taken) console.error(JSON.stringify({ level: 'error', event: 'import_extras_store_failed', sqlstate: err?.code ?? null }))
-    if (uuid.test(id ?? '')) await admin('DELETE', `/admin/users/${id}`).catch(() => {})
+    // The user is removed so a fixed re-run creates them whole; when that
+    // fails too they stay half-imported, which a re-run would report as
+    // email_exists, so it is reported as its own code.
+    const removed = uuid.test(id ?? '') && await admin('DELETE', `/admin/users/${id}`).then(r => r.status === 200 || r.status === 404, () => false)
+    if (!removed) return 'extras_not_stored'
     return taken ? 'identity_exists' : 'auth_unavailable'
   } finally {
     client?.release()

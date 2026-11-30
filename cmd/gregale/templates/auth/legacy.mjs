@@ -208,6 +208,18 @@ export async function legacyUser(pool, subject) {
 // reports how the password was confirmed ('digest' or 'provider') after
 // setting it, or null when it was not.
 export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImpl = globalThis.fetch, now = () => new Date() }) {
+  // Digest checks run on Node's small shared threadpool (PBKDF2, scrypt):
+  // at most legacyChecksConcurrent at once, and one past that is refused
+  // as a wrong password rather than queued behind the others.
+  let checking = 0
+  const checkDigest = async (hasher, digest, password) => {
+    if (checking >= limits.legacyChecksConcurrent) {
+      console.error(JSON.stringify({ level: 'warning', event: 'legacy_check_busy' }))
+      return false
+    }
+    checking++
+    try { return await verifyLegacyPassword(hasher, digest, password) } finally { checking-- }
+  }
   return {
     async check(subject, password, address) {
       if (typeof subject !== 'string' || typeof password !== 'string' || password === '') return null
@@ -215,7 +227,7 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
       if (!user) return null
       let source = null
       if (user.hasher) {
-        if (await verifyLegacyPassword(user.hasher, user.digest, password)) source = 'digest'
+        if (await checkDigest(user.hasher, user.digest, password)) source = 'digest'
       } else if (config && now() < config.until && user.provider === config.provider) {
         try {
           if (await verifyRemote(config, user, password, address, fetchImpl)) source = 'provider'
@@ -270,8 +282,7 @@ async function legacyNoEmail(pool, provider) {
 // users still without a password (ADR-20261130090000 slice 3), through the
 // app's mailer and its recovery template, by id after the cursor. A dry run
 // only counts them. A user sent a link is marked and not picked again, so a
-// stopped run is resumed by running it again; the idempotency key is per
-// user for a send the mark missed. It returns
+// stopped run is resumed by running it again. It returns
 // { users, sent, failed, next, no_email }, next being the cursor for the
 // following batch, or null when this was the last; no_email (first batch
 // and dry run only) the users left without a link because they have no
@@ -301,7 +312,9 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
         const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
         if (link.status !== 200 || typeof tokenHash !== 'string') throw new HTTPError(502, link.data?.error_code ?? 'link_failed')
         const [message] = messagesFor({ user: { email }, email_data: { email_action_type: 'recovery', token_hash: tokenHash, redirect_to: link.data?.redirect_to ?? link.data?.properties?.redirect_to ?? redirectTo } }, { api: emails.api, app: emails.app, templates: owned })
-        await emails.mailer.send(message, `legacy-reset-${id}`)
+        // The key follows the token: a link minted again (after a send the
+        // mark missed) replaces the one already mailed, so it must go out.
+        await emails.mailer.send(message, `legacy-reset-${id}-${createHash('sha256').update(tokenHash).digest('hex').slice(0, 16)}`)
         await pool.query('UPDATE gregale_auth.legacy_passwords SET reset_sent_at = now() WHERE user_id = $1', [id])
         sent++
       } catch (err) {
@@ -312,7 +325,7 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(limits.legacyResetWorkers, rows.length) }, worker))
   if (down) throw new HTTPError(503, 'email_provider_unavailable')
   return {
     users: rows.length, sent, failed: failed.sort((x, y) => x.id.localeCompare(y.id)), next: rows.length === limits.legacyResetBatch ? rows.at(-1).id : null,

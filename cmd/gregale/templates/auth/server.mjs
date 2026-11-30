@@ -412,7 +412,11 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
 async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, retry }) {
   let request
   try { request = JSON.parse(body.toString('utf8')) } catch { return null }
-  const password = Object.entries(request ?? {}).find(([key]) => key.toLowerCase() === 'password')?.[1]
+  // GoTrue (Go's encoding/json) takes the last key matching "password" in
+  // any case; a request with more than one is never checked here.
+  const passwords = Object.entries(request ?? {}).filter(([key]) => key.toLowerCase() === 'password')
+  if (passwords.length !== 1) return null
+  const password = passwords[0][1]
   const upgraded = await legacy.check(subject, password, address)
   if (!upgraded) return null
   if (!captcha) return retry()
@@ -428,7 +432,7 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
 // goTrueRequest sends one request to GoTrue and reads its JSON answer.
 function goTrueRequest(upstreamPort, path, headers, body) {
   return new Promise((resolve, reject) => {
-    const upstream = http.request({ host: gotrue.host, port: upstreamPort, method: 'POST', path, headers, timeout: 10000 }, response => {
+    const upstream = http.request({ host: gotrue.host, port: upstreamPort, method: 'POST', path, headers, timeout: limits.legacyRetryTimeoutMs }, response => {
       const chunks = []
       let size = 0
       response.on('data', chunk => { size += chunk.length; if (size <= limits.bodyBytes) chunks.push(chunk) })

@@ -111,7 +111,9 @@ func TestAuthImportFromAuth0MatchesHashesAndReportsSocialAndBlockedUsers(t *test
 		`{"user_id":"auth0|65a4","email":"byemail@example.test"}`,
 	}, "\n"))
 	hashes := writeImportFile(t, "hashes.ndjson", `{"_id":{"$oid":"65a1"},"email":"a@example.test","passwordHash":"`+testBcrypt+`"}`+"\n"+
-		`{"_id":{"$oid":"ffff"},"email":"ByEmail@example.test","passwordHash":"`+testBcrypt+`"}`)
+		`{"_id":{"$oid":"ffff"},"email":"ByEmail@example.test","passwordHash":"`+testBcrypt+`"}`+"\n"+
+		// Another Auth0 account's hash under the Google user's email.
+		`{"_id":{"$oid":"eeee"},"email":"g@example.test","passwordHash":"`+testBcrypt+`"}`)
 	mapOut := filepath.Join(t.TempDir(), "ids.csv")
 	out := captureAuthStdout(t)
 	(*main.JsonOutput) = true
@@ -212,12 +214,14 @@ func TestAuthImportValidatesLegacyPasswords(t *testing.T) {
 		`{"email":"b@example.test","legacy_password":{"hasher":"crc32","digest":"x"}}`,
 		`{"email":"c@example.test","legacy_password":{"hasher":"md5"}}`,
 		`{"email":"d@example.test","password_hash":"` + testBcrypt + `","legacy_password":{"hasher":"md5","digest":"5f4dcc3b5aa765d61d8327deb882cf99"}}`,
+		`{"email":"e@example.test","password_at_provider":true}`,
+		`{"email":"f@example.test","identities":[{"provider":"google","provider_id":"1","email":"bad"}]}`,
 	}, "\n"))
 	out := captureAuthStdout(t)
 	if code := main.CmdAuth([]string{"import", "shop-auth", "--file", path, "--dry-run"}); code != 1 {
 		t.Fatalf("dry run = %d", code)
 	}
-	for _, want := range []string{"would be imported", "record 2: unsupported_legacy_hasher", "record 3: invalid_legacy_password", "record 4: conflicting_password"} {
+	for _, want := range []string{"would be imported", "record 2: unsupported_legacy_hasher", "record 3: invalid_legacy_password", "record 4: conflicting_password", "record 5: missing_legacy_provider", "record 6: invalid_identities"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}

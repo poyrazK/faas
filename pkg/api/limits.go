@@ -18614,8 +18614,16 @@ const (
 	// --until` may put the cutoff for checking passwords with the old provider.
 	AuthLegacySignInMaxDays = 365
 	// AuthLegacyResetBatch is how many reset links one `gregale auth legacy
-	// send-resets` request to the Auth app emails.
-	AuthLegacyResetBatch = 50
+	// send-resets` request to the Auth app emails, AuthLegacyResetWorkers how
+	// many at once.
+	AuthLegacyResetBatch   = 50
+	AuthLegacyResetWorkers = 4
+	// AuthLegacyChecksConcurrent bounds the legacy digests one Auth app
+	// instance verifies at once (PBKDF2 and scrypt share Node's small
+	// threadpool); a check past it is refused. AuthLegacyRetryTimeoutMs
+	// bounds the sign-in the front sends GoTrue again after an upgrade.
+	AuthLegacyChecksConcurrent = 2
+	AuthLegacyRetryTimeoutMs   = 10000
 	// AuthImportIdentitiesMax bounds the social identities one imported
 	// user brings; AuthOrgImportMembersMax bounds the members one imported
 	// organization brings (`gregale auth import-orgs`).

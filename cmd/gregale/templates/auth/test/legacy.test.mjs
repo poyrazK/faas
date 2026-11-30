@@ -227,6 +227,13 @@ test('with a CAPTCHA the session is minted rather than asked for again', async t
   assert.ok(budgets.passwordAccount)
 })
 
+test('a request naming the password twice is not checked against the legacy one', async t => {
+  const { base, state } = await harness(t)
+  const response = await signIn(base, { email: 'ann@example.com', password, Password: 'other' })
+  assert.equal(response.status, 400)
+  assert.equal(state.stored, null)
+})
+
 test('with a CAPTCHA and no confirmed email the user is told to sign in again, not that the password is wrong', async t => {
   const { base, attempts } = await harness(t, { captcha: true, confirmed: false })
   const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
@@ -268,7 +275,9 @@ test('emails reset links to imported users still without a password, a batch at 
   assert.equal(first.no_email, 3)
   assert.equal(links[0].type, 'recovery')
   const ann = sent.find(s => s.message.to === 'u0@example.com')
-  assert.equal(ann.key, `legacy-reset-${users[0].id}`)
+  // The key follows the token, so a link minted again is not deduplicated
+  // away while the first one is dead.
+  assert.equal(ann.key, `legacy-reset-${users[0].id}-${createHash('sha256').update('hash-u0@example.com').digest('hex').slice(0, 16)}`)
   assert.match(ann.message.text, /hash-u0%40example\.com|hash-u0@example\.com/)
   assert.equal(ann.message.subject, 'Reset your password')
   // Each user sent a link is marked, so a run started again skips them; a
@@ -289,4 +298,14 @@ test('emails reset links to imported users still without a password, a batch at 
   const down = { ...context, emails: { ...emails, mailer: { send: async () => { attempts++; throw Object.assign(new Error('x'), { code: 'email_provider_unavailable' }) } } } }
   await assert.rejects(legacyResets(down, {}), { code: 'email_provider_unavailable' })
   assert.ok(attempts <= 4, `${attempts} sends after the provider went down`)
+})
+
+test('digest checks past the concurrency limit are refused, not queued', async () => {
+  const digest = 'pbkdf2_sha256$1000$salt$' + pbkdf2Sync(password, 'salt', 1000, 32, 'sha256').toString('base64')
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'pbkdf2_sha256', digest }
+  const legacy = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin })
+  const checks = await Promise.all(Array.from({ length: limits.legacyChecksConcurrent + 1 }, () => legacy.check('email:ann@example.com', password, '203.0.113.7')))
+  assert.deepEqual(checks.map(c => c?.source ?? null), [...Array(limits.legacyChecksConcurrent).fill('digest'), null])
+  // Once they finish, a check goes ahead again.
+  assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
 })

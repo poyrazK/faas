@@ -674,6 +674,9 @@ func validateAuthImportExtras(record map[string]json.RawMessage) string {
 		if !authImportProviderID.MatchString(identity["provider_id"]) || seen[key] {
 			return "invalid_identities"
 		}
+		if email, ok := identity["email"]; ok && (len(email) > 320 || !authImportEmail.MatchString(email)) {
+			return "invalid_identities"
+		}
 		seen[key] = true
 	}
 	return ""
@@ -724,6 +727,12 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 		}
 		if _, legacy := record["legacy_password"]; legacy || hash != "" {
 			return "conflicting_password"
+		}
+		var meta struct {
+			LegacyProvider *string `json:"legacy_provider"`
+		}
+		if json.Unmarshal(record["app_metadata"], &meta) != nil || meta.LegacyProvider == nil {
+			return "missing_legacy_provider"
 		}
 	}
 	if value, ok := record["legacy_password"]; ok {

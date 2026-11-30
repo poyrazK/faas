@@ -1710,7 +1710,10 @@ A file in Gregale's own format can carry these as `"totp_secret": "JBSWY3DPEHPK3
 and `"identities": [{"provider": "google", "provider_id": "1093…", "email": "ada@example.com"}]`
 (at most 10; providers `apple`, `discord`, `facebook`, `github`, `gitlab`,
 `google`). A sign-in can belong to one user only: a user whose sign-in
-already belongs to another is skipped as `identity_exists`.
+already belongs to another is skipped as `identity_exists`. A user reported
+as `extras_not_stored` was created but its authenticator, sign-ins or old
+password could not be saved, nor the user removed: delete it with
+`gregale auth users delete` and import it again.
 
 Clerk's PBKDF2, SHA-256 and MD5 digests, and Firebase scrypt, are kept.
 Firebase scrypt becomes a hash GoTrue verifies. The others are checked at
@@ -1753,6 +1756,9 @@ gregale auth legacy off shop-auth
   signed in reset their password.
 - **Password policy.** A password your app's policy refuses is not stored,
   and that user resets their password too.
+- **Apps with a CAPTCHA.** The first sign-in signs the user in directly when
+  their email is confirmed. Otherwise the answer is `password_upgraded`:
+  the password is now stored, and the user signs in once more.
 
 At the cutoff, email a reset link to everyone who has not signed in since:
 
