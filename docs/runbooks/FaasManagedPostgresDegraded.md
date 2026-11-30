@@ -95,7 +95,9 @@ empty catalog. An explicitly disabled collector does not alert.
 
 After recovery, verify the sweep timestamp advances, stale counts fall, and
 health reaches healthy for the intended resources. Suspended compute is healthy
-and monitoring must leave it suspended. Use the existing application connection
+and monitoring must leave it suspended. So is a Neon branch Neon archived for
+inactivity (`current_state: archived`) while its read-write compute is idle or
+active: Neon restores it on the next connection, more slowly. Use the existing application connection
 probe when SQL reachability is needed; provider metadata does not prove it.
 Keep the provisioning gate closed until the separate staging qualification is
 valid. Disable `health.enabled` and restart apid to pause monitoring during a

@@ -31,7 +31,7 @@ func testRestoreCapturedEndpointConfiguration(t *testing.T, class managedpostgre
 	var target endpoint
 	posts := 0
 	var provider *Provider
-	provider = testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider = timestampForkProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		projectPath := "/api/v2/projects/quiet-river-12345678"
 		if r.Method == http.MethodPost && r.URL.Path == projectPath+"/branches" {
 			posts++

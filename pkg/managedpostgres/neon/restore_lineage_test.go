@@ -41,7 +41,7 @@ func TestRestoreValidatesProviderLineageOnCreateAndRecovery(t *testing.T) {
 					Spec: testDatabaseSpec(), PointInTime: point, IdempotencyKey: "restore-test"}
 				var provider *Provider
 				posts := 0
-				provider = testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				provider = timestampForkProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					target := branch{ID: "br-stage-123", ProjectID: "quiet-river-12345678", Name: provider.restoreBranchName(request.ResourceID), ParentID: "br-source-123",
 						ParentTimestamp: point.Format(time.RFC3339Nano), InitSource: "parent-data", CurrentState: "init"}
 					fault.edit(&target)

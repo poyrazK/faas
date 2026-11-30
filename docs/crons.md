@@ -232,6 +232,21 @@ gregale alert create --app my-api --name "cron failures" --metric failed_invocat
   --failure-source cron --comparison gte --threshold 1 --window-spec 1h --channel OPS_SLACK_ID
 ```
 
+## Example repository
+
+[gregale-dev/python-cron-postgres](https://github.com/gregale-dev/python-cron-postgres)
+is a FastAPI starter that declares two schedules in its `gregale.yaml`: a
+rollup of page views and a prune of old rows. Its job routes check the
+invocation headers above, keep a table of invocation ids so no run is done
+twice, and recompute recent data each time, so a failed run is filled in by
+the next one. One command deploys the app, its database and its schedules:
+
+```bash
+git clone https://github.com/gregale-dev/python-cron-postgres
+cd python-cron-postgres
+gregale deploy --name python-cron-postgres
+```
+
 ## Billing
 
 A cron run is billed like any other request: the app's plan RAM for every
