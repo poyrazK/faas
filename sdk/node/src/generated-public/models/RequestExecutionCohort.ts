@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RequestExecutionTiming } from './RequestExecutionTiming.js';
+/**
+ * Requests in a window that took one execution path.
+ */
 export type RequestExecutionCohort = {
   path: 'warm' | 'snapshot_restore' | 'fresh_boot' | 'unknown';
   requests: number;

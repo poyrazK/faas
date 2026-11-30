@@ -34,6 +34,7 @@ func TestNativePostgresOperationsRequireOptIn(t *testing.T) {
 		"/v1/apps/{slug}/database-switches/migration",
 		"/v1/apps/{slug}/database-switches/migration/{id}",
 		"/v1/apps/{slug}/database-switches/migration/{id}/cancel",
+		"/v1/postgres/databases/{id}/restore-drills/{drill_id}",
 		"/v1/postgres/databases/{id}/upgrade-rehearsals/{rehearsal_id}",
 	} {
 		if owner, ok := gate.Capability(path); !ok || owner != capability ||
@@ -41,7 +42,11 @@ func TestNativePostgresOperationsRequireOptIn(t *testing.T) {
 			t.Errorf("native preview route %q: owner=%q, got opt-in=%v default=%v", path, owner, gate.Allowed(path, allowed), gate.Allowed(path, other))
 		}
 	}
-	for _, path := range []string{"/v1/postgres/databases/{id}", "/v1/postgres/databases/{id}/restore", "/v1/apps/{slug}/database-switches"} {
+	for _, path := range []string{
+		"/v1/postgres/databases/{id}", "/v1/postgres/databases/{id}/restore", "/v1/apps/{slug}/database-switches",
+		"/v1/postgres/databases/{id}/restore-drill-runs",
+		"/v1/orgs/{org}/postgres/databases/{id}/restore-drill-runs/plan",
+	} {
 		if !gate.Allowed(path, other) || gate.SpecHidden(path, hidden) {
 			t.Errorf("existing PostgreSQL route %q was hidden", path)
 		}

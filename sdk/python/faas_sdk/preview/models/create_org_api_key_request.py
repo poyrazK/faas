@@ -10,6 +10,7 @@ from ..models.create_org_api_key_request_approval_categories_item import (
     CreateOrgAPIKeyRequestApprovalCategoriesItem,
     check_create_org_api_key_request_approval_categories_item,
 )
+from ..models.create_org_api_key_request_role import CreateOrgAPIKeyRequestRole, check_create_org_api_key_request_role
 from ..models.create_org_api_key_request_scopes_item import (
     CreateOrgAPIKeyRequestScopesItem,
     check_create_org_api_key_request_scopes_item,
@@ -37,6 +38,9 @@ class CreateOrgAPIKeyRequest:
     approval_categories: list[CreateOrgAPIKeyRequestApprovalCategoriesItem] | Unset = UNSET
     """Kinds of action the organization's agent key must have a person approve; the organization's floor applies on
     top. Omit for every kind, empty for none."""
+    role: CreateOrgAPIKeyRequestRole | Unset = UNSET
+    """Organization role the key acts with. Omit for the creator's role; an owner's key acts as admin. The key
+    belongs to the organization and keeps working when its creator leaves."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +64,10 @@ class CreateOrgAPIKeyRequest:
                 approval_categories_item: str = approval_categories_item_data
                 approval_categories.append(approval_categories_item)
 
+        role: str | Unset = UNSET
+        if not isinstance(self.role, Unset):
+            role = self.role
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -71,6 +79,8 @@ class CreateOrgAPIKeyRequest:
             field_dict["projects"] = projects
         if approval_categories is not UNSET:
             field_dict["approval_categories"] = approval_categories
+        if role is not UNSET:
+            field_dict["role"] = role
 
         return field_dict
 
@@ -101,11 +111,19 @@ class CreateOrgAPIKeyRequest:
 
                 approval_categories.append(approval_categories_item)
 
+        _role = d.pop("role", UNSET)
+        role: CreateOrgAPIKeyRequestRole | Unset
+        if isinstance(_role, Unset):
+            role = UNSET
+        else:
+            role = check_create_org_api_key_request_role(_role)
+
         create_org_api_key_request = cls(
             label=label,
             scopes=scopes,
             projects=projects,
             approval_categories=approval_categories,
+            role=role,
         )
 
         create_org_api_key_request.additional_properties = d

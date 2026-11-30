@@ -245,6 +245,7 @@ from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
 from .api_key_response_approval_categories_item import APIKeyResponseApprovalCategoriesItem
+from .api_key_response_role import APIKeyResponseRole
 from .api_key_response_scopes_item import APIKeyResponseScopesItem
 from .api_key_response_status import APIKeyResponseStatus
 from .api_monetization_funnel_response import APIMonetizationFunnelResponse
@@ -1161,6 +1162,7 @@ from .create_object_storage_compute_binding_request_permission import CreateObje
 from .create_object_upload_route_request import CreateObjectUploadRouteRequest
 from .create_org_api_key_request import CreateOrgAPIKeyRequest
 from .create_org_api_key_request_approval_categories_item import CreateOrgAPIKeyRequestApprovalCategoriesItem
+from .create_org_api_key_request_role import CreateOrgAPIKeyRequestRole
 from .create_org_api_key_request_scopes_item import CreateOrgAPIKeyRequestScopesItem
 from .create_org_object_bucket_body import CreateOrgObjectBucketBody
 from .create_org_request import CreateOrgRequest
@@ -1318,6 +1320,11 @@ from .data_api_inspection_response_binding_identity import DataAPIInspectionResp
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
 from .data_api_inspection_response_observation import DataAPIInspectionResponseObservation
 from .data_api_inspection_response_task_status import DataAPIInspectionResponseTaskStatus
+from .data_api_pool_evidence import DataAPIPoolEvidence
+from .data_api_pool_evidence_code import DataAPIPoolEvidenceCode
+from .data_api_pool_evidence_source import DataAPIPoolEvidenceSource
+from .data_api_pool_evidence_status import DataAPIPoolEvidenceStatus
+from .data_api_pool_evidence_version import DataAPIPoolEvidenceVersion
 from .data_api_runtime import DataAPIRuntime
 from .data_api_runtime_connection_report import DataAPIRuntimeConnectionReport
 from .data_api_runtime_connection_report_runtime_model import DataAPIRuntimeConnectionReportRuntimeModel
@@ -3288,9 +3295,25 @@ from .managed_postgres_resize_target_class import ManagedPostgresResizeTargetCla
 from .managed_postgres_restore_check import ManagedPostgresRestoreCheck
 from .managed_postgres_restore_check_outcome import ManagedPostgresRestoreCheckOutcome
 from .managed_postgres_restore_drill import ManagedPostgresRestoreDrill
+from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
+from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
+from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
+from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
+from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
+from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
+from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
+from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
+from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_drill_status import ManagedPostgresRestoreDrillStatus
 from .managed_postgres_restore_drill_status_outcome import ManagedPostgresRestoreDrillStatusOutcome
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
+from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
+from .managed_postgres_restore_verification import ManagedPostgresRestoreVerification
+from .managed_postgres_restore_verification_status import ManagedPostgresRestoreVerificationStatus
+from .managed_postgres_restore_verification_target_state import ManagedPostgresRestoreVerificationTargetState
 from .managed_postgres_session import ManagedPostgresSession
 from .managed_postgres_session_sample import ManagedPostgresSessionSample
 from .managed_postgres_sessions import ManagedPostgresSessions
@@ -5360,6 +5383,13 @@ from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_migration_pull_request import PostgresMigrationPullRequest
+from .postgres_migration_pull_request_status import PostgresMigrationPullRequestStatus
+from .postgres_migration_rehearsal import PostgresMigrationRehearsal
+from .postgres_migration_rehearsal_request import PostgresMigrationRehearsalRequest
+from .postgres_migration_rehearsal_status import PostgresMigrationRehearsalStatus
+from .postgres_migration_smoke import PostgresMigrationSmoke
+from .postgres_migration_smoke_status import PostgresMigrationSmokeStatus
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -6966,6 +6996,7 @@ from .start_durable_entity_registry_cleanup_body import StartDurableEntityRegist
 from .start_durable_entity_registry_cleanup_response_200 import StartDurableEntityRegistryCleanupResponse200
 from .start_durable_entity_retirement_body import StartDurableEntityRetirementBody
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
+from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .statement_invoice_export_response import StatementInvoiceExportResponse
@@ -7972,6 +8003,7 @@ __all__ = (
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
     "APIKeyResponseApprovalCategoriesItem",
+    "APIKeyResponseRole",
     "APIKeyResponseScopesItem",
     "APIKeyResponseStatus",
     "APIMonetizationFunnelResponse",
@@ -8867,6 +8899,7 @@ __all__ = (
     "CreateObjectUploadRouteRequest",
     "CreateOrgAPIKeyRequest",
     "CreateOrgAPIKeyRequestApprovalCategoriesItem",
+    "CreateOrgAPIKeyRequestRole",
     "CreateOrgAPIKeyRequestScopesItem",
     "CreateOrgObjectBucketBody",
     "CreateOrgRequest",
@@ -9009,6 +9042,11 @@ __all__ = (
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIPoolEvidence",
+    "DataAPIPoolEvidenceCode",
+    "DataAPIPoolEvidenceSource",
+    "DataAPIPoolEvidenceStatus",
+    "DataAPIPoolEvidenceVersion",
     "DataAPIRuntime",
     "DataAPIRuntimeConnectionReport",
     "DataAPIRuntimeConnectionReportRuntimeModel",
@@ -10895,9 +10933,25 @@ __all__ = (
     "ManagedPostgresRestoreCheck",
     "ManagedPostgresRestoreCheckOutcome",
     "ManagedPostgresRestoreDrill",
+    "ManagedPostgresRestoreDrillBranchCapacity",
+    "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckCode",
+    "ManagedPostgresRestoreDrillCheckStatus",
+    "ManagedPostgresRestoreDrillList",
+    "ManagedPostgresRestoreDrillPlan",
+    "ManagedPostgresRestoreDrillPlanBilling",
+    "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRun",
+    "ManagedPostgresRestoreDrillRunStatus",
+    "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreDrillStatus",
     "ManagedPostgresRestoreDrillStatusOutcome",
     "ManagedPostgresRestoreRange",
+    "ManagedPostgresRestoreReadiness",
+    "ManagedPostgresRestoreReadinessStatus",
+    "ManagedPostgresRestoreVerification",
+    "ManagedPostgresRestoreVerificationStatus",
+    "ManagedPostgresRestoreVerificationTargetState",
     "ManagedPostgresSession",
     "ManagedPostgresSessions",
     "ManagedPostgresSessionSample",
@@ -12810,6 +12864,13 @@ __all__ = (
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesResponse",
+    "PostgresMigrationPullRequest",
+    "PostgresMigrationPullRequestStatus",
+    "PostgresMigrationRehearsal",
+    "PostgresMigrationRehearsalRequest",
+    "PostgresMigrationRehearsalStatus",
+    "PostgresMigrationSmoke",
+    "PostgresMigrationSmokeStatus",
     "PostOTLPMetricsJsonBody",
     "PostOTLPMetricsResponse200",
     "PostSweepStuckBuildsConfirm",
@@ -14363,6 +14424,7 @@ __all__ = (
     "StartDurableEntityRegistryCleanupResponse200",
     "StartDurableEntityRetirementBody",
     "StartDurableEntityRetirementResponse200",
+    "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StatementInvoiceExportResponse",

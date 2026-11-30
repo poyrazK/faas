@@ -13,8 +13,11 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 type appScalePlanChange struct {
@@ -50,8 +53,9 @@ type appScalePlanView struct {
 	ResidentUsage *appScaleResidentUsage `json:"resident_usage,omitempty"`
 	// AgentBudget is what the change would cost an agent key and whether a
 	// person would be asked (ADR-20261111114059, amendment 2026-11-13).
-	AgentBudget *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
-	Notes       []string                `json:"notes"`
+	AgentBudget      *api.AgentBudgetPreview                 `json:"agent_budget,omitempty"`
+	PostgresCapacity *postgresdiagnosis.ScaleCapacityPreview `json:"postgres_capacity,omitempty"`
+	Notes            []string                                `json:"notes"`
 }
 
 type appScaleSavedPlan struct {
@@ -79,7 +83,7 @@ var appScalePlanFieldLabels = map[string]string{
 	"health_path_wakes": "Health checks wake the app", "app_protocol": "App protocol",
 }
 
-func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, environment string, request api.UpdateAppRequest, outputPath string, expectedWorkloadRevision *int64) int {
+func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, environment string, request api.UpdateAppRequest, outputPath string, expectedWorkloadRevision *int64, postgresPoolMax int) int {
 	app, err := appClient.GetApp(context.Background(), slug)
 	if err != nil {
 		return printErr("Could not load current app settings", err)
@@ -93,22 +97,23 @@ func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, envir
 	}
 	view := appScalePlanView{SchemaVersion: 1, AppSlug: slug, Environment: environment, Changes: changes, Warnings: []string{}, Notes: []string{
 		"The API rechecks permissions, plan limits and configuration when you apply the settings.",
-		"This preview changes no app settings. Remove --plan to apply the same flags.",
+		"This preview changes no app settings. Apply the same settings without the preview flags.",
 		"Resident usage excludes request-driven compute, egress and included plan usage; this is not a total bill estimate.",
 	}}
 	view.Context = newCLIPreview("remote comparison", slug, environment, "app settings", "", "Permissions, plan limits, and current configuration are rechecked when applying settings.")
 	account, accountErr := client.Whoami(context.Background())
-	if accountErr == nil {
-		view.AccountPlan = account.Plan
-		if limits, ok := api.LimitsFor(api.Plan(account.Plan)); ok {
-			view.PlanLimits = &appScalePlanLimits{MaxMemoryMB: limits.RAMMB, MaxConcurrentVMs: limits.MaxConcurrency, MinInstancesAllowed: limits.MinInstancesAllowed, MaxMinInstances: limits.MaxMinInstances}
-			view.Warnings = appScalePlanWarnings(app, request, api.Plan(account.Plan), limits)
-			view.ResidentUsage = buildAppScaleResidentUsage(app, request, api.Plan(account.Plan), limits)
-		} else {
-			view.Notes = append(view.Notes, "The account plan is unknown; plan compatibility and resident usage cannot be estimated.")
-		}
+	ownerPlan := app.ResourcePlan
+	if ownerPlan == "" && client.ProjectOrganization() == "" && accountErr == nil {
+		// Keep the general preview usable against servers that predate the app plan header.
+		ownerPlan = api.Plan(account.Plan)
+	}
+	view.AccountPlan = string(ownerPlan)
+	if limits, ok := api.LimitsFor(ownerPlan); ok {
+		view.PlanLimits = &appScalePlanLimits{MaxMemoryMB: limits.RAMMB, MaxConcurrentVMs: limits.MaxConcurrency, MinInstancesAllowed: limits.MinInstancesAllowed, MaxMinInstances: limits.MaxMinInstances}
+		view.Warnings = appScalePlanWarnings(app, request, ownerPlan, limits)
+		view.ResidentUsage = buildAppScaleResidentUsage(app, request, ownerPlan, limits)
 	} else {
-		view.Notes = append(view.Notes, "The account plan could not be read; plan compatibility and resident usage cannot be estimated.")
+		view.Notes = append(view.Notes, "The app owner's plan could not be confirmed. Plan compatibility and resident usage are unknown.")
 	}
 	if environment == "" && accountErr == nil && slices.Contains(account.KeyScopes, api.ScopeAgent) {
 		// An agent key's price; a person's key is never charged, so it
@@ -117,12 +122,16 @@ func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, envir
 			view.AgentBudget = &preview
 		}
 	}
+	if request.MaxConcurrency != nil && *request.MaxConcurrency > app.MaxConcurrency {
+		view.PostgresCapacity = readAppScalePostgresCapacity(client, app, slug, environment, appClient.revision, app.ResourcePlan, *request.MaxConcurrency, postgresPoolMax)
+	}
 	var saved appScaleSavedPlan
 	if outputPath != "" {
 		// Keep version-1 saved plans readable by older strict decoders.
 		savedPreview := view
 		savedPreview.Context = nil
 		savedPreview.AgentBudget = nil
+		savedPreview.PostgresCapacity = nil
 		saved = appScaleSavedPlan{SchemaVersion: 1, AppSlug: slug, Environment: environment, Request: request, Preview: savedPreview}
 		if environment != "" {
 			if appClient.revision == nil || *appClient.revision < 0 {
@@ -152,6 +161,23 @@ func cmdAppScalePlan(client *Client, appClient environmentAppClient, slug, envir
 		PrintOK(osStdout, "Saved reusable plan to %s", outputPath)
 	}
 	return 0
+}
+
+func readAppScalePostgresCapacity(client *Client, app api.AppResponse, slug, environment string, revision *int64, plan api.Plan, proposed, poolMax int) *postgresdiagnosis.ScaleCapacityPreview {
+	ctx, cancel := context.WithTimeout(context.Background(), api.DataAPIConnectionBudgetReadTimeout)
+	defer cancel()
+	target := postgresdiagnosis.IncidentTarget{App: slug, Scope: postgresdiagnosis.Scope(environment), Organization: client.ProjectOrganization()}
+	if app.Slug == slug {
+		target.AppID = app.ID
+	}
+	if environment != "" {
+		target.ProjectID = app.ProjectID
+		scaling, err := client.GetAppScaling(ctx, slug, environment)
+		if err == nil && scaling.AppID == app.ID && scaling.Scope == environment && revision != nil && scaling.Revision == *revision && scaling.Settings.MaxConcurrency == app.MaxConcurrency {
+			target.EnvironmentID = scaling.EnvironmentID
+		}
+	}
+	return postgresdiagnosis.ReadScaleCapacity(ctx, client, target, plan, app.MaxConcurrency, proposed, poolMax)
 }
 
 func buildAppScalePlanChanges(app api.AppResponse, request api.UpdateAppRequest) ([]appScalePlanChange, error) {
@@ -672,6 +698,29 @@ func printAppScalePlan(w io.Writer, plan appScalePlanView) {
 	}
 	for _, warning := range plan.Warnings {
 		_, _ = fmt.Fprintf(w, "  check: %s\n", warning)
+	}
+	if capacity := plan.PostgresCapacity; capacity != nil {
+		_, _ = fmt.Fprintf(w, "  PostgreSQL capacity: %s · %s\n", capacity.Status, capacity.Detail)
+		for _, db := range capacity.Databases {
+			_, _ = fmt.Fprintf(w, "    %s: %s · %s\n", db.Database, db.Status, db.Detail)
+			if db.PoolMax > 0 {
+				_, _ = fmt.Fprintf(w, "      %d additional connections (%d replicas × %d per replica)\n", db.AdditionalConnections, db.ExtraInstances, db.PoolMax)
+			}
+			if e := db.PoolEvidence; e != nil && e.Status == "observed" && e.ExpiresAt != nil {
+				_, _ = fmt.Fprintf(w, "      Pool cap from serving Data API release %s (evidence expires %s)\n", e.DeploymentID, e.ExpiresAt.Format(time.RFC3339))
+			}
+			if h := db.ConnectionBudget.HeadroomConnections; h != nil {
+				_, _ = fmt.Fprintf(w, "      Current headroom: %d connections\n", *h)
+			}
+			if db.NextAction == "provide_postgres_pool_max" {
+				_, _ = fmt.Fprintln(w, "      Supply a known pool cap with --postgres-pool-max N.")
+			} else if db.NextAction != "" {
+				_, _ = fmt.Fprintf(w, "      Next action: %s\n", strings.ReplaceAll(db.NextAction, "_", " "))
+			}
+		}
+		if len(capacity.Databases) == 0 && capacity.NextAction != "" {
+			_, _ = fmt.Fprintf(w, "    Next action: %s\n", strings.ReplaceAll(capacity.NextAction, "_", " "))
+		}
 	}
 	if plan.ResidentUsage != nil {
 		_, _ = fmt.Fprintf(w, "  always-resident usage: ~%.1f → ~%.1f GB-h/30d (change %+.1f GB-h/30d)\n", plan.ResidentUsage.CurrentGBHours30d, plan.ResidentUsage.ProposedGBHours30d, plan.ResidentUsage.ChangeGBHours30d)

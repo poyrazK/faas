@@ -11602,6 +11602,54 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_migration_rehearsals",
+    "columns": [
+      "account_id",
+      "app_id",
+      "base_sha",
+      "base_smoke",
+      "cleaned_at",
+      "cleanup_after",
+      "code",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "head_sha",
+      "head_smoke",
+      "plan",
+      "request_sha256",
+      "run_id",
+      "source_database_id",
+      "sqlstate",
+      "status",
+      "step",
+      "tested_postgres_major"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_rehearsal_pull_requests",
+    "columns": [
+      "app_id",
+      "attempt_generation",
+      "attempt_id",
+      "attempt_namespace",
+      "base_sha",
+      "binding_id",
+      "code",
+      "head_sha",
+      "lease_id",
+      "lease_until",
+      "next_poll_at",
+      "opted_in",
+      "pr_number",
+      "published",
+      "status",
+      "wake_version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_resizes",
     "columns": [
       "account_id",
@@ -11642,6 +11690,33 @@
       "source_database_id",
       "source_resource_id",
       "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_restore_drills",
+    "columns": [
+      "account_id",
+      "checked_at",
+      "cleaned_at",
+      "code",
+      "created_at",
+      "expect_table",
+      "expires_at",
+      "lease_token",
+      "lease_until",
+      "org_id",
+      "point_in_time",
+      "policy_subject_id",
+      "retry_at",
+      "run_id",
+      "source_backend_fingerprint",
+      "source_backend_id",
+      "source_database_id",
+      "source_resource_id",
+      "status",
+      "step",
+      "target_database_id"
     ],
     "kind": "operational"
   },
