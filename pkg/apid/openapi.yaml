@@ -139775,7 +139775,7 @@ components:
         scan_review_reason: { type: string, maxLength: 512, description: "Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked)." }
         behavior_checks:
           type: object
-          description: "Example calls with expected results, in the gregale-mcp.tests.json format (version 1, at most 20 cases, 65,536 bytes), that every production deploy must pass; a deploy that fails one is refused with mcp_behavior_failed unless a behavior override admits it. Tool cases may call only tools whose annotations declare readOnlyHint: true. Results match as a JSON subset unless a case sets match: exact. Needs a contract. Without it a republish keeps the stored checks, unless drop_behavior_checks is set."
+          description: "Example calls with expected results, in the gregale-mcp.tests.json format (version 1, at most 20 cases, 65,536 bytes), that every production deploy must pass; a deploy that fails one is refused with mcp_behavior_failed unless a behavior override admits it. Cases are tool, resource or prompt calls (no auth cases). Tool cases may call only tools whose annotations declare readOnlyHint: true. Results match as a JSON subset unless a case sets match: exact. Needs a contract. Without it (or with null) a republish keeps the stored checks, unless drop_behavior_checks is set."
           additionalProperties: true
         drop_behavior_checks: { type: boolean, description: "Remove the listing's behavior checks. Exclusive with behavior_checks." }
     MCPListingResponse:
@@ -139929,10 +139929,10 @@ components:
       required: [name, kind, status]
       properties:
         name: { type: string }
-        kind: { type: string, enum: [tool, resource, prompt, auth] }
+        kind: { type: string, enum: [tool, resource, prompt] }
         target: { type: string }
         status: { type: string, enum: [passed, failed] }
-        code: { type: string, enum: [result_mismatch, tool_error, tool_not_found, tool_not_read_only, operation_failed, auth_not_refused, timeout, not_run], description: "Why the check failed." }
+        code: { type: string, enum: [result_mismatch, tool_error, tool_not_found, tool_not_read_only, operation_failed, timeout, not_run], description: "Why the check failed." }
         path: { type: string, description: "For result_mismatch, the JSON path where the result first differed." }
     MCPContractOverride:
       description: "An audited permission for one breaking or unverified candidate (kind contract), one candidate with unreviewed high tool safety scan findings (kind tool_scan) or one that failed the listing's behavior checks (kind behavior)."

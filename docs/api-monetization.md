@@ -1252,8 +1252,7 @@ Write them in the `gregale-mcp.tests.json` format, up to 20:
       "arguments": {"q": "gregale"},
       "expected_result": {"structuredContent": {"count": 3}}
     },
-    {"name": "lists the docs prompt", "kind": "prompt", "target": "summarize", "message_roles": ["user"]},
-    {"name": "refuses anonymous callers", "kind": "auth", "credential": "missing", "expected_status": 401}
+    {"name": "lists the docs prompt", "kind": "prompt", "target": "summarize", "message_roles": ["user"]}
   ]
 }
 ```
@@ -1268,6 +1267,13 @@ Write them in the `gregale-mcp.tests.json` format, up to 20:
   timestamps or IDs, are not compared. Arrays must have the same length,
   and a result with `isError: true` fails unless you expect it. Set
   `"match": "exact"` on a check to compare the whole result.
+- **Checks are tool, resource or prompt calls.** `auth` checks aren't
+  allowed: deploy checks reach the new release past the gateway's own
+  authentication, so they can't test it.
+- **Deploys call with the probe secret.** Publishing runs the checks with
+  your credential; production deploys run them with the listing's probe
+  secret as the bearer token, or none. A tool whose answer depends on the
+  caller must give the expected result for that token.
 
 ```bash
 gregale mcp server listing publish --app my-mcp --checks gregale-mcp.checks.json
@@ -1283,8 +1289,7 @@ A production deploy that fails a check is refused with
 `mcp_behavior_failed`, and the previous release keeps serving. The error
 and `gregale mcp server contract show` name each failed check, why it
 failed (`result_mismatch`, `tool_error`, `tool_not_found`,
-`tool_not_read_only`, `operation_failed`, `auth_not_refused`, `timeout`,
-`not_run`) and, for a mismatch, the JSON path of the first difference.
+`tool_not_read_only`, `operation_failed`, `timeout`, `not_run`) and, for a mismatch, the JSON path of the first difference.
 They never show what the server returned.
 
 When the new results are right, ship them with a `behavior` override and

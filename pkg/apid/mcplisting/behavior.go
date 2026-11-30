@@ -18,14 +18,17 @@ import (
 // since the contract they run against may have changed.
 func ApplyBehaviorChecks(req api.PutMCPListingRequest, l state.MCPListing, prev *state.MCPListing) (state.MCPListing, *api.Problem) {
 	l.BehaviorChecks, l.BehaviorChecksSHA256 = nil, ""
-	if len(req.BehaviorChecks) > 0 && req.DropBehaviorChecks {
+	raw, kept := []byte(req.BehaviorChecks), false
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		raw = nil // null is unset, like an absent field: only drop_behavior_checks removes them
+	}
+	if len(raw) > 0 && req.DropBehaviorChecks {
 		return state.MCPListing{}, invalid("behavior_checks and drop_behavior_checks are exclusive")
 	}
-	raw, kept := []byte(req.BehaviorChecks), false
 	if len(raw) == 0 && !req.DropBehaviorChecks && prev != nil && len(prev.BehaviorChecks) > 0 {
 		raw, kept = prev.BehaviorChecks, true
 	}
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if len(raw) == 0 {
 		return l, nil
 	}
 	refuse := func(detail string) (state.MCPListing, *api.Problem) {

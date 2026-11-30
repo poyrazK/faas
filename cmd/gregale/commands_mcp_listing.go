@@ -201,6 +201,7 @@ func mcpListingRunChecks(ctx context.Context, client *mcphosting.Client, catalog
 	}
 	if !jsonOutput {
 		PrintProgress(osStdout, "%d behavior checks pass against the live server", report.Passed)
+		PrintWarn(osStderr, "Production deploys run these checks with the listing's probe secret as the bearer token (or none), not your credential: a tool whose answer depends on the caller must give the same result for that token")
 	}
 	return canonical, sum, nil
 }
@@ -283,11 +284,17 @@ func renderMCPListing(w io.Writer, l api.MCPListingResponse) {
 		_, _ = fmt.Fprintf(w, "Checks:    %d (%s); every production deploy must pass them or needs gregale mcp server deploy --accept-behavior-change\n",
 			len(suite.Cases), shortSHA(l.BehaviorChecksSHA256))
 		for _, c := range suite.Cases {
-			target := c.Target
-			if c.Match != "" {
-				target += ", " + c.Match
+			parts := []string{}
+			for _, p := range []string{c.Target, c.Match} {
+				if p != "" {
+					parts = append(parts, p)
+				}
 			}
-			_, _ = fmt.Fprintf(w, "  %-8s %s (%s)\n", c.Kind, c.Name, strings.TrimPrefix(target, ", "))
+			line := fmt.Sprintf("  %-8s %s", c.Kind, c.Name)
+			if len(parts) > 0 {
+				line += " (" + strings.Join(parts, ", ") + ")"
+			}
+			_, _ = fmt.Fprintln(w, line)
 		}
 	}
 }

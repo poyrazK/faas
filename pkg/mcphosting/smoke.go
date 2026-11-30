@@ -155,7 +155,7 @@ func RunSmoke(ctx context.Context, client *Client, suite SmokeSuite, allowTools 
 	return report
 }
 func runSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture SmokeCase) bool {
-	code, _ := evalSmokeCase(ctx, client, catalog, fixture)
+	code, _ := evalSmokeCase(ctx, client, catalog, fixture, false)
 	return code == ""
 }
 
@@ -174,8 +174,10 @@ const (
 
 // evalSmokeCase runs one fixture and returns "" when it passed, else a
 // failure code and, for CaseResultMismatch, the JSON path of the first
-// difference.
-func evalSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture SmokeCase) (code, path string) {
+// difference. A tool result with isError: true always fails a fixture, as
+// it always has, unless expectToolError (behavior checks) lets one whose
+// expected result says isError: true be compared.
+func evalSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture SmokeCase, expectToolError bool) (code, path string) {
 	var exchange Exchange
 	var err error
 	switch fixture.Kind {
@@ -193,7 +195,7 @@ func evalSmokeCase(ctx context.Context, client *Client, catalog Catalog, fixture
 		}
 		if err != nil && toolResultIsError(exchange.Result) {
 			// A tool error is a result: it passes only when expected.
-			if !toolResultIsError(fixture.ExpectedResult) {
+			if !expectToolError || !toolResultIsError(fixture.ExpectedResult) {
 				return CaseToolError, ""
 			}
 			err = nil
@@ -343,6 +345,9 @@ func firstDifference(expected, actual any, path string, subset bool) string {
 		sort.Strings(keys)
 		for _, k := range keys {
 			v, present := a[k]
+			if !present && subset && path == "$" && k == "isError" && e[k] == false {
+				continue // MCP: an omitted isError means false
+			}
 			if !present {
 				return jsonPath(path, k)
 			}

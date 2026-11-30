@@ -26,6 +26,8 @@ func TestSmokeJSONMatch(t *testing.T) {
 		{"exact numbers compare spelling", `{"n":1.0}`, `{"n":1}`, false, false, "$.n"},
 		{"tool error never matches by omission", `{"content":[{"type":"text","text":"x"}]}`, `{"content":[{"type":"text","text":"x"}],"isError":true}`, true, false, "$.isError"},
 		{"expected tool error matches", `{"isError":true}`, `{"content":[],"isError":true}`, true, true, ""},
+		{"expected isError false matches its omission", `{"isError":false,"content":[]}`, `{"content":[]}`, true, true, ""},
+		{"expected isError false refuses a tool error", `{"isError":false}`, `{"content":[],"isError":true}`, true, false, "$.isError"},
 		{"quoted member names", `{"a b":1}`, `{"a b":2}`, true, false, `$["a b"]`},
 		{"type differs", `{"a":{}}`, `{"a":[]}`, true, false, "$.a"},
 	}
@@ -82,6 +84,7 @@ func TestCheckBehaviorAgainstContract(t *testing.T) {
 		{Name: "r", Kind: "tool", Target: "refund", ExpectedResult: json.RawMessage(`{}`)},
 		{Name: "m", Kind: "tool", Target: "missing", ExpectedResult: json.RawMessage(`{}`)},
 		{Name: "q", Kind: "prompt", Target: "missing", MessageRoles: []string{"user"}},
+		{Name: "a", Kind: "auth", Credential: "missing", ExpectedStatus: 401},
 	} {
 		if err := CheckBehaviorAgainstContract(SmokeSuite{Version: 1, Cases: []SmokeCase{c}}, contract); err == nil {
 			t.Errorf("%s/%s accepted", c.Kind, c.Target)
@@ -147,6 +150,16 @@ func TestRunBehaviorChecks(t *testing.T) {
 	}
 	if calls["refund"] != 0 {
 		t.Fatal("a tool without readOnlyHint was called")
+	}
+
+	// A behavior check may expect a tool error; a local fixture never passes on one.
+	expectsError := SmokeCase{Name: "expects error", Kind: "tool", Target: "broken", ExpectedResult: json.RawMessage(`{"content":[{"type":"text","text":"boom"}],"isError":true}`), Match: MatchExact}
+	report, err = RunBehaviorChecks(context.Background(), client, catalog, SmokeSuite{Version: 1, Cases: []SmokeCase{expectsError}})
+	if err != nil || report.Passed != 1 {
+		t.Fatalf("behavior check expecting a tool error: %+v %v", report, err)
+	}
+	if runSmokeCase(context.Background(), client, catalog, expectsError) {
+		t.Fatal("a local fixture passed on a tool error")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

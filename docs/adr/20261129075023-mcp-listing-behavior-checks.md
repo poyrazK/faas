@@ -31,19 +31,25 @@ failing candidate is blocked unless an audited override admits it.
 1. **Checks file.** A listing may carry behavior checks: the
    `gregale-mcp.tests.json` format (`mcphosting.SmokeSuite` version 1), at
    most `api.MCPBehaviorChecksMax` (20) cases and
-   `api.MCPBehaviorChecksMaxBytes` (64 KiB). Cases are `tool`, `resource`,
-   `prompt` or `auth`, with the existing fixture rules. A case may set
-   `match`: `subset` (the default for behavior checks) or `exact`.
+   `api.MCPBehaviorChecksMaxBytes` (64 KiB). Cases are `tool`, `resource`
+   or `prompt`, with the existing fixture rules. `auth` cases are refused:
+   the gate reaches the candidate through a session whose challenge the
+   gateway lets past its own auth, so a missing credential is never refused
+   there. A case may set `match`: `subset` (the default for behavior
+   checks) or `exact`.
    - **Subset:** every member of `expected_result` must be in the result
      with the same value, recursively. Arrays must have the same length and
      match element by element. Numbers compare by value. A tool result with
-     `isError: true` fails unless the expected result says so too. Fields
+     `isError: true` fails unless the expected result says so too, and an
+     expected `isError: false` matches a result that leaves it out (MCP's
+     default). Fields
      with variable values, such as timestamps or IDs, are left out of the
      expected result.
    - **Exact:** the result must equal `expected_result`, as
      `gregale mcp smoke` compares today. An omitted `match` in a local
-     fixtures file keeps meaning exact; only behavior checks default to
-     subset.
+     fixtures file keeps meaning exact, and a tool error still fails every
+     local fixture; only behavior checks default to subset and may expect
+     a tool error.
 2. **Read-only only.** A `tool` case must name a tool whose annotations in
    the listing's contract declare `readOnlyHint: true`. The hint is the
    seller's own statement that the call changes nothing. Publishing the
@@ -56,28 +62,30 @@ failing candidate is blocked unless an audited override admits it.
 3. **Publish.** `PUT /v1/apps/{slug}/mcp-listing` takes `behavior_checks`
    (the suite JSON). apid validates it and stores it in canonical form,
    with explicit `match` and SHA-256, on the listing.
-   - A republish that sends none keeps the stored checks, as it keeps the
-     contract. `drop_behavior_checks` removes them.
+   - A republish that sends none (or `null`) keeps the stored checks, as it
+     keeps the contract. Only `drop_behavior_checks` removes them.
    - A change is audited (`mcp_listing.behavior_checks_changed` with the
      old and new SHA-256), so weakening a check is a visible act.
    - `gregale mcp server listing publish --checks FILE` first runs the
      checks against the live server with the publisher's credentials
      (read-only tools only) and refuses to publish checks the live server
      already fails. A wrong expectation is caught at publish, not on the
-     next deploy.
+     next deploy. The gate calls with the probe secret's token instead, so
+     the CLI warns that a tool whose answer depends on the caller must give
+     the same result for it.
    - `--drop-checks` removes the stored checks.
 4. **Deploy gate.** In the tool contract gate, after imaged lists a
    production candidate's catalog, it runs the baseline listing's behavior
    checks.
    - **How they run.** The checks run one at a time through the same
-     candidate-pinned session and probe secret, within
+     candidate-pinned session, with the probe secret as the bearer token
+     (or none), within
      `api.MCPBehaviorChecksBudget` (60 s).
    - **What is stored.** Each result is stored on the candidate's check:
      name, kind, target, status, and a stable code (`result_mismatch` with
      the JSON path of the first difference, `tool_error`, `tool_not_found`,
-     `tool_not_read_only`, `operation_failed`, `auth_not_refused`,
-     `not_run`). The stored result also carries the checks' SHA-256 and the
-     failed count. Results never quote response values.
+     `tool_not_read_only`, `operation_failed`, `timeout`, `not_run`). The
+     stored result also carries the checks' SHA-256 and the failed count. Results never quote response values.
    - **On failure.** Any failed case fails the deployment with
      `mcp_behavior_failed` like a breaking change, unless a `behavior`
      override admits it. Overrides gain a third kind (`contract`,

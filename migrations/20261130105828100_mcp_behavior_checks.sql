@@ -55,6 +55,7 @@ DO $$ BEGIN
  END IF;
 END $$;
 -- +goose StatementEnd
+RESET lock_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';
@@ -77,3 +78,4 @@ ALTER TABLE mcp_contract_checks
 ALTER TABLE mcp_listings
     DROP COLUMN IF EXISTS behavior_checks_sha256,
     DROP COLUMN IF EXISTS behavior_checks;
+RESET lock_timeout;

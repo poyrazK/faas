@@ -88,6 +88,11 @@ func CheckBehaviorAgainstContract(suite SmokeSuite, contract Contract) error {
 			if !declaresReadOnly(contract.Tools[i].Annotations) {
 				return fmt.Errorf("check %q calls tool %q, which does not declare readOnlyHint: true; production deploys run only read-only tools", c.Name, c.Target)
 			}
+		case "auth":
+			// The gate reaches the candidate through a session whose
+			// challenge the gateway lets past its own auth, so a missing
+			// credential would never be refused there.
+			return fmt.Errorf("check %q is an auth check; production deploys cannot check gateway auth, so behavior checks hold tool, resource and prompt calls only", c.Name)
 		case "prompt":
 			if !slices.ContainsFunc(contract.Prompts, func(p Prompt) bool { return p.Name == c.Target }) {
 				return fmt.Errorf("check %q gets prompt %q, which the listing's prompts do not include", c.Name, c.Target)
@@ -111,6 +116,7 @@ func RunBehaviorChecks(ctx context.Context, client *Client, catalog Catalog, sui
 	for _, c := range suite.Cases {
 		result := BehaviorResult{Name: c.Name, Kind: c.Kind, Target: truncateUTF8(c.Target, behaviorTargetMaxBytes), Status: BehaviorPassed}
 		result.Code, result.Path = runBehaviorCase(ctx, client, catalog, c)
+		result.Path = truncateUTF8(result.Path, behaviorTargetMaxBytes)
 		if result.Code != "" {
 			result.Status = BehaviorFailed
 			report.Failed++
@@ -137,7 +143,7 @@ func runBehaviorCase(ctx context.Context, client *Client, catalog Catalog, c Smo
 	}
 	caseCtx, cancel := context.WithTimeout(ctx, api.MCPBehaviorCaseTimeout)
 	defer cancel()
-	code, path := evalSmokeCase(caseCtx, client, catalog, c)
+	code, path := evalSmokeCase(caseCtx, client, catalog, c, true)
 	if code != "" && caseCtx.Err() != nil {
 		return CaseTimeout, ""
 	}

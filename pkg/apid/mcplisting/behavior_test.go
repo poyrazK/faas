@@ -46,6 +46,13 @@ func TestApplyBehaviorChecks(t *testing.T) {
 	if p != nil || kept.BehaviorChecksSHA256 != stored.BehaviorChecksSHA256 {
 		t.Fatalf("republish without checks: %+v %v", kept.BehaviorChecksSHA256, p)
 	}
+	nullKept, p := ApplyBehaviorChecks(api.PutMCPListingRequest{BehaviorChecks: json.RawMessage(" null ")}, readOnly, &stored)
+	if p != nil || nullKept.BehaviorChecksSHA256 != stored.BehaviorChecksSHA256 {
+		t.Fatalf("republish with null checks: %+v %v", nullKept.BehaviorChecksSHA256, p)
+	}
+	if _, p := ApplyBehaviorChecks(api.PutMCPListingRequest{BehaviorChecks: json.RawMessage("null"), DropBehaviorChecks: true}, readOnly, &stored); p != nil {
+		t.Fatalf("null with drop: %v", p.Detail)
+	}
 	dropped, p := ApplyBehaviorChecks(api.PutMCPListingRequest{DropBehaviorChecks: true}, readOnly, &stored)
 	if p != nil || dropped.BehaviorChecks != nil || dropped.BehaviorChecksSHA256 != "" {
 		t.Fatalf("drop: %+v %v", dropped, p)

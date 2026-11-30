@@ -59,7 +59,7 @@ type MCPBehaviorRun struct {
 
 // MCPBehaviorResult is one behavior check's outcome. Code says why it
 // failed (result_mismatch, tool_error, tool_not_found, tool_not_read_only,
-// operation_failed, auth_not_refused, timeout, not_run); Path is where a
+// operation_failed, timeout, not_run); Path is where a
 // result_mismatch result first differed. Response values are never shown.
 type MCPBehaviorResult struct {
 	Name   string `json:"name"`
