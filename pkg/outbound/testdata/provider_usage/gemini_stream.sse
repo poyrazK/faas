@@ -1,0 +1,4 @@
+data: {"candidates": [{"content": {"parts": [{"text": "Par"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 300,"candidatesTokenCount": 2,"totalTokenCount": 302,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 300}]},"modelVersion": "gemini-settle-2.5","responseId": "settle"}
+
+data: {"candidates": [{"content": {"parts": [{"text": "is."}],"role": "model"},"finishReason": "STOP","index": 0}],"usageMetadata": {"promptTokenCount": 300,"candidatesTokenCount": 60,"totalTokenCount": 480,"thoughtsTokenCount": 120,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 300}]},"modelVersion": "gemini-settle-2.5","responseId": "settle"}
+

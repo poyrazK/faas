@@ -1,0 +1,94 @@
+package imaged
+
+import (
+	"archive/tar"
+	pathpkg "path"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/rootfs"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
+)
+
+// nitroOutputEntry reports whether a filtered /app entry belongs in a Nitro
+// output app layer (ADR-20261129100000): the output tree, the directories
+// above it, and package.json.
+func nitroOutputEntry(name string) bool {
+	prefix := sharedruntime.NitroOutputPrefix
+	return name == "app" || name == "app/package.json" || name == prefix || strings.HasPrefix(name, prefix+"/")
+}
+
+// noteSize records a kept entry in keptSizes the way the staged tree will
+// hold it: a later layer's file replaces an earlier one, a whiteout removes
+// a file or a whole directory, an opaque whiteout removes what earlier
+// layers put in its directory, and a hardlink is one more file of its
+// target's size (rootfs.InspectStaging counts every link).
+func (r *appLayerReport) noteSize(hdr *tar.Header) {
+	if !r.trackSizes {
+		return
+	}
+	if r.keptSizes == nil {
+		r.keptSizes = map[string]keptFile{}
+	}
+	name := pathpkg.Clean(hdr.Name)
+	dir, base := pathpkg.Split(name)
+	dir = strings.TrimSuffix(dir, "/")
+	switch {
+	case base == ".wh..wh..opq":
+		for kept, f := range r.keptSizes {
+			if f.layer < r.layer && strings.HasPrefix(kept, dir+"/") {
+				delete(r.keptSizes, kept)
+			}
+		}
+	case strings.HasPrefix(base, ".wh."):
+		gone := pathpkg.Join(dir, strings.TrimPrefix(base, ".wh."))
+		for kept := range r.keptSizes {
+			if kept == gone || strings.HasPrefix(kept, gone+"/") {
+				delete(r.keptSizes, kept)
+			}
+		}
+	case hdr.Typeflag == tar.TypeReg:
+		r.keptSizes[name] = keptFile{size: hdr.Size, layer: r.layer}
+	case hdr.Typeflag == tar.TypeLink:
+		if target, ok := r.keepName(hdr.Linkname); ok {
+			if f, ok := r.keptSizes[pathpkg.Clean(target)]; ok {
+				r.keptSizes[name] = keptFile{size: f.size, layer: r.layer}
+			}
+		}
+	}
+}
+
+// appLayerReserveBytes is what an app layer holds beyond the kept files and
+// guest-init: the directories and small files above /app.
+const appLayerReserveBytes = 4 << 20
+
+// overAppLayerCap reports whether the kept files, with guest-init, would be
+// over the plan's app layer cap: the check rootfs.Build makes on the staged
+// tree. Without a plan it reports false, so the layer ships as filtered.
+func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
+	if s.plan == "" || r == nil {
+		return false
+	}
+	limitsFor := s.limitsFor
+	if limitsFor == nil {
+		limitsFor = api.LimitsFor
+	}
+	limits, ok := limitsFor(s.plan)
+	if !ok {
+		return false
+	}
+	files, small := int64(1), int64(0) // guest-init
+	if s.guestInitBytes < 4096 {
+		small++
+	}
+	bytes := s.guestInitBytes + appLayerReserveBytes
+	for _, f := range r.keptSizes {
+		files++
+		bytes += f.size
+		if f.size < 4096 {
+			small++
+		}
+	}
+	_, err := rootfs.CheckCapForStaging(limits, rootfs.SmallFileStats{ContentBytes: bytes, SmallRatio: float64(small) / float64(files)})
+	return err != nil
+}

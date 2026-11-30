@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BindingCheckFinding } from './BindingCheckFinding.js';
+import type { RollbackCacheStatus } from './RollbackCacheStatus.js';
 /**
  * Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete, with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for another operation.
  */
@@ -37,5 +38,6 @@ export type RollbackOperation = {
    * Why a failed plain rollback did not restore the previous release; code carries the stable error code.
    */
   error?: string;
+  cache?: RollbackCacheStatus;
 };
 

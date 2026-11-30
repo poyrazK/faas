@@ -22,17 +22,22 @@ func (h *Handler) acquirePutSlotWithin(ctx context.Context, account string, wait
 	if ok {
 		return true
 	}
+	started := time.Now()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		select {
 		case <-freed:
 		case <-ctx.Done():
+			h.metrics.observeSlotWait(started, "canceled")
 			return false
 		case <-timer.C:
+			h.metrics.observeSlotWait(started, "timed_out")
+			h.metrics.slowDown("upload_slots")
 			return false
 		}
 		if freed, ok = h.tryPutSlot(account); ok {
+			h.metrics.observeSlotWait(started, "acquired")
 			return true
 		}
 	}

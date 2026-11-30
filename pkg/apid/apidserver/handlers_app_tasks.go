@@ -184,11 +184,12 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 		Interactive:           interactive,
 		CapActiveTasks:        true,
 		MaxActiveTasks:        s.appTaskConcurrency(acct.Plan),
+		MaxQueuedTasks:        s.appTaskQueueDepth(acct.Plan),
 		CreatedAt:             time.Now().UTC(),
 	})
 	var limitErr *state.AppTaskConcurrencyError
 	if errors.As(err, &limitErr) {
-		return state.AppTask{}, api.ErrPlanLimitAppTasks(acct.Plan, limitErr.Limit, limitErr.Active, app.Slug)
+		return state.AppTask{}, api.ErrPlanLimitAppTasks(acct.Plan, limitErr.Limit, limitErr.Active, limitErr.Session, app.Slug)
 	}
 	if errors.Is(err, state.ErrAppTaskDeploymentUnavailable) {
 		return state.AppTask{}, appTaskDeploymentUnavailableProblem()
@@ -340,9 +341,9 @@ func (s *server) cancelAppTask(w http.ResponseWriter, r *http.Request, acct stat
 	writeJSON(w, http.StatusAccepted, appTaskResponse(row))
 }
 
-// appTaskConcurrency is the account plan's cap on app tasks queued or running
-// at once, from the hot `app_task_concurrency` key; a stored value that no
-// longer parses falls back to the built-in caps.
+// appTaskConcurrency is the account plan's cap on app tasks running at once,
+// from the hot `app_task_concurrency` key; a stored value that no longer
+// parses falls back to the built-in caps.
 func (s *server) appTaskConcurrency(plan api.Plan) int {
 	var overrides map[api.Plan]int
 	if s.runtimeConfig != nil {
@@ -351,4 +352,17 @@ func (s *server) appTaskConcurrency(plan api.Plan) int {
 		}
 	}
 	return api.AppTaskConcurrencyFor(plan, overrides)
+}
+
+// appTaskQueueDepth is how many more batch commands the account plan may have
+// waiting past its cap, from the hot `app_task_queue_depth` key; a stored
+// value that no longer parses falls back to the built-in depths.
+func (s *server) appTaskQueueDepth(plan api.Plan) int {
+	var overrides map[api.Plan]int
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseAppTaskQueueDepth(s.runtimeConfig.Value(runtimeConfigAppTaskQueueDepth)); err == nil {
+			overrides = parsed
+		}
+	}
+	return api.AppTaskQueueDepthFor(plan, overrides)
 }

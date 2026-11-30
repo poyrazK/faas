@@ -31,6 +31,14 @@ func (s *Service) GetEdgeRuleStats(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, prob)
 		return
 	}
+	withCacheActivity := false
+	if raw := r.URL.Query().Get("cache_activity"); raw != "" {
+		var err error
+		if withCacheActivity, err = strconv.ParseBool(raw); err != nil {
+			api.WriteProblem(w, api.ErrValidation("cache_activity must be true or false"))
+			return
+		}
+	}
 	store, ok := s.Host.Store().(state.EdgeRuleHitStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("edge-rule hit counts are unavailable"))
@@ -57,6 +65,9 @@ func (s *Service) GetEdgeRuleStats(w http.ResponseWriter, r *http.Request, acct 
 		for i := range out.Rules {
 			out.Rules[i].Series = series[out.Rules[i].RuleID]
 		}
+	}
+	if withCacheActivity {
+		out.CacheActivity = s.cacheActivity(r.Context(), app, window, now.Add(-span), now)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

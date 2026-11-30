@@ -30,8 +30,12 @@ func routeAnalyticsRead[T any](ctx context.Context, s *PgStore, fn func(sqlc.DBT
 }
 
 func routeAnalyticsReadWithin[T any](ctx context.Context, s *PgStore, timeout time.Duration, fn func(sqlc.DBTX) (T, error)) (T, error) {
+	return routeAnalyticsReadTransaction(ctx, s, timeout, "", fn)
+}
+
+func routeAnalyticsReadTransaction[T any](ctx context.Context, s *PgStore, timeout time.Duration, isolation pgx.TxIsoLevel, fn func(sqlc.DBTX) (T, error)) (T, error) {
 	var zero T
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: isolation})
 	if err != nil {
 		return zero, mapErr(err)
 	}
@@ -51,6 +55,12 @@ func routeAnalyticsReadWithin[T any](ctx context.Context, s *PgStore, timeout ti
 	return out, mapErr(tx.Commit(ctx))
 }
 
+func (s *PgStore) RequestTelemetrySlowRoutes(ctx context.Context, arg sqlc.RequestTelemetrySlowRoutesParams) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetrySlowRoutesRow, error) {
+		return s.appErrorsQueries().RequestTelemetrySlowRoutes(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryCompleteness checks retained gateway delivery intervals,
 // historical app gaps, and apid pending/lost rollup windows in [from, until).
 // Current node state cannot overwrite historical evidence. Missing proof is
@@ -65,10 +75,14 @@ func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string
 		return nil, fmt.Errorf("request telemetry completeness: app id: %w", err)
 	}
 	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, s.pool, sqlc.RequestAnalyticsCoverageGapsParams{
-		Rollups: rollups, AppID: NewPgtypeUUID(id), WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)}, WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 	})
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return rows, nil
+	gaps := make([]string, 0, len(rows))
+	for _, row := range rows {
+		gaps = append(gaps, row.Reason)
+	}
+	return gaps, nil
 }

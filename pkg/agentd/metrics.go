@@ -43,7 +43,10 @@ type Metrics struct {
 	volumeBackupBytes   prometheus.Histogram
 	// Forks (ADR-20261122132055 §3, Metrics).
 	forkSeconds *prometheus.HistogramVec
-	forks       *prometheus.CounterVec
+	// sandboxStart is a fresh sandbox session's start, by stage, source and
+	// boot method (ADR-20261128180407 amendment 1).
+	sandboxStart *prometheus.HistogramVec
+	forks        *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -195,6 +198,11 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_forks_total",
 		Help: "Sandbox fork starts by outcome: node (restored on its capture's node), remote (from the shared store), cold (cold-booted), refused_node (refused on the capture's node, waits for the upload) or orphaned (its source ended before the capture) (ADR-20261122132055 §3).",
 	}, []string{"outcome"})
+	m.sandboxStart = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sandbox_session_start_seconds",
+		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork) and method (restore, cold).",
+		Buckets: []float64{.05, .1, .25, .35, .5, .75, 1, 1.5, 2, 3, 5, 10, 30, 60, 120},
+	}, []string{"stage", "source", "method"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
@@ -210,7 +218,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks} {
+		m.forkSeconds, m.forks, m.sandboxStart} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -357,6 +365,45 @@ func (m *Metrics) sandboxResumed(source, coldReason string, took time.Duration) 
 	if source == resumeCold {
 		m.sandboxResumedCold.WithLabelValues(coldReason).Inc()
 	}
+}
+
+// Stages of sandbox_session_start_seconds.
+const (
+	sandboxStageQueue = "queue"
+	sandboxStagePlace = "place"
+	sandboxStageRelay = "relay"
+	sandboxStageVMM   = "vmm"
+	sandboxStageTotal = "total"
+)
+
+// sandboxStartTimes are one fresh session's start instants; vmm is the
+// boot time vmmd reported.
+type sandboxStartTimes struct {
+	created, claimed, placed, booted time.Time
+	vmm                              time.Duration
+}
+
+// sandboxStarted records a fresh session's start stages. A stage whose
+// instants are missing or out of order (clock skew between apid's row and
+// this replica) is skipped rather than recorded negative.
+func (m *Metrics) sandboxStarted(source, method string, t sandboxStartTimes) {
+	if m == nil {
+		return
+	}
+	observe := func(stage string, d time.Duration) {
+		if d >= 0 {
+			m.sandboxStart.WithLabelValues(stage, source, method).Observe(d.Seconds())
+		}
+	}
+	if !t.created.IsZero() {
+		observe(sandboxStageQueue, t.claimed.Sub(t.created))
+		observe(sandboxStageTotal, t.booted.Sub(t.created))
+	}
+	if !t.placed.IsZero() {
+		observe(sandboxStagePlace, t.placed.Sub(t.claimed))
+		observe(sandboxStageRelay, max(t.booted.Sub(t.placed)-t.vmm, 0))
+	}
+	observe(sandboxStageVMM, t.vmm)
 }
 
 // sandboxForked records one fork capture serving forks.

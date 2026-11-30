@@ -215,9 +215,12 @@ var memDispatched = map[string]bool{
 	"RouteInsightCandidateApps":                               true,
 	"RouteInsightsDetectedSince":                              true,
 	"RouteMonitorIncidentsSince":                              true,
+	"RouteMonitorIncidentOpenedBy":                            true,
 	"AIBudgetAlertsSince":                                     true,
 	"CountAccountFailedJobRuns":                               true,
 	"CountFailedCronInvocations":                              true,
+	"CronLastSuccesses":                                       true,
+	"ListCronsForApp":                                         true,
 	"ListAppBootFailures":                                     true,
 	"ListAccountFailedJobRuns":                                true,
 	"ListFailedInvocations":                                   true,
@@ -956,6 +959,24 @@ func (s *Mem) CountFailedCronInvocations(p0 context.Context, p1, p2, p3, p4 stri
 	return s.MemStore.CountFailedCronInvocations(p0, p1, p2, p3, p4, p5)
 }
 
+func (s *Mem) CronLastSuccesses(p0 context.Context, p1 string) (map[string]time.Time, error) {
+	if o, ok := s.over.(interface {
+		CronLastSuccesses(context.Context, string) (map[string]time.Time, error)
+	}); ok {
+		return o.CronLastSuccesses(p0, p1)
+	}
+	return s.MemStore.CronLastSuccesses(p0, p1)
+}
+
+func (s *Mem) ListCronsForApp(p0 context.Context, p1 string) ([]state.Cron, error) {
+	if o, ok := s.over.(interface {
+		ListCronsForApp(context.Context, string) ([]state.Cron, error)
+	}); ok {
+		return o.ListCronsForApp(p0, p1)
+	}
+	return s.MemStore.ListCronsForApp(p0, p1)
+}
+
 func (s *Mem) ListAppBootFailures(p0 context.Context, p1 string, p2, p3 time.Time, p4 int) ([]state.FailedBoot, error) {
 	if o, ok := s.over.(interface {
 		ListAppBootFailures(context.Context, string, time.Time, time.Time, int) ([]state.FailedBoot, error)
@@ -990,6 +1011,15 @@ func (s *Mem) RouteMonitorIncidentsSince(p0 context.Context, p1 string, p2 time.
 		return o.RouteMonitorIncidentsSince(p0, p1, p2, p3)
 	}
 	return s.MemStore.RouteMonitorIncidentsSince(p0, p1, p2, p3)
+}
+
+func (s *Mem) RouteMonitorIncidentOpenedBy(p0 context.Context, p1 string, p2, p3 time.Time) (string, error) {
+	if o, ok := s.over.(interface {
+		RouteMonitorIncidentOpenedBy(context.Context, string, time.Time, time.Time) (string, error)
+	}); ok {
+		return o.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
+	}
+	return s.MemStore.RouteMonitorIncidentOpenedBy(p0, p1, p2, p3)
 }
 
 func (s *Mem) RouteHealthHoldsSince(p0 context.Context, p1 string, p2 time.Time, p3 int) ([]state.RouteHealthHoldAlert, int64, error) {
@@ -3564,8 +3594,9 @@ func (s *Pg) WithInvocationVersionSnapshot(p0 context.Context, p1 func(state.Inv
 
 // storeDispatched lists the methods Store forwards to its override.
 var storeDispatched = map[string]bool{
-	"LiveDeployments": true,
-	"RequestTelemetryAnalyticsTimeseriesGrouped": true,
+	"LiveDeployments":                               true,
+	"RequestTelemetryAnalyticsTimeseries":           true,
+	"RequestTelemetryAnalyticsTimeseriesGrouped":    true,
 	"ListAllApps":                                   true,
 	"ListAllInstances":                              true,
 	"OperatorAlertCollectionHistory":                true,
@@ -5256,6 +5287,15 @@ func (s *Pg) SetDeploymentFailed(ctx context.Context, id, code, detail string) (
 		return o.SetDeploymentFailed(ctx, id, code, detail)
 	}
 	return s.PgStore.SetDeploymentFailed(ctx, id, code, detail)
+}
+
+func (s *Store) RequestTelemetryAnalyticsTimeseries(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error) {
+	if override, ok := s.over.(interface {
+		RequestTelemetryAnalyticsTimeseries(context.Context, sqlc.RequestTelemetryAnalyticsTimeseriesParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesRow, error)
+	}); ok {
+		return override.RequestTelemetryAnalyticsTimeseries(ctx, arg)
+	}
+	return s.Store.RequestTelemetryAnalyticsTimeseries(ctx, arg)
 }
 
 func (s *Store) RequestTelemetryAnalyticsTimeseriesGrouped(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsTimeseriesGroupedParams) ([]sqlc.RequestTelemetryAnalyticsTimeseriesGroupedRow, error) {

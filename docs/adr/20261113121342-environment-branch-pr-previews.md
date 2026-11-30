@@ -119,6 +119,20 @@ For each production database the PR branch's parent binds:
 - **Delete and expiry.** The preview database sweep keeps a PR environment's databases while
   its project has a branch for that pull request (`pull_request_number`), and purges them
   once neither the branch nor an app preview is left.
+  - *2026-11-29.* That left a deleted branch's bindings in its scope while the pull request
+    stayed open: the scope stayed reserved, so the reopened PR could not get its branch again
+    and fell back to an app preview, whose release task failed with no database (prod,
+    brtrial PR #1). Deleting a branch, by hand or at expiry, now releases its scope's
+    credentials once the row is gone (database copies, buckets, and the bindings to its empty
+    databases) and purges the empty databases nothing binds, as a reset does. A pull
+    request's new branch first clears its scope's bindings to its empty databases, which
+    repairs a branch deleted before this. githubd logs the reason a pull request on branch
+    previews gets an app preview.
+  - *2026-11-29, the reason in the check.* That reason reached only the PR comment, which an
+    installation without issue write permission cannot post, so the check said only "Preview
+    failed". githubd now records it on the PR's preview set with the head
+    (`pr_preview_sets.branch_fallback`, replaced by every new head) and the `gregale-preview`
+    check summary ends with "Not previewed as an environment branch: <reason>".
 - The restore lag (2 s after the branch point) applies only when the branch copies a
   database.
 

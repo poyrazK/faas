@@ -13,15 +13,16 @@ import (
 
 type ObjectDeletion struct {
 	api.ObjectDeletion
-	NativeGCS                                                  bool                            `json:"-"`
-	RecoveryClaimed                                            bool                            `json:"-"`
-	AccountID, AppID, Token, ProviderStatus, ProviderVersionID string                          `json:"-"`
-	TargetProviderVersionID                                    string                          `json:"-"`
-	Baseline                                                   []string                        `json:"-"`
-	LeaseUntil, RetryAt                                        time.Time                       `json:"-"`
-	ReservedBytes                                              int64                           `json:"-"`
-	Lifecycle                                                  *ObjectLifecycleDeletionBinding `json:"-"`
-	ProtectionRequired, ProtectionVerified, DeletionVerified   bool                            `json:"-"`
+	NativeGCS                                                  bool                                   `json:"-"`
+	RecoveryClaimed                                            bool                                   `json:"-"`
+	AccountID, AppID, Token, ProviderStatus, ProviderVersionID string                                 `json:"-"`
+	TargetProviderVersionID                                    string                                 `json:"-"`
+	Baseline                                                   []string                               `json:"-"`
+	LeaseUntil, RetryAt                                        time.Time                              `json:"-"`
+	ReservedBytes                                              int64                                  `json:"-"`
+	Lifecycle                                                  *ObjectLifecycleDeletionBinding        `json:"-"`
+	ProtectionDeferral                                         *api.ObjectLifecycleProtectionDeferral `json:"-"`
+	ProtectionRequired, ProtectionVerified, DeletionVerified   bool                                   `json:"-"`
 }
 
 // Protected lifecycle dispatch requires fresh native policy reads. A deletion
@@ -67,6 +68,7 @@ func lifecycleProtectionRequired(j ObjectDeletion, lock ObjectBucketObjectLock) 
 func cloneDeletion(j ObjectDeletion) ObjectDeletion {
 	j.Baseline = append([]string{}, j.Baseline...)
 	j.Lifecycle = cloneLifecycleDeletionBinding(j.Lifecycle)
+	j.ProtectionDeferral = cloneLifecycleProtectionDeferral(j.ProtectionDeferral)
 	return j
 }
 func validDeletionIdentity(j ObjectDeletion) bool {
@@ -116,6 +118,11 @@ func finishDeletion(j, result ObjectDeletion, now time.Time) (ObjectDeletion, er
 	if !validDeletionLease(j, result.Token, now) {
 		return j, ErrConflict
 	}
+	if result.ProtectionDeferral != nil && (result.State != "failed" || result.LastErrorCode != "object_protected" ||
+		!j.ProtectionRequired || j.Lifecycle == nil || j.Lifecycle.ExpectedDeleteMarker == nil || *j.Lifecycle.ExpectedDeleteMarker ||
+		!validLifecycleProtectionDeferral(result.ProtectionDeferral)) {
+		return j, ErrConflict
+	}
 	switch result.State {
 	case "failed":
 		prepared := j.State == "prepared" && (result.LastErrorCode == "preparation_failed" || result.LastErrorCode == "preparation_expired" || j.ProtectionRequired && result.LastErrorCode == "object_protected")
@@ -157,6 +164,7 @@ func finishDeletion(j, result ObjectDeletion, now time.Time) (ObjectDeletion, er
 	j.DeleteMarker = result.DeleteMarker
 	j.ProviderVersionID = result.ProviderVersionID
 	j.DeletionVerified = j.ProtectionRequired && result.State == "completed" && result.DeletionVerified
+	j.ProtectionDeferral = cloneLifecycleProtectionDeferral(result.ProtectionDeferral)
 	j.Token = ""
 	j.LeaseUntil = time.Time{}
 	j.UpdatedAt = now

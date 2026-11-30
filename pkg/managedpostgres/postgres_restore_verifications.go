@@ -72,3 +72,24 @@ func (s *PostgresStore) GetRestoreVerification(ctx context.Context, accountID, d
 	return RestoreVerification{ProviderResourceID: row.ProviderResourceID, SourceResourceID: row.SourceResourceID,
 		PointInTime: row.PointInTime.Time, Evidence: row.Evidence}, nil
 }
+
+func (s *PostgresStore) latestRestoreVerification(ctx context.Context, source Database) (restoreVerificationSummary, error) {
+	account, err := postgresUUID(source.AccountID)
+	if err != nil {
+		return restoreVerificationSummary{}, err
+	}
+	id, err := postgresUUID(source.ID)
+	if err != nil {
+		return restoreVerificationSummary{}, err
+	}
+	row, err := new(sqlc.Queries).ReadLatestManagedPostgresRestoreVerification(ctx, s.catalog, sqlc.ReadLatestManagedPostgresRestoreVerificationParams{
+		SourceDatabaseID: id, AccountID: account, SourceOrgID: databaseNullableUUID(source.OrgID),
+	})
+	if err != nil {
+		return restoreVerificationSummary{}, mapPostgresError(err)
+	}
+	return restoreVerificationSummary{
+		targetDatabaseID: databaseUUID(row.TargetDatabaseID), targetState: State(row.TargetState),
+		pointInTime: row.PointInTime.Time, verifiedAt: row.VerifiedAt.Time,
+	}, nil
+}

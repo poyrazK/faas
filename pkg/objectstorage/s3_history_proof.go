@@ -210,7 +210,7 @@ func nextHistoryCursor(old s3HistoryCursor, out *s3.ListObjectVersionsOutput, pr
 }
 
 func (p *S3) confirmTrackedVersion(ctx context.Context, bucket string, r ObjectHistoryProofRequest, version string) (UploadResult, error) {
-	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(r.Key), VersionId: aws.String(version)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
+	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(r.Key), VersionId: aws.String(version), ChecksumMode: putChecksumMode(ctx)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
 		return UploadResult{}, normalizeVersionHistoryError(err)
 	}
@@ -230,7 +230,11 @@ func (p *S3) confirmTrackedVersion(ctx context.Context, bucket string, r ObjectH
 	if !validEncryptionResponse(out.ResultMetadata, r.Encryption) || !validProtectedHead(ctx, out) || !validStoredEncryptionResponse(out.Metadata, out.ResultMetadata, r.Encryption) {
 		return UploadResult{}, ErrUnavailable
 	}
-	return UploadResult{VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(r.Encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: version}, nil
+	checksum, err := trackedPutSHA256(ctx, out.ResultMetadata)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	return UploadResult{ChecksumSHA256: checksum, VerifiedProtection: capturedWriteProtection(ctx).Proof(), Encryption: publicObjectEncryption(r.Encryption), ETag: aws.ToString(out.ETag), ProviderVersionID: version}, nil
 }
 
 func normalizeVersionHistoryError(err error) error {

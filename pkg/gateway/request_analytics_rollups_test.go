@@ -129,8 +129,9 @@ func TestGatewayRollupsShipClosedMinutesAndResendTheSameBatch(t *testing.T) {
 		for _, r := range rows {
 			kinds[r.DimensionKind] = true
 		}
-		if !kinds[requestanalytics.KindRoute] || len(kinds) != 1+len(requestanalytics.FoldedKinds) {
-			t.Fatalf("kinds = %v, want the route row and every folded kind", kinds)
+		if !kinds[requestanalytics.KindRoute] || !kinds[state.RequestAnalyticsExecutionPathKind("unknown")] ||
+			len(kinds) != 2+len(requestanalytics.FoldedKinds) {
+			t.Fatalf("kinds = %v, want ordinary rollups and the unknown path", kinds)
 		}
 	}
 }

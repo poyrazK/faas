@@ -23,6 +23,9 @@ type PublicRoutingInputs struct {
 }
 
 type PublicRoutingSnapshot struct {
+	CacheStageID                                                     string `json:",omitempty"`
+	CacheStageRevision                                               int64  `json:",omitempty"`
+	ReleaseExclusive                                                 bool   `json:",omitempty"`
 	AppID, AccountID, Scope                                          string
 	ReleaseRequested, ReleaseID, ReleaseDeploymentID, ReleaseVerdict string
 	ReleaseResolved                                                  bool

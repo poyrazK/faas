@@ -83,6 +83,8 @@ func validateSchemaValue(schema map[string]any, value any, root map[string]any) 
 				_, valid = value.(string)
 			case "boolean":
 				_, valid = value.(bool)
+			case "number":
+				_, valid = value.(json.Number)
 			case "integer":
 				if number, ok := value.(json.Number); ok {
 					_, err := number.Int64()

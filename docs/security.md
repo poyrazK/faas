@@ -367,7 +367,8 @@ receives the whole body. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
 2 KiB, compressed bodies (`Content-Encoding`),
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
-reported. Either way, protect body fields
+reported. A `block` rule with a penalty can box a client those sampled
+detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
 in your app (parameterized queries, output encoding) and declare their shape
 with a `kind=validate` rule, which the edge enforces on the whole body. In
 `warn` and `block`, a request without a body is checked in-path only; it is
@@ -395,14 +396,21 @@ gregale edge rule update <rule-id> --kind waf --waf-mode block --waf-exclude-rul
 `edge-rules waf-review` groups the last 7 days of detections (your plan's
 event window caps it) by WAF rule, CRS rule and path, with IDs in paths
 grouped together (`/orders/{id}`). Each group says `likely_false_positive`
-(a known false positive from the table below), `likely_attack` (clients
+(a known false positive from the table below, sent the way real users send
+it: by at least 3 clients on 3 different networks, none of them sending most
+of it, over at least 2 hours, and most of them tripping no other signature),
+`likely_attack` (clients
 flagged across many paths, as scanners are), `excluded`, or `review`. A
 `review` group's reason says when several unrelated clients were flagged on
 one path, which is how a false positive usually looks, but a few addresses
 probing one endpoint look the same, so open its example requests before
-excluding the rule. Each group comes with an
-example request ID to look up. The dashboard's Edge rules page shows the same
-review with an Exclude button. `edge-rules waf-exclude` adds or removes CRS
+excluding the rule. A known false positive without that evidence is also
+`review`, and its reason says what is missing: one attacker sending SQL
+injection to one endpoint trips the same signatures as a docs search. Each
+group comes with an example request ID to look up. The dashboard's Edge rules
+page shows the same review, with an Exclude button on `likely_false_positive`
+groups only; exclude any other CRS rule with `gregale edge rule waf update`
+after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
 rule IDs and keeps the rest of the rule; `edge-rules update --kind waf`
 replaces the whole WAF action, so repeat every setting you want to keep
 (mode, exclusions, thresholds) when you use it.
@@ -674,6 +682,16 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
+  fields, in a compressed body, or when the check was skipped under load)
+  that the sampled check finds later also counts as a refusal, so a client
+  that keeps sending one is boxed. Its request was already served; the box
+  refuses the ones after it. Only sampled requests are checked, so under
+  load this can take more attempts. Detections only in cookies or in an
+  oversized URL never count.
 - The edge protection summary shows how many clients were boxed and how many
   of their requests were refused.
 - Each box is also an event, from the request that tipped the client in:

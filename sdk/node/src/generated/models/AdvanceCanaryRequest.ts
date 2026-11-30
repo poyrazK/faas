@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanaryCacheRecovery } from './CanaryCacheRecovery.js';
 import type { ProfileGateOverride } from './ProfileGateOverride.js';
 import type { RolloutDecision } from './RolloutDecision.js';
 /**
@@ -21,5 +22,9 @@ export type AdvanceCanaryRequest = {
    * Reserved for Gregale's Safe Deploy worker. Public requests that set it are rejected with 422.
    */
   decision?: RolloutDecision;
+  /**
+   * Optional operator choice for the current final-step cache hold.
+   */
+  cache_recovery?: CanaryCacheRecovery;
 };
 
