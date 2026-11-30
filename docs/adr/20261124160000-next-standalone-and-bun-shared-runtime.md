@@ -136,6 +136,35 @@ with the rest of the shared runtime.
   the standalone tree. A Bun app without it carries Bun (88 MB) plus its
   `node_modules`.
 
+## Amendment 5 (2026-11-29): `next build` reached through another script
+
+ixartz/Next-js-Boilerplate (13k stars) builds with `run-s db:migrate
+build:next`, and its `build:next` script is `next build`. The stamp looked
+for `next build` in the build script itself, so the app got no adapter and
+shipped whole: Free refused it as too large. Chaining a script that runs by
+name is common (`npm run gen && npm run build:app`, `npm-run-all -s lint
+build`).
+
+- The stamp also applies when one script the build script runs by name
+  contains `next build`. It reads `npm run`/`npm run-script`, `pnpm [run]`,
+  `yarn [run]`, `bun run`, `run-s`, `run-p` and `npm-run-all`, in every
+  command of a `&&`, `||` or `;` chain. Options before the name are
+  skipped (`npm run -s build:app`), quotes don't matter, and runners match
+  by base name (`npx run-s`, `cross-env … npm run`). The names come from
+  the same parser (`scriptsNamedIn`) that the Bun start walker uses.
+- Only one hop. Globs (`run-s build:*`) don't count, since a glob may match
+  scripts the build doesn't run. Other tools (`turbo`, `nx`) don't count either.
+- A child script that runs `next build` in another directory (`cd web &&
+  next build`) is stamped but changes nothing. The post-build step acts only
+  on `.next/standalone/server.js` at the app root, so the app ships whole,
+  as it did before this amendment.
+- The build command is unchanged (`env NEXT_ADAPTER_PATH=… npm run build`).
+  Every child process inherits the variable, so the `next build` that a
+  child script runs reads the adapter. The other conditions still hold:
+  Next 15.4 or later, `next start`, and no lifecycle hooks around the start.
+- `TestStampNextStandaloneIndirectBuild` covers each runner and the cases
+  that stay unstamped.
+
 ## Amendment 4 (2026-11-29): Next 16.3.0 to 16.3.4
 
 Sizing real templates on 2026-11-29 found an app pinned to Next 16.3.4
