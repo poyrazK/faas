@@ -137,6 +137,19 @@ type BuildManifest struct {
 	// build keeps its standalone tree only when the full /app would not fit
 	// it; zero turns the standalone build off.
 	AppLayerMaxMB int `json:"app_layer_max_mb,omitempty"`
+	// NodeTrace ends a Node app's build by listing the node_modules files
+	// its start and release commands load (ADR-20261130205742); imaged then
+	// ships only those. builderd sets it on a shared-runtime build unless
+	// FAAS_NODE_TRACE=0. StartCommand is the app's own start command ("" for
+	// the one Railpack plans) and ReleaseCommand the deployment's, as
+	// sharedruntime.CommandLine writes them. NodeTraceScript is the trace
+	// itself (nodetrace.Script, about 340 KiB), sent here so guest-init,
+	// which every app layer holds, does not carry it. An older guest ignores
+	// all four.
+	NodeTrace       bool   `json:"node_trace,omitempty"`
+	StartCommand    string `json:"start_command,omitempty"`
+	ReleaseCommand  string `json:"release_command,omitempty"`
+	NodeTraceScript string `json:"node_trace_script,omitempty"`
 	// DependencyCache enables the app-scoped BuildKit cache exporter. Import is
 	// set only when builderd successfully staged a prior cache into this
 	// otherwise-ephemeral builder VM.
