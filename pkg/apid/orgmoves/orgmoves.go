@@ -20,12 +20,14 @@ import (
 type Store interface {
 	state.OrgResourceMoveStore
 	OrgBySlug(ctx context.Context, slug string) (state.Org, error)
+	OrgByID(ctx context.Context, id string) (state.Org, error)
+	OrgByPersonalAccount(ctx context.Context, accountID string) (state.Org, error)
 	OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (state.OrgAccessSnapshot, error)
 	ProjectByOrgSlug(ctx context.Context, orgID, slug string) (state.Project, error)
 	AppBySlug(ctx context.Context, slug string) (state.App, error)
 }
 
-const docsURL = "https://gregale.dev/docs/organizations#move-a-project"
+const docsURL = "https://gregale.dev/docs/account#moving-a-project-or-app-into-another-organization"
 
 // Move moves req's project or app from req.FromOrg into target. actor has
 // already been loaded as a member of target with targetRole.
@@ -33,21 +35,16 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 	if req.Kind != api.OrgMoveKindProject && req.Kind != api.OrgMoveKindApp {
 		return api.OrgMoveResponse{}, api.ErrValidation(`kind must be "project" or "app"`)
 	}
-	name, fromSlug := strings.TrimSpace(req.Name), strings.TrimSpace(req.FromOrg)
-	if name == "" || fromSlug == "" {
-		return api.OrgMoveResponse{}, api.ErrValidation("name and from_org are required")
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return api.OrgMoveResponse{}, api.ErrValidation("name is required")
 	}
 	if !ownerOrAdmin(targetRole) {
 		return api.OrgMoveResponse{}, notAdmin(target.Slug)
 	}
-	from, err := store.OrgBySlug(ctx, fromSlug)
-	if err != nil {
-		return api.OrgMoveResponse{}, notFound("organization " + fromSlug)
-	}
-	if !callerAdministers(ctx, store, actor, from) {
-		// Not an admin there reads like no such organization: a caller
-		// learns nothing about organizations they cannot manage.
-		return api.OrgMoveResponse{}, notFound("organization " + fromSlug)
+	from, problem := sourceOrg(ctx, store, actor, req.Kind, name, strings.TrimSpace(req.FromOrg))
+	if problem != nil {
+		return api.OrgMoveResponse{}, problem
 	}
 	subject, problem := resolveSubject(ctx, store, from, req.Kind, name)
 	if problem != nil {
@@ -60,7 +57,7 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 	}
 	move, err := store.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
 		Kind: state.OrgResourceMoveKind(req.Kind), SubjectID: subject, FromOrgID: from.ID, ToOrgID: target.ID,
-		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit(targetPlan),
+		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit(targetPlan), DryRun: req.DryRun,
 	})
 	if err != nil {
 		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target, targetPlan)
@@ -68,7 +65,38 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 	return api.OrgMoveResponse{
 		ID: move.ID, Kind: req.Kind, Name: name, FromOrg: from.Slug, ToOrg: target.Slug,
 		AppIDs: move.AppIDs, DatabaseIDs: move.DatabaseIDs, CreatedAt: move.CreatedAt,
+		Apps: move.AppSlugs, Databases: move.DatabaseNames, DryRun: move.DryRun,
 	}, nil
+}
+
+// sourceOrg resolves the organization the project or app is in now. An
+// empty fromSlug means the app's own organization, or the caller's personal
+// organization for a project. The caller must administer it.
+func sourceOrg(ctx context.Context, store Store, actor state.Account, kind, name, fromSlug string) (state.Org, *api.Problem) {
+	var from state.Org
+	var err error
+	switch {
+	case fromSlug != "":
+		from, err = store.OrgBySlug(ctx, fromSlug)
+	case kind == api.OrgMoveKindApp:
+		app, appErr := store.AppBySlug(ctx, name)
+		if appErr != nil || app.OrgID == "" {
+			return state.Org{}, notFound("app " + name)
+		}
+		from, err = store.OrgByID(ctx, app.OrgID)
+	default:
+		from, err = store.OrgByPersonalAccount(ctx, actor.ID)
+	}
+	what := "organization " + fromSlug
+	if fromSlug == "" {
+		what = kind + " " + name
+	}
+	// Not an admin there reads like no such organization: a caller learns
+	// nothing about organizations they cannot manage.
+	if err != nil || !callerAdministers(ctx, store, actor, from) {
+		return state.Org{}, notFound(what)
+	}
+	return from, nil
 }
 
 // databaseFitError refuses a move whose databases the target plan does not

@@ -6164,6 +6164,7 @@ func (s *server) handler() http.Handler {
 	// these confirm pages (ADR-20261128150000).
 	mux.Handle("GET /dashboard/orgs/{slug}/transfer", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgTransfer))))
 	mux.Handle("GET /dashboard/orgs/{slug}/delete", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgDelete))))
+	mux.Handle("GET /dashboard/orgs/{slug}/move", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgMove))))
 	mux.Handle("POST /dashboard/mfa", s.dashboardAuthChain(middleware.AuthLimitConfig{
 		CountStatuses: []int{http.StatusUnauthorized},
 	}, s.sessionAuth(http.HandlerFunc(s.dashboardMFAVerify))))

@@ -96,7 +96,12 @@ resources.
    released.
 4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`,
    `gregale app move --to-org` for a standalone app),
-   docs, journey.
+   docs, journey. apid serves the confirm page
+   (`/dashboard/orgs/{slug}/move`) like the ownership transfer page. It
+   first sends the move with `dry_run`, which runs every check in the move's
+   transaction and rolls it back, and lists the apps and databases that
+   would move. `from_org` may be omitted: an app is found by its slug, a
+   project in the caller's personal account. Owner mails follow.
 5. Flag on.
 
 ## Answered questions (owner, 2026-11-30)

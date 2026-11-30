@@ -15,8 +15,12 @@ export type OrgMoveRequest = {
    */
   name: string;
   /**
-   * Slug of the organization the project or app is in now, a personal account's included.
+   * Slug of the organization the project or app is in now, a personal account's included. Omitted, an app is found by its slug and a project in the caller's personal account.
    */
-  from_org: string;
+  from_org?: string;
+  /**
+   * Run every check and list what would move without moving it.
+   */
+  dry_run?: boolean;
 };
 

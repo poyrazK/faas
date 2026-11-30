@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A committed move.
+ * A committed move, or what a dry run would move.
  */
 export type OrgMoveResponse = {
   id: string;
@@ -17,5 +17,17 @@ export type OrgMoveResponse = {
    */
   database_ids: Array<string>;
   created_at: string;
+  /**
+   * Slugs of the apps that moved, in `app_ids` order.
+   */
+  apps?: Array<string>;
+  /**
+   * Names of the databases that moved, in `database_ids` order.
+   */
+  databases?: Array<string>;
+  /**
+   * Set when the request was a dry run; nothing moved.
+   */
+  dry_run?: boolean;
 };
 

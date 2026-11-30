@@ -21,7 +21,7 @@ import (
 
 func cmdProjects(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export>", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move>", "projects")
 		return 1
 	}
 	switch args[0] {
@@ -45,6 +45,8 @@ func cmdProjects(args []string) int {
 		return cmdProjectsImport(args[1:])
 	case "export":
 		return cmdProjectsExport(args[1:])
+	case "move":
+		return cmdProjectsMove(args[1:])
 	case subHealth, "wake", subRestart:
 		// `project health|wake|restart <project>` is `app <verb> --project`.
 		if len(args) < 2 || strings.HasPrefix(args[1], "-") {

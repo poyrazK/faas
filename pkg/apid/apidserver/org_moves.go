@@ -37,6 +37,10 @@ func (s *server) moveIntoOrg(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, problem)
 		return
 	}
+	if out.DryRun {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	data := map[string]any{"move_id": out.ID, "kind": out.Kind, "name": out.Name, "from_org": out.FromOrg, "to_org": out.ToOrg, "app_ids": out.AppIDs}
 	for _, orgID := range []string{target.ID, s.orgIDBySlug(r, out.FromOrg)} {
 		if orgID != "" {

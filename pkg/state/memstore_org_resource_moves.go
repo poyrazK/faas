@@ -74,16 +74,28 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 	}); err != nil {
 		return OrgResourceMove{}, err
 	}
-	ids := make([]string, 0, len(moved))
+	ids, slugs := make([]string, 0, len(moved)), make([]string, 0, len(moved))
 	for _, app := range moved {
 		m.apps[app.ID] = app
 		ids = append(ids, app.ID)
+		slugs = append(slugs, app.Slug)
 	}
-	if err := m.checkOrgResourceMoveSchedulesLocked(limits, ids); err != nil {
+	err = m.checkOrgResourceMoveSchedulesLocked(limits, ids)
+	if err != nil || req.DryRun {
 		for _, app := range moving {
 			m.apps[app.ID] = app
 		}
+	}
+	if err != nil {
 		return OrgResourceMove{}, err
+	}
+	move := OrgResourceMove{
+		ID: uuid.NewString(), Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID,
+		ToOrgID: req.ToOrgID, ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
+		AppSlugs: slugs, DatabaseIDs: []string{}, DatabaseNames: []string{}, DryRun: req.DryRun,
+	}
+	if req.DryRun {
+		return move, nil
 	}
 	if project != nil {
 		project.OrgID = req.ToOrgID
@@ -106,10 +118,6 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 			freeze.OrgID = req.ToOrgID
 			m.releaseFreezes[id] = freeze
 		}
-	}
-	move := OrgResourceMove{
-		ID: uuid.NewString(), Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID,
-		ToOrgID: req.ToOrgID, ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
 	}
 	m.orgResourceMoves = append(m.orgResourceMoves, move)
 	return move, nil

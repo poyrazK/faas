@@ -2,20 +2,21 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.org_move_response_kind import OrgMoveResponseKind, check_org_move_response_kind
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OrgMoveResponse")
 
 
 @_attrs_define
 class OrgMoveResponse:
-    """A committed move."""
+    """A committed move, or what a dry run would move."""
 
     id: UUID
     kind: OrgMoveResponseKind
@@ -26,6 +27,12 @@ class OrgMoveResponse:
     database_ids: list[UUID]
     """Managed PostgreSQL databases that moved with the apps."""
     created_at: datetime.datetime
+    apps: list[str] | Unset = UNSET
+    """Slugs of the apps that moved, in `app_ids` order."""
+    databases: list[str] | Unset = UNSET
+    """Names of the databases that moved, in `database_ids` order."""
+    dry_run: bool | Unset = UNSET
+    """Set when the request was a dry run; nothing moved."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +58,16 @@ class OrgMoveResponse:
 
         created_at = self.created_at.isoformat()
 
+        apps: list[str] | Unset = UNSET
+        if not isinstance(self.apps, Unset):
+            apps = self.apps
+
+        databases: list[str] | Unset = UNSET
+        if not isinstance(self.databases, Unset):
+            databases = self.databases
+
+        dry_run = self.dry_run
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -65,6 +82,12 @@ class OrgMoveResponse:
                 "created_at": created_at,
             }
         )
+        if apps is not UNSET:
+            field_dict["apps"] = apps
+        if databases is not UNSET:
+            field_dict["databases"] = databases
+        if dry_run is not UNSET:
+            field_dict["dry_run"] = dry_run
 
         return field_dict
 
@@ -97,6 +120,12 @@ class OrgMoveResponse:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        apps = cast(list[str], d.pop("apps", UNSET))
+
+        databases = cast(list[str], d.pop("databases", UNSET))
+
+        dry_run = d.pop("dry_run", UNSET)
+
         org_move_response = cls(
             id=id,
             kind=kind,
@@ -106,6 +135,9 @@ class OrgMoveResponse:
             app_ids=app_ids,
             database_ids=database_ids,
             created_at=created_at,
+            apps=apps,
+            databases=databases,
+            dry_run=dry_run,
         )
 
         org_move_response.additional_properties = d

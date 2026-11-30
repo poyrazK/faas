@@ -2184,6 +2184,27 @@ Restart every app in a project
 
 Same as `app restart --project &lt;project&gt;`; takes the same flags.
 
+### project move
+
+Move a project and its apps into another organization, in your signed-in browser
+
+`gregale project move --to-org <ORG> [--from-org <ORG>] <project>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to-org <ORG>` | organization to move into | required |
+| `--from-org <ORG>` | organization it is in now (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale project move shop --to-org acme
+```
+
+Its apps&#39; crons, domains, alert rules, buckets, queues, managed PostgreSQL databases, secrets and environment variables move with it. The browser page lists them and asks you to confirm. You must be an owner or admin of both organizations.
+
+To undo, move it back.
+
 ### project export
 
 Write the project&#39;s services as a plain Compose file
@@ -2517,6 +2538,27 @@ gregale app delete api --yes && gregale app purge api --yes
 A deleted app keeps its name for seven days so it can be restored; purge ends that window at once, so a redeploy (for example the same Compose file under a new project) can reuse the name.
 
 Purging cannot be undone. Delete the app&#39;s object storage buckets first.
+
+### app move
+
+Move an app that is not in a project into another organization, in your signed-in browser
+
+`gregale app move --to-org <ORG> [--from-org <ORG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to-org <ORG>` | organization to move into | required |
+| `--from-org <ORG>` | organization it is in now (default: the app&#39;s own) |  |
+
+Examples:
+
+```sh
+gregale app move api --to-org acme
+```
+
+The browser page lists what moves with it and asks you to confirm. You must be an owner or admin of both organizations.
+
+To undo, move it back.
 
 ### app instances
 

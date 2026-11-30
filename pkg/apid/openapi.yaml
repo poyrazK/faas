@@ -146146,7 +146146,7 @@ components:
     OrgMoveRequest:
       description: POST /v1/orgs/{slug}/moves body.
       type: object
-      required: [kind, name, from_org]
+      required: [kind, name]
       properties:
         kind:
           type: string
@@ -146157,9 +146157,12 @@ components:
           description: The project's slug in `from_org`, or the app's slug.
         from_org:
           type: string
-          description: Slug of the organization the project or app is in now, a personal account's included.
+          description: Slug of the organization the project or app is in now, a personal account's included. Omitted, an app is found by its slug and a project in the caller's personal account.
+        dry_run:
+          type: boolean
+          description: Run every check and list what would move without moving it.
     OrgMoveResponse:
-      description: A committed move.
+      description: A committed move, or what a dry run would move.
       type: object
       required: [id, kind, name, from_org, to_org, app_ids, database_ids, created_at]
       properties:
@@ -146176,6 +146179,17 @@ components:
           description: Managed PostgreSQL databases that moved with the apps.
           items: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
+        apps:
+          type: array
+          description: Slugs of the apps that moved, in `app_ids` order.
+          items: { type: string }
+        databases:
+          type: array
+          description: Names of the databases that moved, in `database_ids` order.
+          items: { type: string }
+        dry_run:
+          type: boolean
+          description: Set when the request was a dry run; nothing moved.
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner

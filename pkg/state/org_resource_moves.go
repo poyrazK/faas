@@ -42,6 +42,9 @@ type OrgResourceMoveRequest struct {
 	// already holds. It runs inside the move's transaction; its error
 	// refuses the move. Nil skips the check.
 	DatabaseFit func(targetLive int, moving []OrgResourceMoveDatabase) error
+	// DryRun runs every check and rolls the move back: the result lists
+	// what would move, and a refusal is the error the move would return.
+	DryRun bool
 }
 
 // OrgResourceMoveDatabase is a managed PostgreSQL database that moves with
@@ -63,6 +66,12 @@ type OrgResourceMove struct {
 	AppIDs         []string
 	DatabaseIDs    []string
 	CreatedAt      time.Time
+	// AppSlugs and DatabaseNames name what moved, in AppIDs and DatabaseIDs
+	// order. A listed move may leave them empty.
+	AppSlugs      []string
+	DatabaseNames []string
+	// DryRun is set when nothing was committed.
+	DryRun bool
 }
 
 // OrgResourceMoveBlocker is one thing that keeps a move from happening:
@@ -146,6 +155,11 @@ func (s *PgStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveReque
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
+	if req.DryRun {
+		// The deferred rollback undoes every write the checks made.
+		move.DryRun = true
+		return move, nil
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return OrgResourceMove{}, fmt.Errorf("state: commit org resource move: %w", mapOrgResourceMoveErr(err))
 	}
@@ -190,7 +204,7 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
-	databases, err := checkOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
+	databases, databaseNames, err := checkOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
@@ -221,13 +235,19 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, limits, subjects, moved); err != nil {
 		return OrgResourceMove{}, err
 	}
-	ids := make([]string, 0, len(moved))
+	slugs := make(map[string]string, len(rows))
+	for _, row := range rows {
+		slugs[pgUUIDString(row.ID)] = row.Slug
+	}
+	ids, appSlugs := make([]string, 0, len(moved)), make([]string, 0, len(moved))
 	for _, id := range moved {
 		ids = append(ids, pgUUIDString(id))
+		appSlugs = append(appSlugs, slugs[pgUUIDString(id)])
 	}
 	return OrgResourceMove{
 		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
 		ActorAccountID: req.ActorAccountID, AppIDs: ids, DatabaseIDs: databases, CreatedAt: time.Now().UTC(),
+		AppSlugs: appSlugs, DatabaseNames: databaseNames,
 	}, nil
 }
 
@@ -316,8 +336,8 @@ func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, limits api.
 }
 
 // checkOrgResourceMoveDatabasesTx runs req.DatabaseFit over the databases
-// that would move and returns their IDs.
-func checkOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, rows []movesql.MoveSubjectRow) ([]string, error) {
+// that would move and returns their IDs and names.
+func checkOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, rows []movesql.MoveSubjectRow) ([]string, []string, error) {
 	q := movesql.New()
 	appIDs := make([]pgtype.UUID, 0, len(rows))
 	for _, row := range rows {
@@ -325,27 +345,28 @@ func checkOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgReso
 	}
 	found, err := q.MovingDatabases(ctx, tx, appIDs)
 	if err != nil {
-		return nil, fmt.Errorf("state: read moving databases: %w", err)
+		return nil, nil, fmt.Errorf("state: read moving databases: %w", err)
 	}
 	if len(found) == 0 {
-		return []string{}, nil
+		return []string{}, []string{}, nil
 	}
 	moving := make([]OrgResourceMoveDatabase, 0, len(found))
-	ids := make([]string, 0, len(found))
+	ids, names := make([]string, 0, len(found)), make([]string, 0, len(found))
 	for _, d := range found {
 		moving = append(moving, OrgResourceMoveDatabase{ID: pgUUIDString(d.ID), Name: d.Name, ServiceClass: d.ServiceClass})
 		ids = append(ids, pgUUIDString(d.ID))
+		names = append(names, d.Name)
 	}
 	if req.DatabaseFit != nil {
 		live, err := q.LiveDatabases(ctx, tx, mustPgUUID(req.ToOrgID))
 		if err != nil {
-			return nil, fmt.Errorf("state: count target databases: %w", err)
+			return nil, nil, fmt.Errorf("state: count target databases: %w", err)
 		}
 		if err := req.DatabaseFit(int(live), moving); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return ids, nil
+	return ids, names, nil
 }
 
 func checkOrgResourceMoveBlockersTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, projectID string, rows []movesql.MoveSubjectRow) error {

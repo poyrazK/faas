@@ -155,6 +155,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"app delete", "apps rm"},
 	{"app restore", "apps restore"},
 	{"app purge", "apps purge"},
+	{"app move", "apps move"},
 	{"app instances", "ps"},
 	{"app park", "park"},
 	{"app wake", "wake"},

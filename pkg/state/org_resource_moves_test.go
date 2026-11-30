@@ -103,6 +103,26 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		return app.OrgID
 	}
 
+	t.Run("a dry run lists what moves and moves nothing", func(t *testing.T) {
+		got, err := moves.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
+			Kind: state.OrgResourceMoveProject, SubjectID: project.ID, FromOrgID: f.alicePersonal, ToOrgID: f.company.ID,
+			ActorAccountID: f.alice.ID, PersonalLimits: pro, DryRun: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.DryRun || len(got.AppSlugs) != 1 || got.AppSlugs[0] != "shop-api" {
+			t.Fatalf("dry run = %+v", got)
+		}
+		if org := appOrg("shop-api"); org != f.alicePersonal {
+			t.Fatalf("a dry run moved the app to %s", org)
+		}
+		listed, err := moves.ListOrgResourceMoves(ctx, f.company.ID, 10)
+		if err != nil || len(listed) != 0 {
+			t.Fatalf("a dry run recorded a move: %v %v", listed, err)
+		}
+	})
+
 	t.Run("project moves into a shared org with its apps", func(t *testing.T) {
 		got, err := move(state.OrgResourceMoveProject, project.ID, f.alicePersonal, f.company.ID)
 		if err != nil {
