@@ -37577,6 +37577,8 @@ paths:
     put:
       tags: [secrets]
       operationId: setSecret
+      parameters:
+        - $ref: '#/components/parameters/ReplaceKindQuery'
       summary: Set a sealed secret.
       description: |
         Seals the plaintext value against the host X25519 recipient and
@@ -37612,14 +37614,24 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitSecrets' }
+        '409':
+          description: 'env_key_kind_conflict: the key is a plain variable in this scope; repeat with ?replace_kind=true to seal it instead.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '413': { $ref: '#/components/responses/SecretValueTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
       tags: [secrets]
       operationId: deleteSecret
       summary: Delete a sealed secret.
-      description: "Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster."
+      description: "Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo can restore it; pass `purge_history=true` to delete every retained value of the key as well. The legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable, value-free acknowledgement record for the active authorized runtime roster."
       parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also delete every retained earlier value of the key, for example after a leak.
+          schema: { type: boolean, default: false }
         - name: Prefer
           in: header
           required: false
@@ -37708,6 +37720,109 @@ paths:
         '413': { $ref: '#/components/responses/SecretValueTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/secrets/{key}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/SecretKey'
+      - $ref: '#/components/parameters/ConfigGuardQuery'
+      - $ref: '#/components/parameters/EnvScope'
+    post:
+      tags: [secrets]
+      operationId: undoAppSecret
+      summary: Restore a sealed secret's previous value.
+      description: |
+        Restores the newest retained earlier value of the key that differs
+        from the current one, as a config rollback to the revision that
+        recorded it. Earlier values are kept sealed for 30 days, at most 10
+        per key; plaintext is never returned.
+      responses:
+        '200':
+          description: The rollback that restored the value.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigRollbackResponse' }
+        '400':
+          description: 'Invalid key or scope: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'The app does not exist, or no earlier value is retained (secret_version_not_retained).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: Configuration changed while restoring; refresh and retry.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/env/exec:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/EnvScope'
+      - name: Gregale-MFA-Code
+        in: header
+        required: false
+        schema: { type: string }
+        description: |
+          A current code from the caller's authenticator app. Required when
+          the caller authenticates with their own full-access key (the CLI);
+          each code opens once. Browser sessions use their step-up instead.
+    post:
+      tags: [secrets]
+      operationId: openAppEnvForExec
+      summary: Open a non-production environment's values for a local command.
+      description: |
+        Returns every variable of a non-production scope, sealed values
+        included, for `gregale env exec`. The caller
+        is a person: a browser session that passed an authenticator check in
+        the last 15 minutes, or their own full-access key with a current code
+        in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
+        keys are refused. Production and
+        protected environments are always refused. Owners and admins only.
+        Each open is audited and limited per person per hour. The answer is
+        sent with `Cache-Control: no-store`.
+      responses:
+        '200':
+          description: The scope's variables; sealed values win over plain ones.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvExecResponse' }
+        '400':
+          description: 'Invalid scope: any of {env_scope_invalid, env_scope_reserved}.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: 'Not signed in, or the authenticator code did not match or was already used (mfa_invalid_code).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: 'Refused: any of {step_up_required, env_exec_session_required, env_exec_mfa_code_required, env_exec_production_refused, mfa_required, forbidden}.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: The app does not exist.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: 'Too many opens this hour (env_exec_rate_limited), or the request rate limit.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: 'Env exec is off on this deployment (env_exec_unavailable), or secretd is unreachable.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   # ─── Secret entry by the owner for an agent (ADR-20261026174727) ────────
   # The value is typed on the session-authenticated /cli-auth page and
@@ -39472,6 +39587,8 @@ paths:
     put:
       tags: [env]
       operationId: setEnv
+      parameters:
+        - $ref: '#/components/parameters/ReplaceKindQuery'
       summary: Set an env var.
       description: |
         Persists the plaintext value verbatim in the app_envs table (no
@@ -39509,6 +39626,11 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/PlanLimitEnvVars' }
+        '409':
+          description: 'env_key_kind_conflict: the key is a sealed secret in this scope; repeat with ?replace_kind=true to replace it with a plain value (takes the secret-write gate).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '413': { $ref: '#/components/responses/EnvValueTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
     delete:
@@ -47507,6 +47629,11 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 'expected_version is no longer the latest version (project_environment_config_changed), or Git owns the configuration.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/projects/{slug}/environments/{environment}/secrets:
@@ -82719,7 +82846,7 @@ components:
       name: key
       in: path
       required: true
-      schema: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128 }
+      schema: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128 }
       description: Secret key. Must start with a letter; A-Z, 0-9, underscore.
 
     # ADR-090 PR-B: optional `?scope=` query param on the three
@@ -82729,6 +82856,15 @@ components:
     # scope=default — the wire shape is byte-identical to
     # pre-PR-B. See EnvScopeInvalid / EnvScopeReserved in
     # responses/ for the 400 codes.
+    ReplaceKindQuery:
+      name: replace_kind
+      in: query
+      required: false
+      schema: { type: boolean }
+      description: |
+        `true` lets this write change the key's kind: a sealed key becomes
+        plain (or the reverse) and the other kind's row is removed. Omitted,
+        a key held as the other kind answers 409 `env_key_kind_conflict`.
     ConfigGuardQuery:
       name: guard
       in: query
@@ -84179,25 +84315,25 @@ components:
           pattern: ^[A-Za-z0-9][A-Za-z0-9_.:/-]*$
         web_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Existing read_write native managed PostgreSQL secret reference on the reviewed web app; never
             a credential value.
         worker_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Existing read_write native managed PostgreSQL secret reference on the reviewed worker app sharing
             the selected queue.
         migration_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Worker app reference for its separate migration-only PostgreSQL role; qualification never runs
             a migration.
         observer_database_ref:
           type: string
-          pattern: ^secret:[A-Z][A-Z0-9_]*$
+          pattern: ^secret:[A-Za-z][A-Za-z0-9_]*$
           maxLength: 135
           description: Native read_only PostgreSQL secret reference on the reviewed observer app, isolated from runtime
             and migration roles.
@@ -110193,7 +110329,7 @@ components:
       required: [app_id, key, scope, ciphertext, created_at, updated_at]
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128 , example: "DATABASE_URL"}
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128 , example: "DATABASE_URL"}
         # ADR-092 PR-B: scope echoes the env-scope the row was
         # written to. The GDPR export crosses scopes (operator
         # compliance flow needs every row to be exportable,
@@ -126221,11 +126357,11 @@ components:
 
         - `entrypoint` replaces the OCI image's ENTRYPOINT/CMD argv at exec time.
         - `cmd` is appended to `entrypoint` (mirrors the OCI runtime contract).
-        - `env` is plaintext; env-var keys must match `^[A-Z][A-Z0-9_]*$`; per-value
+        - `env` is plaintext; env-var keys must match `^[A-Za-z][A-Za-z0-9_]*$`; per-value
           byte cap = plan `EnvValueMaxBytes`.
         - `env_secrets` carries `secret:NAME` REFS — the runtime resolver
           strips the prefix and looks up `NAME` against the existing `app_secrets`
-          table. The ref name must match `^[A-Z][A-Z0-9_]*$`.
+          table. The ref name must match `^[A-Za-z][A-Za-z0-9_]*$`.
         - `env` + `env_secrets` share the plan `EnvVarsMax` quota — no bypass by
           mixing the two surfaces.
         - `port` is per-deployment (1..65535; 0 = absent / fall back to image default).
@@ -126249,12 +126385,12 @@ components:
         env:
           type: object
           additionalProperties: { type: string }
-          description: "Plaintext env map applied at boot. Keys: `^[A-Z][A-Z0-9_]*$`. Per-value byte cap = plan EnvValueMaxBytes."
+          description: "Plaintext env map applied at boot. Keys: `^[A-Za-z][A-Za-z0-9_]*$`. Per-value byte cap = plan EnvValueMaxBytes."
         env_secrets:
           type: object
           additionalProperties:
             type: string
-            pattern: '^secret:[A-Z][A-Z0-9_]*$'
+            pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$'
           description: "Sealed-secret-ref env map. Each VALUE is `secret:NAME`; the runtime resolver looks up `NAME` against `app_secrets` at wake. Counts against the shared `EnvVarsMax` cap with `env`."
         port:
           type: integer
@@ -126686,7 +126822,7 @@ components:
         - `cmd` is the argv (image's ENTRYPOINT unchanged; CMD
           overridden). Every element non-empty.
         - `env` is plaintext on the wire, sealed at rest. Keys
-          per `^[A-Z][A-Z0-9_]*$`; per-value byte cap = plan
+          per `^[A-Za-z][A-Za-z0-9_]*$`; per-value byte cap = plan
           `EnvValueMaxBytes`. Plaintext values NEVER appear in
           any log, audit, or error.
         - `env_secrets` is a per-sidecar positive allowlist, for example
@@ -126748,10 +126884,10 @@ components:
         env:
           type: object
           additionalProperties: { type: string }
-          description: "Plaintext env map (sealed at rest). Keys `^[A-Z][A-Z0-9_]*$`; per-value byte cap = plan EnvValueMaxBytes."
+          description: "Plaintext env map (sealed at rest). Keys `^[A-Za-z][A-Za-z0-9_]*$`; per-value byte cap = plan EnvValueMaxBytes."
         env_secrets:
           type: object
-          additionalProperties: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+          additionalProperties: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
           description: "Per-sidecar positive allowlist of same-named app secrets, resolved in the deployment scope. Values refresh on restart by default; long-running sidecars can additionally opt into runtime projection and signal delivery through their image metadata. Sidecars never inherit main secrets."
         port:
           type: integer
@@ -128733,7 +128869,7 @@ components:
       properties:
         reference:
           type: string
-          pattern: '^secret:[A-Z][A-Z0-9_]*$'
+          pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$'
           example: 'secret:DATABASE_PRIMARY'
 
     AppSecretReferenceListResponse:
@@ -128745,7 +128881,7 @@ components:
         environment: { type: string }
         references:
           type: object
-          additionalProperties: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+          additionalProperties: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
         suppressed_keys:
           type: array
           description: Destinations excluded from primary workload secret delivery until an explicit PUT reference re-enables them. Omitted by older servers; consumes no variable slots.
@@ -128761,7 +128897,7 @@ components:
         environment_id: { type: string, format: uuid }
         environment: { type: string }
         key: { type: string }
-        reference: { type: string, pattern: '^secret:[A-Z][A-Z0-9_]*$' }
+        reference: { type: string, pattern: '^secret:[A-Za-z][A-Za-z0-9_]*$' }
 
     ProjectEnvironmentCloneResponse:
       description: Non-secret copy counts for an environment clone. Managed database or bucket data appears as shared only after explicit opt-in.
@@ -129211,6 +129347,14 @@ components:
           type: object
           additionalProperties: true
           maxProperties: 256
+        expected_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            The version the caller read. When set, the write answers 409
+            `project_environment_config_changed` if another version was stored
+            since; 0 means the environment had no configuration.
 
     ProjectEnvironmentConfigResponse:
       description: Latest immutable non-secret configuration snapshot for a project environment.
@@ -130745,7 +130889,7 @@ components:
       type: object
       required: [key, value]
       properties:
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 64 }
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 64 }
         value: { type: string, maxLength: 8192 }
 
     DiffChange:
@@ -136330,7 +136474,7 @@ components:
       type: object
       required: [key, rotated_at]
       properties:
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
         rotated_at: { type: string, format: date-time, example: "2026-08-10T11:37:52.123Z" }
         kid: { type: string, description: "age-1... recipient string of the host identity that sealed this row. Empty if kid was not stampable.", example: "age1q..." }
 
@@ -136342,7 +136486,7 @@ components:
         config_change:
           $ref: '#/components/schemas/ConfigChangeReceipt'
           description: "Present on writes: the config revision recorded and the config guard watching it."
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128 , example: "DATABASE_URL"}
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128 , example: "DATABASE_URL"}
         # ADR-092 PR-B: scope echoes the env-scope the row was
         # written to. Always populated — flat-list reads render
         # scope='default' so a CLI / dashboard can render
@@ -136426,7 +136570,7 @@ components:
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
           maxLength: 40
           example: "staging"
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
         secret_class: { type: string, enum: [persistent, ephemeral], description: "Retention class applied to the named secret in this scope; ephemeral disables init and warm captures." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -137271,22 +137415,39 @@ components:
         key: { type: string }
         target_version: { type: integer, format: int64 }
         current_version: { type: integer, format: int64 }
-    ConfigRollbackResponse:
-      description: "What a config rollback changed, and the secrets it could not restore."
+    EnvExecResponse:
       type: object
-      required: [restored_revision, set, deleted, secrets_not_restored]
+      description: 'The values `gregale env exec` sets for a non-production environment: plain values merged under sealed ones, as at runtime. Never cached.'
+      required: [app, scope, variables, sealed_keys]
+      properties:
+        app: { type: string }
+        scope: { type: string }
+        variables:
+          type: object
+          additionalProperties: { type: string }
+          description: Every variable of the scope; sealed values win over plain ones.
+        sealed_keys:
+          type: array
+          items: { type: string }
+          description: The keys whose values were sealed, sorted.
+    ConfigRollbackResponse:
+      description: "What a config rollback changed: variables set and deleted, secrets restored from their retained sealed versions (kept up to 30 days), and the secrets it could not restore."
+      type: object
+      required: [restored_revision, set, deleted, secrets_not_restored, secrets_restored]
       properties:
         restored_revision: { type: integer, format: int64 }
         change: { $ref: '#/components/schemas/ConfigChangeReceipt' }
         set: { type: array, items: { type: string } }
         deleted: { type: array, items: { type: string } }
         secrets_not_restored: { type: array, items: { $ref: '#/components/schemas/ConfigSecretDifference' } }
+        secrets_restored: { type: array, items: { type: string } }
+        secrets_removed: { type: array, items: { type: string }, description: "Sealed values removed because the revision held the key as a plain variable (one kind per key)." }
     AppEnvResponse:
       description: "An env var envelope: key name + scope + timestamps. The plaintext value appears only on a `?values=true` listing."
       type: object
       required: [key, scope, created_at, updated_at]
       properties:
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128, example: "LOG_LEVEL" }
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "LOG_LEVEL" }
         scope:
           type: string
           pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'
@@ -137317,7 +137478,7 @@ components:
           pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'
           maxLength: 40
           example: "staging"
-        key: { type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128, example: "DB_URL" }
+        key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DB_URL" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         value: { type: string, description: "This scope's plaintext value of the variable, included only on a `?values=true` listing." }
@@ -137965,7 +138126,7 @@ components:
       properties:
         code:
           type: string
-          enum: [workload, deployment, latest_deployment, readiness, traffic_readiness, maintenance, requests, collection, replicas, queue, backlog, dead_letters, memory]
+          enum: [workload, deployment, latest_deployment, readiness, traffic_readiness, maintenance, requests, collection, replicas, queue, backlog, dead_letters, memory, memory_size, sleep]
         status:
           type: string
           enum: [pass, warning, fail, unknown, not_applicable]
@@ -137974,7 +138135,7 @@ components:
           description: Safe explanation without raw backend errors or probe output.
         reason:
           type: string
-          enum: [collection_gap, capacity_below_target, request_plan_restricted, request_scope_unavailable, request_evidence_unavailable, request_coverage_incomplete, request_evidence_stale, request_evidence_invalid, requests_unexercised, request_volume_insufficient, request_all_failed, request_error_rate_severe, request_error_rate_elevated, request_errors_below_threshold, requests_observed, memory_pressure]
+          enum: [collection_gap, capacity_below_target, request_plan_restricted, request_scope_unavailable, request_evidence_unavailable, request_coverage_incomplete, request_evidence_stale, request_evidence_invalid, requests_unexercised, request_volume_insufficient, request_all_failed, request_error_rate_severe, request_error_rate_elevated, request_errors_below_threshold, requests_observed, memory_pressure, memory_oversized, never_sleeps]
           description: Stable diagnostic reason, when available.
         action:
           type: string
@@ -139212,7 +139373,7 @@ components:
       properties:
         key:
           type: string
-          pattern: '^[A-Z][A-Z0-9_]*$'
+          pattern: '^[A-Za-z][A-Za-z0-9_]*$'
           maxLength: 128
           example: "DATABASE_URL"
         kind: { $ref: '#/components/schemas/EnvDiffKind' }
@@ -150182,6 +150343,10 @@ components:
           description: "The remedy for the newest out-of-memory kill, one suggestion per line."
         memory_pressure:
           $ref: '#/components/schemas/DebugStatusMemory'
+        memory_size:
+          $ref: '#/components/schemas/DebugStatusMemorySize'
+        awake:
+          $ref: '#/components/schemas/DebugStatusAwake'
         tracing_enabled: { type: boolean }
         generated_at: { type: string, format: date-time }
 
@@ -150203,6 +150368,35 @@ components:
         upgrade_plan: { type: string, description: "The smallest plan that allows suggested_mb, when fits_plan is false; absent when no plan does." }
         upgrade_mb: { type: integer, minimum: 0 }
         advice: { type: string, description: "The same suggestion the app health memory check gives." }
+
+    DebugStatusMemorySize:
+      type: object
+      description: "Present when the app's guest memory peak over the last 7 days, measured for at least a day at its current size, fits a smaller ram_mb with room for twice that peak. Advice only. Shown where Gregale has released memory warnings to the account."
+      required: [current_mb, suggested_mb, peak_mb, window_hours, saving_percent, advice]
+      properties:
+        current_mb: { type: integer, minimum: 0, description: "The app's ram_mb today, which the suggestion would lower." }
+        suggested_mb: { type: integer, minimum: 0, description: "The smaller ram_mb, in 64 MB steps; never below 256 MB." }
+        peak_mb: { type: integer, minimum: 0, description: "The highest app memory measured in the window." }
+        window_hours: { type: integer, minimum: 0, description: "How much of the 7-day window was measured at the current size." }
+        saving_percent: { type: integer, minimum: 0, maximum: 100, description: "How much less a running second bills at suggested_mb (billing charges ram_mb + 8 MB)." }
+        advice: { type: string, description: "The same suggestion the app health memory_size check gives." }
+
+    DebugStatusAwake:
+      type: object
+      description: "How much of the last day the app had an instance awake (running, not paused, frozen or parked), from per-second guest samples. Present once the measurements cover the whole window. Shown where Gregale has released memory warnings to the account."
+      required: [percent, window_hours]
+      properties:
+        percent: { type: integer, minimum: 0, maximum: 100 }
+        window_hours: { type: integer, minimum: 0 }
+        reasons:
+          type: object
+          description: "Instance awake seconds by why the app was awake, each instance counted on its own: requests, cpu (its own CPU kept it from pausing), net (its own traffic did), pausable (idle and pausing), not_paused (its pause setting keeps it running)."
+          additionalProperties: { type: integer, minimum: 0 }
+        reason:
+          type: string
+          enum: [requests, cpu, net, not_paused]
+          description: "What kept the app awake, when it was awake at least 90% of the window for a reason other than pausing. Absent for workers."
+        advice: { type: string, description: "What would let the app sleep; the same text the app health sleep check gives." }
 
     DebugStatusOOMKill:
       type: object

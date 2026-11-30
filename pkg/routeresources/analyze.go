@@ -34,6 +34,10 @@ type InstanceMinute struct {
 	CPUPeakMillicores  int
 	CPULimitMillicores int
 	Samples            int
+	// AwakeReason is why the idle ladder saw the instance awake for most of
+	// the minute (api.AwakeReason*); empty when not measured
+	// (ADR-20261107122928 amendment 9).
+	AwakeReason string
 }
 
 // RiseMB is how far memory climbed above where the minute started.

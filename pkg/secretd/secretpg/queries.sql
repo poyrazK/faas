@@ -189,3 +189,33 @@ SELECT l.app_id, l.node_name, l.expires_at, d.status, d.scope,
   LEFT JOIN app_verification_contracts c ON c.app_id = l.app_id
   LEFT JOIN mcp_listings m ON m.app_id = l.app_id AND m.contract IS NOT NULL
  WHERE l.deployment_id = sqlc.arg(deployment_id)::uuid;
+
+-- name: DeveloperExecScopeProtected :one
+-- Whether scope is a protected environment of appID's project
+-- (ADR-20261128195037 §3). Apps outside a project have none.
+SELECT EXISTS (
+    SELECT 1 FROM apps a
+      JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = sqlc.arg(scope)::text
+     WHERE a.id = sqlc.arg(app_id)::uuid AND pe.protected
+) AS protected;
+
+-- name: AppSecretKeysInScope :many
+-- Every sealed key of the app in one scope, for env exec.
+SELECT key FROM app_secrets
+ WHERE app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text
+ ORDER BY key
+ LIMIT 512;
+
+-- name: LockDeveloperOpens :exec
+-- Serializes one person's env exec opens, so the hourly count and the audit
+-- append are atomic.
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||sqlc.arg(user_id)::uuid::text,0));
+
+-- name: InsertDeveloperOpenAudit :exec
+INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(user_id)::uuid, sqlc.arg(entries)::integer);
+
+-- name: CountDeveloperOpensSince :one
+-- A person's env exec opens since a time, for the hourly limit.
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = sqlc.arg(user_id)::uuid AND opened_at >= sqlc.arg(since)::timestamptz;

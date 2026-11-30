@@ -15,8 +15,10 @@ type Deps struct {
 	Store   state.EnvBatchStore
 	Resolve func(http.ResponseWriter, *http.Request, state.Account) (state.App, string, bool)
 	Guard   func(*http.Request, state.App, string) bool
-	Actor   func(*http.Request, state.Account) string
-	After   func(*http.Request, state.Account, state.App, string, api.EnvBatchRequest, api.EnvBatchResponse)
+	// Check, when set, refuses a valid batch before it is applied.
+	Check func(*http.Request, state.App, string, api.EnvBatchRequest) *api.Problem
+	Actor func(*http.Request, state.Account) string
+	After func(*http.Request, state.Account, state.App, string, api.EnvBatchRequest, api.EnvBatchResponse)
 }
 
 // Receipt is a passive read; it never replays a batch or returns variable values.
@@ -80,6 +82,12 @@ func Apply(d Deps) httpkit.AccountHandler {
 		if problem := request.Validate(limits); problem != nil {
 			api.WriteProblem(w, problem)
 			return
+		}
+		if d.Check != nil {
+			if problem := d.Check(r, app, scope, request); problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
 		}
 		out, err := d.Store.ApplyEnvBatch(r.Context(), state.EnvBatchChange{AccountID: account.ID, AppID: app.ID, Scope: scope,
 			Actor: d.Actor(r, account), Guard: d.Guard(r, app, scope), Limits: limits, Request: request})
