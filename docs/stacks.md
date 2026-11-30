@@ -16,7 +16,8 @@ covers them once for every stack.
 
 | Stack | Guide | Example repository |
 | --- | --- | --- |
-| Express, Fastify, Hono, NestJS | [Deploy an Express app](deploy-express.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
+| Express, Fastify, Hono | [Deploy an Express app](deploy-express.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
+| NestJS | [Deploy a NestJS app](deploy-nestjs.md) | [nestjs-postgres](https://github.com/gregale-dev/nestjs-postgres) |
 | Next.js | [Deploy a Next.js app](deploy-nextjs.md) | [nextjs-postgres-starter](https://github.com/gregale-dev/nextjs-postgres-starter) |
 | Nuxt | [Deploy a Nuxt app](deploy-nuxt.md) | [nuxt-postgres](https://github.com/gregale-dev/nuxt-postgres) |
 | SvelteKit | [Deploy a SvelteKit app](deploy-sveltekit.md) | [sveltekit-postgres](https://github.com/gregale-dev/sveltekit-postgres) |
@@ -30,7 +31,8 @@ covers them once for every stack.
 | Django | [Deploy a Django app](deploy-django.md) | [django-postgres](https://github.com/gregale-dev/django-postgres) |
 | Flask | [Deploy a Flask app](deploy-flask.md) | [flask-postgres](https://github.com/gregale-dev/flask-postgres) |
 | AI agent behind an HTTP API | [Deploy an AI agent API](deploy-ai-agent.md) | [ai-agent-api](https://github.com/gregale-dev/ai-agent-api) |
-| Streamlit | [Host a Streamlit app without sleeping](https://gregale.dev/articles/host-streamlit-app-without-sleeping) | |
+| Streamlit | [Host a Streamlit app without sleeping](https://gregale.dev/articles/host-streamlit-app-without-sleeping) | [streamlit-dashboard](https://github.com/gregale-dev/streamlit-dashboard) |
+| Gradio | [Deploy a web framework](frameworks.md) | [gradio-digits](https://github.com/gregale-dev/gradio-digits) |
 
 ### Other languages
 
@@ -54,7 +56,7 @@ guide above includes one that works.
 | A REST or JSON API | [Deploy a web framework](frameworks.md) | |
 | An API with a background worker | [Workers](workers.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
 | Background jobs and queues | [Jobs](jobs.md) | [fastapi-postgres-jobs](https://github.com/gregale-dev/fastapi-postgres-jobs) |
-| Scheduled tasks | [Cron jobs](crons.md) | |
+| Scheduled tasks | [Cron jobs](crons.md) | [python-cron-postgres](https://github.com/gregale-dev/python-cron-postgres) |
 | A Docker Compose project | [Multi-service apps](multi-service-apps.md) | [node-api-worker](https://github.com/gregale-dev/node-api-worker) |
 | An existing container image | [Container compatibility](container-compatibility.md) | |
 | A remote MCP server | [Host an MCP server](mcp-hosting.md) | [mcp-server-node](https://github.com/gregale-dev/mcp-server-node), [mcp-server-python](https://github.com/gregale-dev/mcp-server-python), [mcp-server-go](https://github.com/gregale-dev/mcp-server-go), [mcp-server-typescript-oauth](https://github.com/gregale-dev/mcp-server-typescript-oauth) |
