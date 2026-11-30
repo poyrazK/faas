@@ -83,11 +83,12 @@ func validEdgeRuleWAFAction(a api.EdgeRuleWAFAction) (json.RawMessage, error) {
 // update` onto the rule's stored action. A flag left out keeps the stored
 // value, so `--waf-mode block` alone no longer drops the rule's excluded
 // rule IDs or GraphQL paths. A list flag given empty (--waf-exclude-rules
-// "") clears that list.
+// "") clears that list. The merge works on the stored JSON, so a field a
+// newer apid stores and this CLI does not know is kept as stored.
 func mergeEdgeRuleWAFAction(stored json.RawMessage, in edgeRuleActionInputs, visited map[string]bool) (json.RawMessage, error) {
-	var a api.EdgeRuleWAFAction
+	doc := map[string]json.RawMessage{}
 	if len(stored) > 0 && string(stored) != "null" {
-		if err := json.Unmarshal(stored, &a); err != nil {
+		if err := json.Unmarshal(stored, &doc); err != nil {
 			return nil, fmt.Errorf("read the rule's stored waf action: %w", err)
 		}
 	}
@@ -95,23 +96,65 @@ func mergeEdgeRuleWAFAction(stored json.RawMessage, in edgeRuleActionInputs, vis
 	if err != nil {
 		return nil, err
 	}
-	if visited["waf-mode"] {
-		a.Mode = given.Mode
+	givenDoc, err := jsonObject(given)
+	if err != nil {
+		return nil, err
 	}
-	if visited["waf-paranoia-level"] {
-		a.ParanoiaLevel = given.ParanoiaLevel
+	setKnownKeys(doc, givenDoc, func(flagName string) bool { return visited[flagName] })
+	// Validate (and normalize) the settings this CLI knows.
+	mergedJSON, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
 	}
-	if visited["waf-anomaly-threshold"] {
-		a.AnomalyThreshold = given.AnomalyThreshold
+	var a api.EdgeRuleWAFAction
+	if err := json.Unmarshal(mergedJSON, &a); err != nil {
+		return nil, fmt.Errorf("read the merged waf action: %w", err)
 	}
-	if visited["waf-inspect-body-bytes"] {
-		a.InspectBodyBytes = given.InspectBodyBytes
+	if a.Mode != "" && a.Mode != "observe" && a.ParanoiaLevel > 1 && !visited["waf-paranoia-level"] {
+		return nil, fmt.Errorf("the rule is at paranoia level %d and %s checks requests in-path at level 1 only; add --waf-paranoia-level 1", a.ParanoiaLevel, a.Mode)
 	}
-	if visited["waf-exclude-rules"] {
-		a.ExcludeRuleIDs = given.ExcludeRuleIDs
+	if err := a.Validate(); err != nil {
+		return nil, errToError(err)
 	}
-	if visited["waf-graphql-paths"] {
-		a.GraphQLPaths = given.GraphQLPaths
+	normalized, err := jsonObject(a)
+	if err != nil {
+		return nil, err
 	}
-	return validEdgeRuleWAFAction(a)
+	setKnownKeys(doc, normalized, func(string) bool { return true })
+	return json.Marshal(doc)
+}
+
+// edgeRuleWAFFlagKeys maps each kind=waf update flag to the action key it
+// sets.
+var edgeRuleWAFFlagKeys = map[string]string{
+	"waf-mode":               "mode",
+	"waf-paranoia-level":     "paranoia_level",
+	"waf-anomaly-threshold":  "anomaly_threshold",
+	"waf-inspect-body-bytes": "inspect_body_bytes",
+	"waf-exclude-rules":      "exclude_rule_ids",
+	"waf-graphql-paths":      "graphql_paths",
+}
+
+// setKnownKeys copies each WAF key whose flag passes from src into doc,
+// deleting it from doc when src leaves it out (an omitted zero value).
+func setKnownKeys(doc, src map[string]json.RawMessage, include func(flagName string) bool) {
+	for flagName, key := range edgeRuleWAFFlagKeys {
+		if !include(flagName) {
+			continue
+		}
+		if v, ok := src[key]; ok {
+			doc[key] = v
+		} else {
+			delete(doc, key)
+		}
+	}
+}
+
+func jsonObject(v any) (map[string]json.RawMessage, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]json.RawMessage{}
+	return out, json.Unmarshal(b, &out)
 }

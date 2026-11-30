@@ -3361,3 +3361,8 @@ var (
 var MCPListingRunChecks = mcpListingRunChecks
 
 var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	main "github.com/onebox-faas/faas/cmd/gregale"
@@ -75,5 +76,45 @@ func TestEdgeRuleUpdateWAFKeepsStoredSettings(t *testing.T) {
 				t.Errorf("PATCH action = %s, want %s", gotJSON, wantJSON)
 			}
 		})
+	}
+}
+
+// The merge keeps a stored field this CLI does not know (a newer apid's),
+// and says how to move a paranoia-level-2 rule to block.
+func TestMergeEdgeRuleWAFAction(t *testing.T) {
+	stored := json.RawMessage(`{"mode":"observe","paranoia_level":1,"future_field":true}`)
+	got, err := main.MergeEdgeRuleWAFAction(stored, "block", map[string]bool{"waf-mode": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"future_field":true`) || !strings.Contains(string(got), `"mode":"block"`) {
+		t.Errorf("merged = %s, want mode block and future_field kept", got)
+	}
+	_, err = main.MergeEdgeRuleWAFAction(json.RawMessage(`{"mode":"observe","paranoia_level":2}`), "block", map[string]bool{"waf-mode": true})
+	if err == nil || !strings.Contains(err.Error(), "--waf-paranoia-level 1") {
+		t.Errorf("block on a level-2 rule: err = %v, want a --waf-paranoia-level 1 hint", err)
+	}
+}
+
+// --kind waf on a rule of another kind is refused before any PATCH.
+func TestEdgeRuleUpdateWAFRefusesOtherKind(t *testing.T) {
+	var patched atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.Write([]byte(`{"id":"rule-1","kind":"throttle","action":{}}`))
+		case http.MethodPatch:
+			patched.Store(true)
+			_, _ = w.Write([]byte(`{"id":"rule-1"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	_, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"edge", "rule", "update", "rule-1", "--kind", "waf", "--waf-mode", "block"}); code == 0 || patched.Load() {
+		t.Fatalf("update of a throttle rule with --kind waf: exit %d, patched %v; want a refusal before the PATCH", code, patched.Load())
 	}
 }
