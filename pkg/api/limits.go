@@ -18257,6 +18257,10 @@ const (
 	// migration's CHECK repeats the rule bound.
 	AppWebhookDataChangeRulesMax   = 16
 	AppWebhookDataChangeColumnsMax = 32
+	// A rule's when filter (ADR-20261130140000) names at most this many
+	// columns, each with a JSON scalar of at most this many bytes.
+	AppWebhookDataChangeWhenMax           = 8
+	AppWebhookDataChangeWhenValueMaxBytes = 256
 	// The runtime rereads its access gate (which relations are row-secured,
 	// whether public reads and RPCs are still safe) at most this often while
 	// it serves, and after every snapshot restore (ADR 20261026140223

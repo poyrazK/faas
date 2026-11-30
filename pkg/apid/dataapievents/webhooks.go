@@ -55,14 +55,12 @@ func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPICh
 	if len(c.hooks) == 0 {
 		return nil
 	}
-	var data struct {
-		Changed []string `json:"changed"`
-	}
-	_ = json.Unmarshal(event.Data, &data) // a non-object carries no changed columns
+	var data api.DataAPIChangeData
+	_ = json.Unmarshal(event.Data, &data) // a non-object carries no changed columns or rows
 	var payload []byte
 	limits, _ := api.LimitsFor(c.acct.Plan)
 	for _, hook := range c.hooks {
-		if !hook.DataChange.Matches(event.Type, data.Changed) {
+		if !hook.DataChange.Matches(event.Type, data) {
 			continue
 		}
 		if payload == nil {

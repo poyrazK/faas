@@ -50072,6 +50072,37 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/webhooks/{id}/data-change-test:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [webhooks]
+      operationId: testAppWebhookDataChange
+      summary: Send a sample Data API change to a webhook.
+      description: |
+        Queues a data_api.change delivery describing a sample change that
+        one of the webhook's data_change rules matches (ADR-20261130140000).
+        It is signed, retried and logged like a real delivery and its
+        payload carries "test": true. Table and op default to the first
+        rule and its first operation.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIChangeWebhookTestRequest' }
+      responses:
+        '202':
+          description: The test delivery was queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliverAppEventResponse' }
+        '400': { $ref: '#/components/responses/AppWebhookInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanWebhooksNotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/apps/{slug}/webhooks/{id}/deliveries:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -144814,6 +144845,19 @@ components:
           maxItems: 32
           uniqueItems: true
           items: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_$]{0,62}$' }
+        when:
+          type: object
+          description: 'Column values the row must hold: the new row for inserts and updates, the old row for deletes. Numbers compare by value; a row the event left out (keys-only payloads, truncated rows) matches none.'
+          maxProperties: 8
+          additionalProperties:
+            type: [string, number, boolean, 'null']
+    DataAPIChangeWebhookTestRequest:
+      type: object
+      description: Which rule a test delivery samples (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+      additionalProperties: false
+      properties:
+        table: { type: string, description: 'SCHEMA.TABLE of one of the webhook''s rules.' }
+        op: { type: string, enum: [insert, update, delete] }
     DataAPIChangeWebhookPayload:
       type: object
       description: Payload of a data_api.change webhook delivery (ADR-20261129210000), the change event the Data API published. Delivery is at least once; deduplicate by id.
@@ -144824,6 +144868,7 @@ components:
         time: { type: string, format: date-time }
         data:
           description: 'The change: schema, table, op, key, new, old, changed, sequence and txid.'
+        test: { type: boolean, description: 'Set on a sample delivery from data-change-test; it describes no real change.' }
 
     AppWebhookResponse:
       description: |

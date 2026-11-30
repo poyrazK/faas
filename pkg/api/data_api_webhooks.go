@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 
@@ -26,11 +29,21 @@ type AppWebhookDataChange struct {
 
 // AppWebhookDataChangeRule matches one table's changes. Ops empty matches
 // every operation. Changed, when set, limits updates to those that changed
-// at least one of the columns; inserts and deletes are unaffected.
+// at least one of the columns; inserts and deletes are unaffected. When,
+// when set, requires the row to hold these values: the new row for inserts
+// and updates, the old row for deletes (ADR-20261130140000).
 type AppWebhookDataChangeRule struct {
-	Table   string   `json:"table"`
-	Ops     []string `json:"ops,omitempty"`
-	Changed []string `json:"changed,omitempty"`
+	Table   string                     `json:"table"`
+	Ops     []string                   `json:"ops,omitempty"`
+	Changed []string                   `json:"changed,omitempty"`
+	When    map[string]json.RawMessage `json:"when,omitempty"`
+}
+
+// DataAPIChangeData is the part of a change event's data the rules read.
+type DataAPIChangeData struct {
+	Changed []string                   `json:"changed"`
+	New     map[string]json.RawMessage `json:"new"`
+	Old     map[string]json.RawMessage `json:"old"`
 }
 
 var dataAPIChangeRelation = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}$`)
@@ -67,13 +80,43 @@ func (d AppWebhookDataChange) Validate() error {
 		if len(rule.Changed) > 0 && len(rule.Ops) > 0 && !slices.Contains(rule.Ops, "update") {
 			return fmt.Errorf("data_change.rules[%d].changed applies to updates; add update to ops", i)
 		}
+		if err := validateDataChangeWhen(rule.When); err != nil {
+			return fmt.Errorf("data_change.rules[%d].when %w", i, err)
+		}
 	}
 	return nil
 }
 
+func validateDataChangeWhen(when map[string]json.RawMessage) error {
+	if len(when) > AppWebhookDataChangeWhenMax {
+		return fmt.Errorf("holds at most %d columns, got %d", AppWebhookDataChangeWhenMax, len(when))
+	}
+	for column, value := range when {
+		if !dataAPIChangeColumn.MatchString(column) {
+			return fmt.Errorf("has an invalid column name %q", column)
+		}
+		if len(value) > AppWebhookDataChangeWhenValueMaxBytes || !scalarJSON(value) {
+			return fmt.Errorf("%s must be a string, number, boolean or null of at most %d bytes", column, AppWebhookDataChangeWhenValueMaxBytes)
+		}
+	}
+	return nil
+}
+
+func scalarJSON(value json.RawMessage) bool {
+	var v any
+	if err := json.Unmarshal(value, &v); err != nil {
+		return false
+	}
+	switch v.(type) {
+	case string, float64, bool, nil:
+		return true
+	}
+	return false
+}
+
 // Matches reports whether a change event of this type ("SCHEMA.TABLE.updated")
-// whose data lists these changed columns matches any rule.
-func (d AppWebhookDataChange) Matches(eventType string, changed []string) bool {
+// with this data matches any rule.
+func (d AppWebhookDataChange) Matches(eventType string, data DataAPIChangeData) bool {
 	relation, op, ok := DataAPIChangeEventRelationOp(eventType)
 	if !ok {
 		return false
@@ -82,9 +125,57 @@ func (d AppWebhookDataChange) Matches(eventType string, changed []string) bool {
 		if rule.Table != relation || len(rule.Ops) > 0 && !slices.Contains(rule.Ops, op) {
 			continue
 		}
-		if op != "update" || len(rule.Changed) == 0 || slices.ContainsFunc(rule.Changed, func(c string) bool { return slices.Contains(changed, c) }) {
+		if op == "update" && len(rule.Changed) > 0 && !slices.ContainsFunc(rule.Changed, func(c string) bool { return slices.Contains(data.Changed, c) }) {
+			continue
+		}
+		row := data.New
+		if op == "delete" {
+			row = data.Old
+		}
+		if rowHolds(row, rule.When) {
 			return true
 		}
+	}
+	return false
+}
+
+// rowHolds reports whether the row has every value. A row the event left
+// out (keys-only payloads, truncated rows) holds none.
+func rowHolds(row, when map[string]json.RawMessage) bool {
+	for column, want := range when {
+		got, ok := row[column]
+		if !ok || !sameScalar(got, want) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameScalar compares JSON scalars: numbers by value, the rest exactly.
+func sameScalar(a, b json.RawMessage) bool {
+	a, b = bytes.TrimSpace(a), bytes.TrimSpace(b)
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var x, y any
+	da, db := json.NewDecoder(bytes.NewReader(a)), json.NewDecoder(bytes.NewReader(b))
+	da.UseNumber()
+	db.UseNumber()
+	if da.Decode(&x) != nil || db.Decode(&y) != nil {
+		return false
+	}
+	switch xv := x.(type) {
+	case json.Number:
+		yv, ok := y.(json.Number)
+		if !ok {
+			return false
+		}
+		rx, okx := new(big.Rat).SetString(xv.String())
+		ry, oky := new(big.Rat).SetString(yv.String())
+		return okx && oky && rx.Cmp(ry) == 0
+	case string:
+		yv, ok := y.(string)
+		return ok && xv == yv
 	}
 	return false
 }
@@ -112,6 +203,17 @@ type DataAPIChangeWebhookPayload struct {
 	// Data is the change: schema, table, op, key, new, old, changed,
 	// sequence, txid (docs/data-api.md "Change hooks").
 	Data any `json:"data"`
+	// Test marks a sample delivery sent by `data-api hooks test`; it
+	// describes no real change.
+	Test bool `json:"test,omitempty"`
+}
+
+// DataAPIChangeWebhookTestRequest asks for a sample data_api.change
+// delivery to one webhook (ADR-20261130140000). Table and op default to the
+// webhook's first rule and its first operation.
+type DataAPIChangeWebhookTestRequest struct {
+	Table string `json:"table,omitempty"`
+	Op    string `json:"op,omitempty"`
 }
 
 func hasDuplicate(values []string) bool {

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +39,12 @@ func TestAppWebhookDataChangeValidate(t *testing.T) {
 		{"bad column", rule("api.orders", nil, []string{"a b"}), "invalid column"},
 		{"repeated column", rule("api.orders", nil, []string{"a", "a"}), "repeats a column"},
 		{"too many columns", rule("api.orders", nil, columns), "at most 32 columns"},
+		{"when values", whenRule(map[string]string{"status": `"paid"`, "total": `10.5`, "archived": `false`, "note": `null`}), ""},
+		{"when an object", whenRule(map[string]string{"meta": `{"a":1}`}), "string, number, boolean or null"},
+		{"when an array", whenRule(map[string]string{"tags": `["a"]`}), "string, number, boolean or null"},
+		{"when a bad column", whenRule(map[string]string{"a b": `1`}), "invalid column"},
+		{"when too many", whenRule(map[string]string{"a": `1`, "b": `1`, "c": `1`, "d": `1`, "e": `1`, "f": `1`, "g": `1`, "h": `1`, "i": `1`}), "at most 8 columns"},
+		{"when too long", whenRule(map[string]string{"a": `"` + strings.Repeat("x", 300) + `"`}), "at most 256 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.Validate()
@@ -45,6 +52,51 @@ func TestAppWebhookDataChangeValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func whenRule(values map[string]string) api.AppWebhookDataChange {
+	when := map[string]json.RawMessage{}
+	for k, v := range values {
+		when[k] = json.RawMessage(v)
+	}
+	return api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{{Table: "api.orders", When: when}}}
+}
+
+func change(changed []string, row string) api.DataAPIChangeData {
+	data := api.DataAPIChangeData{Changed: changed}
+	if row != "" {
+		_ = json.Unmarshal([]byte(row), &data.New)
+		_ = json.Unmarshal([]byte(row), &data.Old)
+	}
+	return data
+}
+
+func TestAppWebhookDataChangeMatchesValues(t *testing.T) {
+	paid := whenRule(map[string]string{"status": `"paid"`, "total": `10`})
+	paid.Rules[0].Ops = []string{"update", "delete"}
+	paid.Rules[0].Changed = []string{"status"}
+	for _, tc := range []struct {
+		name string
+		typ  string
+		data api.DataAPIChangeData
+		want bool
+	}{
+		{"became paid", "api.orders.updated", change([]string{"status"}, `{"status":"paid","total":10.0}`), true},
+		{"numbers compare by value", "api.orders.updated", change([]string{"status"}, `{"status":"paid","total":1e1}`), true},
+		{"another status", "api.orders.updated", change([]string{"status"}, `{"status":"new","total":10}`), false},
+		{"a string is not a number", "api.orders.updated", change([]string{"status"}, `{"status":"paid","total":"10"}`), false},
+		{"status unchanged", "api.orders.updated", change([]string{"note"}, `{"status":"paid","total":10}`), false},
+		{"keys-only payload", "api.orders.updated", change([]string{"status"}, ""), false},
+		{"a paid order deleted", "api.orders.deleted", change(nil, `{"status":"paid","total":10}`), true},
+	} {
+		if got := paid.Matches(tc.typ, tc.data); got != tc.want {
+			t.Errorf("%s: Matches = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	null := whenRule(map[string]string{"shipped_at": `null`})
+	if !null.Matches("api.orders.inserted", change(nil, `{"shipped_at":null}`)) || null.Matches("api.orders.inserted", change(nil, `{}`)) {
+		t.Error("null matches a null column, not a missing one")
 	}
 }
 
@@ -72,7 +124,7 @@ func TestAppWebhookDataChangeMatches(t *testing.T) {
 		{"api.orders", nil, false},
 		{".inserted", nil, false},
 	} {
-		if got := d.Matches(tc.typ, tc.changed); got != tc.want {
+		if got := d.Matches(tc.typ, api.DataAPIChangeData{Changed: tc.changed}); got != tc.want {
 			t.Errorf("Matches(%q, %v) = %v, want %v", tc.typ, tc.changed, got, tc.want)
 		}
 	}

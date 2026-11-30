@@ -3383,3 +3383,12 @@ var (
 )
 
 type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)

@@ -45,12 +45,13 @@ test('embed asks text-embedding-3 models for the column length and checks every 
   const calls = []
   const answer = (status, body) => async (url, options) => { calls.push({ url, options, body: JSON.parse(options.body) }); return new Response(JSON.stringify(body), { status }) }
   const settings = { endpoint: 'http://ai.test/v1/embeddings' }
-  const vectors = await embed(settings, { model: 'text-embedding-3-small', dimensions: 2 }, ['a', 'b'], { kind: 'index',
+  const vectors = await embed(settings, { table: 'docs', model: 'text-embedding-3-small', dimensions: 2 }, ['a', 'b'], { kind: 'index',
     fetchImpl: answer(200, { data: [{ index: 1, embedding: [0, 1] }, { index: 0, embedding: [1, 0] }] }) })
   assert.deepEqual(vectors, [[1, 0], [0, 1]], 'answers are matched by index')
   assert.deepEqual(calls[0].body, { model: 'text-embedding-3-small', input: ['a', 'b'], encoding_format: 'float', dimensions: 2 })
-  assert.equal(calls[0].options.headers['x-gregale-ai-tags'], 'feature=data-api-index')
+  assert.equal(calls[0].options.headers['x-gregale-ai-tags'], 'feature=data-api-index,data_api_table=docs', 'usage is tagged with the table')
   await embed(settings, { model: 'text-embedding-004', dimensions: 2 }, ['a'], { kind: 'search', fetchImpl: answer(200, { data: [{ index: 0, embedding: [1, 0] }] }) })
+  assert.equal(calls[1].options.headers['x-gregale-ai-tags'], 'feature=data-api-search', 'no table, no table tag')
   assert.equal(calls[1].body.dimensions, undefined, 'other models are not asked to shorten')
   await assert.rejects(embed(settings, { model: 'm', dimensions: 3 }, ['a'], { fetchImpl: answer(200, { data: [{ index: 0, embedding: [1, 0] }] }) }),
     e => e instanceof EmbeddingError && e.code === 'embedding_dimensions_mismatch' && !e.retryable)

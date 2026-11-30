@@ -27,6 +27,8 @@ class DataAPIChangeWebhookPayload:
     data: Any
     """The change: schema, table, op, key, new, old, changed, sequence and txid."""
     time: datetime.datetime | Unset = UNSET
+    test: bool | Unset = UNSET
+    """Set on a sample delivery from data-change-test; it describes no real change."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +42,8 @@ class DataAPIChangeWebhookPayload:
         if not isinstance(self.time, Unset):
             time = self.time.isoformat()
 
+        test = self.test
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -51,6 +55,8 @@ class DataAPIChangeWebhookPayload:
         )
         if time is not UNSET:
             field_dict["time"] = time
+        if test is not UNSET:
+            field_dict["test"] = test
 
         return field_dict
 
@@ -70,11 +76,14 @@ class DataAPIChangeWebhookPayload:
         else:
             time = datetime.datetime.fromisoformat(_time)
 
+        test = d.pop("test", UNSET)
+
         data_api_change_webhook_payload = cls(
             id=id,
             type_=type_,
             data=data,
             time=time,
+            test=test,
         )
 
         data_api_change_webhook_payload.additional_properties = d

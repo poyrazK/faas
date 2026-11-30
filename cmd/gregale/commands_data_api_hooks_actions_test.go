@@ -25,11 +25,13 @@ type webhooksAPI struct {
 	created []api.CreateAppWebhookRequest
 	updates map[string]api.UpdateAppWebhookRequest
 	deleted []string
+	tests   map[string]api.DataAPIChangeWebhookTestRequest
 }
 
 func newWebhooksClient(t *testing.T, fake *webhooksAPI) *api.Client {
 	t.Helper()
 	fake.updates = map[string]api.UpdateAppWebhookRequest{}
+	fake.tests = map[string]api.DataAPIChangeWebhookTestRequest{}
 	const base = "/v1/apps/shop-data/webhooks"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
@@ -37,6 +39,12 @@ func newWebhooksClient(t *testing.T, fake *webhooksAPI) *api.Client {
 		body, _ := io.ReadAll(r.Body)
 		id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, base), "/")
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/data-change-test") && r.Method == http.MethodPost:
+			var req api.DataAPIChangeWebhookTestRequest
+			_ = json.Unmarshal(body, &req)
+			fake.tests[strings.TrimSuffix(id, "/data-change-test")] = req
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(api.DeliverAppEventResponse{ID: "d-1", WebhookID: "h-1", Event: api.DataAPIChangeWebhookEvent, Status: "pending"})
 		case r.URL.Path == base && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(fake.hooks)
 		case r.URL.Path == base && r.Method == http.MethodPost:
@@ -163,5 +171,52 @@ func TestDataAPIHookActionsTextHintsWhenHooksAreOff(t *testing.T) {
 		Rules: []api.AppWebhookDataChangeRule{{Table: "api.orders"}}}}}
 	if text := main.DataAPIHookActionsText("on", on); !strings.Contains(text, "hooks enable shop-data") {
 		t.Fatalf("hint missing: %q", text)
+	}
+}
+
+func TestDataAPIHookWhenKeepsScalarTypes(t *testing.T) {
+	when, err := main.DataAPIHookWhen([]string{"status=paid", "total= 5", "vip=true", "note=null", `code="7"`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"status": `"paid"`, "total": "5", "vip": "true", "note": "null", "code": `"7"`}
+	for column, raw := range want {
+		if string(when[column]) != raw {
+			t.Fatalf("%s = %s, want %s", column, when[column], raw)
+		}
+	}
+	for _, bad := range [][]string{{"status"}, {"=x"}, {"a=1", "a=2"}} {
+		if _, err := main.DataAPIHookWhen(bad); err == nil {
+			t.Fatalf("%v was accepted", bad)
+		}
+	}
+}
+
+func TestDataAPIHooksOnPrintsValueFilters(t *testing.T) {
+	fake := &webhooksAPI{}
+	client := newWebhooksClient(t, fake)
+	rule := api.AppWebhookDataChangeRule{Table: "api.orders", When: map[string]json.RawMessage{"status": json.RawMessage(`"paid"`), "region": json.RawMessage(`"eu"`)}}
+	receipt, err := main.DataAPIHooksOn(context.Background(), client, "shop-data", "https://example.com/orders", "", rule)
+	if err != nil || len(fake.created) != 1 || string(fake.created[0].DataChange.Rules[0].When["status"]) != `"paid"` {
+		t.Fatalf("%+v %v %+v", receipt, err, fake.created)
+	}
+	if text := main.DataAPIHookActionsText("on", receipt); !strings.Contains(text, `where region = "eu" and status = "paid"`) {
+		t.Fatalf("text %q", text)
+	}
+}
+
+func TestDataAPIHooksTestQueuesASampleForTheWebhook(t *testing.T) {
+	fake := &webhooksAPI{hooks: []api.AppWebhookResponse{
+		{ID: "plain", TargetURL: "https://example.com/plain", EventFilter: []string{"deploy.succeeded"}},
+		{ID: "h-1", TargetURL: "https://example.com/orders", EventFilter: []string{api.DataAPIChangeWebhookEvent},
+			DataChange: &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{{Table: "api.orders"}}}},
+	}}
+	client := newWebhooksClient(t, fake)
+	queued, err := main.DataAPIHooksTest(context.Background(), client, "shop-data", "https://example.com/orders", api.DataAPIChangeWebhookTestRequest{Op: "delete"})
+	if err != nil || queued.ID != "d-1" || fake.tests["h-1"].Op != "delete" {
+		t.Fatalf("%+v %v %+v", queued, err, fake.tests)
+	}
+	if _, err := main.DataAPIHooksTest(context.Background(), client, "shop-data", "https://example.com/plain", api.DataAPIChangeWebhookTestRequest{}); err == nil || !strings.Contains(err.Error(), "hooks on") {
+		t.Fatalf("a webhook without change rules: %v", err)
 	}
 }

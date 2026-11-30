@@ -1784,6 +1784,25 @@ signing secret once; later commands with the same URL add a rule to that
 webhook (a rule for the same table replaces the old one). A webhook holds up
 to 16 rules.
 
+To send only some rows, add `--where COL=VALUE` (repeatable, up to 8
+columns). A change matches when every named column equals the value: the new
+row for inserts and updates, the old row for deletes. A value that reads as
+JSON (`5`, `true`, `null`, `"7"`) keeps its type and anything else is a
+string; numbers match by value, so `5` matches `5.0`.
+
+```sh
+gregale data-api hooks on shop-data api.orders update --changed status \
+  --where status=paid --where region=eu --webhook https://example.com/hooks/paid
+```
+
+Check the receiver before real data changes with a test delivery. It sends a
+sample change that matches the webhook's rule (the first, or `--table` and
+`--op`), signed and logged like a real one and marked `"test": true`:
+
+```sh
+gregale data-api hooks test shop-data --webhook https://example.com/hooks/paid
+```
+
 ```sh
 gregale data-api hooks actions shop-data          # what goes where
 gregale data-api hooks off shop-data api.orders   # stop sending a table
@@ -1804,7 +1823,9 @@ change event, so deduplicate by `id`:
 - **Same filters over the API.** Any webhook of the Data API app can select
   the event: `"event_filter": ["data_api.change"]` with
   `"data_change": {"rules": [{"table": "api.orders", "ops": ["update"],
-  "changed": ["status"]}]}`. The event and the rules go together, and a
+  "changed": ["status"], "when": {"status": "paid"}}]}`. `POST
+  /v1/apps/{slug}/webhooks/{id}/data-change-test` queues a test delivery.
+  The event and the rules go together, and a
   webhook with an empty event filter (every standard event) never receives
   row changes.
 - **Order and retries.** Deliveries are queued in the order changes publish;
@@ -1817,7 +1838,9 @@ change event, so deduplicate by `id`:
   outbox, so disable or fix it.
 - **Quota.** These webhooks belong to the Data API app and count toward your
   plan's webhooks. See
-  [ADR 20261129210000](adr/20261129210000-data-api-change-webhook-actions.md).
+  [ADR 20261129210000](adr/20261129210000-data-api-change-webhook-actions.md)
+  and, for `--where` and test deliveries,
+  [ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
 
 ## Vector search
 
@@ -1978,6 +2001,37 @@ const { data } = await db.rpc('hybrid_search_docs', { query: 'how long do refund
 
 Hybrid search answers only through the Data API, because the query vector
 comes from it.
+
+### Compare rankings and see what search costs
+
+To see which ranking answers a query best, run it through all three side by
+side:
+
+```sh
+gregale data-api search test shop-data api.docs "how long do refunds take"
+gregale data-api search test shop-data api.docs "refund" --show id,title --limit 10
+```
+
+It calls `search_docs`, `match_docs` and `hybrid_search_docs` through the
+[MCP data tools](#agent-access-through-mcp), so turn them on first
+(`gregale data-api configure shop-data --mcp on --mcp-read-only`). Results are
+what the MCP subject can see under RLS; add `--mcp-subject USER` to search as
+a user. A ranking the table does not have shows as not set up. Vectors and
+tsvectors are never printed. The vector and hybrid queries are embedded, so
+they count as AI usage.
+
+Every embedding call, indexing rows and embedding queries alike, is tagged
+with its table, so you can see where AI spend goes:
+
+```sh
+gregale data-api search cost shop-data            # last 7 days (UTC)
+gregale data-api search cost shop-data --days 30
+```
+
+It sums the usage of the app's AI integrations by the `data_api_table` tag:
+calls, input tokens and cost per table. Runtimes deployed before this release
+do not tag their calls; `gregale data-api deploy` upgrades it. See
+[ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
 
 ## Counting rows
 

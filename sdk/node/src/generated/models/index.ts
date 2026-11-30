@@ -698,6 +698,7 @@ export type { DataAPIChangeEventBatchResponse } from './DataAPIChangeEventBatchR
 export type { DataAPIChangeHookReport } from './DataAPIChangeHookReport.js';
 export type { DataAPIChangeHookStatus } from './DataAPIChangeHookStatus.js';
 export type { DataAPIChangeWebhookPayload } from './DataAPIChangeWebhookPayload.js';
+export type { DataAPIChangeWebhookTestRequest } from './DataAPIChangeWebhookTestRequest.js';
 export type { DataAPIConnectionBudgets } from './DataAPIConnectionBudgets.js';
 export type { DataAPIEmbeddingReport } from './DataAPIEmbeddingReport.js';
 export type { DataAPIEmbeddingStatus } from './DataAPIEmbeddingStatus.js';

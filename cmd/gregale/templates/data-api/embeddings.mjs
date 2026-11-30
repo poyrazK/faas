@@ -69,12 +69,19 @@ export class EmbeddingError extends Error {
 
 // embed calls the gateway's OpenAI-format embeddings endpoint. Models that
 // can shorten their vectors (text-embedding-3) are asked for the column's
-// length; any other model must already return it.
+// length; any other model must already return it. Calls are tagged with the
+// table, so `data-api search cost` reads each table's usage from the AI
+// gateway's tag usage (ADR-20261130140000).
+export function embedTags(kind, target) {
+  const table = identifier.test(target?.table ?? '') ? `,data_api_table=${target.table}` : ''
+  return `feature=data-api-${kind}${table}`
+}
+
 export async function embed(settings, target, inputs, { fetchImpl = fetch, signal, kind }) {
   let response
   try {
     response = await fetchImpl(settings.endpoint, { method: 'POST', redirect: 'error', signal,
-      headers: { 'content-type': 'application/json', authorization: 'Bearer gregale-managed', 'x-gregale-ai-tags': `feature=data-api-${kind}` },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer gregale-managed', 'x-gregale-ai-tags': embedTags(kind, target) },
       body: JSON.stringify({ model: target.model, input: inputs, encoding_format: 'float', ...(target.model.startsWith('text-embedding-3') ? { dimensions: target.dimensions } : {}) }) })
   } catch { throw new EmbeddingError(503, 'data_api_embeddings_unreachable', true) }
   const reader = response.body?.getReader()

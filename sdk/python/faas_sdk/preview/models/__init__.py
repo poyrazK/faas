@@ -557,6 +557,7 @@ from .app_wake_timeline_response_trigger_histogram import AppWakeTimelineRespons
 from .app_webhook_data_change import AppWebhookDataChange
 from .app_webhook_data_change_rule import AppWebhookDataChangeRule
 from .app_webhook_data_change_rule_ops_item import AppWebhookDataChangeRuleOpsItem
+from .app_webhook_data_change_rule_when import AppWebhookDataChangeRuleWhen
 from .app_webhook_delivery_attempt_list_response import AppWebhookDeliveryAttemptListResponse
 from .app_webhook_delivery_attempt_response import AppWebhookDeliveryAttemptResponse
 from .app_webhook_delivery_attempt_response_outcome import AppWebhookDeliveryAttemptResponseOutcome
@@ -1301,6 +1302,8 @@ from .data_api_change_hook_report_version import DataAPIChangeHookReportVersion
 from .data_api_change_hook_status import DataAPIChangeHookStatus
 from .data_api_change_hook_status_publishing import DataAPIChangeHookStatusPublishing
 from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
+from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
+from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
 from .data_api_connection_budgets import DataAPIConnectionBudgets
 from .data_api_connection_budgets_state import DataAPIConnectionBudgetsState
 from .data_api_connection_budgets_version import DataAPIConnectionBudgetsVersion
@@ -8292,6 +8295,7 @@ __all__ = (
     "AppWebhookDataChange",
     "AppWebhookDataChangeRule",
     "AppWebhookDataChangeRuleOpsItem",
+    "AppWebhookDataChangeRuleWhen",
     "AppWebhookDeliveryAttemptListResponse",
     "AppWebhookDeliveryAttemptResponse",
     "AppWebhookDeliveryAttemptResponseOutcome",
@@ -8896,6 +8900,8 @@ __all__ = (
     "DataAPIChangeHookStatus",
     "DataAPIChangeHookStatusPublishing",
     "DataAPIChangeWebhookPayload",
+    "DataAPIChangeWebhookTestRequest",
+    "DataAPIChangeWebhookTestRequestOp",
     "DataAPIConnectionBudgets",
     "DataAPIConnectionBudgetsState",
     "DataAPIConnectionBudgetsVersion",

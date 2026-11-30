@@ -77,8 +77,15 @@ func cmdDataAPISearch(args []string) int {
 	if len(args) > 0 && args[0] == "drain" {
 		return cmdDataAPISearchDrain(args[1:])
 	}
+	if len(args) > 0 && args[0] == "test" {
+		return cmdDataAPISearchTest(args[1:])
+	}
+	if len(args) > 0 && args[0] == "cost" {
+		return cmdDataAPISearchCost(args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		PrintUsage(os.Stderr, dataAPISearchUsage+"\n       "+dataAPISearchStatusUsage+"\n       "+dataAPISearchDrainUsage, "data-api")
+		PrintUsage(os.Stderr, dataAPISearchUsage+"\n       "+dataAPISearchStatusUsage+"\n       "+dataAPISearchDrainUsage+
+			"\n       "+dataAPISearchTestUsage+"\n       "+dataAPISearchCostUsage, "data-api")
 		return 1
 	}
 	fs := newFlagSet("data-api search add", flag.ContinueOnError)

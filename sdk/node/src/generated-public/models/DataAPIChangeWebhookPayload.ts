@@ -19,5 +19,9 @@ export type DataAPIChangeWebhookPayload = {
    * The change: schema, table, op, key, new, old, changed, sequence and txid.
    */
   data: any;
+  /**
+   * Set on a sample delivery from data-change-test; it describes no real change.
+   */
+  test?: boolean;
 };
 

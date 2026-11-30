@@ -872,6 +872,9 @@ func init() {
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
+	// ADR-20261130140000: the slice of a change event apid reads to match
+	// webhook rules; the payload's data is documented as an open object.
+	"DataAPIChangeData": true,
 	// ADR-20261124094745: bodies of the consumer link path the gateway
 	// serves on an app's own host, not an apid route.
 	"LinkConsumerRequest":  true,

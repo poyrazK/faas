@@ -6313,6 +6313,16 @@ var cliCommands = []cliCommand{
 				{Name: "drain", Short: "Wake a parked Data API on a schedule to embed queued rows", Positionals: []string{"<name>"}, Notes: []string{"Shares the change hooks drain cron: one platform cron per app. Each wake is billed run time and counts against the plan's cron limit (none on Free)."}, Flags: []cliFlag{
 					{Name: "every", Value: "DURATION", Short: "1m-30m dividing an hour, 1h-12h dividing a day, 24h, or off"},
 				}, Examples: []string{"gregale data-api search drain shop-data --every 10m", "gregale data-api search drain shop-data --every off"}},
+				{Name: "test", Short: "Show keyword, vector and hybrid results for a query side by side", Positionals: []string{"<name>", "<schema.table>", "<query>"},
+					Notes: []string{"Calls search_<table>, match_<table> and hybrid_search_<table> through the MCP data tools, as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only).",
+						"Vector and hybrid queries are embedded like any search, so they count as AI usage."}, Flags: []cliFlag{
+						{Name: "limit", Value: "N", Short: "results per ranking, 1 to 20 (default 5)"},
+						{Name: "show", Value: "COL[,...]", Short: "columns to print per result (default id and the first text column)"},
+					}, Examples: []string{"gregale data-api search test shop-data api.docs \"refund policy\"", "gregale data-api search test shop-data api.docs \"how long do refunds take\" --show id,title --limit 10"}},
+				{Name: "cost", Short: "Show embedding calls, tokens and cost per table", Positionals: []string{"<name>"},
+					Notes: []string{"Reads the app's AI integrations' usage by the data_api_table tag the runtime adds to every embedding call, indexing and search queries alike."}, Flags: []cliFlag{
+						{Name: "days", Value: "N", Short: "UTC days to sum, ending today, 1 to 31 (default 7)"},
+					}, Examples: []string{"gregale data-api search cost shop-data", "gregale data-api search cost shop-data --days 30"}},
 				{Name: "status", Short: "Show embedding progress the Data API last reported, without waking it", Positionals: []string{"<name>"}, Notes: []string{"Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute."}, Examples: []string{"gregale data-api search status shop-data"}},
 			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
@@ -6398,13 +6408,20 @@ var cliCommands = []cliCommand{
 						"Deliveries are data_api.change events signed, retried and logged like every app webhook. The table must be hooked and change hooks enabled."}, Flags: []cliFlag{
 						{Name: "webhook", Value: "URL", Short: "the URL to deliver changes to (required)"},
 						{Name: "changed", Value: "COL[,...]", Short: "deliver updates only when one of these columns changed"},
+						{Name: "where", Value: "COL=VALUE", Short: "deliver only rows holding this value (repeatable; the old row for deletes)"},
 						{Name: "secret", Value: "SECRET", Short: "signing secret for a new webhook (generated when empty)"},
-					}, Examples: []string{"gregale data-api hooks on shop-data api.orders update --changed status --webhook https://example.com/orders", "gregale data-api hooks on shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/"}},
+					}, Examples: []string{"gregale data-api hooks on shop-data api.orders update --changed status --where status=paid --webhook https://example.com/orders", "gregale data-api hooks on shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/"}},
 				{Name: "off", Short: "Stop delivering a table's row changes to webhooks", Positionals: []string{"<name>", "<schema.table>"},
 					Notes: []string{"A webhook left without rules stops receiving row changes; one that received nothing else is deleted."}, Flags: []cliFlag{
 						{Name: "webhook", Value: "URL", Short: "only this webhook (default: every webhook with a rule for the table)"},
 					}, Examples: []string{"gregale data-api hooks off shop-data api.orders"}},
 				{Name: "actions", Short: "List the webhooks that receive row changes and their rules", Positionals: []string{"<name>"}},
+				{Name: "test", Short: "Send a sample change to a webhook to check the receiver", Positionals: []string{"<name>"},
+					Notes: []string{"The delivery is signed and retried like a real one and carries \"test\": true; it matches one of the webhook's rules."}, Flags: []cliFlag{
+						{Name: "webhook", Value: "URL", Short: "the webhook's URL (required)"},
+						{Name: "table", Value: "SCHEMA.TABLE", Short: "the rule to sample (default the first)"},
+						{Name: "op", Value: "insert|update|delete", Short: "the operation to sample (default the rule's first)"},
+					}, Examples: []string{"gregale data-api hooks test shop-data --webhook https://example.com/orders"}},
 			}},
 			{Name: "live", Short: "Live reads: results that stay current over a realtime connection", Subcommands: []cliSub{
 				{Name: "enable", Short: "Enable live queries, usage reporting and a live-only endpoint", Notes: []string{"Creates a live-only realtime endpoint."}, Positionals: []string{"<name>"}, Flags: []cliFlag{

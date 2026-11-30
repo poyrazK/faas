@@ -72,3 +72,37 @@ func TestAppWebhookDataChangeRules(t *testing.T) {
 		t.Fatalf("outbox delivery used data_api.change: %s", r.Body)
 	}
 }
+
+// adr: 20261130140000 — data-change-test queues a signed sample change that
+// matches the webhook's rule, marked "test": true.
+func TestAppWebhookDataChangeTestDelivery(t *testing.T) {
+	e := setupWebhookTest(t, api.PlanPro)
+	apidserver.MustSeedApp(t, e, "shop-data")
+	hook := mustCreateWebhook(t, e, "shop-data", api.CreateAppWebhookRequest{TargetURL: "https://example.com/orders", WebhookSecret: "shh-test",
+		EventFilter: []string{api.DataAPIChangeWebhookEvent}, DataChange: &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{
+			{Table: "api.orders", Ops: []string{"update"}, When: map[string]json.RawMessage{"status": json.RawMessage(`"paid"`)}}}}})
+	plain := mustCreateWebhook(t, e, "shop-data", api.CreateAppWebhookRequest{TargetURL: "https://example.com/plain", WebhookSecret: "shh-test"})
+	path := func(id string) string { return "/v1/apps/shop-data/webhooks/" + id + "/data-change-test" }
+
+	r := e.Do(t, http.MethodPost, path(hook.ID), api.DataAPIChangeWebhookTestRequest{}, nil)
+	var queued api.DeliverAppEventResponse
+	if r.Code != http.StatusAccepted || json.Unmarshal(r.Body.Bytes(), &queued) != nil || queued.WebhookID != hook.ID ||
+		queued.Event != api.DataAPIChangeWebhookEvent || queued.Status != "pending" {
+		t.Fatalf("test delivery: %d %s", r.Code, r.Body)
+	}
+	for _, tc := range []struct {
+		name string
+		id   string
+		req  api.DataAPIChangeWebhookTestRequest
+		code int
+	}{
+		{"an op the rule skips", hook.ID, api.DataAPIChangeWebhookTestRequest{Op: "insert"}, http.StatusBadRequest},
+		{"a table without a rule", hook.ID, api.DataAPIChangeWebhookTestRequest{Table: "api.users"}, http.StatusBadRequest},
+		{"a webhook without rules", plain.ID, api.DataAPIChangeWebhookTestRequest{}, http.StatusBadRequest},
+		{"an unknown webhook", "00000000-0000-4000-8000-000000000009", api.DataAPIChangeWebhookTestRequest{}, http.StatusNotFound},
+	} {
+		if r := e.Do(t, http.MethodPost, path(tc.id), tc.req, nil); r.Code != tc.code {
+			t.Fatalf("%s: %d %s", tc.name, r.Code, r.Body)
+		}
+	}
+}

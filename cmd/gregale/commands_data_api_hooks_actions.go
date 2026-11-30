@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,7 +19,8 @@ import (
 )
 
 const (
-	dataAPIHooksOnUsage      = "usage: gregale data-api hooks on NAME SCHEMA.TABLE [insert|update|delete ...] --webhook URL [--changed COL,...] [--secret SECRET]"
+	dataAPIHooksOnUsage      = "usage: gregale data-api hooks on NAME SCHEMA.TABLE [insert|update|delete ...] --webhook URL [--changed COL,...] [--where COL=VALUE ...] [--secret SECRET]"
+	dataAPIHooksTestUsage    = "usage: gregale data-api hooks test NAME --webhook URL [--table SCHEMA.TABLE] [--op insert|update|delete]"
 	dataAPIHooksOffUsage     = "usage: gregale data-api hooks off NAME SCHEMA.TABLE [--webhook URL]"
 	dataAPIHooksActionsUsage = "usage: gregale data-api hooks actions NAME"
 )
@@ -49,11 +51,17 @@ func cmdDataAPIHooksOn(args []string) int {
 	webhook := fs.String("webhook", "", "the URL to deliver changes to (an existing webhook of the app gains the rule)")
 	changed := fs.String("changed", "", "deliver updates only when one of these columns changed (comma-separated)")
 	secret := fs.String("secret", "", "signing secret for a new webhook (generated when empty)")
+	var where multiFlag
+	fs.Var(&where, "where", "deliver only rows holding this value, COL=VALUE (repeatable)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() < 2 || !api.ValidAppSlug(fs.Arg(0)) || *webhook == "" {
 		PrintUsage(os.Stderr, dataAPIHooksOnUsage, "data-api")
 		return 1
 	}
-	rule := api.AppWebhookDataChangeRule{Table: fs.Arg(1), Ops: fs.Args()[2:], Changed: splitColumns(*changed)}
+	when, err := dataAPIHookWhen(where)
+	if err != nil {
+		return printErr("Invalid --where", err)
+	}
+	rule := api.AppWebhookDataChangeRule{Table: fs.Arg(1), Ops: fs.Args()[2:], Changed: splitColumns(*changed), When: when}
 	if err := (api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{rule}}).Validate(); err != nil {
 		return printErr("Invalid change rule", errors.New(strings.TrimPrefix(err.Error(), "data_change.rules[0].")))
 	}
@@ -66,6 +74,75 @@ func cmdDataAPIHooksOn(args []string) int {
 		return printErr("Could not add the change action", err)
 	}
 	return printDataAPIHookActions("on", receipt)
+}
+
+// dataAPIHookWhen parses COL=VALUE filters. A value that is a JSON scalar
+// (a number, true, false, null or a "quoted string") keeps its type; any
+// other value is a string, so status=paid needs no quotes.
+func dataAPIHookWhen(items []string) (map[string]json.RawMessage, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	when := make(map[string]json.RawMessage, len(items))
+	for _, item := range items {
+		column, value, ok := strings.Cut(item, "=")
+		if !ok || strings.TrimSpace(column) == "" {
+			return nil, fmt.Errorf("%q must be COL=VALUE", item)
+		}
+		column = strings.TrimSpace(column)
+		if _, dup := when[column]; dup {
+			return nil, fmt.Errorf("%s is given twice", column)
+		}
+		var scalar any
+		if json.Unmarshal([]byte(value), &scalar) == nil {
+			switch scalar.(type) {
+			case string, float64, bool, nil:
+				when[column] = json.RawMessage(strings.TrimSpace(value))
+				continue
+			}
+		}
+		encoded, _ := json.Marshal(value)
+		when[column] = encoded
+	}
+	return when, nil
+}
+
+func cmdDataAPIHooksTest(args []string) int {
+	fs := newFlagSet("data-api hooks test", flag.ContinueOnError)
+	webhook := fs.String("webhook", "", "the webhook's URL")
+	table := fs.String("table", "", "the rule to sample (default the webhook's first)")
+	op := fs.String("op", "", "the operation to sample (default the rule's first)")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *webhook == "" {
+		PrintUsage(os.Stderr, dataAPIHooksTestUsage, "data-api")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	queued, err := dataAPIHooksTest(context.Background(), client, fs.Arg(0), *webhook, api.DataAPIChangeWebhookTestRequest{Table: *table, Op: *op})
+	if err != nil {
+		return printErr("Could not send the test change", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(queued))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Queued a test change for %s (delivery %s). It is marked \"test\": true.\nCheck it with `gregale webhooks deliveries %s --app %s`.\n",
+		queued.Destination, queued.ID, queued.WebhookID, fs.Arg(0))
+	return 0
+}
+
+// dataAPIHooksTest queues a sample change for the app's webhook for a URL.
+func dataAPIHooksTest(ctx context.Context, client *api.Client, slug, target string, req api.DataAPIChangeWebhookTestRequest) (api.DeliverAppEventResponse, error) {
+	hooks, err := client.ListAppWebhooks(ctx, slug)
+	if err != nil {
+		return api.DeliverAppEventResponse{}, err
+	}
+	hook, ok := dataAPIWebhookFor(hooks, target)
+	if !ok || hook.DataChange == nil {
+		return api.DeliverAppEventResponse{}, fmt.Errorf("%s has no webhook with change rules for %s; add one with `gregale data-api hooks on`", slug, target)
+	}
+	return client.TestAppWebhookDataChange(ctx, slug, hook.ID, req)
 }
 
 func cmdDataAPIHooksOff(args []string) int {
@@ -265,6 +342,9 @@ func dataAPIHookActionsText(verb string, receipt dataAPIHookActionsReceipt) stri
 			if len(rule.Changed) > 0 {
 				fmt.Fprintf(&b, " (updates changing %s)", strings.Join(rule.Changed, ", "))
 			}
+			if len(rule.When) > 0 {
+				fmt.Fprintf(&b, " where %s", dataAPIHookWhenText(rule.When))
+			}
 			b.WriteString("\n")
 		}
 		if verb != "actions" && len(action.Rules) == 0 && !action.Removed {
@@ -278,4 +358,17 @@ func dataAPIHookActionsText(verb string, receipt dataAPIHookActionsReceipt) stri
 		fmt.Fprintf(&b, "Change hooks are off for %s, so nothing is delivered yet: hook the tables in SQL (`gregale data-api hooks export`) and run `gregale data-api hooks enable %s`.\n", receipt.App, receipt.App)
 	}
 	return b.String()
+}
+
+func dataAPIHookWhenText(when map[string]json.RawMessage) string {
+	columns := make([]string, 0, len(when))
+	for column := range when {
+		columns = append(columns, column)
+	}
+	slices.Sort(columns)
+	parts := make([]string, len(columns))
+	for i, column := range columns {
+		parts[i] = column + " = " + string(when[column])
+	}
+	return strings.Join(parts, " and ")
 }

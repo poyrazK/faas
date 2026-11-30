@@ -311,6 +311,7 @@ export type { DailyUsageListResponse } from './models/DailyUsageListResponse.js'
 export type { DailyUsagePoint } from './models/DailyUsagePoint.js';
 export type { DailyUsageResponse } from './models/DailyUsageResponse.js';
 export type { DataAPIChangeWebhookPayload } from './models/DataAPIChangeWebhookPayload.js';
+export type { DataAPIChangeWebhookTestRequest } from './models/DataAPIChangeWebhookTestRequest.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
 export type { DatabaseSwitch } from './models/DatabaseSwitch.js';
 export type { DatabaseSwitchDrain } from './models/DatabaseSwitchDrain.js';
@@ -346,6 +347,7 @@ export type { DeletedAppListResponse } from './models/DeletedAppListResponse.js'
 export type { DeletedAppPurgeResponse } from './models/DeletedAppPurgeResponse.js';
 export type { DeletedAppSummary } from './models/DeletedAppSummary.js';
 export type { DeleteFinancialBudgetRequest } from './models/DeleteFinancialBudgetRequest.js';
+export type { DeliverAppEventResponse } from './models/DeliverAppEventResponse.js';
 export type { DeploymentAliasListResponse } from './models/DeploymentAliasListResponse.js';
 export type { DeploymentAliasResponse } from './models/DeploymentAliasResponse.js';
 export type { DeploymentAttemptID } from './models/DeploymentAttemptID.js';

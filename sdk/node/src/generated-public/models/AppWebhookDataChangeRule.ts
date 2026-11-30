@@ -18,5 +18,9 @@ export type AppWebhookDataChangeRule = {
    * Updates are delivered only when one of these columns changed; inserts and deletes are unaffected.
    */
   changed?: Array<string>;
+  /**
+   * Column values the row must hold: the new row for inserts and updates, the old row for deletes. Numbers compare by value; a row the event left out (keys-only payloads, truncated rows) matches none.
+   */
+  when?: Record<string, string | number | boolean | null>;
 };
 
