@@ -190,6 +190,12 @@ func (r *SnapshotRefresher) bootRefresh(ctx context.Context, ins state.Instance,
 	defer cancel()
 	startedAt := time.Now().UTC()
 	r.emitRefreshBootStarted(bootCtx, ins, placement.NodeID, startedAt)
+	// The boot runs without the app lock, as a prime's does. A clean
+	// recapture may boot an app its customer parked, and the reaper's park of
+	// that app would destroy the COLD_BOOTING instance mid-boot; marking it a
+	// prime boot lets that park leave it to capture and park itself.
+	e.primeBoots.Store(ins.ID, struct{}{})
+	defer e.primeBoots.Delete(ins.ID)
 	out, err := e.createRuntimeWithStandards(bootCtx, placement.NodeID, ins.ID, string(state.StateColdBooting), spec, nil, false)
 	if err != nil {
 		e.ledger.Release(ins.ID)

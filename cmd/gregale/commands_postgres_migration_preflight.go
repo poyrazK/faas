@@ -39,7 +39,7 @@ func cmdPostgresMigrationPreflight(args []string) int {
 		return 1
 	}
 	if *base == "" || *head == "" || *root == "" || *app != "" && !api.ValidAppSlug(*app) || fs.NArg() != 0 {
-		PrintUsage(osStderr, "usage: gregale postgres migration preflight --base-ref REF [--head-ref REF] [--app SLUG] [--root DIR]", "postgres")
+		PrintUsage(osStderr, "usage: gregale postgres migration check --base-ref REF [--head-ref REF] [--app SLUG] [--root DIR]", "postgres")
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

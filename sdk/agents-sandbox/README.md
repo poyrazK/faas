@@ -30,6 +30,10 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `session.persistSnapshot()` (Gregale only) | `…/workspace:persist`; create with `options.snapshotId` to start from it |
 | `resolveExposedPort` | `POST …/ports`. A private port's endpoint carries its preview token in `query`; it is never written to the session state |
 | `session.startBrowser()` (Gregale only) | starts the session's headless Chromium (`gregale-browser`) and exposes its DevTools protocol on port 9222, privately. Connect with `chromium.connectOverCDP(browser.cdpUrl, { headers: browser.headers })`; the headers carry the preview token and are never written to the session state. Pages reach the web only in `web` network mode |
+| `session.browserAction(action)` (Gregale only) | `POST /v1/sandboxes/{id}/actions`, then `GET …/actions/{seq}?wait=` until it ends; answers the page snapshot or why it failed |
+| `session.openLiveView({ control })` (Gregale only) | `POST …/live`: a short-lived link for a person to watch, or take over (agent actions are refused while they hold control) |
+| `session.saveBrowserProfile()` (Gregale only) | `POST …/browser-profile:save` on a session created with `browserProfile` held `read_write` |
+| `client.listBrowserProfiles()`, `client.deleteBrowserProfile(name)` (Gregale only) | `GET` / `DELETE /v1/browser-profiles` |
 | `running`, `stop`, `shutdown`, `close`, `delete` | `GET` / `DELETE /v1/sandboxes/{id}`; `stop` pauses a persistent session instead |
 | `options.kind: 'persistent'` (with `volumeGb`, `vcpu`) | a session whose memory and `/workspace` survive pauses (ADR-20261122132055) |
 | `session.pause()` (Gregale only), `client.resume(state)` | `…/pause`; `resume` calls `…/resume` for a paused session, then waits for it |
@@ -37,7 +41,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 
 ## Options
 
-`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `tenant`, `snapshotId`, `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `tenant`, `snapshotId`, `browserProfile` (`{ name, mode? }`: start the browser on a saved profile; `read_write` by default), `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
 
 ## Not supported yet
 

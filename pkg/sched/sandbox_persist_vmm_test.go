@@ -83,7 +83,7 @@ func TestVMMClientRelaysAPersist(t *testing.T) {
 			usage = u
 			return nil
 		},
-		PersistRequested: func(_ context.Context, id string) error {
+		PersistRequested: func(_ context.Context, id, _ string) error {
 			control <- sched.SandboxControl{Op: sched.SandboxOpPersistGrant, PersistGrant: &sched.SandboxPersistGrant{
 				RequestID: id, SnapshotID: "snap", StorageKey: "k", MaxBytes: 9, ExpiresAtUnixMs: 3}}
 			return nil
