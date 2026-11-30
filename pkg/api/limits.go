@@ -42,6 +42,11 @@ const (
 // rows.
 const EnvExecOpensPerHour = 30
 
+// AsyncHopLimit is the most async enqueues a chain of deliveries may take on
+// every plan; schedd dead-letters a delivery past it as async_loop_detected
+// (ADR-20261201020000).
+const AsyncHopLimit = 16
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the

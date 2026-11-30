@@ -80,10 +80,13 @@ func WithSyntheticInvocation(ctx context.Context) context.Context {
 // SDKs take a request carrying it for a broker batch (prod hunt r80). The
 // send() completion header was not dropped either, so any caller could post
 // a forged "succeeded" completion to a function (async assessment
-// 2026-11-28).
+// 2026-11-28). The async hop count is platform-stamped too: a caller who set
+// it high could get the app's own async work dead-lettered
+// (ADR-20261201020000).
 func isPlatformDeliveryHeader(name string) bool {
 	return api.IsReservedOperationHeader(name) || api.HasLowerPrefix(name, "x-gregale-event-") || api.HasLowerPrefix(name, "x-gregale-webhook-") ||
-		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader)
+		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader) ||
+		strings.EqualFold(name, api.AsyncHopHeader)
 }
 
 func isSyntheticInvocation(ctx context.Context) bool {
