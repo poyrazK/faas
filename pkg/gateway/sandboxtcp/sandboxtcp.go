@@ -208,13 +208,20 @@ type Forwarder struct {
 	conns map[string]int
 }
 
+// NodeDialTimeout bounds leasing the session's node's vmmd connection, as
+// the data plane's tunnel does.
+const NodeDialTimeout = 5 * time.Second
+
 // ServeConn implements tcpd.Forwarder. tcpd's server closes conn.
 func (f *Forwarder) ServeConn(ctx context.Context, conn net.Conn, target gateway.Target) error {
 	if !f.acquire(target.AppID) {
 		return ErrSessionConns
 	}
 	defer f.release(target.AppID)
-	client, lease, ok := f.Nodes.ClientFor(ctx, target.NodeID)
+	// An unreachable node must not hold the connection and a session slot.
+	dialCtx, cancel := context.WithTimeout(ctx, NodeDialTimeout)
+	client, lease, ok := f.Nodes.ClientFor(dialCtx, target.NodeID)
+	cancel()
 	if !ok {
 		return fmt.Errorf("sandboxtcp: no vmmd client for node %q", target.NodeID)
 	}

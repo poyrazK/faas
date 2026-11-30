@@ -9,6 +9,7 @@ package sandboxdata_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -184,5 +185,32 @@ func TestConcurrentCallsShareResumeAsks(t *testing.T) {
 	}
 	if asked := len(res.asked()); asked > 2*3 {
 		t.Fatalf("apid asked %d times for %d calls, want about one ask per poll", asked, calls)
+	}
+}
+
+// A call whose token names no VM yet keeps the retryable 409 when apid
+// cannot answer (restarting, timing out): a 404 would make the clients give
+// up on a live session.
+func TestUnplacedCallWhenApidFailsIsNotReady(t *testing.T) {
+	for name, err := range map[string]error{
+		"apid down":   errors.New("rpc error: code = Unavailable"),
+		"apid cannot": sandboxdata.ErrResumeUnavailable,
+	} {
+		res := &fakeResumer{err: err}
+		f := newFixture(t, withResumer(res))
+		c := placed()
+		c.NodeID, c.InstanceID = "", ""
+		rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, c), strings.NewReader(`{"cmd":"echo hi"}`))
+		if rec.Code != http.StatusConflict || problemCode(t, rec) != api.CodeSandboxNotReady || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: status = %d, body %s", name, rec.Code, rec.Body)
+		}
+	}
+	// An ended session is still gone.
+	res := &fakeResumer{err: sandboxdata.ErrResumeGone}
+	f := newFixture(t, withResumer(res))
+	c := placed()
+	c.NodeID, c.InstanceID = "", ""
+	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, c), strings.NewReader(`{"cmd":"echo hi"}`)); rec.Code != http.StatusNotFound {
+		t.Fatalf("ended: status = %d", rec.Code)
 	}
 }

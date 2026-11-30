@@ -39,6 +39,17 @@ type CallState struct {
 // data-plane call, and answers a fresh token once the session runs. A
 // session still resuming or starting answers its state without one.
 func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
+	return h.resumeFor(ctx, acct, sandboxID, true)
+}
+
+// ResumeForPlacement resumes as ResumeForCall does but answers the
+// session's placement alone, signing no token: what a private preview or a
+// file link needs.
+func (h *Handler) ResumeForPlacement(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
+	return h.resumeFor(ctx, acct, sandboxID, false)
+}
+
+func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID string, sign bool) (CallState, error) {
 	if h.Store == nil || h.Tokens == nil {
 		return CallState{}, errors.New("sandboxes: sandbox sessions are not configured")
 	}
@@ -61,7 +72,7 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 		if errors.Is(err, agentstore.ErrSandboxNotPausable) {
 			// Another call's resume, or agentd, moved the session on
 			// since it was read: answer where it stands now.
-			return h.callStateAfterRace(ctx, acct, sandboxID)
+			return h.callStateAfterRace(ctx, acct, sandboxID, sign)
 		}
 		if errors.Is(err, agentstore.ErrNotFound) {
 			return CallState{}, ErrCallGone
@@ -78,14 +89,14 @@ func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandbox
 		}
 		return CallState{State: resumed.State}, nil
 	}
-	return h.runningCallState(acct, sb)
+	return h.runningCallState(acct, sb, sign)
 }
 
 // callStateAfterRace reads a session whose resume found it no longer
 // paused. Only an ended, closing or vanished one takes no calls; one
 // resuming or running again answers its state, so the gateway keeps waiting
 // instead of telling its caller the session is gone.
-func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
+func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sandboxID string, sign bool) (CallState, error) {
 	sb, err := h.Store.Sandbox(ctx, acct.ID, sandboxID)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		return CallState{}, ErrCallGone
@@ -96,14 +107,17 @@ func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sa
 	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
 		return CallState{}, ErrCallGone
 	}
-	return h.runningCallState(acct, sb)
+	return h.runningCallState(acct, sb, sign)
 }
 
-// runningCallState answers a fresh token for a session on a VM, and its
-// state alone otherwise.
-func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox) (CallState, error) {
+// runningCallState answers a session on a VM's placement and, when sign, a
+// fresh token; its state alone otherwise.
+func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox, sign bool) (CallState, error) {
 	if (sb.State != agentstore.SandboxReady && sb.State != agentstore.SandboxFrozen) || sb.NodeID == "" || sb.InstanceID == "" {
 		return CallState{State: sb.State}, nil
+	}
+	if !sign {
+		return CallState{State: sb.State, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
 	}
 	v := h.view(acct, sb, true)
 	if v.Token == "" || v.TokenExpiresAt == nil {

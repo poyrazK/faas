@@ -148,3 +148,14 @@ func TestResumeForCallRaceAnswersTheStateNow(t *testing.T) {
 		}
 	}
 }
+
+// A preview or file link needs the placement alone: no token is signed.
+func TestResumeForPlacementSignsNoToken(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	s.State, s.NodeID, s.InstanceID = agentstore.SandboxReady, "node-b", "vm-2"
+	got, err := f.h.ResumeForPlacement(context.Background(), pro(), sb.ID)
+	if err != nil || got.Token != "" || got.NodeID != "node-b" || got.InstanceID != "vm-2" || got.State != agentstore.SandboxReady {
+		t.Fatalf("ResumeForPlacement = %+v, %v", got, err)
+	}
+}

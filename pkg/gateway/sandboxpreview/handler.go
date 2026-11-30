@@ -152,19 +152,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if route.NodeID == "" || route.InstanceID == "" {
-		// A private port's request resumes a paused session; a public
-		// port's never does (anyone can reach it).
-		if token == "" || h.Resumer == nil {
-			w.Header().Set("Retry-After", "1")
-			writeUnavailable(w, "the sandbox session is still starting")
-			return
-		}
-		var ok bool
-		if route, ok = h.resume(w, r, id, token, route); !ok {
-			return
-		}
-	}
+	// The rate limit comes before any wait for a resume, so a flood of
+	// requests to a paused session is throttled like one to a running one.
 	idx := route.Plan.PlanIndex()
 	if !h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
 		w.Header().Set("Retry-After", "1")
@@ -173,9 +162,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1))
 		return
 	}
+	if route.NodeID == "" || route.InstanceID == "" {
+		var ok bool
+		if route, ok = h.waitPlaced(w, r, id, token, route); !ok {
+			return
+		}
+	}
 	stripPlatform(r)
 	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// waitPlaced waits for a session with no VM to run on one. A private port's
+// request resumes a paused session; a public port's never does (anyone can
+// reach it). A waiting request holds one of the session's
+// SandboxPreviewConnsPerSession, so a burst cannot park unbounded requests.
+func (h *Handler) waitPlaced(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
+	if token == "" || h.Resumer == nil {
+		w.Header().Set("Retry-After", "1")
+		writeUnavailable(w, "the sandbox session is still starting")
+		return route, false
+	}
+	if !h.acquireConn(id) {
+		w.Header().Set("Retry-After", "1")
+		writeUnavailable(w, "the sandbox session is resuming and has its most waiting requests; retry")
+		return route, false
+	}
+	defer h.releaseConn(id)
+	return h.resume(w, r, id, token, route)
 }
 
 // authorize checks a private port's preview token: a bearer token, the

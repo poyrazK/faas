@@ -95,8 +95,11 @@ func (h *Handler) canResume(st *callState) bool {
 
 // resume waits for the call's session to run on a VM other than old's and
 // returns its claims, or the problem to answer. missed is the problem the
-// call met (nil when the token named no VM at all).
+// call met (nil when the token named no VM at all: then apid failing to
+// answer is the retryable 409 sandbox_not_ready such a call always got, not
+// a 404 that would make a client give up on a live session).
 func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Claims, missed *api.Problem) (sandboxtoken.Claims, *api.Problem) {
+	unplaced := missed == nil
 	if missed == nil {
 		missed = api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found", "the session has ended or does not run here")
 	}
@@ -114,6 +117,11 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 		case err != nil:
 			if !errors.Is(err, ErrResumeUnavailable) && h.Log != nil {
 				h.Log.Warn("sandboxdata: resume for a call", "sandbox_id", old.SandboxID, "err", err)
+			}
+			if unplaced {
+				st.w.Header().Set("Retry-After", "1")
+				return sandboxtoken.Claims{}, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
+					"the session is still starting; read it again for a token that reaches its VM")
 			}
 			return sandboxtoken.Claims{}, missed
 		}

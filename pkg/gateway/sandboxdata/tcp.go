@@ -93,9 +93,19 @@ func (h *Handler) tcpTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	ws, ok := upgradeTunnel(w, r)
+	if !ok {
+		return
+	}
+	defer func() { _ = ws.Close() }()
+	splice(ws, conn, h.tcpTiming.withDefaults())
+}
+
+// upgradeTunnel upgrades the request to the tunnel's WebSocket. The upgrade
+// writes its own response, so the fresh token of a resume is copied onto
+// it. A client without the subprotocol is closed with a protocol error.
+func upgradeTunnel(w http.ResponseWriter, r *http.Request) (*websocket.Conn, bool) {
 	upgrader := websocket.Upgrader{Subprotocols: []string{api.SandboxTCPSubprotocol}, ReadBufferSize: tcpReadBytes, WriteBufferSize: tcpReadBytes}
-	// The upgrade writes its own response: the fresh token of a resume
-	// rides on it.
 	header := http.Header{}
 	for _, k := range []string{api.SandboxTokenHeader, api.SandboxTokenExpiresHeader} {
 		if v := w.Header().Get(k); v != "" {
@@ -104,15 +114,15 @@ func (h *Handler) tcpTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := upgrader.Upgrade(w, r, header)
 	if err != nil {
-		return
+		return nil, false
 	}
-	defer func() { _ = ws.Close() }()
 	if ws.Subprotocol() != api.SandboxTCPSubprotocol {
 		_ = ws.WriteControl(websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseProtocolError, "subprotocol "+api.SandboxTCPSubprotocol+" required"), time.Now().Add(tcpWriteTimeout))
-		return
+		_ = ws.Close()
+		return nil, false
 	}
-	splice(ws, conn, h.tcpTiming.withDefaults())
+	return ws, true
 }
 
 // dialPort opens a port_connect call within the session's tunnel cap.

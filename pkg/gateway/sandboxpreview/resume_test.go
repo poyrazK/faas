@@ -119,3 +119,25 @@ func TestPreviewResumeRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The rate limit holds for a paused session too: requests past it get 429
+// without waiting for a resume or asking apid.
+func TestPausedPreviewIsRateLimitedBeforeResume(t *testing.T) {
+	f := newFixture(t)
+	paused(f)
+	res := &fakeResumer{err: sandboxpreview.ErrResumeGone}
+	f.h.Resumer = res
+	tok := f.token(t, sandboxID, 3000)
+	f.routes.mu.Lock()
+	perSec := api.SandboxPreviewRequestsPerSec[f.routes.route.Plan.PlanIndex()]
+	f.routes.mu.Unlock()
+	limited := 0
+	for range 2*perSec + 5 {
+		if rec := f.do(t, host(3000, sandboxID), "/", "Authorization", "Bearer "+tok); rec.Code == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited == 0 || res.asks() > 2*perSec {
+		t.Fatalf("%d limited, %d asks to apid for %d requests", limited, res.asks(), 2*perSec+5)
+	}
+}

@@ -241,7 +241,7 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 	ready := make(chan struct{})
 	result := make(chan error, 1)
 	supervisor := &tcpd.Supervisor{
-		Listen:          wire.ListenInherited,
+		Listen:                   wire.ListenInherited,
 		BindHost:                 cfg.bindHost,
 		Source:                   listeners,
 		Routes:                   listeners,
@@ -251,7 +251,7 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 		MaxConnections:           cfg.maxConnections,
 		MaxConnectionsPerAccount: cfg.maxConnectionsPerAccount,
 		OnReady:                  func() { close(ready) },
-		OnError:         func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) },
+		OnError:                  func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) },
 	}
 	go func() {
 		defer close(done)

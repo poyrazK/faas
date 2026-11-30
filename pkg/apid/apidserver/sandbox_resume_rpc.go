@@ -40,7 +40,7 @@ func (r sandboxResumerForGateways) ResumeForCall(ctx context.Context, token stri
 	if err != nil {
 		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, true)
 	if err != nil {
 		return receivers.SandboxCallState{}, err
 	}
@@ -55,7 +55,7 @@ func (r sandboxResumerForGateways) ResumeForPreview(ctx context.Context, preview
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, false)
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, err
 	}
@@ -69,16 +69,17 @@ func (r sandboxResumerForGateways) ResumeForFileLink(ctx context.Context, fileTo
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, false)
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, err
 	}
 	return receivers.SandboxResumePlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
 }
 
-// resume resumes an account's session. A suspended or deleting account's
-// session is not resumed.
-func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string) (sandboxes.CallState, error) {
+// resume resumes an account's session, answering a fresh token when sign
+// (a call) and the placement alone otherwise (a preview or file link). A
+// suspended or deleting account's session is not resumed.
+func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string, sign bool) (sandboxes.CallState, error) {
 	acct, err := r.store.AccountByID(ctx, accountID)
 	if errors.Is(err, state.ErrNotFound) {
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
@@ -89,7 +90,11 @@ func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandbo
 	if acct.Status == state.AccountSuspended || acct.Status == state.AccountDeletedPending {
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.h.ResumeForCall(ctx, acct, sandboxID)
+	resumeFor := r.h.ResumeForPlacement
+	if sign {
+		resumeFor = r.h.ResumeForCall
+	}
+	st, err := resumeFor(ctx, acct, sandboxID)
 	switch {
 	case errors.Is(err, sandboxes.ErrCallGone):
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
