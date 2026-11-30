@@ -1160,6 +1160,28 @@ func cmdEdgeRulesUpdate(args []string) int {
 			return printErr("Could not update edge rule", err)
 		}
 	}
+	if req.Action != nil && *kind == "waf" {
+		// The other WAF settings are kept: merge the flags given into the
+		// stored action rather than rebuild it from defaults.
+		rule, err := client.GetEdgeRule(context.Background(), id)
+		if err != nil {
+			return printErr("Could not update edge rule", err)
+		}
+		if rule.Kind == "waf" {
+			merged, err := mergeEdgeRuleWAFAction(rule.Action, edgeRuleActionInputs{
+				WAFMode:             *wafFlags.mode,
+				WAFParanoiaLevel:    *wafFlags.paranoiaLevel,
+				WAFAnomalyThreshold: *wafFlags.anomalyThreshold,
+				WAFExcludeRules:     *wafFlags.excludeRules,
+				WAFGraphQLPaths:     *wafFlags.graphqlPaths,
+				WAFInspectBodyBytes: *wafFlags.inspectBodyBytes,
+			}, visited)
+			if err != nil {
+				return printErr("Invalid flags for --kind=waf", err)
+			}
+			req.Action = &merged
+		}
+	}
 	out, err := client.UpdateEdgeRule(context.Background(), id, req)
 	if err != nil {
 		return printErr("Could not update edge rule", err)

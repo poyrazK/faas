@@ -39,6 +39,14 @@ func addEdgeRuleWAFFlags(fs *flag.FlagSet) edgeRuleWAFFlags {
 }
 
 func buildEdgeRuleWAFAction(in edgeRuleActionInputs) (json.RawMessage, error) {
+	a, err := edgeRuleWAFActionFromInputs(in)
+	if err != nil {
+		return nil, err
+	}
+	return validEdgeRuleWAFAction(a)
+}
+
+func edgeRuleWAFActionFromInputs(in edgeRuleActionInputs) (api.EdgeRuleWAFAction, error) {
 	a := api.EdgeRuleWAFAction{
 		Mode:             in.WAFMode,
 		ParanoiaLevel:    in.WAFParanoiaLevel,
@@ -52,7 +60,7 @@ func buildEdgeRuleWAFAction(in edgeRuleActionInputs) (json.RawMessage, error) {
 		}
 		id, err := strconv.Atoi(field)
 		if err != nil {
-			return nil, fmt.Errorf("--waf-exclude-rules: %q is not a rule ID", field)
+			return a, fmt.Errorf("--waf-exclude-rules: %q is not a rule ID", field)
 		}
 		a.ExcludeRuleIDs = append(a.ExcludeRuleIDs, id)
 	}
@@ -61,8 +69,49 @@ func buildEdgeRuleWAFAction(in edgeRuleActionInputs) (json.RawMessage, error) {
 			a.GraphQLPaths = append(a.GraphQLPaths, p)
 		}
 	}
+	return a, nil
+}
+
+func validEdgeRuleWAFAction(a api.EdgeRuleWAFAction) (json.RawMessage, error) {
 	if err := a.Validate(); err != nil {
 		return nil, errToError(err)
 	}
 	return marshalAction(a)
+}
+
+// mergeEdgeRuleWAFAction applies the kind=waf flags given to `edge-rules
+// update` onto the rule's stored action. A flag left out keeps the stored
+// value, so `--waf-mode block` alone no longer drops the rule's excluded
+// rule IDs or GraphQL paths. A list flag given empty (--waf-exclude-rules
+// "") clears that list.
+func mergeEdgeRuleWAFAction(stored json.RawMessage, in edgeRuleActionInputs, visited map[string]bool) (json.RawMessage, error) {
+	var a api.EdgeRuleWAFAction
+	if len(stored) > 0 && string(stored) != "null" {
+		if err := json.Unmarshal(stored, &a); err != nil {
+			return nil, fmt.Errorf("read the rule's stored waf action: %w", err)
+		}
+	}
+	given, err := edgeRuleWAFActionFromInputs(in)
+	if err != nil {
+		return nil, err
+	}
+	if visited["waf-mode"] {
+		a.Mode = given.Mode
+	}
+	if visited["waf-paranoia-level"] {
+		a.ParanoiaLevel = given.ParanoiaLevel
+	}
+	if visited["waf-anomaly-threshold"] {
+		a.AnomalyThreshold = given.AnomalyThreshold
+	}
+	if visited["waf-inspect-body-bytes"] {
+		a.InspectBodyBytes = given.InspectBodyBytes
+	}
+	if visited["waf-exclude-rules"] {
+		a.ExcludeRuleIDs = given.ExcludeRuleIDs
+	}
+	if visited["waf-graphql-paths"] {
+		a.GraphQLPaths = given.GraphQLPaths
+	}
+	return validEdgeRuleWAFAction(a)
 }
