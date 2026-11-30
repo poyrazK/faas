@@ -18161,6 +18161,14 @@ const (
 	// an app's estimate: it reads up to MemoryDownsizeMaxRows minutes and
 	// moves slowly, while rules are evaluated every tick.
 	IdleSavingAlertRefreshMinutes = 15
+	// The weekly idle-savings email lists, per billing subject, the apps
+	// whose sleep or RAM saving reaches IdleSavingDigestMinGBHoursWeek, at
+	// most IdleSavingDigestMaxApps of them (the largest savings first). Its
+	// unsubscribe link works for IdleSavingDigestRetentionWeeks, while meterd
+	// keeps the week's record.
+	IdleSavingDigestMinGBHoursWeek = 1
+	IdleSavingDigestMaxApps        = 10
+	IdleSavingDigestRetentionWeeks = 8
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost

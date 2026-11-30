@@ -1325,6 +1325,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// flag releases; the runtime-config watcher keeps it current.
 		WithQuietPauseRelease(func(subject platformflags.Subject) bool {
 			return capabilityFlags.Enabled(platformflags.QuietPauseUnbilled, subject)
+		}).
+		// ADR-20261107122928 amendment 10: the weekly idle-savings email,
+		// for the subjects the idle_saving_digest platform flag releases.
+		WithIdleSavingDigest(idleSavingDigestAPIBase(deps.getenv, appsDomain), func(subject platformflags.Subject) bool {
+			return capabilityFlags.Enabled(platformflags.IdleSavingDigest, subject)
 		})
 	if canaryProg != nil && safeDeployOrch != nil {
 		go safeReleaseWorkerLeaseLoop(ctx, loop, store, canaryAPID, log)

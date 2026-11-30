@@ -124,6 +124,11 @@ var previewFields = map[string]map[string]bool{
 // /dashboard/account/set-password into the public spec — the
 // dashboard auth surface is now real auth, not a backstop fallback.
 var routeExclude = map[string]bool{
+	// ADR-20261107122928 amendment 10: idle-savings email links; the token is the credential.
+	"GET /v1/email/idle-savings/unsubscribe":  true,
+	"POST /v1/email/idle-savings/unsubscribe": true,
+	"POST /v1/email/idle-savings/resubscribe": true,
+
 	// ADR-20261122194324: fixed empty key set for old gateways' fail-closed api-key MCP policies.
 	"GET /v1/mcp/consumer-key-jwks.json":                      true,
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go

@@ -32,3 +32,12 @@ ON CONFLICT (subject_id) DO NOTHING;
 
 -- name: OptInIdleSavingDigest :exec
 DELETE FROM idle_saving_digest_opt_outs WHERE subject_id = $1;
+
+-- name: ForgetIdleSavingDigest :exec
+-- Undoes a week's record whose email could not be sent, so the next tick
+-- tries again.
+DELETE FROM idle_saving_digests WHERE subject_id = $1 AND week = $2;
+
+-- name: IdleSavingDigestSubjectByToken :one
+-- The subject a sent email's unsubscribe token names.
+SELECT subject_id FROM idle_saving_digests WHERE unsubscribe_token_sha256 = $1;

@@ -68,6 +68,11 @@ var monetizationConsoleRoutes = map[string]bool{
 // intentionally absent from OpenAPI also belong in
 // scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 var routeExclude = map[string]bool{
+	// ADR-20261107122928 amendment 10: idle-savings email links; the token is the credential.
+	"GET /v1/email/idle-savings/unsubscribe":  true,
+	"POST /v1/email/idle-savings/unsubscribe": true,
+	"POST /v1/email/idle-savings/resubscribe": true,
+
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
 	"GET /v1/sales/templates":                                 true, // private sales message tools; session authentication
 	"POST /v1/sales/templates":                                true,

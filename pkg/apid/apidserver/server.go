@@ -1983,6 +1983,7 @@ func (s *server) handler() http.Handler {
 		mux.Handle(pattern, orgObjectMirror(func() http.Handler { return orgProjectInner }))
 	}
 	s.registerProductControl(mux)
+	s.registerEmailPrefs(mux)
 	s.registerInternalCI(mux)
 	s.registerInternalCIRuntime(mux)
 	// Fixed-executor internal preview; see docs/data-repair.md. These routes

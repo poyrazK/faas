@@ -2622,6 +2622,9 @@ type Querier interface {
 	// each unit, counting a day when it ends at or after the unit's first
 	// exposure.
 	FoldFlagExperimentValues(ctx context.Context, db DBTX, arg FoldFlagExperimentValuesParams) (int64, error)
+	// Undoes a week's record whose email could not be sent, so the next tick
+	// tries again.
+	ForgetIdleSavingDigest(ctx context.Context, db DBTX, arg ForgetIdleSavingDigestParams) error
 	// ADR-1740, ADR-1741: read first when a VM freezes, before the rest of its
 	// ticket, so any change after it moves the generation the guarded thaw
 	// compares. selected is true when the thaw a ticket would allow is the one
@@ -3122,6 +3125,8 @@ type Querier interface {
 	// Weekly idle-savings email (ADR-20261107122928 amendment 10).
 	// Whether meterd already looked at the subject this ISO week.
 	IdleSavingDigestRecorded(ctx context.Context, db DBTX, arg IdleSavingDigestRecordedParams) (bool, error)
+	// The subject a sent email's unsubscribe token names.
+	IdleSavingDigestSubjectByToken(ctx context.Context, db DBTX, unsubscribeTokenSha256 []byte) (pgtype.UUID, error)
 	ImageRunHasActiveWork(ctx context.Context, db DBTX, jobID pgtype.UUID) (pgtype.Bool, error)
 	// ---------------------------------------------------------------------------
 	// ADR-096 customer-facing automatic error grouping.

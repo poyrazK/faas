@@ -42,12 +42,16 @@ type Loop struct {
 	pusher billing.Provider
 	// billingDisabled keeps sampling, quota enforcement, and the billing
 	// health heartbeat active while provider delivery is intentionally paused.
-	billingDisabled       bool
-	financialBudgets      bool
-	quietPauseRelease     func(platformflags.Subject) bool
-	notif                 Notifier
-	quotaWarningRequested func() bool
-	quotaWarningCommands  QuotaWarningCommands
+	billingDisabled   bool
+	financialBudgets  bool
+	quietPauseRelease func(platformflags.Subject) bool
+	// idleSavingDigestBase and idleSavingDigestRelease turn on the weekly
+	// idle-savings email (WithIdleSavingDigest).
+	idleSavingDigestBase    string
+	idleSavingDigestRelease func(platformflags.Subject) bool
+	notif                   Notifier
+	quotaWarningRequested   func() bool
+	quotaWarningCommands    QuotaWarningCommands
 	// mailer is the customer-facing email sender (spec §171 "dunning +
 	// quota mails reference email"). Shared with the dunning timer —
 	// both loops hand off the same Sender via DunningSender's local
@@ -392,6 +396,11 @@ func (l *Loop) Run(ctx context.Context) error {
 		// Runs with dunning, on the same interval.
 		go func() {
 			errc <- l.runTicks(ctx, l.cfg.DunningInterval, l.RunPlanFitNoticesOnce, "plan_fit_notices")
+		}()
+		// ADR-20261107122928 amendment 10: the weekly idle-savings email,
+		// on the same interval; each subject is looked at once a week.
+		go func() {
+			errc <- l.runTicks(ctx, l.cfg.DunningInterval, l.RunIdleSavingDigestsOnce, "idle_saving_digests")
 		}()
 	}
 	if l.residency != nil {

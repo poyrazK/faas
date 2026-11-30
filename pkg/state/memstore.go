@@ -224,6 +224,10 @@ type MemStore struct {
 	egressOverage map[string]EgressOverageElection
 	// planFitNotices backs PlanFitNoticeStore (billing review H17-4).
 	planFitNotices map[string]PlanFitNotice
+	// idleSavingDigests and idleSavingDigestOptOuts back
+	// IdleSavingDigestStore (ADR-20261107122928 amendment 10).
+	idleSavingDigests       map[idleSavingDigestKey]IdleSavingDigest
+	idleSavingDigestOptOuts map[string]bool
 	// creditDiscounts are the provider discounts that carry account credit
 	// (CreditDiscountStore), keyed by row id, created on first use.
 	creditDiscounts     map[string]CreditDiscount

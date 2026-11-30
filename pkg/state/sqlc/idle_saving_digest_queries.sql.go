@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const forgetIdleSavingDigest = `-- name: ForgetIdleSavingDigest :exec
+DELETE FROM idle_saving_digests WHERE subject_id = $1 AND week = $2
+`
+
+type ForgetIdleSavingDigestParams struct {
+	SubjectID pgtype.UUID
+	Week      pgtype.Date
+}
+
+// Undoes a week's record whose email could not be sent, so the next tick
+// tries again.
+func (q *Queries) ForgetIdleSavingDigest(ctx context.Context, db DBTX, arg ForgetIdleSavingDigestParams) error {
+	_, err := db.Exec(ctx, forgetIdleSavingDigest, arg.SubjectID, arg.Week)
+	return err
+}
+
 const idleSavingDigestOptedOut = `-- name: IdleSavingDigestOptedOut :one
 SELECT EXISTS (SELECT 1 FROM idle_saving_digest_opt_outs WHERE subject_id = $1)
 `
@@ -39,6 +55,18 @@ func (q *Queries) IdleSavingDigestRecorded(ctx context.Context, db DBTX, arg Idl
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const idleSavingDigestSubjectByToken = `-- name: IdleSavingDigestSubjectByToken :one
+SELECT subject_id FROM idle_saving_digests WHERE unsubscribe_token_sha256 = $1
+`
+
+// The subject a sent email's unsubscribe token names.
+func (q *Queries) IdleSavingDigestSubjectByToken(ctx context.Context, db DBTX, unsubscribeTokenSha256 []byte) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, idleSavingDigestSubjectByToken, unsubscribeTokenSha256)
+	var subject_id pgtype.UUID
+	err := row.Scan(&subject_id)
+	return subject_id, err
 }
 
 const optInIdleSavingDigest = `-- name: OptInIdleSavingDigest :exec

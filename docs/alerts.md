@@ -593,6 +593,11 @@ gregale alert create --app shop --name "Sleeps too little" \
 Both presets fire at 1 GB-hour a week or more and wait a day before firing
 again.
 
+Without any rule, Gregale also emails your account's address once a week
+when an app would save 1 GB-hour a week or more, with the cause and the fix
+for each; no email is sent in a week without one. The link at the bottom of
+the email stops it, and the page it opens can turn it back on.
+
 ## AI budget alerts
 
 `ai_budget_alerts` counts the AI budget thresholds crossed within the window

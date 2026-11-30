@@ -52,6 +52,20 @@ func (s Savings) RAMGBHours() float64 { return float64(s.RAMMBSeconds) / mbSecon
 // change. requests is the app's work, pausable the ladder's own grace.
 var fixableAwakeReasons = []string{api.AwakeReasonCPU, api.AwakeReasonNet, api.AwakeReasonNotPaused}
 
+// SleepFix says what keeps an idle app awake for a fixable reason and what
+// would let it sleep; "" for any other reason.
+func SleepFix(reason string) string {
+	switch reason {
+	case api.AwakeReasonCPU:
+		return "It uses CPU on its own while idle (timers, background threads, polling), so it cannot pause. Move periodic work to a cron job."
+	case api.AwakeReasonNet:
+		return "It sends or receives traffic on its own while idle (keep-alive connections, polling, streams), so it cannot pause. Close idle connections or move polling to a cron job."
+	case api.AwakeReasonNotPaused:
+		return "Its pause setting keeps it running between requests. Set pause: " + api.PauseBetweenRequests + " if it does no work outside requests."
+	}
+	return ""
+}
+
 // EstimateSavings scales the last api.AwakeShareWindowHours to a week. A
 // worker does its work awake, so it has no sleep saving to offer; an app
 // short of memory needs more RAM, not less.

@@ -63,3 +63,17 @@ func dashboardBaseURL(getenv func(string) string, appsDomain string) string {
 	}
 	return "https://" + domain
 }
+
+// idleSavingDigestAPIBase is the public API origin the idle-savings email's
+// unsubscribe link points at: the api. host of the platform domain, else of
+// the apps domain of the shared layout (ADR-20261026100000).
+func idleSavingDigestAPIBase(getenv func(string) string, appsDomain string) string {
+	domain := strings.TrimSpace(getenv("FAAS_PLATFORM_DOMAIN"))
+	if domain == "" {
+		domain = appsDomain
+	}
+	if domain == "" {
+		return ""
+	}
+	return "https://api." + domain
+}
