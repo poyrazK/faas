@@ -3047,7 +3047,7 @@ Change an app&#39;s settings
 | `--no-require-authn` | disable the per-deployment token requirement |  |
 | `--platform-tenant-required` | require verified customer identity on app traffic (Hobby and above) |  |
 | `--no-platform-tenant-required` | allow app traffic without verified customer identity |  |
-| `--maintenance` | put every request into 503 maintenance mode; queued, async and cron deliveries wait until it is off |  |
+| `--maintenance` | answer every request 503; deliveries wait |  |
 | `--no-maintenance` | resume normal request handling |  |
 | `--streaming-enabled` | enable streamed responses (plan eligibility is checked by the API) |  |
 | `--no-streaming-enabled` | use buffered responses |  |
@@ -3327,7 +3327,7 @@ Check observed network health without sending probe traffic
 
 #### app network blocked
 
-List outbound connections the egress policy blocked, with why and how to allow each
+List blocked outbound connections, with why and how to allow each
 
 `gregale app network blocked [--since <DURATION>] [--limit <N>] [<app>]`
 
@@ -4983,6 +4983,243 @@ Read compute resize progress
 
 `gregale postgres resize status <database> <request_uuid>`
 
+### postgres drill
+
+run · status · list · check · plan
+
+#### postgres drill run
+
+Restore and check a temporary PostgreSQL copy
+
+`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
+| `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
+| `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
+```
+
+Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
+
+Reuse the run ID with the same restore point and table check to retry safely.
+
+#### postgres drill status
+
+Read PostgreSQL restore drill progress
+
+`gregale postgres drill status <database> <run_id>`
+
+#### postgres drill list
+
+List restore drill attempts, newest recorded first
+
+`gregale postgres drill list [--limit <N>] [--cursor <UUID>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | page size from 1 to 100 (default 20) |  |
+| `--cursor <UUID>` | next_cursor from the previous page for this database |  |
+
+Examples:
+
+```sh
+gregale postgres drill list orders --json
+```
+
+#### postgres drill check
+
+Check restore drill freshness for CI
+
+`gregale postgres drill check --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
+
+Examples:
+
+```sh
+gregale postgres drill check orders --max-age 7d --json
+```
+
+Reads recorded evidence and leaves the database idle.
+
+Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
+
+#### postgres drill plan
+
+Preview restore drill eligibility and branch capacity
+
+`gregale postgres drill plan [--point-in-time <RFC3339>] [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <RFC3339>` | restore point to validate (defaults to a suggested point) |  |
+| `--expect-table <SCHEMA.TABLE>` | table the future drill should check |  |
+
+Examples:
+
+```sh
+gregale postgres drill plan orders --expect-table public.orders --json
+```
+
+Reads provider and catalog metadata and leaves the database idle.
+
+Read status and command_args to act on the plan.
+
+### postgres incident
+
+Triage a PostgreSQL incident from recorded evidence
+
+`gregale postgres incident [get] [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
+
+Examples:
+
+```sh
+gregale postgres incident get orders --app checkout --since 30m --json
+```
+
+Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
+
+Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
+
+#### postgres incident get
+
+Triage a PostgreSQL incident from recorded evidence
+
+`gregale postgres incident get [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
+
+Examples:
+
+```sh
+gregale postgres incident get orders --app checkout --since 30m --json
+```
+
+Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
+
+Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
+
+### postgres migration
+
+Check, run and inspect PostgreSQL migration rehearsals
+
+#### postgres migration check
+
+Check committed PostgreSQL rehearsal inputs locally
+
+`gregale postgres migration check --base-ref <REF> [--head-ref <REF>] [--app <SLUG>] [--root <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--base-ref <REF>` | local Git ref for the deployed base commit | required |
+| `--head-ref <REF>` | local Git ref for the candidate commit (default HEAD) |  |
+| `--app <SLUG>` | app slug to include in the report |  |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+
+Examples:
+
+```sh
+gregale postgres migration check --app checkout --base-ref origin/main --head-ref HEAD --json
+```
+
+Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable.
+
+#### postgres migration init
+
+Set up PostgreSQL rehearsal files using a ready migration binding
+
+`gregale postgres migration init --app <SLUG> [--root <DIR>] [--database <REF>] [--seed-file <FILE>] [--smoke-file <FILE>] [--dry-run] [--apply]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app with the default migration binding | required |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+| `--database <REF>` | bound database name or ID |  |
+| `--seed-file <FILE>` | local SQL file with synthetic fixtures |  |
+| `--smoke-file <FILE>` | local SQL file with an app-specific boolean assertion |  |
+| `--dry-run` | preview the setup (default) |  |
+| `--apply` | create the planned files in the checkout |  |
+
+Examples:
+
+```sh
+gregale postgres migration init --app checkout --root apps/checkout --dry-run --json
+```
+
+Requires postgres:read and access to the app. Apply creates missing files and reuses matching existing files. The JSON plan lists file actions and any missing inputs.
+
+#### postgres migration run
+
+Start a managed PostgreSQL migration rehearsal (preview)
+
+`gregale postgres migration run --app <SLUG> --plan <FILE> [--wait] [--wait-timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app that owns the migration binding | required |
+| `--plan <FILE>` | SQL rehearsal plan with an explicit attempt ID | required |
+| `--wait` | wait for the verdict and exit 1 if the rehearsal fails |  |
+| `--wait-timeout <DURATION>` | maximum wait with --wait (default 76m) |  |
+
+Examples:
+
+```sh
+gregale postgres migration run --app checkout --plan rehearsal.json --wait --json
+```
+
+#### postgres migration status
+
+Read PostgreSQL migration rehearsal status
+
+`gregale postgres migration status [--app <SLUG>] [--pr <NUMBER>] [--report <FILE>] [--repo <OWNER/REPO>] [--base-sha <SHA>] [--head-sha <SHA>] [--require-pass] [--wait] [--timeout <DURATION>] [run-id]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app that owns the managed rehearsal |  |
+| `--pr <NUMBER>` | read the current managed rehearsal for a GitHub pull request |  |
+| `--report <FILE>` | read a downloaded or locally generated report.json |  |
+| `--repo <OWNER/REPO>` | GitHub repository used to download the report (defaults to the current repository) |  |
+| `--base-sha <SHA>` | expected full base commit SHA (paired with --head-sha) |  |
+| `--head-sha <SHA>` | expected full candidate commit SHA (paired with --base-sha) |  |
+| `--require-pass` | exit 1 unless retained evidence passes for the exact PR commit pair |  |
+| `--wait` | poll pending PR evidence with --require-pass |  |
+| `--timeout <DURATION>` | maximum wait with --wait (default 5m) |  |
+
+Examples:
+
+```sh
+gregale postgres migration status --app checkout --pr 42 --json
+gregale postgres migration status --app checkout --pr 42 --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --require-pass --wait --timeout 5m --json
+gregale postgres migration status 123456.1 --repo acme/orders --json
+```
+
+Use --app and --pr together without a run ID to read the current commit pair. Use --app with a run ID for managed evidence, RUN.ATTEMPT for GitHub artifacts, or --report for a local report.
+
+A successful read exits 0 by default. For CI, --require-pass needs --app, --pr, --base-sha and --head-sha. JSON includes readiness.passed, readiness.status and readiness.code.
+
+With --wait, poll only while readiness is pending. A timeout exits 3 and JSON includes wait.code=rehearsal_wait_timeout alongside the last observed status.
+
 ### postgres list
 
 List managed PostgreSQL databases
@@ -5069,28 +5306,6 @@ Reads metadata and leaves sleeping databases asleep. Optional connection probes 
 
 Exits 1 if a check fails, is pending, or cannot be completed. JSON includes stable check codes and next actions.
 
-### postgres incident
-
-Triage a PostgreSQL incident from recorded evidence
-
-`gregale postgres incident [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
-| `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
-
-Examples:
-
-```sh
-gregale postgres incident orders --app checkout --since 30m --json
-```
-
-Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
-
-Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
-
 ### postgres capacity
 
 Preview managed PostgreSQL connection demand
@@ -5115,106 +5330,6 @@ gregale postgres capacity plan orders --app checkout --extra-instances 4 --pool-
 ```
 
 Reads the connection budget without waking the database. A successful read exits 0 and reports within_budget, over_budget, or unknown in status.
-
-### postgres migration
-
-Check, run and inspect PostgreSQL migration rehearsals
-
-#### postgres migration init
-
-Set up PostgreSQL rehearsal files using a ready migration binding
-
-`gregale postgres migration init --app <SLUG> [--root <DIR>] [--database <REF>] [--seed-file <FILE>] [--smoke-file <FILE>] [--dry-run] [--apply]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app with the default migration binding | required |
-| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
-| `--database <REF>` | bound database name or ID |  |
-| `--seed-file <FILE>` | local SQL file with synthetic fixtures |  |
-| `--smoke-file <FILE>` | local SQL file with an app-specific boolean assertion |  |
-| `--dry-run` | preview the setup (default) |  |
-| `--apply` | create the planned files in the checkout |  |
-
-Examples:
-
-```sh
-gregale postgres migration init --app checkout --root apps/checkout --dry-run --json
-```
-
-Requires postgres:read and access to the app. Apply creates missing files and reuses matching existing files. The JSON plan lists file actions and any missing inputs.
-
-#### postgres migration preflight
-
-Check committed PostgreSQL rehearsal inputs locally
-
-`gregale postgres migration preflight --base-ref <REF> [--head-ref <REF>] [--app <SLUG>] [--root <DIR>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--base-ref <REF>` | local Git ref for the deployed base commit | required |
-| `--head-ref <REF>` | local Git ref for the candidate commit (default HEAD) |  |
-| `--app <SLUG>` | app slug to include in the report |  |
-| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
-
-Examples:
-
-```sh
-gregale postgres migration preflight --app checkout --base-ref origin/main --head-ref HEAD --json
-```
-
-Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable.
-
-#### postgres migration run
-
-Start a managed PostgreSQL migration rehearsal (preview)
-
-`gregale postgres migration run --app <SLUG> --plan <FILE> [--wait] [--wait-timeout <DURATION>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app that owns the migration binding | required |
-| `--plan <FILE>` | SQL rehearsal plan with an explicit attempt ID | required |
-| `--wait` | wait for the verdict and exit 1 if the rehearsal fails |  |
-| `--wait-timeout <DURATION>` | maximum wait with --wait (default 76m) |  |
-
-Examples:
-
-```sh
-gregale postgres migration run --app checkout --plan rehearsal.json --wait --json
-```
-
-#### postgres migration status
-
-Read PostgreSQL migration rehearsal status
-
-`gregale postgres migration status [--app <SLUG>] [--pr <NUMBER>] [--report <FILE>] [--repo <OWNER/REPO>] [--base-sha <SHA>] [--head-sha <SHA>] [--require-pass] [--wait] [--timeout <DURATION>] [run-id]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app that owns the managed rehearsal |  |
-| `--pr <NUMBER>` | read the current managed rehearsal for a GitHub pull request |  |
-| `--report <FILE>` | read a downloaded or locally generated report.json |  |
-| `--repo <OWNER/REPO>` | GitHub repository used to download the report (defaults to the current repository) |  |
-| `--base-sha <SHA>` | expected full base commit SHA (paired with --head-sha) |  |
-| `--head-sha <SHA>` | expected full candidate commit SHA (paired with --base-sha) |  |
-| `--require-pass` | exit 1 unless retained evidence passes for the exact PR commit pair |  |
-| `--wait` | poll pending PR evidence with --require-pass |  |
-| `--timeout <DURATION>` | maximum wait with --wait (default 5m) |  |
-
-Examples:
-
-```sh
-gregale postgres migration status --app checkout --pr 42 --json
-gregale postgres migration status --app checkout --pr 42 --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --require-pass --wait --timeout 5m --json
-gregale postgres migration status 123456.1 --repo acme/orders --json
-```
-
-Use --app and --pr together without a run ID to read the current commit pair. Use --app with a run ID for managed evidence, RUN.ATTEMPT for GitHub artifacts, or --report for a local report.
-
-A successful read exits 0 by default. For CI, --require-pass needs --app, --pr, --base-sha and --head-sha. JSON includes readiness.passed, readiness.status and readiness.code.
-
-With --wait, poll only while readiness is pending. A timeout exits 3 and JSON includes wait.code=rehearsal_wait_timeout alongside the last observed status.
 
 ### postgres delete
 
@@ -5374,95 +5489,6 @@ With --switch the app moves to the copy without changing its code: it stops serv
 Writes after the restore point stay only in the source database, which keeps every write.
 
 Follow or cancel the switch with `gregale release rollback status &lt;app&gt; &lt;switch-id&gt;`.
-
-### postgres restore-drill-run
-
-Restore and check a temporary PostgreSQL copy
-
-`gregale postgres restore-drill-run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
-| `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
-| `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
-| `--wait` | wait for the check and cleanup to finish |  |
-| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
-| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill-run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
-```
-
-Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
-
-Reuse the run ID with the same restore point and table check to retry safely.
-
-### postgres restore-drill-status
-
-Read PostgreSQL restore drill progress
-
-`gregale postgres restore-drill-status <database> <run_id>`
-
-### postgres restore-drill-list
-
-List restore drill attempts, newest recorded first
-
-`gregale postgres restore-drill-list [--limit <N>] [--cursor <UUID>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--limit <N>` | page size from 1 to 100 (default 20) |  |
-| `--cursor <UUID>` | next_cursor from the previous page for this database |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill-list orders --json
-```
-
-### postgres restore-drill-check
-
-Check restore drill freshness for CI
-
-`gregale postgres restore-drill-check --max-age <DURATION> <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
-
-Examples:
-
-```sh
-gregale postgres restore-drill-check orders --max-age 7d --json
-```
-
-Reads recorded evidence and leaves the database idle.
-
-Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
-
-### postgres restore-drill-plan
-
-Preview restore drill eligibility and branch capacity
-
-`gregale postgres restore-drill-plan [--point-in-time <RFC3339>] [--expect-table <SCHEMA.TABLE>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--point-in-time <RFC3339>` | restore point to validate (defaults to a suggested point) |  |
-| `--expect-table <SCHEMA.TABLE>` | table the future drill should check |  |
-
-Examples:
-
-```sh
-gregale postgres restore-drill-plan orders --expect-table public.orders --json
-```
-
-Reads provider and catalog metadata and leaves the database idle.
-
-Read status and command_args to act on the plan.
 
 ### postgres branch
 

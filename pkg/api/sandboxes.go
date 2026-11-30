@@ -926,9 +926,6 @@ type SandboxActionList struct {
 	NextBefore int                    `json:"next_before,omitempty"`
 }
 
-// SandboxActionWaitMaxSec bounds GET …/actions/{seq}?wait=.
-const SandboxActionWaitMaxSec = 30
-
 // CodeSandboxNotBrowser: a browser action on a session created without
 // browser: true. CodeSandboxAgentBrowser: an HTTP API action on a session
 // gregale_browser opened, which belongs to its agent thread

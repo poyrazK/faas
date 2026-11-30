@@ -70,7 +70,7 @@ func appNetworkCLISubcommand() cliSub {
 	return cliSub{Name: "network", Short: "Inspect networking or manage private-network attachments", Subcommands: []cliSub{
 		{Name: "show", Short: "Show network configuration and captured upstream telemetry"},
 		{Name: "doctor", Short: "Check observed network health without sending probe traffic"},
-		{Name: "blocked", Short: "List outbound connections the egress policy blocked, with why and how to allow each", Flags: []cliFlag{
+		{Name: "blocked", Short: "List blocked outbound connections, with why and how to allow each", Flags: []cliFlag{
 			{Name: "since", Short: "how far back to look (1h, 24h, 7d; at most 7d)", Value: "DURATION"},
 			{Name: "limit", Short: "most destinations to list (1..200)", Value: "N"},
 		}},

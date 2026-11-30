@@ -1432,20 +1432,24 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 
 -- name: InsertSandboxAPIAction :one
 -- ADR-20261128180713 §3: the HTTP API records an action as the session's
--- next, once per Idempotency-Key, while the session is live. A session
--- that ended inserts nothing (no row, like a repeat).
+-- next, once per Idempotency-Key, while the session is live and has fewer
+-- than max_actions. Seqs run 1..n, so the next seq past max_actions is
+-- the cap, checked in the same statement that takes the seq: two actions
+-- racing for the last one cannot both pass. A session that ended or is
+-- full inserts nothing (no row, like a repeat).
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
-SELECT sb.id, sb.account_id,
-  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sb.id), 0) + 1,
+SELECT sb.id, sb.account_id, n.next_seq,
   sqlc.arg(kind)::text, sqlc.arg(args)::jsonb, sqlc.arg(idempotency_key)::text
  FROM sandbox_sessions sb
+ CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
+ AND n.next_seq <= sqlc.arg(max_actions)::integer
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 
 -- name: SandboxActionByIdempotencyKey :one
-SELECT id::text AS id, seq, kind FROM sandbox_actions
+SELECT id::text AS id, seq, kind, args FROM sandbox_actions
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  AND idempotency_key = sqlc.arg(idempotency_key)::text;
 
