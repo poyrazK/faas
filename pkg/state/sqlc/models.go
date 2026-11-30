@@ -9982,6 +9982,29 @@ type ManagedPostgresLiveLoginAttempt struct {
 	AttemptedAt pgtype.Timestamptz
 }
 
+type ManagedPostgresMigrationRehearsal struct {
+	AccountID           pgtype.UUID
+	AppID               pgtype.UUID
+	RunID               pgtype.UUID
+	DatabaseID          pgtype.UUID
+	SourceDatabaseID    pgtype.UUID
+	BaseSha             string
+	HeadSha             string
+	RequestSha256       string
+	Plan                []byte
+	Status              string
+	Step                string
+	Code                string
+	Sqlstate            string
+	BaseSmoke           []byte
+	HeadSmoke           []byte
+	CreatedAt           pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+	CleanupAfter        pgtype.Timestamptz
+	CleanedAt           pgtype.Timestamptz
+	TestedPostgresMajor int16
+}
+
 // Cumulative managed PostgreSQL overage charge delivered per billing provider, usage subject and UTC month; written only by apid (ADR-20261031110037).
 type ManagedPostgresOverageDelivery struct {
 	Provider                  string
@@ -10035,6 +10058,25 @@ type ManagedPostgresPlanExcessNotice struct {
 	ReminderMailIntentID pgtype.UUID
 }
 
+type ManagedPostgresRehearsalPullRequest struct {
+	AppID             pgtype.UUID
+	BindingID         pgtype.UUID
+	PrNumber          int64
+	BaseSha           string
+	HeadSha           string
+	AttemptID         pgtype.UUID
+	OptedIn           bool
+	Status            string
+	Code              string
+	Published         string
+	NextPollAt        pgtype.Timestamptz
+	LeaseID           pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+	AttemptNamespace  pgtype.UUID
+	WakeVersion       int64
+	AttemptGeneration int64
+}
+
 type ManagedPostgresResize struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -10055,6 +10097,30 @@ type ManagedPostgresResize struct {
 	ErrorCode               pgtype.Text
 	Automatic               bool
 	AutoGrowIdleAt          pgtype.Timestamptz
+}
+
+type ManagedPostgresRestoreDrill struct {
+	SourceDatabaseID         pgtype.UUID
+	RunID                    pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	PolicySubjectID          pgtype.UUID
+	TargetDatabaseID         pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+	SourceResourceID         string
+	PointInTime              pgtype.Timestamptz
+	ExpectTable              string
+	Status                   string
+	Step                     string
+	Code                     string
+	CreatedAt                pgtype.Timestamptz
+	ExpiresAt                pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	CheckedAt                pgtype.Timestamptz
+	CleanedAt                pgtype.Timestamptz
+	LeaseToken               pgtype.UUID
+	LeaseUntil               pgtype.Timestamptz
 }
 
 type ManagedPostgresRestoreProof struct {

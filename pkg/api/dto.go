@@ -2110,8 +2110,13 @@ const (
 	AppDeploymentAvailabilityMissing AppDeploymentAvailability = "no_live_deployment"
 )
 
+// AppResourcePlanHeader identifies the plan that governs an authorized app.
+const AppResourcePlanHeader = "X-Gregale-Resource-Plan"
+
 // AppResponse is an app as returned by the API.
 type AppResponse struct {
+	// ResourcePlan comes from the app detail response header on reads.
+	ResourcePlan              Plan   `json:"-"`
 	ServiceBindingFingerprint string `json:"service_binding_fingerprint,omitempty"`
 	ID                        string `json:"id"`
 	Slug                      string `json:"slug"`

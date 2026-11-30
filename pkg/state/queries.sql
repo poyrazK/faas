@@ -8557,6 +8557,7 @@ FOR UPDATE OF b;
 -- name: GetManagedPostgresCustomerDatabase :one
 SELECT d.* FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -8570,6 +8571,7 @@ WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
 -- name: ListManagedPostgresCustomerDatabases :many
 SELECT d.* FROM managed_postgres_databases d
 WHERE (CASE WHEN sqlc.narg(owner_org_id)::uuid IS NULL THEN d.account_id=$1 ELSE d.org_id=sqlc.narg(owner_org_id)::uuid END) AND d.state<>'deleted' AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -8584,6 +8586,7 @@ ORDER BY d.created_at,d.id;
 -- name: LockManagedPostgresCustomerDatabase :one
 SELECT d.id FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -17219,6 +17222,10 @@ WHERE clone_resource_role='target' AND (state IN ('deleting','updating') OR (sql
     AND (lease_until IS NULL OR lease_until<=sqlc.arg(at)::timestamptz)
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_snapshot_restores r WHERE r.adopted_database_id=managed_postgres_databases.id AND r.state<>'deleted')
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=managed_postgres_databases.id AND c.state<>'retired')
+    -- Active drills reconcile their copies separately. The branch TTL still
+    -- lets the ordinary lifecycle finish an overdue purge as a backstop.
+    AND NOT EXISTS(SELECT 1 FROM managed_postgres_restore_drills r
+        WHERE r.target_database_id=managed_postgres_databases.id AND r.step<>'complete' AND managed_postgres_databases.expires_at>sqlc.arg(at)::timestamptz)
 ORDER BY CASE WHEN state='deleting' AND purge_after>sqlc.arg(at)::timestamptz AND last_error_code='deletion_hold_pending'
     THEN updated_at ELSE retry_at END,id LIMIT sqlc.arg(row_limit)::integer;
 
@@ -23716,6 +23723,101 @@ WHERE managed_postgres_restore_verifications.account_id=EXCLUDED.account_id
 
 -- name: ReadManagedPostgresRestoreVerification :one
 SELECT * FROM managed_postgres_restore_verifications WHERE account_id=$1 AND database_id=$2;
+
+-- name: InsertManagedPostgresRestoreDrill :execrows
+INSERT INTO managed_postgres_restore_drills(source_database_id,run_id,account_id,org_id,policy_subject_id,target_database_id,
+    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,created_at,expires_at,retry_at)
+SELECT d.id,sqlc.arg(run_id),d.account_id,d.org_id,sqlc.arg(policy_subject_id),sqlc.arg(target_database_id),
+    d.backend_id,d.backend_fingerprint,sqlc.arg(source_resource_id),sqlc.arg(point_in_time),sqlc.arg(expect_table),
+    statement_timestamp(),statement_timestamp()+interval '1 hour',statement_timestamp()
+FROM managed_postgres_databases d
+WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AND d.org_id=sqlc.arg(org_id)
+  AND d.state='ready' AND d.backend_id=sqlc.arg(source_backend_id) AND d.backend_fingerprint=sqlc.arg(source_backend_fingerprint)
+  AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=sqlc.arg(source_resource_id)
+ON CONFLICT (source_database_id,run_id) DO NOTHING;
+
+-- name: CountOutstandingManagedPostgresRestoreDrills :one
+SELECT count(*) FROM managed_postgres_restore_drills
+WHERE policy_subject_id=$1 AND step<>'complete';
+
+-- name: ReadManagedPostgresRestoreDrill :one
+SELECT * FROM managed_postgres_restore_drills
+WHERE source_database_id=$1 AND run_id=$2 AND account_id=$3 AND org_id=$4;
+
+-- name: ListManagedPostgresRestoreDrills :many
+SELECT sqlc.embed(r), COALESCE(
+    d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+    AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id, false
+)::boolean AS matches_current_source
+FROM managed_postgres_restore_drills r
+JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+WHERE r.source_database_id=sqlc.arg(source_database_id) AND r.account_id=sqlc.arg(account_id) AND r.org_id=sqlc.arg(org_id)
+  AND (sqlc.narg(before_at)::timestamptz IS NULL OR
+       (r.created_at,r.run_id)<(sqlc.narg(before_at)::timestamptz,sqlc.narg(before_run_id)::uuid))
+ORDER BY r.created_at DESC,r.run_id DESC LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: ClaimManagedPostgresRestoreDrill :one
+WITH next_run AS (
+    SELECT source_database_id, run_id FROM managed_postgres_restore_drills
+    WHERE step<>'complete' AND retry_at<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
+    ORDER BY retry_at,source_database_id,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE managed_postgres_restore_drills r
+SET lease_token=sqlc.arg(lease_token), lease_until=statement_timestamp()+interval '2 minutes'
+FROM next_run WHERE r.source_database_id=next_run.source_database_id AND r.run_id=next_run.run_id
+RETURNING r.*;
+
+-- name: SaveManagedPostgresRestoreDrill :execrows
+UPDATE managed_postgres_restore_drills
+SET status=sqlc.arg(status),step=sqlc.arg(step),code=sqlc.arg(code),
+    checked_at=sqlc.narg(checked_at),cleaned_at=sqlc.narg(cleaned_at),
+    retry_at=CASE WHEN sqlc.arg(deferred)::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
+    lease_token=NULL,lease_until=NULL
+WHERE source_database_id=sqlc.arg(source_database_id) AND run_id=sqlc.arg(run_id)
+  AND lease_token=sqlc.arg(lease_token) AND lease_until>statement_timestamp();
+
+-- name: ReadManagedPostgresRestoreDrillSummary :many
+WITH current_runs AS NOT MATERIALIZED (
+    SELECT r.* FROM managed_postgres_restore_drills r
+    JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+    WHERE r.source_database_id=sqlc.arg(source_database_id) AND r.account_id=sqlc.arg(account_id) AND r.org_id=sqlc.arg(org_id)
+      AND d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+      AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id
+), selected AS (
+    (SELECT 'attempt'::text AS kind, run_id FROM current_runs ORDER BY created_at DESC,run_id DESC LIMIT 1)
+    UNION ALL
+    (SELECT 'success'::text AS kind, run_id FROM current_runs WHERE status='passed' ORDER BY checked_at DESC,run_id DESC LIMIT 1)
+)
+SELECT selected.kind::text AS kind, sqlc.embed(r)
+FROM selected JOIN managed_postgres_restore_drills r ON r.source_database_id=sqlc.arg(source_database_id) AND r.run_id=selected.run_id;
+
+-- name: ReadLatestManagedPostgresRestoreVerification :one
+SELECT d.id AS target_database_id, d.state AS target_state, v.point_in_time, v.verified_at
+FROM managed_postgres_databases source
+JOIN managed_postgres_databases d ON d.restore_source_database_id=source.id
+JOIN managed_postgres_restore_verifications v ON v.database_id=d.id
+WHERE source.id=sqlc.arg(source_database_id)::uuid AND source.account_id=sqlc.arg(account_id)::uuid
+  AND source.org_id IS NOT DISTINCT FROM sqlc.narg(source_org_id)::uuid
+  AND d.account_id=source.account_id AND d.org_id IS NOT DISTINCT FROM source.org_id
+  AND v.account_id=d.account_id
+  AND v.backend_id=source.backend_id AND v.backend_id=d.backend_id
+  AND v.backend_fingerprint=source.backend_fingerprint AND v.backend_fingerprint=d.backend_fingerprint
+  AND v.source_resource_id=COALESCE(NULLIF(source.data_resource_id,''),source.provider_resource_id)
+  AND v.source_resource_id=d.restore_source_resource_id AND v.point_in_time=d.restore_point_in_time
+  AND v.provider_resource_id=d.provider_resource_id
+  AND d.clone_resource_role='target'
+  AND d.name <> 'restore-drill-' || replace(d.id::text,'-','')
+  AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired')
+  AND (d.environment_clone_operation_id IS NULL OR EXISTS (
+        SELECT 1 FROM project_environment_clone_operations o
+        WHERE o.id=d.environment_clone_operation_id AND o.account_id=d.account_id AND o.status='ready'
+          AND EXISTS (SELECT 1 FROM project_environments e JOIN projects p ON p.id=e.project_id
+              WHERE e.project_id=o.project_id AND e.slug=o.target_environment AND p.account_id=d.account_id)
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(o.resources) r
+              WHERE r->>'kind' IN ('postgres','managed_postgres') AND r->>'source_id'=d.restore_source_database_id::text
+                AND r->>'target_id'=d.id::text AND r->>'status'='ready')))
+ORDER BY v.verified_at DESC, d.id DESC
+LIMIT 1;
 
 -- name: ValidateManagedPostgresSnapshotCreationIntent :one
 SELECT o.account_id FROM project_environment_clone_postgres_snapshots s JOIN project_environment_clone_operations o ON o.id=s.operation_id

@@ -89,6 +89,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.ErrCapacity("could not resolve environment deployment availability"))
 			return
 		}
+		w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -109,6 +110,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if stats := reads.buildCache; stats.Eligible > 0 {
 		resp.BuildCacheHitRatePct = float64(stats.Hits) * 100 / float64(stats.Eligible)
 	}
+	w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 	writeJSON(w, http.StatusOK, withParkedDeployment(resp, reads.parked))
 }
 

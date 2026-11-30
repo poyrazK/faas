@@ -6870,6 +6870,47 @@ func (q *Queries) ClaimManagedPostgresResize(ctx context.Context, db DBTX, arg C
 	return i, err
 }
 
+const claimManagedPostgresRestoreDrill = `-- name: ClaimManagedPostgresRestoreDrill :one
+WITH next_run AS (
+    SELECT source_database_id, run_id FROM managed_postgres_restore_drills
+    WHERE step<>'complete' AND retry_at<=statement_timestamp() AND (lease_until IS NULL OR lease_until<=statement_timestamp())
+    ORDER BY retry_at,source_database_id,run_id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE managed_postgres_restore_drills r
+SET lease_token=$1, lease_until=statement_timestamp()+interval '2 minutes'
+FROM next_run WHERE r.source_database_id=next_run.source_database_id AND r.run_id=next_run.run_id
+RETURNING r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+`
+
+func (q *Queries) ClaimManagedPostgresRestoreDrill(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (ManagedPostgresRestoreDrill, error) {
+	row := db.QueryRow(ctx, claimManagedPostgresRestoreDrill, leaseToken)
+	var i ManagedPostgresRestoreDrill
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.RunID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.TargetDatabaseID,
+		&i.SourceBackendID,
+		&i.SourceBackendFingerprint,
+		&i.SourceResourceID,
+		&i.PointInTime,
+		&i.ExpectTable,
+		&i.Status,
+		&i.Step,
+		&i.Code,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RetryAt,
+		&i.CheckedAt,
+		&i.CleanedAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
 const claimManagedPostgresScheduledDelete = `-- name: ClaimManagedPostgresScheduledDelete :one
 UPDATE managed_postgres_databases SET state='deleting',purge_after=$1::timestamptz,
     lease_token=$2::text,lease_until=$3::timestamptz,attempt_count=0,
@@ -12033,6 +12074,18 @@ type CountOpenUploadSessionsByAccountAppParams struct {
 // Hits the partial index upload_sessions_account_open_idx.
 func (q *Queries) CountOpenUploadSessionsByAccountApp(ctx context.Context, db DBTX, arg CountOpenUploadSessionsByAccountAppParams) (int64, error) {
 	row := db.QueryRow(ctx, countOpenUploadSessionsByAccountApp, arg.Column1, arg.AppSlug)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOutstandingManagedPostgresRestoreDrills = `-- name: CountOutstandingManagedPostgresRestoreDrills :one
+SELECT count(*) FROM managed_postgres_restore_drills
+WHERE policy_subject_id=$1 AND step<>'complete'
+`
+
+func (q *Queries) CountOutstandingManagedPostgresRestoreDrills(ctx context.Context, db DBTX, policySubjectID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countOutstandingManagedPostgresRestoreDrills, policySubjectID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -17691,6 +17744,10 @@ WHERE clone_resource_role='target' AND (state IN ('deleting','updating') OR ($1:
     AND (lease_until IS NULL OR lease_until<=$2::timestamptz)
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_snapshot_restores r WHERE r.adopted_database_id=managed_postgres_databases.id AND r.state<>'deleted')
     AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=managed_postgres_databases.id AND c.state<>'retired')
+    -- Active drills reconcile their copies separately. The branch TTL still
+    -- lets the ordinary lifecycle finish an overdue purge as a backstop.
+    AND NOT EXISTS(SELECT 1 FROM managed_postgres_restore_drills r
+        WHERE r.target_database_id=managed_postgres_databases.id AND r.step<>'complete' AND managed_postgres_databases.expires_at>$2::timestamptz)
 ORDER BY CASE WHEN state='deleting' AND purge_after>$2::timestamptz AND last_error_code='deletion_hold_pending'
     THEN updated_at ELSE retry_at END,id LIMIT $4::integer
 `
@@ -30088,6 +30145,7 @@ func (q *Queries) GetManagedPostgresAccountingReconciliation(ctx context.Context
 const getManagedPostgresCustomerDatabase = `-- name: GetManagedPostgresCustomerDatabase :one
 SELECT d.id, d.account_id, d.name, d.region, d.postgres_major, d.service_class, d.availability, d.scale_to_zero, d.storage_limit_bytes, d.restore_window_seconds, d.backend_id, d.backend_fingerprint, d.provider_resource_id, d.state, d.desired_generation, d.observed_generation, d.last_error_code, d.lease_token, d.lease_until, d.created_at, d.updated_at, d.deleted_at, d.attempt_count, d.retry_at, d.restore_source_database_id, d.restore_source_resource_id, d.restore_point_in_time, d.cutover_id, d.environment_clone_operation_id, d.data_resource_id, d.clone_resource_role, d.accounting_required, d.org_id, d.purge_after, d.restore_slot_until, d.labels, d.previews, d.preview_source_database_id, d.preview_environment_id, d.preview_pr_number, d.expires_at, d.data_api_inspection_revision, d.recovery_region, d.restore_from_recovery, d.restore_recovery_timeline FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -37677,6 +37735,53 @@ func (q *Queries) InsertManagedPostgresResize(ctx context.Context, db DBTX, arg 
 		&i.AutoGrowIdleAt,
 	)
 	return i, err
+}
+
+const insertManagedPostgresRestoreDrill = `-- name: InsertManagedPostgresRestoreDrill :execrows
+INSERT INTO managed_postgres_restore_drills(source_database_id,run_id,account_id,org_id,policy_subject_id,target_database_id,
+    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,created_at,expires_at,retry_at)
+SELECT d.id,$1,d.account_id,d.org_id,$2,$3,
+    d.backend_id,d.backend_fingerprint,$4,$5,$6,
+    statement_timestamp(),statement_timestamp()+interval '1 hour',statement_timestamp()
+FROM managed_postgres_databases d
+WHERE d.id=$7 AND d.account_id=$8 AND d.org_id=$9
+  AND d.state='ready' AND d.backend_id=$10 AND d.backend_fingerprint=$11
+  AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=$4
+ON CONFLICT (source_database_id,run_id) DO NOTHING
+`
+
+type InsertManagedPostgresRestoreDrillParams struct {
+	RunID                    pgtype.UUID
+	PolicySubjectID          pgtype.UUID
+	TargetDatabaseID         pgtype.UUID
+	SourceResourceID         string
+	PointInTime              pgtype.Timestamptz
+	ExpectTable              string
+	SourceDatabaseID         pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+}
+
+func (q *Queries) InsertManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg InsertManagedPostgresRestoreDrillParams) (int64, error) {
+	result, err := db.Exec(ctx, insertManagedPostgresRestoreDrill,
+		arg.RunID,
+		arg.PolicySubjectID,
+		arg.TargetDatabaseID,
+		arg.SourceResourceID,
+		arg.PointInTime,
+		arg.ExpectTable,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.SourceBackendID,
+		arg.SourceBackendFingerprint,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertManagedPostgresUsageImport = `-- name: InsertManagedPostgresUsageImport :exec
@@ -54684,6 +54789,7 @@ func (q *Queries) ListManagedPostgresAccountingCoverage(ctx context.Context, db 
 const listManagedPostgresCustomerDatabases = `-- name: ListManagedPostgresCustomerDatabases :many
 SELECT d.id, d.account_id, d.name, d.region, d.postgres_major, d.service_class, d.availability, d.scale_to_zero, d.storage_limit_bytes, d.restore_window_seconds, d.backend_id, d.backend_fingerprint, d.provider_resource_id, d.state, d.desired_generation, d.observed_generation, d.last_error_code, d.lease_token, d.lease_until, d.created_at, d.updated_at, d.deleted_at, d.attempt_count, d.retry_at, d.restore_source_database_id, d.restore_source_resource_id, d.restore_point_in_time, d.cutover_id, d.environment_clone_operation_id, d.data_resource_id, d.clone_resource_role, d.accounting_required, d.org_id, d.purge_after, d.restore_slot_until, d.labels, d.previews, d.preview_source_database_id, d.preview_environment_id, d.preview_pr_number, d.expires_at, d.data_api_inspection_revision, d.recovery_region, d.restore_from_recovery, d.restore_recovery_timeline FROM managed_postgres_databases d
 WHERE (CASE WHEN $2::uuid IS NULL THEN d.account_id=$1 ELSE d.org_id=$2::uuid END) AND d.state<>'deleted' AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -55361,6 +55467,83 @@ func (q *Queries) ListManagedPostgresReconciliationCoverage(ctx context.Context,
 			&i.ObservedAt,
 			&i.SourceDatabaseID,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedPostgresRestoreDrills = `-- name: ListManagedPostgresRestoreDrills :many
+SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, COALESCE(
+    d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+    AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id, false
+)::boolean AS matches_current_source
+FROM managed_postgres_restore_drills r
+JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+WHERE r.source_database_id=$1 AND r.account_id=$2 AND r.org_id=$3
+  AND ($4::timestamptz IS NULL OR
+       (r.created_at,r.run_id)<($4::timestamptz,$5::uuid))
+ORDER BY r.created_at DESC,r.run_id DESC LIMIT $6::integer
+`
+
+type ListManagedPostgresRestoreDrillsParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	BeforeAt         pgtype.Timestamptz
+	BeforeRunID      pgtype.UUID
+	RowLimit         int32
+}
+
+type ListManagedPostgresRestoreDrillsRow struct {
+	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
+	MatchesCurrentSource        bool
+}
+
+func (q *Queries) ListManagedPostgresRestoreDrills(ctx context.Context, db DBTX, arg ListManagedPostgresRestoreDrillsParams) ([]ListManagedPostgresRestoreDrillsRow, error) {
+	rows, err := db.Query(ctx, listManagedPostgresRestoreDrills,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.BeforeAt,
+		arg.BeforeRunID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedPostgresRestoreDrillsRow{}
+	for rows.Next() {
+		var i ListManagedPostgresRestoreDrillsRow
+		if err := rows.Scan(
+			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrill.RunID,
+			&i.ManagedPostgresRestoreDrill.AccountID,
+			&i.ManagedPostgresRestoreDrill.OrgID,
+			&i.ManagedPostgresRestoreDrill.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrill.TargetDatabaseID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendFingerprint,
+			&i.ManagedPostgresRestoreDrill.SourceResourceID,
+			&i.ManagedPostgresRestoreDrill.PointInTime,
+			&i.ManagedPostgresRestoreDrill.ExpectTable,
+			&i.ManagedPostgresRestoreDrill.Status,
+			&i.ManagedPostgresRestoreDrill.Step,
+			&i.ManagedPostgresRestoreDrill.Code,
+			&i.ManagedPostgresRestoreDrill.CreatedAt,
+			&i.ManagedPostgresRestoreDrill.ExpiresAt,
+			&i.ManagedPostgresRestoreDrill.RetryAt,
+			&i.ManagedPostgresRestoreDrill.CheckedAt,
+			&i.ManagedPostgresRestoreDrill.CleanedAt,
+			&i.ManagedPostgresRestoreDrill.LeaseToken,
+			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+			&i.MatchesCurrentSource,
 		); err != nil {
 			return nil, err
 		}
@@ -64204,6 +64387,7 @@ func (q *Queries) LockManagedPostgresBindingAppOwner(ctx context.Context, db DBT
 const lockManagedPostgresCustomerDatabase = `-- name: LockManagedPostgresCustomerDatabase :one
 SELECT d.id FROM managed_postgres_databases d
 WHERE d.account_id=$1 AND d.id=$2 AND d.clone_resource_role='target'
+  AND (d.restore_source_database_id IS NULL OR d.name <> 'restore-drill-' || replace(d.id::text,'-',''))
   AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired') AND (
     d.environment_clone_operation_id IS NULL OR EXISTS (
         SELECT 1 FROM project_environment_clone_operations o
@@ -90767,6 +90951,60 @@ func (q *Queries) ReadInvocationWorkEnvironmentDomain(ctx context.Context, db DB
 	return environment_id, err
 }
 
+const readLatestManagedPostgresRestoreVerification = `-- name: ReadLatestManagedPostgresRestoreVerification :one
+SELECT d.id AS target_database_id, d.state AS target_state, v.point_in_time, v.verified_at
+FROM managed_postgres_databases source
+JOIN managed_postgres_databases d ON d.restore_source_database_id=source.id
+JOIN managed_postgres_restore_verifications v ON v.database_id=d.id
+WHERE source.id=$1::uuid AND source.account_id=$2::uuid
+  AND source.org_id IS NOT DISTINCT FROM $3::uuid
+  AND d.account_id=source.account_id AND d.org_id IS NOT DISTINCT FROM source.org_id
+  AND v.account_id=d.account_id
+  AND v.backend_id=source.backend_id AND v.backend_id=d.backend_id
+  AND v.backend_fingerprint=source.backend_fingerprint AND v.backend_fingerprint=d.backend_fingerprint
+  AND v.source_resource_id=COALESCE(NULLIF(source.data_resource_id,''),source.provider_resource_id)
+  AND v.source_resource_id=d.restore_source_resource_id AND v.point_in_time=d.restore_point_in_time
+  AND v.provider_resource_id=d.provider_resource_id
+  AND d.clone_resource_role='target'
+  AND d.name <> 'restore-drill-' || replace(d.id::text,'-','')
+  AND NOT EXISTS(SELECT 1 FROM project_environment_clone_postgres_copy_targets c WHERE c.target_database_id=d.id AND c.state<>'retired')
+  AND (d.environment_clone_operation_id IS NULL OR EXISTS (
+        SELECT 1 FROM project_environment_clone_operations o
+        WHERE o.id=d.environment_clone_operation_id AND o.account_id=d.account_id AND o.status='ready'
+          AND EXISTS (SELECT 1 FROM project_environments e JOIN projects p ON p.id=e.project_id
+              WHERE e.project_id=o.project_id AND e.slug=o.target_environment AND p.account_id=d.account_id)
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(o.resources) r
+              WHERE r->>'kind' IN ('postgres','managed_postgres') AND r->>'source_id'=d.restore_source_database_id::text
+                AND r->>'target_id'=d.id::text AND r->>'status'='ready')))
+ORDER BY v.verified_at DESC, d.id DESC
+LIMIT 1
+`
+
+type ReadLatestManagedPostgresRestoreVerificationParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	SourceOrgID      pgtype.UUID
+}
+
+type ReadLatestManagedPostgresRestoreVerificationRow struct {
+	TargetDatabaseID pgtype.UUID
+	TargetState      string
+	PointInTime      pgtype.Timestamptz
+	VerifiedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) ReadLatestManagedPostgresRestoreVerification(ctx context.Context, db DBTX, arg ReadLatestManagedPostgresRestoreVerificationParams) (ReadLatestManagedPostgresRestoreVerificationRow, error) {
+	row := db.QueryRow(ctx, readLatestManagedPostgresRestoreVerification, arg.SourceDatabaseID, arg.AccountID, arg.SourceOrgID)
+	var i ReadLatestManagedPostgresRestoreVerificationRow
+	err := row.Scan(
+		&i.TargetDatabaseID,
+		&i.TargetState,
+		&i.PointInTime,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
 const readLifecycleAppOwner = `-- name: ReadLifecycleAppOwner :one
 SELECT account_id::text FROM apps WHERE id=$1::text::uuid
 `
@@ -91836,6 +92074,122 @@ func (q *Queries) ReadManagedPostgresResizeConflicts(ctx context.Context, db DBT
 	var i ReadManagedPostgresResizeConflictsRow
 	err := row.Scan(&i.UnfinishedBindings, &i.ReplicaBindings, &i.UnfinishedRestores)
 	return i, err
+}
+
+const readManagedPostgresRestoreDrill = `-- name: ReadManagedPostgresRestoreDrill :one
+SELECT source_database_id, run_id, account_id, org_id, policy_subject_id, target_database_id, source_backend_id, source_backend_fingerprint, source_resource_id, point_in_time, expect_table, status, step, code, created_at, expires_at, retry_at, checked_at, cleaned_at, lease_token, lease_until FROM managed_postgres_restore_drills
+WHERE source_database_id=$1 AND run_id=$2 AND account_id=$3 AND org_id=$4
+`
+
+type ReadManagedPostgresRestoreDrillParams struct {
+	SourceDatabaseID pgtype.UUID
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+func (q *Queries) ReadManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillParams) (ManagedPostgresRestoreDrill, error) {
+	row := db.QueryRow(ctx, readManagedPostgresRestoreDrill,
+		arg.SourceDatabaseID,
+		arg.RunID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i ManagedPostgresRestoreDrill
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.RunID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.TargetDatabaseID,
+		&i.SourceBackendID,
+		&i.SourceBackendFingerprint,
+		&i.SourceResourceID,
+		&i.PointInTime,
+		&i.ExpectTable,
+		&i.Status,
+		&i.Step,
+		&i.Code,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RetryAt,
+		&i.CheckedAt,
+		&i.CleanedAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
+const readManagedPostgresRestoreDrillSummary = `-- name: ReadManagedPostgresRestoreDrillSummary :many
+WITH current_runs AS NOT MATERIALIZED (
+    SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until FROM managed_postgres_restore_drills r
+    JOIN managed_postgres_databases d ON d.id=r.source_database_id AND d.account_id=r.account_id AND d.org_id=r.org_id
+    WHERE r.source_database_id=$1 AND r.account_id=$2 AND r.org_id=$3
+      AND d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
+      AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id
+), selected AS (
+    (SELECT 'attempt'::text AS kind, run_id FROM current_runs ORDER BY created_at DESC,run_id DESC LIMIT 1)
+    UNION ALL
+    (SELECT 'success'::text AS kind, run_id FROM current_runs WHERE status='passed' ORDER BY checked_at DESC,run_id DESC LIMIT 1)
+)
+SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+FROM selected JOIN managed_postgres_restore_drills r ON r.source_database_id=$1 AND r.run_id=selected.run_id
+`
+
+type ReadManagedPostgresRestoreDrillSummaryParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+type ReadManagedPostgresRestoreDrillSummaryRow struct {
+	Kind                        string
+	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
+}
+
+func (q *Queries) ReadManagedPostgresRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummaryParams) ([]ReadManagedPostgresRestoreDrillSummaryRow, error) {
+	rows, err := db.Query(ctx, readManagedPostgresRestoreDrillSummary, arg.SourceDatabaseID, arg.AccountID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadManagedPostgresRestoreDrillSummaryRow{}
+	for rows.Next() {
+		var i ReadManagedPostgresRestoreDrillSummaryRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrill.RunID,
+			&i.ManagedPostgresRestoreDrill.AccountID,
+			&i.ManagedPostgresRestoreDrill.OrgID,
+			&i.ManagedPostgresRestoreDrill.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrill.TargetDatabaseID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendFingerprint,
+			&i.ManagedPostgresRestoreDrill.SourceResourceID,
+			&i.ManagedPostgresRestoreDrill.PointInTime,
+			&i.ManagedPostgresRestoreDrill.ExpectTable,
+			&i.ManagedPostgresRestoreDrill.Status,
+			&i.ManagedPostgresRestoreDrill.Step,
+			&i.ManagedPostgresRestoreDrill.Code,
+			&i.ManagedPostgresRestoreDrill.CreatedAt,
+			&i.ManagedPostgresRestoreDrill.ExpiresAt,
+			&i.ManagedPostgresRestoreDrill.RetryAt,
+			&i.ManagedPostgresRestoreDrill.CheckedAt,
+			&i.ManagedPostgresRestoreDrill.CleanedAt,
+			&i.ManagedPostgresRestoreDrill.LeaseToken,
+			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readManagedPostgresRestoreVerification = `-- name: ReadManagedPostgresRestoreVerification :one
@@ -112471,6 +112825,46 @@ func (q *Queries) SaveManagedPostgresCutoverVerification(ctx context.Context, db
 		arg.Kid,
 		arg.ValueHash,
 		arg.Token,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveManagedPostgresRestoreDrill = `-- name: SaveManagedPostgresRestoreDrill :execrows
+UPDATE managed_postgres_restore_drills
+SET status=$1,step=$2,code=$3,
+    checked_at=$4,cleaned_at=$5,
+    retry_at=CASE WHEN $6::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
+    lease_token=NULL,lease_until=NULL
+WHERE source_database_id=$7 AND run_id=$8
+  AND lease_token=$9 AND lease_until>statement_timestamp()
+`
+
+type SaveManagedPostgresRestoreDrillParams struct {
+	Status           string
+	Step             string
+	Code             string
+	CheckedAt        pgtype.Timestamptz
+	CleanedAt        pgtype.Timestamptz
+	Deferred         bool
+	SourceDatabaseID pgtype.UUID
+	RunID            pgtype.UUID
+	LeaseToken       pgtype.UUID
+}
+
+func (q *Queries) SaveManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg SaveManagedPostgresRestoreDrillParams) (int64, error) {
+	result, err := db.Exec(ctx, saveManagedPostgresRestoreDrill,
+		arg.Status,
+		arg.Step,
+		arg.Code,
+		arg.CheckedAt,
+		arg.CleanedAt,
+		arg.Deferred,
+		arg.SourceDatabaseID,
+		arg.RunID,
+		arg.LeaseToken,
 	)
 	if err != nil {
 		return 0, err
