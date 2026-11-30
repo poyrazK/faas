@@ -33120,6 +33120,30 @@ paths:
         '422': { $ref: '#/components/responses/DeployFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/image-base:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getAppImageBase
+      summary: The layers of the app's latest uploaded local image.
+      description: |
+        Requires deploy:write or admin. Lists the manifest digest and layers of
+        the last OCI image archive committed for this app, so a redeploy can
+        upload only the layers it lacks with reuse_image_base. Only the
+        latest image is kept. Unavailable while local image deploys are off
+        for the account.
+      x-faas-key-scope: [admin, deploy:write]
+      responses:
+        '200':
+          description: The app's image base.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageBase'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/DeploymentForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/apps/{slug}/image-published:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -53483,7 +53507,10 @@ paths:
         to a terminal state. Server-side cap is 30s on paid plans, 5s
         on Free. Returns 503 (long_poll_timeout) when the cap elapses;
         the customer can immediately re-call /v1/invocations/{id}
-        to pick up the eventual result.
+        to pick up the eventual result. API keys require `apps:invoke`,
+        `deploy:write`, or `admin`. A result larger than 1 MiB minus
+        4 KiB is stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/GregaleRevision'
@@ -56759,7 +56786,11 @@ paths:
       description: |
         Enqueues an invocation row and returns immediately with the
         id. The customer polls /v1/invocations/{id} (or uses the
-        dashboard SSE) for the eventual row state.
+        dashboard SSE) for the eventual row state. API keys require
+        `apps:invoke`, `deploy:write`, or `admin`; polling
+        /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+        stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -56979,7 +57010,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendResponse' }
-        '403': { $ref: '#/components/responses/PlanQueueDepth' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -57011,7 +57041,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendBatchResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
-        '403': { $ref: '#/components/responses/PlanQueueDepth' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -57378,7 +57407,6 @@ paths:
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402': { $ref: '#/components/responses/PlanFeatureGated' }
-        '403': { $ref: '#/components/responses/PlanQueueDepth' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -79969,8 +79997,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueSendResponse'
-        '403':
-          $ref: '#/components/responses/PlanQueueDepth'
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
@@ -80012,8 +80038,6 @@ paths:
                 $ref: '#/components/schemas/QueueSendBatchResponse'
         '400':
           $ref: '#/components/responses/ValidationFailed'
-        '403':
-          $ref: '#/components/responses/PlanQueueDepth'
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
@@ -110143,7 +110167,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: { type: string, format: date-time }
@@ -116568,6 +116592,20 @@ components:
         deploy_options:
           { $ref: '#/components/schemas/UploadDeployOptions' }
 
+    ImageBase:
+      type: object
+      description: "The app's latest uploaded local image: its manifest digest and the layers a redeploy may leave out with reuse_image_base."
+      required: [manifest_digest, layers]
+      properties:
+        manifest_digest: { type: string }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [digest, size]
+            properties:
+              digest: { type: string }
+              size: { type: integer, format: int64 }
     UploadDeployOptions:
       type: object
       additionalProperties: false
@@ -116588,6 +116626,9 @@ components:
           type: string
           maxLength: 256
           description: "Informational name of the uploaded image, such as its local tag. Only valid with source_format oci_image_archive."
+        reuse_image_base:
+          type: boolean
+          description: "The upload leaves out layers the app's image base holds (GET /v1/apps/{slug}/image-base); commit rebuilds the full archive from them, or answers 409 image_base_changed when the base no longer has one. Only valid with source_format oci_image_archive."
         scope: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$', description: "Named environment scope applied when the upload is committed; omitted uses default." }
         source_url:
           { type: string, maxLength: 1024, description: "Informational repository provenance URL; never fetched by the API." }
@@ -135778,7 +135819,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: { type: [string, "null"], format: date-time }
@@ -135867,7 +135908,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
@@ -135902,7 +135943,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
@@ -161880,12 +161921,6 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
 
-    PlanQueueDepth:
-      description: 'code: plan_queue_depth — per-app queue at the plan''s MaxQueueDepth.'
-      content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
-
     PlanDelayedTasksCap:
       description: 'code: plan_delayed_tasks_cap — per-app delayed-task count at MaxDelayedTasksPerApp.'
       content:
@@ -161915,7 +161950,9 @@ components:
         429 application/problem+json response. Authentication throttling uses
         `auth_rate_limited`; plan and usage limits use their specific stable
         codes such as `plan_limit_concurrency`, `quota_exhausted` and
-        `profile_investigation_limit`.
+        `profile_investigation_limit`. A full queue or backlog answers
+        `plan_queue_depth`, `plan_queue_backlog_bytes` or
+        `plan_async_backlog` with `Retry-After`: it drains as consumers work.
       headers:
         Retry-After:
           schema: { type: integer, example: 60 }

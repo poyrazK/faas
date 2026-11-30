@@ -1308,6 +1308,12 @@ The response's `title` and `detail` describe the failure.
 
 See [Security](security.md).
 
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
+
 ### `image_egress_denied`
 
 HTTP 403 Forbidden · Egress denied
@@ -2706,13 +2712,13 @@ See [Authentication](auth.md#app-access-control).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 

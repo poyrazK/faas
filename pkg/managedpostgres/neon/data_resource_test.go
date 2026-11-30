@@ -17,7 +17,7 @@ func TestObservedDataResourceDoesNotFollowChangedDefault(t *testing.T) {
 	defaultChanged := false
 	rootDeleted := false
 	point := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-	provider = testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider = timestampForkProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/api/v2/projects/"+projectID)
 		switch {
 		case r.Method == http.MethodGet && path == "":
