@@ -735,6 +735,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres resize status", "postgres resize-status"},
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
+	// PR #8278's diagnosis, migration and restore-drill verbs: an incident is
+	// read with get, a migration preflight is a check, and restore drills are
+	// one noun with the standard verbs.
+	{"postgres incident get", "postgres incident"},
+	{"postgres migration check", "postgres migration preflight"},
+	{"postgres restore-drill run", "postgres restore-drill-run"},
+	{"postgres restore-drill status", "postgres restore-drill-status"},
+	{"postgres restore-drill list", "postgres restore-drill-list"},
+	{"postgres restore-drill check", "postgres restore-drill-check"},
+	{"postgres restore-drill plan", "postgres restore-drill-plan"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.

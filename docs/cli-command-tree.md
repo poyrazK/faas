@@ -581,10 +581,17 @@ touch them. The tables below map each earlier name.
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
 | `gregale postgres compute-policy-status` | `gregale postgres compute-policy status` |
 | `gregale postgres compute-policy` | `gregale postgres compute-policy set` |
+| `gregale postgres incident` | `gregale postgres incident get` |
+| `gregale postgres migration preflight` | `gregale postgres migration check` |
 | `gregale postgres overage` | `gregale postgres overage get` |
 | `gregale postgres overage` | `gregale postgres overage set` |
 | `gregale postgres previews` | `gregale postgres previews set` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
+| `gregale postgres restore-drill-check` | `gregale postgres restore-drill check` |
+| `gregale postgres restore-drill-list` | `gregale postgres restore-drill list` |
+| `gregale postgres restore-drill-plan` | `gregale postgres restore-drill plan` |
+| `gregale postgres restore-drill-run` | `gregale postgres restore-drill run` |
+| `gregale postgres restore-drill-status` | `gregale postgres restore-drill status` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
