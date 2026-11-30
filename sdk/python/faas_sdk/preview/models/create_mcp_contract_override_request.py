@@ -28,7 +28,7 @@ class CreateMCPContractOverrideRequest:
     uses it, or an unverified one late in its recovery window."""
     kind: CreateMCPContractOverrideRequestKind | Unset = UNSET
     """contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool
-    safety scan findings."""
+    safety scan findings; behavior admits failed behavior checks."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

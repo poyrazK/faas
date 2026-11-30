@@ -3504,6 +3504,11 @@ from .mcp_admission_evidence_outcome import MCPAdmissionEvidenceOutcome
 from .mcp_admission_evidence_version import MCPAdmissionEvidenceVersion
 from .mcp_admission_gateway import MCPAdmissionGateway
 from .mcp_admission_history_response import MCPAdmissionHistoryResponse
+from .mcp_behavior_result import MCPBehaviorResult
+from .mcp_behavior_result_code import MCPBehaviorResultCode
+from .mcp_behavior_result_kind import MCPBehaviorResultKind
+from .mcp_behavior_result_status import MCPBehaviorResultStatus
+from .mcp_behavior_run import MCPBehaviorRun
 from .mcp_catalog_monitor_config import MCPCatalogMonitorConfig
 from .mcp_catalog_monitor_config_baseline import MCPCatalogMonitorConfigBaseline
 from .mcp_catalog_monitor_config_request import MCPCatalogMonitorConfigRequest
@@ -3574,6 +3579,7 @@ from .mcp_instance_protocol_probe_response import MCPInstanceProtocolProbeRespon
 from .mcp_listing_install import MCPListingInstall
 from .mcp_listing_install_client_config import MCPListingInstallClientConfig
 from .mcp_listing_response import MCPListingResponse
+from .mcp_listing_response_behavior_checks import MCPListingResponseBehaviorChecks
 from .mcp_listing_tool import MCPListingTool
 from .mcp_policy_convergence_snapshot import MCPPolicyConvergenceSnapshot
 from .mcp_policy_convergence_snapshot_state import MCPPolicyConvergenceSnapshotState
@@ -5951,6 +5957,7 @@ from .put_managed_postgres_custom_role_request import PutManagedPostgresCustomRo
 from .put_managed_postgres_custom_role_request_default_for_item import PutManagedPostgresCustomRoleRequestDefaultForItem
 from .put_managed_postgres_custom_role_request_granted_to_item import PutManagedPostgresCustomRoleRequestGrantedToItem
 from .put_mcp_listing_request import PutMCPListingRequest
+from .put_mcp_listing_request_behavior_checks import PutMCPListingRequestBehaviorChecks
 from .put_mcp_listing_request_contract import PutMCPListingRequestContract
 from .put_operation_webhook_binding_request import PutOperationWebhookBindingRequest
 from .put_operation_webhook_binding_request_mode import PutOperationWebhookBindingRequestMode
@@ -11176,6 +11183,11 @@ __all__ = (
     "MCPAdmissionEvidenceVersion",
     "MCPAdmissionGateway",
     "MCPAdmissionHistoryResponse",
+    "MCPBehaviorResult",
+    "MCPBehaviorResultCode",
+    "MCPBehaviorResultKind",
+    "MCPBehaviorResultStatus",
+    "MCPBehaviorRun",
     "MCPCatalogMonitorConfig",
     "MCPCatalogMonitorConfigBaseline",
     "MCPCatalogMonitorConfigRequest",
@@ -11246,6 +11258,7 @@ __all__ = (
     "MCPListingInstall",
     "MCPListingInstallClientConfig",
     "MCPListingResponse",
+    "MCPListingResponseBehaviorChecks",
     "MCPListingTool",
     "MCPOAuthRetirement",
     "MCPOAuthRetirementAction",
@@ -13451,6 +13464,7 @@ __all__ = (
     "PutManagedPostgresCustomRoleRequestDefaultForItem",
     "PutManagedPostgresCustomRoleRequestGrantedToItem",
     "PutMCPListingRequest",
+    "PutMCPListingRequestBehaviorChecks",
     "PutMCPListingRequestContract",
     "PutOperationWebhookBindingRequest",
     "PutOperationWebhookBindingRequestMode",
