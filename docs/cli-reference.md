@@ -3486,7 +3486,7 @@ Set a sealed secret
 | `--class <CLASS>` | retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class | one of `persistent` · `ephemeral` |
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
-| `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list) |  |
+| `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
 
 Examples:
 
@@ -3501,9 +3501,9 @@ gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
 
 ### env unset
 
-Remove named sealed secrets (alias: rm)
+Remove named secrets or plain variables (alias: rm)
 
-`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [--yes] [<KEY>...]`
+`gregale env unset [--dry-run] [--interactive] [--app <slug>] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--no-guard] [--purge-history] [--plain] [--yes] [<KEY>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3515,12 +3515,15 @@ Remove named sealed secrets (alias: rm)
 | `--wait-for-ack` | wait until every active authorized runtime confirms it removed the secret |  |
 | `--timeout <DURATION>` | maximum time to wait for runtime acknowledgements (requires --wait-for-ack) |  |
 | `--no-guard` | do not open a config guard for this change |  |
+| `--purge-history` | also delete the key&#39;s retained earlier values (kept 30 days for rollback), e.g. after a leak |  |
+| `--plain` | remove plain (readable) variables instead of sealed secrets |  |
 | `--yes` | accepted for scripts; removing named keys does not prompt |  |
 
 Examples:
 
 ```sh
 gregale env unset OLD_TOKEN UNUSED_KEY --dry-run
+gregale env unset --app my-api --plain LOG_LEVEL
 gregale env unset --app my-api --interactive
 gregale env unset --app my-api OLD_API_KEY
 gregale env unset --app my-api OLD_API_KEY --env staging
@@ -3561,7 +3564,7 @@ Delivery counts describe runtime-start delivery; runtime reload and application 
 
 Rotate a secret and optionally wait for runtime application
 
-`gregale env rotate [--dry-run] [--app <slug>] [--from-stdin] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [<KEY=VALUE>]`
+`gregale env rotate [--dry-run] [--app <slug>] [--from-stdin] [--env <SCOPE>] [--restart] [--wait-for-ack] [--timeout <DURATION>] [--undo] [<KEY=VALUE>|<KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3572,12 +3575,14 @@ Rotate a secret and optionally wait for runtime application
 | `--restart` | restart the app and apply the rotated secret now |  |
 | `--wait-for-ack` | wait until every active authorized runtime confirms it applied the secret; needs com.gregale.secret-reload-signal, even with --restart |  |
 | `--timeout <DURATION>` | maximum time to wait for application acknowledgements (requires --wait-for-ack) |  |
+| `--undo` | restore KEY&#39;s previous value from its retained history (kept 30 days) instead of setting a new one |  |
 
 Examples:
 
 ```sh
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m
+gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
 ### env audit
@@ -3792,9 +3797,9 @@ gregale env pull --app my-api --dry-run --json
 
 ### env push
 
-Push KEY=VALUE pairs to sealed secrets
+Push KEY=VALUE pairs as sealed secrets or plain variables
 
-`gregale env push [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--env <SCOPE>] [-f <PATH>] [--from-stdin] [--restart] [--secret-scan <MODE>] [--no-guard]`
+`gregale env push [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--env <SCOPE>] [-f <PATH>] [--from-stdin] [--restart] [--secret-scan <MODE>] [--no-guard] [--plain]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3808,16 +3813,19 @@ Push KEY=VALUE pairs to sealed secrets
 | `--restart` | restart app after applying changes (otherwise changes apply on next cold wake) |  |
 | `--secret-scan <MODE>` | scan pairs before pushing | one of `on` · `off` · `strict` · `source-tree` |
 | `--no-guard` | do not open a config guard for these changes |  |
+| `--plain` | store the pairs as readable, non-secret variables; refuses values that look like credentials |  |
 
 Examples:
 
 ```sh
 gregale env push --app my-api --dry-run
-printf 'LOG_LEVEL=info\n' | gregale env push --app my-api --from-stdin
+printf 'LOG_LEVEL=info\n' | gregale env push --app my-api --from-stdin --plain
 gregale env push --app my-api --restart
 ```
 
 Use --restart to apply them now.
+
+With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
 ### env diff
 
@@ -3875,7 +3883,33 @@ gregale env rollback 12 --app my-api
 gregale env rollback 12 --app my-api --yes
 ```
 
-Applied as one guarded change; differing secrets are listed, not restored.
+Applied as one guarded change. Secrets come back from sealed history (kept 30 days, 10 values per key); one no longer kept is listed, not restored.
+
+### env exec
+
+Run a local command with a non-production environment
+
+`gregale env exec [--app <slug>] [--env <NAME>] [--scope <NAME>] [--mfa-code <CODE>] <command> [arg...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <NAME>` | environment (defaults to linked project environment) |  |
+| `--scope <NAME>` | alias for --env |  |
+| `--mfa-code <CODE>` | current authenticator code (asked for in a terminal) |  |
+
+Examples:
+
+```sh
+gregale env exec --env development -- npm run dev
+gregale env exec --app api --env staging -- python manage.py shell
+```
+
+Sealed values are opened and merged over your shell&#39;s environment for the command only; nothing is written to disk.
+
+Production and protected environments are refused. Needs an owner or admin and a current authenticator code, asked for in a terminal.
+
+Each open is recorded in the account&#39;s security log; 30 opens per person per hour.
 
 
 ## domain

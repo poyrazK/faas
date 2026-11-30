@@ -33,6 +33,9 @@ class MCPContractResponse:
     probe_secret: str | Unset = UNSET
     baseline_tool_scan: MCPToolScan | Unset = UNSET
     """A deterministic tool safety scan of the tool, prompt and resource text clients' models read."""
+    behavior_checks: int | Unset = UNSET
+    """How many behavior checks each production candidate runs."""
+    behavior_checks_sha256: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +67,10 @@ class MCPContractResponse:
         if not isinstance(self.baseline_tool_scan, Unset):
             baseline_tool_scan = self.baseline_tool_scan.to_dict()
 
+        behavior_checks = self.behavior_checks
+
+        behavior_checks_sha256 = self.behavior_checks_sha256
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -82,6 +89,10 @@ class MCPContractResponse:
             field_dict["probe_secret"] = probe_secret
         if baseline_tool_scan is not UNSET:
             field_dict["baseline_tool_scan"] = baseline_tool_scan
+        if behavior_checks is not UNSET:
+            field_dict["behavior_checks"] = behavior_checks
+        if behavior_checks_sha256 is not UNSET:
+            field_dict["behavior_checks_sha256"] = behavior_checks_sha256
 
         return field_dict
 
@@ -130,6 +141,10 @@ class MCPContractResponse:
         else:
             baseline_tool_scan = MCPToolScan.from_dict(_baseline_tool_scan)
 
+        behavior_checks = d.pop("behavior_checks", UNSET)
+
+        behavior_checks_sha256 = d.pop("behavior_checks_sha256", UNSET)
+
         mcp_contract_response = cls(
             app=app,
             baseline_sha256=baseline_sha256,
@@ -140,6 +155,8 @@ class MCPContractResponse:
             baseline_deployment_id=baseline_deployment_id,
             probe_secret=probe_secret,
             baseline_tool_scan=baseline_tool_scan,
+            behavior_checks=behavior_checks,
+            behavior_checks_sha256=behavior_checks_sha256,
         )
 
         mcp_contract_response.additional_properties = d

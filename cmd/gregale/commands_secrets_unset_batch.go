@@ -60,7 +60,7 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 	}
 	for _, key := range keys {
 		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		row, err := client.UnsetSecretWithScopeAndStatus(readCtx, app, key, scope)
+		row, err := unsetSecretWithStatus(readCtx, client, app, key, scope)
 		cancel()
 		if err != nil {
 			receipt.UnconfirmedKey = key

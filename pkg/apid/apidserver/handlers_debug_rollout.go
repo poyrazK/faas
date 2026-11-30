@@ -239,5 +239,13 @@ func (s *server) debugStatusMemory(ctx context.Context, out *api.DebugStatusResp
 		s.log.Warn("debug status: memory pressure", "app_id", app.ID, "err", err)
 		return
 	}
-	out.MemoryPressure = apphealth.DebugMemory(pressure, recorded, acct.Plan, app.RAMMB, time.Now())
+	now := time.Now().UTC()
+	out.MemoryPressure = apphealth.DebugMemory(pressure, recorded, acct.Plan, app.RAMMB, now)
+	// ADR-20261107122928 amendment 8: a smaller ram_mb when the app's
+	// measured peak leaves most of it unused and it was not short of memory.
+	pressureRecent := recorded && now.Sub(pressure.LastAt) <= api.AppHealthMemoryPressureWindow
+	peak, awake := apphealth.ReadResourceEvidence(ctx, s.store, app.ID, now)
+	out.MemorySize = apphealth.DebugMemorySize(peak, pressureRecent, app.RAMMB)
+	// Amendment 9: how much of the last day it was awake, and why.
+	out.Awake = apphealth.DebugAwake(awake, app.Manifest.ExecutionMode)
 }

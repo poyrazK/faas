@@ -2458,7 +2458,8 @@ export class ConsumersService {
    * listing also serves an MCP registry server.json. The tools are
    * scanned for prompt injection; high-severity findings refuse the
    * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-   * unless scan_review_reason says why they are safe.
+   * unless scan_review_reason says why they are safe. behavior_checks
+   * stores example calls every production deploy must pass.
    *
    * @returns MCPListingResponse The published listing.
    * @throws ApiError
