@@ -5218,7 +5218,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
-		Short:   "Watch or take over a sandbox browser, and manage saved browser profiles",
+		Short:   "Watch or take over a sandbox browser, and manage its saved profiles",
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
@@ -6726,7 +6726,7 @@ var cliCommands = []cliCommand{
 				{Name: "scope", Short: "exact app binding scope (defaults to the linked environment or default)", Value: "SCOPE"},
 				{Name: "since", Short: "lookback such as 30m or 2h (default 30m)", Value: "DURATION"},
 			}, Notes: []string{"Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.", "Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status."},
-				Examples: []string{"gregale postgres incident orders --app checkout --since 30m --json"}},
+				Examples: []string{"gregale postgres incident get orders --app checkout --since 30m --json"}},
 			{Name: "capacity", Short: "Preview managed PostgreSQL connection demand", Subcommands: []cliSub{
 				{Name: "plan", Short: "Compare a proposed rollout with the database connection budget", Positionals: []string{"<database>"}, Flags: []cliFlag{
 					{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
@@ -6753,7 +6753,7 @@ var cliCommands = []cliCommand{
 					{Name: "app", Short: "app slug to include in the report", Value: "SLUG"},
 					{Name: "root", Short: "app source directory relative to the Git repository root (default .)", Value: "DIR"},
 				}, Notes: []string{"Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable."},
-					Examples: []string{"gregale postgres migration preflight --app checkout --base-ref origin/main --head-ref HEAD --json"}},
+					Examples: []string{"gregale postgres migration check --app checkout --base-ref origin/main --head-ref HEAD --json"}},
 				{Name: "run", Short: "Start a managed PostgreSQL migration rehearsal (preview)", Flags: []cliFlag{
 					{Name: "app", Short: "app that owns the migration binding", Value: "SLUG", Req: true},
 					{Name: "plan", Short: "SQL rehearsal plan with an explicit attempt ID", Value: "FILE", Req: true},
@@ -6942,21 +6942,21 @@ var cliCommands = []cliCommand{
 				{Name: "timeout", Short: "with --wait, how long to wait (default 10m)", Value: "DURATION"},
 				{Name: "poll-interval", Short: "with --wait, time between status reads (default 2s)", Value: "DURATION"},
 			}, Notes: []string{"Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.", "Reuse the run ID with the same restore point and table check to retry safely."},
-				Examples: []string{"gregale postgres restore-drill-run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json"}},
+				Examples: []string{"gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json"}},
 			{Name: "restore-drill-status", Short: "Read PostgreSQL restore drill progress", Positionals: []string{"<database>", "<run_id>"}},
 			{Name: "restore-drill-list", Short: "List restore drill attempts, newest recorded first", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "page size from 1 to 100 (default 20)", Value: "N"},
 				{Name: "cursor", Short: "next_cursor from the previous page for this database", Value: "UUID"},
-			}, Examples: []string{"gregale postgres restore-drill-list orders --json"}},
+			}, Examples: []string{"gregale postgres drill list orders --json"}},
 			{Name: "restore-drill-check", Short: "Check restore drill freshness for CI", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "max-age", Short: "maximum age of the latest drill's successful SQL check, such as 7d", Req: true, Value: "DURATION"},
 			}, Notes: []string{"Reads recorded evidence and leaves the database idle.", "Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked."},
-				Examples: []string{"gregale postgres restore-drill-check orders --max-age 7d --json"}},
+				Examples: []string{"gregale postgres drill check orders --max-age 7d --json"}},
 			{Name: "restore-drill-plan", Short: "Preview restore drill eligibility and branch capacity", Positionals: []string{"<database>"}, Flags: []cliFlag{
 				{Name: "point-in-time", Short: "restore point to validate (defaults to a suggested point)", Value: "RFC3339"},
 				{Name: "expect-table", Short: "table the future drill should check", Value: "SCHEMA.TABLE"},
 			}, Notes: []string{"Reads provider and catalog metadata and leaves the database idle.", "Read status and command_args to act on the plan."},
-				Examples: []string{"gregale postgres restore-drill-plan orders --expect-table public.orders --json"}},
+				Examples: []string{"gregale postgres drill plan orders --expect-table public.orders --json"}},
 			{Name: "branch", Short: "Make, list and delete copy-on-write branches of a database", Notes: []string{
 				"A branch is a restore: a new database that shares its source's storage until written to. `gregale postgres branch <database> <name>` is `branch create`.",
 				"It counts toward the plan's database limit like any restore, and may take the one restore slot past it.",
