@@ -509,6 +509,7 @@ const requestTelemetryExactPerBucket = 5
 func exactTelemetryRow(original, bucketed RequestTelemetryRow) RequestTelemetryRow {
 	original.EventID = bucketed.EventID
 	original.Count = bucketed.Count
+	original.LatencySumMS, original.LatencyMaxMS, original.latencyExact = bucketed.LatencySumMS, bucketed.LatencyMaxMS, bucketed.latencyExact
 	return original
 }
 
@@ -623,6 +624,10 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		row.EventID = uuid.New()
 	}
 	row.Count = normalizedRequestTelemetryCount(row.Count)
+	if !row.latencyExact {
+		latency := max(row.LatencyMS, 0)
+		row.LatencySumMS, row.LatencyMaxMS, row.latencyExact = int64(latency)*int64(row.Count), latency, true
+	}
 	if row.preserveExact {
 		return row, ""
 	}
@@ -682,6 +687,9 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 // mergeRequestTelemetry folds row into agg, a row of the same bucket.
 func mergeRequestTelemetry(agg *RequestTelemetryRow, row RequestTelemetryRow) {
 	agg.Count += row.Count
+	agg.LatencySumMS += row.LatencySumMS
+	agg.LatencyMaxMS = max(agg.LatencyMaxMS, row.LatencyMaxMS)
+	agg.latencyExact = agg.latencyExact && row.latencyExact
 	// First non-empty TraceID wins.
 	if agg.TraceID == "" && row.TraceID != "" {
 		agg.TraceID = row.TraceID

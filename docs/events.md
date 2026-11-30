@@ -306,15 +306,18 @@ repeats:
 
 | Header | Stays the same across | Use it to |
 |---|---|---|
-| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects. This is the key to store. |
-| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler. |
+| `x-gregale-event-id` | every delivery, retry and replay of the event, and a republish with the same id | Deduplicate side effects, together with the source. Ids are unique only within one source. |
+| `x-gregale-event-source`, `x-gregale-event-type` | every delivery | Route inside the handler; the source is part of the deduplication key. |
 | `x-gregale-event-subscription-id` | deliveries to this subscription | Tell apart two subscriptions of the same app that receive the same event. |
 | `x-gregale-event-acceptance-id` | deliveries of this accepted copy | Correlate with the publish receipt (`receipt_url`). A lost event that is published again gets a new one. |
 | `X-Faas-Invocation-Id` | retries of one delivery | Correlate with `gregale invocation` and logs. A recovery replay may run as a new invocation with a new id. |
 | `X-Faas-Invocation-Attempt` | nothing; it counts up from 1 on each retry | Log or back off; never deduplicate on it. |
 
-Deduplicate on `x-gregale-event-id` together with the subscription id when one
-app has several subscriptions to the same event. Record the id in the same
+Gregale identifies an event by its source and id, and a subscription with a
+source wildcard such as `billing.*` receives events from several sources, so
+two of them can use the same id. Deduplicate on `x-gregale-event-source` and
+`x-gregale-event-id` together, and add the subscription id when one app has
+several subscriptions to the same event. Record the key in the same
 transaction as the side effect, so a repeat finds it and stops.
 
 ### Settled receipt retention
