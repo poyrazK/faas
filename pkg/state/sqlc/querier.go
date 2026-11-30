@@ -3418,9 +3418,12 @@ type Querier interface {
 	InsertManagedPostgresRestoreDrill(ctx context.Context, db DBTX, arg InsertManagedPostgresRestoreDrillParams) (int64, error)
 	InsertManagedPostgresUsageImport(ctx context.Context, db DBTX, arg InsertManagedPostgresUsageImportParams) error
 	// One INFO sample of a cache (ADR-20261116192126 amendment 2).
-	// evicted_delta counts evictions since the last sample of the same Valkey
-	// run. reset marks the first sample of a run on a deployment that already
-	// had another run: Valkey restarted empty without a resize or update.
+	// evicted_delta counts evictions since the previous sample of the same
+	// Valkey run; the first sample of a run has no baseline and counts none, so
+	// a run's lifetime counter is never reported as fresh evictions. Gateway
+	// nodes can write out of order, so the run's next later sample is re-based
+	// on this one. reset marks the first sample of a run on a deployment that
+	// already had another run: Valkey restarted empty without a resize or update.
 	InsertManagedValkeyCacheSample(ctx context.Context, db DBTX, arg InsertManagedValkeyCacheSampleParams) (int64, error)
 	InsertMigrationAdmission(ctx context.Context, db DBTX, arg InsertMigrationAdmissionParams) (MigrationAdmission, error)
 	InsertMigrationRecovery(ctx context.Context, db DBTX, arg InsertMigrationRecoveryParams) error
@@ -5653,7 +5656,9 @@ type Querier interface {
 	// wakes can start one.
 	ManagedPostgresWakeWithAppApps(ctx context.Context, db DBTX) ([]pgtype.UUID, error)
 	// The cache alert metrics over [since, until]: the highest memory use, the
-	// evictions and the resets.
+	// evictions and the resets. Memory counts only the newest deployment's
+	// samples, so a resize clears a memory alert at once instead of after the
+	// window.
 	ManagedValkeyCacheWindowStats(ctx context.Context, db DBTX, arg ManagedValkeyCacheWindowStatsParams) (ManagedValkeyCacheWindowStatsRow, error)
 	ManagedWorkflowEffectAppScope(ctx context.Context, db DBTX, appID string) (ManagedWorkflowEffectAppScopeRow, error)
 	MarkAgentApprovalChannelsNotified(ctx context.Context, db DBTX, approvalID pgtype.UUID) error

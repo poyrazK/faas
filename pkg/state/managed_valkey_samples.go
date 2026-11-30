@@ -175,12 +175,22 @@ func (m *MemStore) RecordManagedValkeyCacheSample(_ context.Context, sample Mana
 			otherRunOnDeployment = true
 		}
 	}
-	base := int64(0)
+	// The first sample of a run has no baseline and counts no evictions.
 	if lastSameRun != nil {
-		base = lastSameRun.EvictedKeys
+		row.evictedDelta = max(sample.EvictedKeys-lastSameRun.EvictedKeys, 0)
 	}
-	row.evictedDelta = max(sample.EvictedKeys-base, 0)
 	row.reset = !sameRun && otherRunOnDeployment
+	// Re-base the run's next later sample on this one (out-of-order writes).
+	var next *memValkeySample
+	for i := range rows {
+		if rows[i].RunID == sample.RunID && rows[i].SampledAt.After(sample.SampledAt) &&
+			(next == nil || rows[i].SampledAt.Before(next.SampledAt)) {
+			next = &rows[i]
+		}
+	}
+	if next != nil {
+		next.evictedDelta = max(next.EvictedKeys-sample.EvictedKeys, 0)
+	}
 	rows = append(rows, row)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].SampledAt.Before(rows[j].SampledAt) })
 	log.rows[sample.AppID] = rows
@@ -205,17 +215,25 @@ func (m *MemStore) ManagedValkeyCacheWindowStats(_ context.Context, appID string
 	log.mu.Lock()
 	defer log.mu.Unlock()
 	var out ManagedValkeyCacheWindowStats
+	var window []memValkeySample
 	for _, row := range log.rows[appID] {
 		if row.SampledAt.Before(since) || row.SampledAt.After(until) {
 			continue
 		}
+		window = append(window, row)
 		out.Samples++
 		out.EvictedKeys += row.evictedDelta
 		if row.reset {
 			out.Resets++
 		}
-		if row.MaxmemoryBytes > 0 {
-			out.MaxUsedPct = max(out.MaxUsedPct, float64(row.UsedMemoryBytes)*100/float64(row.MaxmemoryBytes))
+	}
+	// Memory counts only the newest deployment's samples (rows are sorted).
+	if len(window) > 0 {
+		newest := window[len(window)-1].DeploymentID
+		for _, row := range window {
+			if row.DeploymentID == newest && row.MaxmemoryBytes > 0 {
+				out.MaxUsedPct = max(out.MaxUsedPct, float64(row.UsedMemoryBytes)*100/float64(row.MaxmemoryBytes))
+			}
 		}
 	}
 	return out, nil

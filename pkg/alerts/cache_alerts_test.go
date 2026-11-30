@@ -35,7 +35,7 @@ func TestEvaluatorCacheAlerts(t *testing.T) {
 		{name: "memory used fires on the highest sample", metric: state.AlertMetricCacheMemoryUsedPct, samples: steady, wantFire: true, observed: 60},
 		{name: "no samples stay quiet", metric: state.AlertMetricCacheMemoryUsedPct},
 		{name: "evictions in the window fire", metric: state.AlertMetricCacheEvictedKeys,
-			samples: []sample{{10 * time.Minute, runA, 90, 3}, {5 * time.Minute, runA, 99, 10}}, wantFire: true, observed: 10},
+			samples: []sample{{10 * time.Minute, runA, 90, 3}, {5 * time.Minute, runA, 99, 10}}, wantFire: true, observed: 7},
 		{name: "no evictions stay quiet", metric: state.AlertMetricCacheEvictedKeys, samples: steady},
 		{name: "a new run id on the same deployment fires", metric: state.AlertMetricCacheResets,
 			samples: []sample{{10 * time.Minute, runA, 50, 0}, {5 * time.Minute, runB, 1, 0}}, wantFire: true, observed: 1},

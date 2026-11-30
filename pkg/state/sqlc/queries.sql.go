@@ -37852,6 +37852,16 @@ func (q *Queries) InsertManagedPostgresUsageImport(ctx context.Context, db DBTX,
 }
 
 const insertManagedValkeyCacheSample = `-- name: InsertManagedValkeyCacheSample :execrows
+WITH rebase AS (
+    UPDATE managed_valkey_cache_samples n
+    SET evicted_delta = GREATEST(n.evicted_keys - $10::bigint, 0)
+    WHERE n.app_id = $1::uuid AND n.run_id = $5::text
+      AND n.sampled_at = (
+        SELECT MIN(l.sampled_at) FROM managed_valkey_cache_samples l
+        WHERE l.app_id = $1::uuid AND l.run_id = $5::text
+          AND l.sampled_at > $2::timestamptz)
+    RETURNING n.app_id
+)
 INSERT INTO managed_valkey_cache_samples (
     app_id, sampled_at, deployment_id, instance_id, run_id,
     used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
@@ -37864,7 +37874,7 @@ SELECT $1::uuid, $2::timestamptz,
     $10::bigint, $11::bigint,
     $12::bigint, $13::bigint,
     $14::integer, $15::bigint,
-    GREATEST($10::bigint - COALESCE((
+    COALESCE(GREATEST($10::bigint - (
         SELECT p.evicted_keys FROM managed_valkey_cache_samples p
         WHERE p.app_id = $1::uuid AND p.run_id = $5::text
           AND p.sampled_at < $2::timestamptz
@@ -37900,9 +37910,12 @@ type InsertManagedValkeyCacheSampleParams struct {
 }
 
 // One INFO sample of a cache (ADR-20261116192126 amendment 2).
-// evicted_delta counts evictions since the last sample of the same Valkey
-// run. reset marks the first sample of a run on a deployment that already
-// had another run: Valkey restarted empty without a resize or update.
+// evicted_delta counts evictions since the previous sample of the same
+// Valkey run; the first sample of a run has no baseline and counts none, so
+// a run's lifetime counter is never reported as fresh evictions. Gateway
+// nodes can write out of order, so the run's next later sample is re-based
+// on this one. reset marks the first sample of a run on a deployment that
+// already had another run: Valkey restarted empty without a resize or update.
 func (q *Queries) InsertManagedValkeyCacheSample(ctx context.Context, db DBTX, arg InsertManagedValkeyCacheSampleParams) (int64, error) {
 	result, err := db.Exec(ctx, insertManagedValkeyCacheSample,
 		arg.AppID,
@@ -68764,16 +68777,22 @@ func (q *Queries) ManagedPostgresUsageForSubject(ctx context.Context, db DBTX, a
 }
 
 const managedValkeyCacheWindowStats = `-- name: ManagedValkeyCacheWindowStats :one
+WITH w AS (
+    SELECT deployment_id, sampled_at, used_memory_bytes, maxmemory_bytes, evicted_delta, reset
+    FROM managed_valkey_cache_samples
+    WHERE app_id = $1::uuid
+      AND sampled_at >= $2::timestamptz
+      AND sampled_at <= $3::timestamptz
+), newest AS (
+    SELECT deployment_id FROM w ORDER BY sampled_at DESC LIMIT 1
+)
 SELECT
-    COALESCE(MAX(CASE WHEN maxmemory_bytes > 0
-        THEN used_memory_bytes::double precision * 100 / maxmemory_bytes END), 0)::double precision AS max_used_pct,
-    COALESCE(SUM(evicted_delta), 0)::bigint AS evicted_keys,
-    COUNT(*) FILTER (WHERE reset)::bigint AS resets,
+    COALESCE(MAX(CASE WHEN w.maxmemory_bytes > 0 AND w.deployment_id = (SELECT deployment_id FROM newest)
+        THEN w.used_memory_bytes::double precision * 100 / w.maxmemory_bytes END), 0)::double precision AS max_used_pct,
+    COALESCE(SUM(w.evicted_delta), 0)::bigint AS evicted_keys,
+    COUNT(*) FILTER (WHERE w.reset)::bigint AS resets,
     COUNT(*)::bigint AS samples
-FROM managed_valkey_cache_samples
-WHERE app_id = $1::uuid
-  AND sampled_at >= $2::timestamptz
-  AND sampled_at <= $3::timestamptz
+FROM w
 `
 
 type ManagedValkeyCacheWindowStatsParams struct {
@@ -68790,7 +68809,9 @@ type ManagedValkeyCacheWindowStatsRow struct {
 }
 
 // The cache alert metrics over [since, until]: the highest memory use, the
-// evictions and the resets.
+// evictions and the resets. Memory counts only the newest deployment's
+// samples, so a resize clears a memory alert at once instead of after the
+// window.
 func (q *Queries) ManagedValkeyCacheWindowStats(ctx context.Context, db DBTX, arg ManagedValkeyCacheWindowStatsParams) (ManagedValkeyCacheWindowStatsRow, error) {
 	row := db.QueryRow(ctx, managedValkeyCacheWindowStats, arg.AppID, arg.Since, arg.Until)
 	var i ManagedValkeyCacheWindowStatsRow

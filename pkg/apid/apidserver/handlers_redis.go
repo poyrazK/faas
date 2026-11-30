@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -98,16 +98,7 @@ func (s *server) redisCacheUsage(ctx context.Context, appID string) *api.RedisCa
 		}
 		return nil
 	}
-	usage := &api.RedisCacheUsage{
-		SampledAt: sample.SampledAt, UsedMemoryBytes: sample.UsedMemoryBytes, MaxMemoryBytes: sample.MaxmemoryBytes,
-		Keys: sample.Keys, EvictedKeys: sample.EvictedKeys, ExpiredKeys: sample.ExpiredKeys,
-		KeyspaceHits: sample.KeyspaceHits, KeyspaceMisses: sample.KeyspaceMisses,
-		ConnectedClients: sample.ConnectedClients, UptimeSeconds: sample.UptimeSeconds,
-	}
-	if sample.MaxmemoryBytes > 0 {
-		usage.UsedMemoryPct = math.Round(float64(sample.UsedMemoryBytes)*1000/float64(sample.MaxmemoryBytes)) / 10
-	}
-	return usage
+	return rediscache.Usage(sample)
 }
 
 // loadRedisCache resolves {name} to the caller's cache app.

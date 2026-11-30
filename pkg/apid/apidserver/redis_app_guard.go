@@ -91,6 +91,26 @@ func readOnlyMethod(method string) bool {
 
 // errManagedCacheAppRoute names the gregale redis command that does what
 // the refused app route was asked to.
+// managedCacheAlertProblem keeps alert rules and caches matched
+// (ADR-20261116192126 amendment 2): a cache takes only the cache metrics,
+// which are notification-only, so no rule can roll back, demote or promote
+// a cache's deployment; and a cache metric on any other app would observe
+// nothing forever. The guard lets the alert routes through for this check.
+func (s *server) managedCacheAlertProblem(ctx context.Context, appID, slug, metric string) *api.Problem {
+	isCache := s.isManagedCacheApp(ctx, appID)
+	cacheMetric := api.IsCacheAlertMetric(metric)
+	switch {
+	case isCache && !cacheMetric:
+		return api.NewProblem(http.StatusConflict, "managed_cache_app", "Managed Redis cache",
+			fmt.Sprintf("%s is a managed Redis cache; it takes only the %s, %s and %s alert metrics", slug,
+				api.AlertMetricCacheMemoryUsedPct, api.AlertMetricCacheEvictedKeys, api.AlertMetricCacheResets)).
+			WithHint(fmt.Sprintf("Use --metric %s, or gregale alert preset enable cache_memory_high --app %s.", api.AlertMetricCacheMemoryUsedPct, slug))
+	case cacheMetric && !isCache:
+		return api.ErrAlertRuleInvalid(metric + " alerts are for managed Redis caches; set the rule on the cache's name")
+	}
+	return nil
+}
+
 func errManagedCacheAppRoute(name, pattern string) *api.Problem {
 	hint := fmt.Sprintf("Manage it with gregale redis: resize, update, restart, bind, unbind or delete %s.", name)
 	switch {

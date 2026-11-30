@@ -381,10 +381,22 @@ func (s *redisSession) attach(ctx context.Context) error {
 func (s *redisSession) pump(up net.Conn, legDone chan struct{}) {
 	r := bufio.NewReaderSize(up, respMaxLine)
 	for {
+		// Decide where a reply goes only once it has started arriving:
+		// maybeSample raises capture before it writes INFO, so a decision
+		// taken while blocked would send INFO's reply to the client and
+		// capture the client's own reply instead.
+		first, err := r.Peek(1)
+		if err != nil {
+			s.legEnded(up)
+			return
+		}
 		var dst io.Writer = &lockedWriter{mu: &s.clientMu, w: s.client}
-		dropping := s.swallow.Load() > 0
+		push := first[0] == '>' || first[0] == '|'
+		dropping := !push && s.swallow.Load() > 0
 		var sample *boundedBuffer
 		switch {
+		case push:
+			// Push and attribute frames answer no command; the client's.
 		case dropping:
 			dst = io.Discard
 		case s.capture.Load() > 0:

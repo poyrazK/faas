@@ -89,11 +89,32 @@ func (r *RedisStatsRecorder) Run(ctx context.Context) {
 			}
 			cancel()
 		case <-prune.C:
-			wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			if _, err := r.store.DeleteManagedValkeyCacheSamplesBefore(wctx, r.now().Add(-state.ManagedValkeyCacheSampleRetention), 5000); err != nil {
-				r.log.Warn("gateway: prune redis cache samples", "err", err)
-			}
-			cancel()
+			r.prune(ctx)
+		}
+	}
+}
+
+// Pruning deletes in batches until a batch comes back short, so it keeps
+// up however many caches are sampled (one node writes up to 60 rows an hour
+// per cache), with a per-tick cap so one tick cannot run unbounded.
+const (
+	redisStatsPruneBatch      = 5000
+	redisStatsPruneMaxBatches = 100
+)
+
+// prune deletes samples older than the retention.
+func (r *RedisStatsRecorder) prune(ctx context.Context) {
+	cutoff := r.now().Add(-state.ManagedValkeyCacheSampleRetention)
+	for range redisStatsPruneMaxBatches {
+		wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		n, err := r.store.DeleteManagedValkeyCacheSamplesBefore(wctx, cutoff, redisStatsPruneBatch)
+		cancel()
+		if err != nil {
+			r.log.Warn("gateway: prune redis cache samples", "err", err)
+			return
+		}
+		if n < redisStatsPruneBatch {
+			return
 		}
 	}
 }

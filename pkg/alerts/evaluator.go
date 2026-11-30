@@ -1492,6 +1492,12 @@ func (e *Evaluator) observeCache(ctx context.Context, rule state.AlertRule) (flo
 		e.log.Warn("alerts: read cache samples", "rule", rule.ID, "err", err)
 		return 0, false, skipDegraded
 	}
+	// No samples means no client used the cache in the window: nothing was
+	// evicted or reset, but nothing was measured either, so a below-threshold
+	// rule must not read that as zero.
+	if window.Samples == 0 && (rule.Comparison == state.AlertLt || rule.Comparison == state.AlertLte) {
+		return 0, false, skipInsufficient
+	}
 	var n float64
 	switch rule.Metric {
 	case state.AlertMetricCacheMemoryUsedPct:

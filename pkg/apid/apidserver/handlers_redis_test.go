@@ -112,6 +112,27 @@ func TestRedisCacheCreateBindDelete(t *testing.T) {
 	if rollback.Code != http.StatusBadRequest && rollback.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("cache alert with rollback: %d %s, want a refusal", rollback.Code, rollback.Body.String())
 	}
+	// Review finding: other metrics could roll back or demote the cache's
+	// deployment. A cache takes only the cache metrics.
+	oom := e.do(t, "POST", "/v1/apps/sessions/alerts", api.CreateAlertRuleRequest{
+		Name: "cache oom rollback", Metric: api.AlertMetricOOMKills, Comparison: "gt", Threshold: 0, WindowSpec: "15m",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh", Action: &rollbackAction,
+	}, nil)
+	if oom.Code != http.StatusConflict || !strings.Contains(oom.Body.String(), "managed_cache_app") {
+		t.Fatalf("oom_kills rule on a cache: %d %s, want 409 managed_cache_app", oom.Code, oom.Body.String())
+	}
+	if preset := e.do(t, "POST", "/v1/apps/sessions/alert-presets/boot_failing/enable", api.EnableAlertPresetRequest{
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
+	}, nil); preset.Code != http.StatusConflict {
+		t.Fatalf("boot_failing preset on a cache: %d %s, want 409", preset.Code, preset.Body.String())
+	}
+	// A cache metric on a plain app would never observe anything.
+	if plain := e.do(t, "POST", "/v1/apps/web/alerts", api.CreateAlertRuleRequest{
+		Name: "not a cache", Metric: api.AlertMetricCacheResets, Comparison: "gt", Threshold: 0, WindowSpec: "1h",
+		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
+	}, nil); plain.Code < 400 || plain.Code >= 500 {
+		t.Fatalf("cache metric on a plain app: %d %s, want a 4xx refusal", plain.Code, plain.Body.String())
+	}
 	// Prod hunt r50: deleting a bound cache left web's REDIS_URL pointing at
 	// a deleted cache; it is refused with the unbind step instead.
 	if bound := e.do(t, "DELETE", "/v1/redis/sessions", nil, nil); bound.Code != http.StatusConflict ||

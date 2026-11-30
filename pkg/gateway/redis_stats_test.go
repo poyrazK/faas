@@ -15,6 +15,41 @@ import (
 
 const testRedisRunID = "0123456789abcdef0123456789abcdef01234567"
 
+// pruneStore counts deletes and reports full batches until it runs out.
+type pruneStore struct {
+	statsStore
+	batches []int64
+	calls   int
+}
+
+func (p *pruneStore) DeleteManagedValkeyCacheSamplesBefore(context.Context, time.Time, int) (int64, error) {
+	p.calls++
+	if len(p.batches) == 0 {
+		return 0, nil
+	}
+	n := p.batches[0]
+	p.batches = p.batches[1:]
+	return n, nil
+}
+
+// Review finding: one 5000-row delete an hour fell behind past ~83 busy
+// caches; pruning now repeats while batches come back full.
+func TestRedisStatsPruneRepeatsFullBatches(t *testing.T) {
+	store := &pruneStore{batches: []int64{redisStatsPruneBatch, redisStatsPruneBatch, 12}}
+	NewRedisStatsRecorder(store, nil).prune(context.Background())
+	if store.calls != 3 {
+		t.Fatalf("prune ran %d batches, want 3 (two full, one short)", store.calls)
+	}
+	endless := &pruneStore{}
+	for range redisStatsPruneMaxBatches + 10 {
+		endless.batches = append(endless.batches, redisStatsPruneBatch)
+	}
+	NewRedisStatsRecorder(endless, nil).prune(context.Background())
+	if endless.calls != redisStatsPruneMaxBatches {
+		t.Fatalf("prune ran %d batches, want the cap %d", endless.calls, redisStatsPruneMaxBatches)
+	}
+}
+
 var testRedisInfo = strings.Join([]string{
 	"# Server",
 	"run_id:" + testRedisRunID,
@@ -211,5 +246,35 @@ func TestRedisSessionDoesNotSampleInsideMulti(t *testing.T) {
 	}
 	if !inMulti {
 		t.Fatalf("MULTI not forwarded: %v", legs[0])
+	}
+}
+
+// Review finding: the pump used to pick a reply's destination while
+// blocked, before maybeSample raised capture, so on an idle leg the INFO
+// reply reached the client as the reply to its own command.
+func TestRedisSessionSampleOnIdleLegKeepsClientReplies(t *testing.T) {
+	f := newFakeRedis()
+	c, r := startSampledRedisSession(t, f)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).UnixNano())
+	r.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	if got := c.do("SET", "k", "v"); got != "+OK\r\n" {
+		t.Fatalf("SET = %q", got)
+	}
+	for i := range 5 {
+		// Let the pump block on the idle leg, then make a sample due.
+		time.Sleep(20 * time.Millisecond)
+		clock.Add(int64(2 * redisStatsInterval))
+		if got := c.do("GET", "k"); got != "$1\r\nv\r\n" {
+			t.Fatalf("GET %d after an idle leg = %q, want the value", i, got)
+		}
+		select {
+		case sample := <-r.queue:
+			if sample.RunID != testRedisRunID {
+				t.Fatalf("sample %d = %+v", i, sample)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no sample %d recorded", i)
+		}
 	}
 }
