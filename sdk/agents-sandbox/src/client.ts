@@ -41,6 +41,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * least 1024.
    */
   browser?: boolean;
+  /**
+   * Start the browser on a saved, account-scoped profile (needs browser).
+   * read_write (default) saves it back at close, on saveBrowserProfile()
+   * and when a person hands back control in the live view; one live session
+   * at a time may hold a profile read_write.
+   */
+  browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -57,6 +64,28 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
 }
+
+/** A saved browser profile (ADR-20261128180713 §2). */
+export type GregaleBrowserProfile = {
+  name: string;
+  bytes: number;
+  generation: number;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string;
+  /** The live session holding it read_write. */
+  inUseBy?: string;
+};
+
+type BrowserProfileView = {
+  name: string;
+  bytes: number;
+  generation: number;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string;
+  in_use_by?: string;
+};
 
 const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -104,6 +133,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
         kind: options.kind,
         volume_gb: options.volumeGb,
         vcpu: options.vcpu,
+        browser_profile: options.browserProfile,
       },
     });
     const session = this.#session(
@@ -141,6 +171,25 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       throw err;
     }
     return session;
+  }
+
+  /** The account's saved browser profiles, by name. */
+  async listBrowserProfiles(): Promise<GregaleBrowserProfile[]> {
+    const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/browser-profiles');
+    return list.items.map((p) => ({
+      name: p.name,
+      bytes: p.bytes,
+      generation: p.generation,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+      lastUsedAt: p.last_used_at,
+      ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+    }));
+  }
+
+  /** Deletes a saved browser profile; refused while a live session holds it. */
+  async deleteBrowserProfile(name: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
   }
 
   async delete(state: GregaleSandboxSessionState): Promise<void> {

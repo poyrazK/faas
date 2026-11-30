@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -53,6 +54,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -1074,16 +1076,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
 	resultLimit := invocationResultLimit(inv)
 	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
@@ -3731,6 +3737,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				}
 				if row.Count < 1 {
 					req.Count = 1
+				}
+				if sum, most, ok := row.ExactLatency(); ok {
+					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
 				}
 				if err := stream.Send(req); err != nil {
 					_ = stream.CloseSend()

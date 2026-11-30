@@ -193,6 +193,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
+	if script == "profile-save" {
+		if err := f.profileSave(stream); err != nil {
+			return err
+		}
+	}
 	for {
 		frame, err := stream.Recv()
 		if err != nil {

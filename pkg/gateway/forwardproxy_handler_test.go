@@ -963,3 +963,7 @@ func rawStreamForwarder(t *testing.T, cli *stubVmmdClient, w http.ResponseWriter
 func (s *stubVmmdClient) ForwardUDPStream(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse], error) {
 	return nil, status.Error(codes.Unimplemented, "ForwardUDPStream is not used by HTTP gateway tests")
 }
+
+func (s *stubVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "SaveSandboxBrowserProfile is not used by HTTP gateway tests")
+}

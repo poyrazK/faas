@@ -71,3 +71,24 @@ until the next deploy. It is the same leak the warm tier was made opt-in for
 - Release skew: the change is schedd-only. vmmd only needs `PrimeInstance`
   (ADR-20261114153000) for the recapture to be primed; an older vmmd yields
   an unprimed but still clean capture.
+
+## Amendment 2026-11-30: a customer-parked app is recaptured
+
+A park through the app-level endpoint (`gregale park`) flips the app to
+`evicted_cold` before schedd tears its instances down, and that teardown is
+what queues the recapture when the node holds no init snapshot. Decision 2
+dropped the request for any app that was not `active`, so it dropped every
+recapture a customer park queued. On 2026-11-30 an app parked after each wake
+queued 7 recaptures on bhs-2 and all 7 were dropped; every wake cold-booted
+(3–13 s) until the next deploy captured a snapshot.
+
+- The recapture now also runs for an `evicted_cold` app whose park was the
+  customer's own: not a preview (its park may be preparing a deliberate cold
+  start), a deployment without a liveness, lifecycle, admin or security park,
+  and an account that is not suspended, held, capped or over its plan. Every
+  other ineligible app is dropped as before.
+- The recapture's boot is tracked as a prime boot, so the reaper's park of
+  the parked app leaves it to capture and park itself, as it does a deploy's
+  prime.
+- The release refresher is unchanged: it still skips apps that are not
+  `active`.

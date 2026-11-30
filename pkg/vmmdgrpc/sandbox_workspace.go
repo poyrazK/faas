@@ -177,6 +177,12 @@ func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity) (*vmmdp
 	if err != nil {
 		return nil, sandboxExchangeStatus(err)
 	}
+	return checkPersistGrant(msg, requestID)
+}
+
+// checkPersistGrant reads agentd's answer to a reservation; a refusal is
+// agentd's problem, which reaches the caller as it is.
+func checkPersistGrant(msg *vmmdpb.RunSandboxRequest, requestID string) (*vmmdpb.RunSandboxPersistGrant, error) {
 	grant := msg.GetPersistGrant()
 	if grant == nil {
 		return nil, status.Error(codes.Internal, "agentd answered a persist with no grant")
@@ -198,6 +204,13 @@ func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity) (*vmmdp
 // writeWorkspaceArchive streams the guest's archive of path into the
 // granted key. A failure deletes whatever was written.
 func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID, path string, grant *vmmdpb.RunSandboxPersistGrant) (sandboxproto.ArchiveResult, error) {
+	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes()}
+	return s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+}
+
+// writeGuestArchive streams the guest's archive_create req into key in
+// store. A failure deletes whatever was written.
+func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID string, req sandboxproto.Request, store storage.StorageBackend, key string) (sandboxproto.ArchiveResult, error) {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd serves no sandbox sessions")
@@ -212,12 +225,11 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 	pr, pw := io.Pipe()
 	stored := make(chan error, 1)
 	go func() {
-		err := s.sandboxStorage.Put(ctx, grant.GetStorageKey(), pr)
+		err := store.Put(ctx, key, pr)
 		_ = pr.CloseWithError(err)
 		stored <- err
 	}()
 	var result sandboxproto.ArchiveResult
-	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes()}
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
 		_, err := pw.Write(body)
 		return err
@@ -227,7 +239,7 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 	if guestErr == nil && storeErr == nil {
 		return result, nil
 	}
-	s.deleteWorkspaceArchive(ctx, grant.GetStorageKey())
+	s.deleteArchive(ctx, store, key)
 	var refused *sandboxproto.GuestError
 	switch {
 	case errors.As(guestErr, &refused):
@@ -237,8 +249,8 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 	case ctx.Err() != nil:
 		return sandboxproto.ArchiveResult{}, status.FromContextError(ctx.Err()).Err()
 	}
-	s.log.Warn("sandbox: workspace archive write failed", "instance", instance, "err", storeErr)
-	return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the workspace archive could not be stored; retry")
+	s.log.Warn("sandbox: archive write failed", "instance", instance, "err", storeErr)
+	return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the archive could not be stored; retry")
 }
 
 // persistFailed tells agentd the reservation went unused, so it drops it.
@@ -259,7 +271,7 @@ func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant 
 	if err == nil && msg.GetPersistRecorded().GetRecorded() {
 		return nil
 	}
-	s.deleteWorkspaceArchive(ctx, grant.GetStorageKey())
+	s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
 	if err != nil {
 		return sandboxExchangeStatus(err)
 	}
@@ -267,11 +279,11 @@ func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant 
 		"the snapshot could not be recorded; persist again"))
 }
 
-func (s *Server) deleteWorkspaceArchive(ctx context.Context, key string) {
+func (s *Server) deleteArchive(ctx context.Context, store storage.StorageBackend, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxArchiveDeleteTimeout)
 	defer cancel()
-	if err := s.sandboxStorage.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		s.log.Warn("sandbox: delete unrecorded workspace archive failed", "key", key, "err", err)
+	if err := store.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		s.log.Warn("sandbox: delete unrecorded archive failed", "key", key, "err", err)
 	}
 }
 
