@@ -1,6 +1,6 @@
 # ADR-20261129140000 · Moving a project and its resources into another organization
 
-- **Status:** proposed
+- **Status:** accepted (2026-11-30)
 - **Date:** 2026-11-29
 - **Amends:** ADR-202610171904 (organization resource lifecycle: an app's
   organization is fixed at creation).
@@ -16,13 +16,14 @@ organizations. Billing, quotas, storage namespaces and runtime caches all
 assume it. The owner chose (2026-11-29) to move apps together with their
 resources.
 
-## Decision (proposed)
+## Decision
 
 1. **The unit is a project.** A project moves with every live app in it, its
    environments, and the resources bound to those apps: managed Postgres
    databases, managed caches, custom domains, crons, queues, object buckets,
    alert rules, environment variables and sealed secrets. A standalone app
-   (no project) moves on its own. A resource shared with an app that stays
+   (no project) moves on its own, one app at a time, with the same bound
+   resources; it does not have to be put in a project first. A resource shared with an app that stays
    behind (a database bound to an app in another project, a cross-app
    binding to an app that is not moving) refuses the move and names it.
 2. **Who.** The caller must be an owner or admin of the source and an owner
@@ -50,22 +51,26 @@ resources.
    keep running.
 7. **Audit.** Both organizations' activity feeds record the move; the
    owners of both are mailed.
+8. **No undo window; moving back is the undo.** A move is final when its
+   transaction commits. To undo it, an owner or admin of both sides moves the
+   project or app back, with the same checks (rules 2 and 3). Nothing stays in
+   a pending state, and usage keeps the owner it had at each minute (rule 5).
 
 ## Slices
 
-1. ADR, `org_resource_moves`, the move procedure for a project with apps
-   and core children only (refuses bound managed resources), the fit check,
+1. ADR, `org_resource_moves`, the move procedure for a project or a
+   standalone app with core children only (refuses bound managed resources), the fit check,
    and `POST /v1/orgs/{slug}/moves` behind a flag. Memstore parity, PG
    contract tests.
 2. Managed Postgres databases and caches move with their apps.
 3. Domains, crons, queues, object buckets, alert rules.
-4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`),
+4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`,
+   `gregale app move --to-org` for a standalone app),
    docs, journey.
 5. Flag on.
 
-## Open questions
+## Answered questions (owner, 2026-11-30)
 
-- Should a personal account's apps without a project be movable one by one,
-  or only after putting them in a project?
-- Should the move be undoable for a short window, or is a move back the
-  undo?
+- Standalone apps move one at a time, without first being put in a project
+  (rule 1).
+- There is no undo window; moving back is the undo (rule 8).
