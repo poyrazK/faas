@@ -840,9 +840,11 @@ export type { DebugRunningFlowSummary } from './models/DebugRunningFlowSummary.j
 export type { DebugRunningObservation } from './models/DebugRunningObservation.js';
 export type { DebugRunningRequestAttribution } from './models/DebugRunningRequestAttribution.js';
 export type { DebugRunningResponse } from './models/DebugRunningResponse.js';
+export type { DebugStatusAwake } from './models/DebugStatusAwake.js';
 export type { DebugStatusDeployment } from './models/DebugStatusDeployment.js';
 export type { DebugStatusHealth } from './models/DebugStatusHealth.js';
 export type { DebugStatusMemory } from './models/DebugStatusMemory.js';
+export type { DebugStatusMemorySize } from './models/DebugStatusMemorySize.js';
 export type { DebugStatusOOMKill } from './models/DebugStatusOOMKill.js';
 export type { DebugStatusResponse } from './models/DebugStatusResponse.js';
 export type { DebugSuspectedDependency } from './models/DebugSuspectedDependency.js';

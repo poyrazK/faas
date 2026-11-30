@@ -132,7 +132,7 @@ func TestResourceMinutesTagAwakeReason(t *testing.T) {
 	order := []string{"pausable", "cpu", "cpu"}
 	weighed.awake = func(string) string { r := order[0]; order = order[1:]; return r }
 	long, short := slot(100, 120, 110, 0, 0), slot(100, 120, 110, 0, 0)
-	long.Samples, short.Samples = 50, 2
+	long.Samples, short.Samples = 10, 1
 	weighed.observe("i1", long, base.Add(10*time.Second))
 	weighed.observe("i1", short, base.Add(20*time.Second))
 	weighed.observe("i1", short, base.Add(30*time.Second))
