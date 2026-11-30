@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -98,6 +99,50 @@ func logStoredObjects(t *testing.T, root, prefix, label string) {
 		t.Logf("%s stored %s: %d MB logical, %d MB allocated", label, rel, info.Size()>>20, allocated>>20)
 		return nil
 	})
+}
+
+// desktopActions runs gregale_desktop's actions the way vmmd does
+// (ADR-20261124075005 amendment 4): one gregale-desktop act task per action,
+// argv only, with the screenshot written into the workspace as a JPEG.
+func desktopActions(t *testing.T, m *Manager, instance, sandboxID string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, inner := range [][]string{
+		nil, // desktop_screenshot
+		{"key", "--", "ctrl+End"},
+		{"type", "--", " typed by an action; $(not a shell)"},
+		{"scroll", "down", "2", "--at", "640", "400"},
+		{"windows"},
+	} {
+		id := uuid.NewString()
+		path := "/workspace/.gregale-screenshot-" + id + ".jpg"
+		argv := []string{"gregale-desktop", "act", "--settle-ms", "200", "--screenshot", path}
+		if inner != nil {
+			argv = append(append(argv, "--"), inner...)
+		}
+		began := time.Now()
+		res, err := m.RunSandboxTask(ctx, instance, sandboxID, argv, 30*time.Second, int64(api.SandboxTaskOutputMaxBytes))
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("act %v: exit %d, %v: %s", inner, res.ExitCode, err, res.Output)
+		}
+		took := time.Since(began)
+		// The JPEG's magic, its size and its mode, read as the session's user
+		// reads its workspace.
+		out, code := userExec(t, m, instance, sandboxID, "head -c 3 "+path+" | od -An -tx1 | tr -d ' \\n'; echo; stat -c '%s %a' "+path+"; rm -f "+path)
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if code != 0 || len(lines) != 2 || lines[0] != "ffd8ff" {
+			t.Fatalf("act %v: screenshot %q (exit %d)", inner, out, code)
+		}
+		var size int
+		var mode string
+		if _, err := fmt.Sscan(lines[1], &size, &mode); err != nil || size < 2048 || size > api.SandboxScreenshotMaxBytes || mode != "600" {
+			t.Fatalf("act %v: screenshot is %q", inner, lines[1])
+		}
+		t.Logf("act %v: %d ms, screenshot %d bytes, output %q", inner, took.Milliseconds(), size, strings.TrimSpace(string(res.Output)))
+	}
+	if !strings.Contains(desktopRun(t, m, instance, sandboxID, "window"), "Mousepad") {
+		t.Fatal("mousepad lost focus to the actions")
+	}
 }
 
 func vmResidentMB(inst *Instance) int64 {
@@ -185,6 +230,7 @@ echo "uptime at check ${up}s"`)
 	if !strings.Contains(desktopRun(t, m, req.Instance, source, "window"), "Mousepad") {
 		t.Fatal("mousepad is not focused after typing")
 	}
+	desktopActions(t, m, req.Instance, source)
 	desktopRun(t, m, req.Instance, source, "launch", "chromium", "--", "about:blank")
 	deadline = time.Now().Add(60 * time.Second)
 	for !strings.Contains(desktopRun(t, m, req.Instance, source, "windows", "--app", "chromium"), "hromium") {

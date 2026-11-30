@@ -225,3 +225,5 @@ Stateless agents (ADR-20261030125501) get the computer-use loop as a platform to
 5. **Limits** (`pkg/api/limits.go`): `SandboxDesktopActionTypeMaxChars` 1,000 a call (gregale-desktop's 8 ms a key fits the 30 s action timeout, and the row's args stay within their 8 KB CHECK), `SandboxDesktopSettleMaxMS` 5,000 with `SandboxDesktopSettleDefaultMS` 500, `SandboxDesktopActionKeysMax` 16.
 
 Rollout: the migrations first, then the desktop image with `gregale-desktop act`, then vmmd, schedd and agentd, then apid, which lists the tool behind the same `FAAS_SANDBOX_DESKTOP_BASE` switch. An older vmmd answers a desktop kind with its "kind must be" refusal, and an older image's gregale-desktop refuses `act` with a usage error, so a partial rollout fails each action rather than misrunning it.
+
+Measured 2026-12-01 on the EC2 nested-KVM test host (Firecracker 1.10, `TestMetalSandboxDesktop`, which now runs actions as vmmd builds them): one `act` task, command plus 200 ms settle plus the JPEG, takes 280–470 ms; a 1280x800 desktop screenshot is 23–25 KB, written mode 0600 in the workspace; leakcheck clean.
