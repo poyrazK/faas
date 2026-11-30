@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -67,10 +67,13 @@ func (o *invocationRequestObserver) observe(r *http.Request, obs gateway.Service
 func startInvocationSpan(req *http.Request, inv state.Invocation, publish bool) (*http.Request, oteltrace.Span) {
 	if !publish {
 		// A no-op span: ending it must not end the caller's span.
-		return req, oteltrace.SpanFromContext(context.Background())
+		return req, noop.Span{}
 	}
 	surrounding := oteltrace.SpanContextFromContext(req.Context())
-	stored := oteltrace.SpanContextFromContext(propagation.TraceContext{}.Extract(context.Background(), propagation.HeaderCarrier(req.Header)))
+	// Read the stored traceparent alone: with the surrounding span cleared,
+	// an invalid header cannot fall back to it.
+	cleared := oteltrace.ContextWithSpanContext(req.Context(), oteltrace.SpanContext{})
+	stored := oteltrace.SpanContextFromContext(propagation.TraceContext{}.Extract(cleared, propagation.HeaderCarrier(req.Header)))
 	req.Header.Del("Traceparent")
 	req.Header.Del("Tracestate")
 	opts := []oteltrace.SpanStartOption{oteltrace.WithAttributes(
