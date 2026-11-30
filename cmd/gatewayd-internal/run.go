@@ -34,7 +34,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -1075,7 +1074,8 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	rec := httptest.NewRecorder()
+	resultLimit := invocationResultLimit(inv)
+	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
@@ -1115,6 +1115,14 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	} else {
 		inv.Result = nil
+	}
+	if rec.truncated() || len(inv.Result) > resultLimit {
+		observed := max(rec.total, int64(len(inv.Result)))
+		if publish && strictInvocationResult(inv) {
+			inv.Result = nil
+			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
+		}
+		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
 	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
 		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
