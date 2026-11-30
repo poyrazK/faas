@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sharedruntime"
 )
@@ -52,6 +54,10 @@ func runNodeTrace(args []string) int {
 }
 
 func stampNodeTracePlan(planPath, workdir, scriptPath, start, release string) error {
+	if nodeTraceOptedOut(workdir) {
+		fmt.Fprintln(os.Stderr, "Node dependency trace: off (trace_dependencies: false in gregale.yaml); the app ships all of node_modules")
+		return sharedruntime.ErrNoNodeTrace
+	}
 	script, err := readSmallRegularFile(scriptPath, nodeTraceMaxScript)
 	if err != nil {
 		return fmt.Errorf("read node trace script: %w", err)
@@ -72,6 +78,23 @@ func stampNodeTracePlan(planPath, workdir, scriptPath, start, release string) er
 		return fmt.Errorf("stamped plan is %d bytes, over %d: %w", len(stamped), api.PublicBuildPlanMaxBytes, sharedruntime.ErrNoNodeTrace)
 	}
 	return replacePlan(planPath, stamped)
+}
+
+// nodeTraceOptedOut reports whether the source's gregale.yaml sets
+// `trace_dependencies: false`. The CLI validated the file strictly; this
+// reads only the one key, and a file it cannot read leaves the trace on.
+func nodeTraceOptedOut(workdir string) bool {
+	data, err := readSmallRegularFile(filepath.Join(workdir, "gregale.yaml"), nextStandaloneMaxPackageJSON)
+	if err != nil {
+		return false
+	}
+	var m struct {
+		TraceDependencies *bool `yaml:"trace_dependencies"`
+	}
+	if yaml.Unmarshal(data, &m) != nil || m.TraceDependencies == nil {
+		return false
+	}
+	return !*m.TraceDependencies
 }
 
 // replacePlan writes plan over planPath through a temp file renamed into

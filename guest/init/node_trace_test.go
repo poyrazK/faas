@@ -53,6 +53,17 @@ func TestStampNodeTracePlan(t *testing.T) {
 	if got, _ := os.ReadFile(plan); string(got) != nodeTracePlanFixture {
 		t.Fatalf("Next.js plan changed: %s", got)
 	}
+	// trace_dependencies: false in gregale.yaml leaves the plan alone.
+	write("plan.json", nodeTracePlanFixture)
+	write("package.json", `{"scripts":{"start":"node server.js"}}`)
+	write("gregale.yaml", "release:\n  command: node migrate.js\ntrace_dependencies: false\n")
+	if err := stampNodeTracePlan(plan, dir, script, "", ""); !errors.Is(err, sharedruntime.ErrNoNodeTrace) {
+		t.Fatalf("opted out = %v, want ErrNoNodeTrace", err)
+	}
+	write("gregale.yaml", "trace_dependencies: true\n")
+	if err := stampNodeTracePlan(plan, dir, script, "", ""); err != nil {
+		t.Fatalf("trace_dependencies: true = %v", err)
+	}
 	// Without the script or the arguments, the build goes on as planned.
 	if code := runNodeTrace([]string{plan, dir}); code != 0 {
 		t.Fatalf("short args = %d", code)

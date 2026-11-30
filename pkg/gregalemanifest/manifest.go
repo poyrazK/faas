@@ -1543,7 +1543,7 @@ func (d BucketDependency) EffectiveLabel() string {
 // `function`, `release`, `lifecycle`, `scaling`, `retry_policy`, `queue_bindings`,
 // `triggers`, `event_triggers`, `async_routes`, `routes`, `companions`, `main_depends_on`,
 // `exclusive_operations`, `extensions`, `workflows`, `databases`, `buckets`,
-// `labels`, and the local-only `dev`
+// `labels`, `trace_dependencies`, and the local-only `dev`
 // profile; other keys are validated strictly (yaml.Decoder.KnownFields(true))
 // so a typo like `trigger:` (singular) surfaces as a load-time error rather
 // than silently shipping a no-op deploy.
@@ -1561,10 +1561,15 @@ type Manifest struct {
 	Function *FunctionConfig `yaml:"function,omitempty"`
 	// Functions declares several functions deployed from one manifest, each
 	// as its own app (ADR-985). Mutually exclusive with Function.
-	Functions []FunctionSpec   `yaml:"functions,omitempty"`
-	Release   *ReleaseConfig   `yaml:"release,omitempty"`
-	Lifecycle *LifecycleConfig `yaml:"lifecycle,omitempty"`
-	Scaling   *ScalingConfig   `yaml:"scaling,omitempty"`
+	Functions []FunctionSpec `yaml:"functions,omitempty"`
+	Release   *ReleaseConfig `yaml:"release,omitempty"`
+	// TraceDependencies false ships a Node app's whole node_modules instead
+	// of only the files its start and release commands load
+	// (ADR-20261130205742). The builder reads it from the source's
+	// gregale.yaml; nil and true trace.
+	TraceDependencies *bool            `yaml:"trace_dependencies,omitempty"`
+	Lifecycle         *LifecycleConfig `yaml:"lifecycle,omitempty"`
+	Scaling           *ScalingConfig   `yaml:"scaling,omitempty"`
 	// RetryPolicy is the app-level default for invocation retries. It is
 	// inherited by invocations unless a binding or invocation overrides it.
 	RetryPolicy   *RetryPolicyConfig `yaml:"retry_policy,omitempty"`
