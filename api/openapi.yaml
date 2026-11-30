@@ -10922,6 +10922,7 @@ paths:
     get:
       operationId: getManagedPostgresDatabase
       summary: Get managed PostgreSQL database status
+      description: Reads the database catalog and, when available, observes provider restore retention without waking compute.
       tags: [managed_postgres]
       responses:
         '200':
@@ -12242,6 +12243,126 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/postgres/databases/{id}/restore-drill-runs:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: listManagedPostgresRestoreDrills
+      summary: List restore drill attempts for a personal database
+      description: Returns a page of recorded attempts ordered by creation time, including those for earlier source data identities. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillPageLimit'
+        - $ref: '#/components/parameters/RestoreDrillCursor'
+      responses:
+        '200':
+          description: Retained restore drill history for the database
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillList' }
+        default:
+          description: Access, pagination or drill history lookup failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    post:
+      operationId: startManagedPostgresRestoreDrillRun
+      summary: Start a managed PostgreSQL restore drill
+      description: Restores a temporary copy and checks it with read-only SQL. Reusing the same run ID and inputs returns the existing run. Requires managed PostgreSQL manage permission.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresRestoreDrillRequest' }
+      responses:
+        '202':
+          description: Restore drill accepted
+          headers:
+            Location:
+              description: Status endpoint for this run.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        '200':
+          description: Existing run returned on retry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        default:
+          description: Permission, plan, provider capability or input error
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/restore-drill-runs/check:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresRestoreDrillCheck
+      summary: Check restore drill freshness for a personal database
+      description: Evaluates the latest attempt for the current source data against a caller-selected age limit using recorded metadata and the server clock. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillMaxAge'
+      responses:
+        '200':
+          description: Freshness verdict with relevant drill evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck' }
+        default:
+          description: Database access, lookup or age limit validation failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/restore-drill-runs/plan:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: planManagedPostgresRestoreDrill
+      summary: Plan a restore drill for a personal database
+      description: Previews a temporary restore and SQL check using provider history metadata and current branch capacity. Requires managed PostgreSQL read permission and leaves the database idle.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillPlanPoint'
+        - $ref: '#/components/parameters/RestoreDrillPlanTable'
+      responses:
+        '200':
+          description: Personal database drill plan and its suggested next action
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan' }
+        default:
+          description: Database access, lookup or drill plan input failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/restore-drill-runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: run_id
+        in: path
+        required: true
+        description: Restore drill run ID.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getManagedPostgresRestoreDrillRun
+      summary: Read managed PostgreSQL restore drill progress
+      description: Reads the recorded run for the selected database. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Restore drill progress and outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        default:
+          description: Permission, database lookup or run lookup error
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/postgres/databases/{id}/connection-budget:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
@@ -12289,6 +12410,134 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/data-api/pool-evidence/{binding}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: binding
+        in: path
+        required: true
+        description: Exact managed Data API binding ID for the selected app and scope.
+        schema: { type: string, format: uuid }
+      - name: environment
+        in: query
+        description: Named project environment. Omit for the default scope.
+        schema: { type: string }
+    get:
+      operationId: getDataAPIPoolEvidence
+      summary: Read the serving release's observed Data API pool cap
+      description: Returns cached evidence for an exact app, scope and database binding. Requires managed PostgreSQL read permission. Uses catalog metadata and leaves sleeping databases idle.
+      tags: [managed_postgres]
+      x-internal: true
+      responses:
+        '200':
+          description: Consistent serving-replica pool evidence or a reason why the cap is unknown
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIPoolEvidence' }
+        default:
+          description: Authorization, scope, binding or metadata read error
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/postgres/rehearsals:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: startPostgresMigrationRehearsal
+      summary: Start a managed PostgreSQL migration rehearsal
+      description: |
+        Enrolled personal workspaces can rehearse SQL and synthetic fixtures
+        in an isolated temporary database. Requires a ready migration binding
+        in the app's default environment, PostgreSQL manage permission and a
+        verified email. Retry with the same attempt ID and plan to read the
+        original admission.
+      tags: [managed_postgres]
+      security: [{ bearerAuth: [] }]
+      x-internal: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostgresMigrationRehearsalRequest' }
+      responses:
+        '202':
+          description: Admitted rehearsal or the current result of an identical attempt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresMigrationRehearsal' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Attempt conflict, active rehearsal or missing migration binding.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/postgres/rehearsals/{run}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: run
+        in: path
+        required: true
+        description: Exact managed rehearsal run ID.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getPostgresMigrationRehearsal
+      summary: Read a managed PostgreSQL migration rehearsal
+      description: Requires PostgreSQL read permission and access to the app. Returns the retained result and cleanup state without accessing either database.
+      tags: [managed_postgres]
+      security: [{ bearerAuth: [] }]
+      x-internal: true
+      responses:
+        '200':
+          description: Current or retained rehearsal evidence.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresMigrationRehearsal' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: number
+        in: path
+        required: true
+        description: Pull request number in the app's linked GitHub repository.
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      operationId: getPostgresMigrationPullRequest
+      summary: Read the current pull request's PostgreSQL rehearsal
+      description: |
+        Requires pilot enrollment, PostgreSQL read permission and access to
+        the app. Verifies the current base branch and candidate on GitHub.
+        Returns stale evidence status after either commit changes, even if
+        the candidate commit is unchanged. Returns unverified when GitHub
+        cannot confirm the pair.
+      tags: [managed_postgres]
+      security: [{ bearerAuth: [] }]
+      x-internal: true
+      responses:
+        '200':
+          description: Live pull request status and any retained run for its verified commit pair.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresMigrationPullRequest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/data-api/runtime:
     parameters:
@@ -48998,6 +49247,35 @@ paths:
   # can submit without client-side JS. On success returns a 302 redirect
   # to /apps/{slug}?just_enabled={rule_id}; on 4xx returns the dashboard
   # app_detail page with the error rendered into the preset card.
+  /dashboard/apps/{slug}/postgres/rehearsals/{run}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: run
+        in: path
+        required: true
+        description: Exact run linked from the GitHub check.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: dashboardPostgresMigrationRun
+      summary: Open PostgreSQL rehearsal evidence from GitHub
+      description: A dashboard session with app-owner access can read the retained result for this run.
+      tags: [managed_postgres]
+      security: [{ cookieAuth: [] }]
+      x-internal: true
+      responses:
+        '200':
+          description: Retained rehearsal evidence and cleanup state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostgresMigrationRehearsal' }
+        '302':
+          description: Redirect to sign in when a browser has no dashboard session.
+        '401':
+          description: Dashboard authentication required.
+        '404':
+          description: Run or app is absent or unavailable to the caller.
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /dashboard/apps/{slug}/alert-presets/{name}/enable:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -77282,7 +77560,7 @@ paths:
     get:
       operationId: getOrgManagedPostgresDatabase
       summary: "Inspect a company PostgreSQL database."
-      description: "Reads the database under its persisted organization owner. Existing resource and provider identities remain stable after the creator leaves."
+      description: "Reads the database under its persisted organization owner. Existing resource and provider identities remain stable after the creator leaves. Includes a read of the provider's restore retention when available."
       tags: [managed_postgres]
       responses:
         '200':
@@ -78122,6 +78400,146 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose database and branch allowance are used for the drill.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: listOrgManagedPostgresRestoreDrills
+      summary: List restore drill attempts for an organization database
+      description: Lists retained drill attempts within the organization, newest recorded first. The read includes previous source data identities and requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillPageLimit'
+        - $ref: '#/components/parameters/RestoreDrillCursor'
+      responses:
+        '200':
+          description: A page of drill evidence for the specified organization database
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillList' }
+        default:
+          description: Organization authorization, cursor or database lookup error
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    post:
+      operationId: startOrgManagedPostgresRestoreDrillRun
+      summary: Start a PostgreSQL restore drill for an organization database
+      description: An authorized organization manager starts a SQL check on a temporary copy in the same organization. The caller's run ID and inputs identify retries.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartManagedPostgresRestoreDrillRequest' }
+      responses:
+        '202':
+          description: Organization drill queued
+          headers:
+            Location:
+              description: Organization-scoped URL for reading drill progress.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        '200':
+          description: Matching run already recorded for this organization database
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        default:
+          description: Organization access, entitlement or drill admission failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose database is assessed for recent restore evidence.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresRestoreDrillCheck
+      summary: Check restore drill freshness for an organization database
+      description: Reports whether the latest recorded drill for the selected organization database meets the requested age limit. Organization members need managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillMaxAge'
+      responses:
+        '200':
+          description: Organization database verdict evaluated against the requested age limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck' }
+        default:
+          description: Organization authorization, database selection or the supplied age limit was invalid
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose database and branch allowance are assessed.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: planOrgManagedPostgresRestoreDrill
+      summary: Plan a restore drill for an organization database
+      description: Checks the selected organization database's restore bounds and its owner's current branch allowance without provisioning a copy. Organization members need managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - $ref: '#/components/parameters/RestoreDrillPlanPoint'
+        - $ref: '#/components/parameters/RestoreDrillPlanTable'
+      responses:
+        '200':
+          description: Organization database drill plan with its proposed restore point and capacity evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan' }
+        default:
+          description: Organization authorization, database selection or plan input was invalid
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/{run_id}:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose drill results are being read.
+        schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - name: run_id
+        in: path
+        required: true
+        description: Identifier of the drill under the specified organization database.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOrgManagedPostgresRestoreDrillRun
+      summary: Read a PostgreSQL restore drill for an organization database
+      description: Organization members with managed PostgreSQL read permission can inspect the recorded restore, check and cleanup progress.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recorded progress for the specified organization drill
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        default:
+          description: Organization access or drill lookup failed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/orgs/{organization}/postgres/databases/{id}/resize:
     parameters:
       - name: organization
@@ -81826,6 +82244,32 @@ components:
       required: true
       schema: { type: string, format: uuid }
       description: Canonical UUID for a production fork.
+    RestoreDrillPlanPoint:
+      name: point_in_time
+      in: query
+      description: Timestamp to validate against reported restore bounds. Omit to request a suggested point.
+      schema: { type: string, format: date-time }
+    RestoreDrillPlanTable:
+      name: expect_table
+      in: query
+      description: Optional unquoted schema.table name for the future SQL check.
+      schema: { type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$' }
+    RestoreDrillMaxAge:
+      name: max_age
+      in: query
+      required: true
+      description: Positive age limit such as 24h or 7d. Each day is a fixed 24-hour interval.
+      schema: { type: string, minLength: 1 }
+    RestoreDrillPageLimit:
+      name: limit
+      in: query
+      description: Maximum number of restore drill attempts in one response.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    RestoreDrillCursor:
+      name: cursor
+      in: query
+      description: The next_cursor value from a previous page of this database's drill history.
+      schema: { type: string, format: uuid }
     ManagedPostgresID:
       name: id
       in: path
@@ -101755,7 +102199,7 @@ components:
         suspend_timeout_custom: { type: boolean, description: "True when the database has its own suspend timeout rather than the platform default." }
         wake_with_app: { type: boolean, description: "True when the database starts when an app bound to it wakes." }
         storage_limit_bytes: { type: integer, format: int64, minimum: 0 }
-        restore_window_seconds: { type: integer, format: int64, minimum: 0 }
+        restore_window_seconds: { type: integer, format: int64, minimum: 0, description: Configured point-in-time restore window in seconds. }
         restore_source_database_id: { type: [string, "null"], minLength: 1, maxLength: 128 }
         restore_point_in_time: { type: [string, "null"], format: date-time }
         masked_branch: { type: boolean, description: True for a branch created by a masked logical copy. }
@@ -101786,19 +102230,136 @@ components:
           description: "Set while the platform stops this database's compute and refuses its connections although its state is ready: compute_ceiling once the account used its monthly compute ceiling; egress once this database sent its own monthly egress allowance (500 GB); inactive while the account is suspended; plan_excess (see plan_excess); preview for a PR preview database once the account used 80% of its compute. Its data is kept. Omitted while nothing holds it; the platform applies a change within a few minutes."
         restore_range:
           $ref: '#/components/schemas/ManagedPostgresRestoreRange'
+          description: A database detail read can report observed retention bounds. This field falls back to configured bounds when retention is unknown.
+        restore_readiness:
+          $ref: '#/components/schemas/ManagedPostgresRestoreReadiness'
+        latest_restore_verification:
+          $ref: '#/components/schemas/ManagedPostgresRestoreVerification'
+        latest_restore_drill:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
+          description: Latest successful drill of the current source data identity, when available on a single-database read.
+        latest_restore_drill_attempt:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
+          description: Most recently recorded drill attempt for the current source data identity, including pending or failed attempts.
+    StartManagedPostgresRestoreDrillRequest:
+      description: Point-in-time restore and bounded SQL check of a temporary copy.
+      type: object
+      additionalProperties: false
+      required: [run_id, point_in_time]
+      properties:
+        run_id: { type: string, format: uuid, description: Caller-supplied ID to reuse when retrying. }
+        point_in_time: { type: string, format: date-time, description: Point inside the source database's restore window. }
+        expect_table: { type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$', description: Optional unquoted schema.table name to check on the copy. }
+    ManagedPostgresRestoreDrillRun:
+      description: Recorded progress and outcome of one restore drill.
+      type: object
+      required: [run_id, source_database_id, point_in_time, status, step, created_at, expires_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        source_database_id: { type: string, format: uuid }
+        point_in_time: { type: string, format: date-time }
+        expect_table: { type: string, description: The table the read-only check was asked to read. }
+        status: { type: string, enum: [running, passed, failed] }
+        step: { type: string, enum: [restore, check, cleanup, complete] }
+        code: { type: string, description: Stable outcome code once the check has passed or the run has failed. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: Deadline for restoring and checking the copy. Cleanup can continue afterward. }
+        checked_at: { type: string, format: date-time, description: When the SQL check succeeded. }
+        cleaned_at: { type: string, format: date-time, description: When cleanup was confirmed. }
+        time_to_check_ms: { type: integer, format: int64, minimum: 0, description: Elapsed time from admission to a successful SQL check. }
+        matches_current_source: { type: boolean, description: On history lists, true when the run used the current source data identity. }
+    ManagedPostgresRestoreDrillCheck:
+      description: Freshness verdict for the latest attempt on the current source data identity.
+      type: object
+      required: [source_database_id, passed, status, code, detail, evaluated_at, max_age_seconds]
+      properties:
+        source_database_id: { type: string, format: uuid }
+        passed: { type: boolean, description: Whether the latest attempt passed its SQL check within the age limit. }
+        status: { type: string, enum: [passed, missing, stale, pending, failed, unavailable] }
+        code: { type: string, enum: [restore_drill_fresh, restore_drill_evidence_missing, restore_drill_evidence_stale, restore_drill_pending, restore_drill_failed, restore_drill_evidence_unavailable] }
+        detail: { type: string, description: Explanation of the freshness verdict. }
+        evaluated_at: { type: string, format: date-time, description: Server time used to evaluate the check age. }
+        max_age_seconds: { type: number, exclusiveMinimum: 0, description: Requested upper bound on the age of a successful SQL check. }
+        check_age_seconds: { type: number, minimum: 0, description: Age of the successful SQL check on the latest attempt when available. }
+        last_success_age_seconds: { type: number, minimum: 0, description: Age of the most recent successful check for the current source data. }
+        latest_attempt: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        last_success: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+    ManagedPostgresRestoreDrillBranchCapacity:
+      description: Observed usage of the owner's short-lived branch allowance.
+      type: object
+      required: [limit, used, available]
+      properties:
+        limit: { type: integer, minimum: 1 }
+        used: { type: integer, format: int64, minimum: 0 }
+        available: { type: integer, format: int64, minimum: 0 }
+    ManagedPostgresRestoreDrillPlan:
+      description: Read-only assessment of a possible managed PostgreSQL restore drill.
+      type: object
+      required: [source_database_id, status, code, detail, evaluated_at, copy_ttl_seconds, billing, next_action]
+      properties:
+        source_database_id: { type: string, format: uuid }
+        status: { type: string, enum: [ready, blocked, unknown] }
+        code: { type: string, description: Stable reason for the plan status. }
+        detail: { type: string, description: Explanation of the plan result. }
+        evaluated_at: { type: string, format: date-time }
+        restore_readiness: { $ref: '#/components/schemas/ManagedPostgresRestoreReadiness' }
+        point_in_time: { type: string, format: date-time, description: Proposed point inside the reported bounds when confirmed. }
+        expect_table: { type: string, description: Table check to request when the drill starts. }
+        branch_capacity: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillBranchCapacity' }
+        copy_ttl_seconds: { type: integer, format: int64, minimum: 1, description: Expiry interval of the drill copy. }
+        billing: { type: string, enum: [standard_branch_usage] }
+        next_action: { type: string, description: Stable action code such as start_restore_drill or free_branch_slot. }
+        command_args:
+          type: array
+          description: CLI argument vector including the executable and a reusable run ID. Present for a ready plan.
+          items: { type: string }
+    ManagedPostgresRestoreDrillList:
+      description: A page of restore drill attempts ordered by creation time and run ID descending.
+      type: object
+      required: [source_database_id, items]
+      properties:
+        source_database_id: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
+        next_cursor: { type: string, format: uuid, description: Use this value to continue when more attempts are available. }
+    ManagedPostgresRestoreReadiness:
+      description: Evidence about restore bounds from the single-database metadata read. Provider retention settings establish a time limit. Recovering data at a given point is verified by restoring a copy.
+      type: object
+      required: [status, code, detail, configured_window_seconds]
+      properties:
+        status: { type: string, enum: [available, limited, unknown, unavailable] }
+        code: { type: string, description: Stable reason for the restore readiness status. }
+        detail: { type: string, description: Explanation of the provider observation or source eligibility. }
+        configured_window_seconds: { type: integer, format: int64, minimum: 0 }
+        effective_window_seconds: { type: integer, format: int64, minimum: 0, description: The smaller of the configured and observed retention windows. Zero means provider restore history is disabled. }
+        range: { $ref: '#/components/schemas/ManagedPostgresRestoreRange' }
+        observed_at: { type: string, format: date-time, description: When the provider retention lookup completed successfully. }
+    ManagedPostgresRestoreVerification:
+      description: Latest recorded provider lineage verification for a visible restore of the selected source's current data resource. Included in single-database reads. A verified result describes provider lineage. SQL checks are performed separately.
+      type: object
+      required: [status, code, detail]
+      properties:
+        status: { type: string, enum: [verified, no_evidence, unknown] }
+        code: { type: string, description: Stable reason for the restore verification status. }
+        detail: { type: string, description: Explanation of the restore verification status. }
+        point_in_time: { type: string, format: date-time, description: Restore point of the verified copy. }
+        verified_at: { type: string, format: date-time, description: When provider lineage verification was first recorded. }
+        target_database_id: { type: string, description: Gregale ID of the verified copy. }
+        target_state: { type: string, enum: [provisioning, ready, updating, deleting, failed, deleted], description: Current lifecycle state of the verified copy. }
     ManagedPostgresRestoreRange:
-      description: "The span a point-in-time restore from this database can target now. Absent while the database cannot be restored from."
+      description: "Retention-based time bounds for a restore from the source database."
       type: object
       required: [earliest, latest]
       properties:
         earliest:
           type: string
           format: date-time
-          description: "The later of the database's creation and the start of its restore window."
+          description: "The later of database creation and the start of the window used to compute these bounds."
         latest:
           type: string
           format: date-time
-          description: "When the response was made; a restore point must be before it."
+          description: "Time at which the bounds were evaluated. The upper bound is exclusive."
     ManagedPostgresQueryRequest:
       description: One read-only SQL statement.
       type: object
@@ -102675,6 +103236,82 @@ components:
         last_failure_code: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
         publishing: { type: string, enum: [ok, retrying] }
         last_dropped_at: { type: string, format: date-time }
+    DataAPIPoolEvidence:
+      description: Matching configured connection limits across the serving Data API replicas of one binding, including any reserved refresh reader.
+      type: object
+      required: [version, app_id, scope, database_id, binding_id, status, code, source]
+      properties:
+        version: { type: integer, enum: [1] }
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        project_id: { type: string, format: uuid }
+        environment_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid }
+        binding_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [observed, unknown] }
+        code: { type: string, enum: [data_api_pool_observed, data_api_pool_binding_unverified, data_api_pool_serving_release_unverified, data_api_pool_configuration_unverified, data_api_pool_observations_incomplete, data_api_pool_observations_conflict] }
+        source: { type: string, enum: [data_api_runtime_report] }
+        pool_max: { type: integer, minimum: 1, maximum: 8 }
+        observed_replicas: { type: integer, format: int64, minimum: 1 }
+        observed_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    PostgresMigrationRehearsalRequest:
+      description: SQL-only rehearsal plan. The request body accepts at most 1 MiB, with up to 32 migrations and 256 KiB of SQL across all fields.
+      type: object
+      required: [attempt_id, source_database_id, base_sha, head_sha, base_migrations, fixture_sql, base_smoke_sql, head_smoke_sql]
+      properties:
+        attempt_id: { type: string, format: uuid, description: Caller-generated canonical UUID reused when retrying the same plan. }
+        source_database_id: { type: string, format: uuid, description: Managed database whose app migration binding authorizes the rehearsal. }
+        base_sha: { type: string, pattern: '^[0-9a-f]{40}$' }
+        head_sha: { type: string, pattern: '^[0-9a-f]{40}$' }
+        base_migrations: { type: array, minItems: 1, maxItems: 32, items: { type: string, minLength: 1 } }
+        fixture_sql: { type: string, minLength: 1, description: Synthetic fixtures applied after the base migrations. }
+        head_migrations: { type: [array, 'null'], maxItems: 31, items: { type: string, minLength: 1 }, description: Added candidate migrations. }
+        base_smoke_sql: { type: string, minLength: 1, description: Base runtime query that must return one true boolean. }
+        head_smoke_sql: { type: string, minLength: 1, description: Candidate runtime query that must return one true boolean. }
+    PostgresMigrationSmoke:
+      description: Outcome of one release's smoke query without the SQL or query results.
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [passed, failed] }
+        code: { type: string }
+        sqlstate: { type: string, pattern: '^[0-9A-Z]{5}$' }
+    PostgresMigrationRehearsal:
+      description: Sanitized managed rehearsal evidence with exact commit identities and temporary database cleanup state.
+      type: object
+      required: [run_id, app_id, source_database_id, database_id, base_sha, head_sha, status, step, created_at, expires_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        source_database_id: { type: string, format: uuid }
+        database_id: { type: string, format: uuid, description: Reserved ID for the temporary database. }
+        base_sha: { type: string, pattern: '^[0-9a-f]{40}$' }
+        head_sha: { type: string, pattern: '^[0-9a-f]{40}$' }
+        status: { type: string, enum: [queued, running, passed, failed, expired] }
+        step: { type: string, description: Current or final rehearsal step. }
+        code: { type: string }
+        sqlstate: { type: string, pattern: '^[0-9A-Z]{5}$' }
+        base_smoke: { $ref: '#/components/schemas/PostgresMigrationSmoke' }
+        head_smoke: { $ref: '#/components/schemas/PostgresMigrationSmoke' }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: Deadline for execution of the temporary rehearsal. }
+        cleaned_at: { type: string, format: date-time, description: When cleanup completed. }
+    PostgresMigrationPullRequest:
+      description: Live commit-pair projection for one app's tracked GitHub pull request.
+      type: object
+      required: [app, pr, status]
+      properties:
+        app: { type: string, description: Slug of the app that tracks this pull request. }
+        pr: { type: integer, format: int64, minimum: 1 }
+        base_sha: { type: string, pattern: '^[0-9a-f]{40}$', description: Current base branch commit when verified. }
+        head_sha: { type: string, pattern: '^[0-9a-f]{40}$', description: Current candidate commit when verified. }
+        status: { type: string, enum: [checking, waiting, queued, running, passed, failed, blocked, stale, expired, inactive, skipped, unverified] }
+        code: { type: string }
+        run:
+          $ref: '#/components/schemas/PostgresMigrationRehearsal'
+          description: Retained run for the current pair when available.
     DataAPIConnectionBudgets:
       description: Read-only planning snapshots. Not applicable means the app has no visible Data API binding.
       type: object

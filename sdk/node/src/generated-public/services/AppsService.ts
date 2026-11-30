@@ -1769,15 +1769,15 @@ export class AppsService {
      */
     budgetMs?: number,
     /**
-     * Workspace slug. X-Active-Org takes precedence when present.
+     * Workspace slug for the slow-route report. X-Active-Org takes precedence when present.
      */
     org?: string,
     /**
-     * Limit to the project slug or _standalone for apps outside projects.
+     * Limit the report to one project slug, or _standalone for apps outside projects.
      */
     project?: string,
   }): CancelablePromise<SlowRoutesResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/analytics/slow-routes',
       query: {
@@ -1842,11 +1842,11 @@ export class AppsService {
      */
     until?: string,
     /**
-     * End-to-end latency budget in milliseconds.
+     * Latency budget in milliseconds the execution-path history counts breaches against.
      */
     budgetMs?: number,
   }): CancelablePromise<ExecutionPathHistoryResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/analytics/execution-path-history',
       path: {
@@ -1926,11 +1926,11 @@ export class AppsService {
      */
     matchedMinute?: Array<string>,
     /**
-     * End-to-end latency budget in milliseconds.
+     * Latency budget in milliseconds the execution paths count breaches against.
      */
     budgetMs?: number,
   }): CancelablePromise<RequestExecutionPathsResponse> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/analytics/execution-paths',
       path: {

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One route and its requests over the latency budget.
+ */
 export type SlowRoute = {
   app: string;
   route: string;

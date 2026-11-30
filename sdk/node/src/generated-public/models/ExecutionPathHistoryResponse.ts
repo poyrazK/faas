@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ExecutionPathHistoryWindow } from './ExecutionPathHistoryWindow.js';
+/**
+ * How an app's requests were served (warm, restored or booted) over two windows.
+ */
 export type ExecutionPathHistoryResponse = {
   from: string;
   until: string;

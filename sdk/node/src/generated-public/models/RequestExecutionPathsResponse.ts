@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RequestExecutionCohort } from './RequestExecutionCohort.js';
+/**
+ * How an app's requests were served (warm, restored or booted) in a window.
+ */
 export type RequestExecutionPathsResponse = {
   /**
    * Echoes the explicit minute subset when supplied.

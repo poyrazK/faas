@@ -85,6 +85,7 @@
         "/v1/agents",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-snapshots",
+        "/v1/sandbox-storage",
         "/v1/sandbox-templates",
         "/v1/sandboxes"
       ],
@@ -2156,7 +2157,8 @@
         "app.egress_ports"
       ],
       "routes": [
-        "/v1/account/egress_allowlist_extra"
+        "/v1/account/egress_allowlist_extra",
+        "=/v1/apps/{}/egress/blocked"
       ],
       "cli": [
         "app egress-allowlist",
@@ -3336,8 +3338,10 @@
         "manifest.databases"
       ],
       "routes": [
+        "/dashboard/apps/{}/postgres/rehearsals",
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
+        "/v1/apps/{}/postgres/rehearsals",
         "/v1/postgres/capabilities",
         "=/v1/postgres/databases",
         "=/v1/postgres/databases/{}",
@@ -3627,8 +3631,10 @@
       "routes": [
         "/dashboard/apps/{}/analytics",
         "/dashboard/apps/{}/metrics",
+        "=/v1/analytics/slow-routes",
         "/v1/apps/metrics",
         "/v1/apps/{}/analytics",
+        "=/v1/apps/{}/deployments/{}/efficiency",
         "/v1/apps/{}/metrics"
       ],
       "cli": [
@@ -4544,7 +4550,15 @@
       "acceptance_test": "tests/journeys/postgres_test.go::TestManagedPostgres",
       "parent": "managed-postgres",
       "routes": [
-        "/v1/postgres/databases/{}/restore"
+        "/v1/postgres/databases/{}/restore",
+        "/v1/postgres/databases/{}/restore-drill-runs"
+      ],
+      "cli": [
+        "postgres restore-drill-check",
+        "postgres restore-drill-list",
+        "postgres restore-drill-plan",
+        "postgres restore-drill-run",
+        "postgres restore-drill-status"
       ]
     },
     {
