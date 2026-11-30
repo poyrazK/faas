@@ -11,10 +11,8 @@ import (
 // Gateway forwarding never saves sandbox browser profiles (ADR-20261128180713;
 // pkg/gateway/sandboxdata owns that call). Keep these test clients explicit,
 // as the rehearsal restore stubs are, so an unexpected call fails.
-func (*stubVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
-	return nil, errors.New("unexpected browser profile save in forwarding client")
-}
-
+// stubVmmdClient declares its own next to its other methods
+// (forwardproxy_handler_test.go).
 func (*activityPanicClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
 	return nil, errors.New("unexpected browser profile save in activity client")
 }
