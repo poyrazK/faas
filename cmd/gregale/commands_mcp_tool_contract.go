@@ -18,7 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 )
 
-const mcpContractUsage = "usage: gregale mcp server contract show|allow --app <app> [--reason TEXT] [--expires DURATION] [--tool-scan]"
+const mcpContractUsage = "usage: gregale mcp server contract show|allow --app <app> [--reason TEXT] [--expires DURATION] [--tool-scan|--behavior]"
 
 func cmdMCPContract(args []string) int {
 	if len(args) == 0 {
@@ -30,8 +30,12 @@ func cmdMCPContract(args []string) int {
 	reason := fs.String("reason", "", "why paying customers' tools may break, or with --tool-scan why the flagged tool text is safe (allow)")
 	expires := fs.Duration("expires", 0, "how long the override stays usable (allow; default 1h, at most 24h)")
 	toolScan := fs.Bool("tool-scan", false, "admit unreviewed high-severity tool safety scan findings instead of a breaking change (allow)")
+	behavior := fs.Bool("behavior", false, "admit failed behavior checks instead of a breaking change (allow)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 1
+	}
+	if *toolScan && *behavior {
+		return printErr("MCP contract", errors.New("--tool-scan and --behavior are exclusive: record one override per kind"))
 	}
 	if fs.NArg() != 0 || *slug == "" || verb != "show" && verb != "allow" {
 		return printErr("MCP contract", errors.New(mcpContractUsage))
@@ -46,6 +50,9 @@ func cmdMCPContract(args []string) int {
 		kind := api.MCPContractOverrideKindContract
 		if *toolScan {
 			kind = api.MCPContractOverrideKindToolScan
+		}
+		if *behavior {
+			kind = api.MCPContractOverrideKindBehavior
 		}
 		override, err := mcpContractAllow(ctx, c, *slug, kind, *reason, *expires)
 		if err != nil {
@@ -73,8 +80,11 @@ func cmdMCPContract(args []string) int {
 // unreviewed high tool safety scan findings (kind tool_scan).
 func mcpContractAllow(ctx context.Context, c *Client, slug, kind, reason string, expires time.Duration) (api.MCPContractOverride, error) {
 	if strings.TrimSpace(reason) == "" {
-		if kind == api.MCPContractOverrideKindToolScan {
+		switch kind {
+		case api.MCPContractOverrideKindToolScan:
 			return api.MCPContractOverride{}, errors.New("--reason is required: say why the flagged tool text is safe for customers' models")
+		case api.MCPContractOverrideKindBehavior:
+			return api.MCPContractOverride{}, errors.New("--reason is required: say why paying customers may get different results")
 		}
 		return api.MCPContractOverride{}, errors.New("--reason is required: say why paying customers' tools may break")
 	}
@@ -115,8 +125,11 @@ func mcpDeployOverrides(ctx context.Context, c *Client, slug, reason string, kin
 }
 
 func overrideKindLabel(kind string) string {
-	if kind == api.MCPContractOverrideKindToolScan {
+	switch kind {
+	case api.MCPContractOverrideKindToolScan:
 		return "tool scan"
+	case api.MCPContractOverrideKindBehavior:
+		return "behavior"
 	}
 	return "tool contract"
 }
@@ -161,6 +174,9 @@ func renderMCPContract(w io.Writer, c api.MCPContractResponse) {
 	if c.BaselineToolScan != nil {
 		_, _ = fmt.Fprintf(w, "Scan:      %s\n", toolScanLine(c.BaselineToolScan))
 	}
+	if c.BehaviorChecks > 0 {
+		_, _ = fmt.Fprintf(w, "Checks:    %d behavior checks (%s) run on every production deploy\n", c.BehaviorChecks, shortSHA(c.BehaviorChecksSHA256))
+	}
 	if len(c.Overrides) == 0 {
 		_, _ = fmt.Fprintln(w, "Overrides: none open")
 	}
@@ -186,9 +202,22 @@ func renderMCPContract(w io.Writer, c api.MCPContractResponse) {
 		if ch.ToolScanOverridden {
 			state += ", scan overridden"
 		}
+		if ch.Behavior != nil {
+			state += fmt.Sprintf(", %d/%d checks passed", ch.Behavior.Passed, ch.Behavior.Passed+ch.Behavior.Failed)
+		}
+		if ch.BehaviorOverridden {
+			state += ", behavior overridden"
+		}
 		_, _ = fmt.Fprintf(w, "  %s  %-10s %s (%s)\n", ch.CheckedAt.Format(time.RFC3339), ch.Verdict, ch.DeploymentID, state)
 		for _, change := range ch.Changes {
 			_, _ = fmt.Fprintf(w, "      %-13s %s %s\n", change.Severity, change.Kind, change.Path)
+		}
+		if ch.Behavior != nil {
+			for _, r := range ch.Behavior.Results {
+				if r.Status != "passed" {
+					_, _ = fmt.Fprintf(w, "      check         %s\n", behaviorResultLine(r.Name, r.Code, r.Path))
+				}
+			}
 		}
 		if ch.ToolScan != nil {
 			for _, f := range ch.ToolScan.Findings {
@@ -201,6 +230,11 @@ func renderMCPContract(w io.Writer, c api.MCPContractResponse) {
 }
 
 func renderMCPContractOverride(w io.Writer, slug string, o api.MCPContractOverride) {
+	if o.Kind == api.MCPContractOverrideKindBehavior {
+		_, _ = fmt.Fprintf(w, "The next production deploy of %s that fails its behavior checks may ship until %s (override %s).\n", slug, o.ExpiresAt.Format(time.RFC3339), o.ID)
+		_, _ = fmt.Fprintln(w, "Update the listing's checks with gregale mcp server listing publish --checks if the new results are right.")
+		return
+	}
 	if o.Kind == api.MCPContractOverrideKindToolScan {
 		_, _ = fmt.Fprintf(w, "The next production deploy of %s with unreviewed high-severity tool scan findings may ship until %s (override %s).\n", slug, o.ExpiresAt.Format(time.RFC3339), o.ID)
 		_, _ = fmt.Fprintln(w, "The listing page says the findings were reviewed by the seller.")
