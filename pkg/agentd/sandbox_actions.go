@@ -175,7 +175,7 @@ func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopA
 		return nil
 	}
 	d := &scheddpb.SandboxRunDesktopAction{Button: a.Args.Button, Double: a.Args.Double, Amount: int32(a.Args.Amount), //nolint:gosec // G115: validated scroll amount.
-		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: api.SandboxDesktopSettleDefaultMS}
+		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: int32(api.SandboxDesktopSettleDefaultMS)}
 	if a.Args.X != nil && a.Args.Y != nil {
 		d.X, d.Y, d.HasPoint = int32(*a.Args.X), int32(*a.Args.Y), true //nolint:gosec // G115: validated screen point.
 	}

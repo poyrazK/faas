@@ -62,7 +62,7 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		return nil, 0, 0, "max_output_bytes is out of range"
 	case d == nil:
 		return nil, 0, 0, "a desktop action needs its desktop fields"
-	case d.GetSettleMs() < 0 || d.GetSettleMs() > api.SandboxDesktopSettleMaxMS:
+	case d.GetSettleMs() < 0 || int(d.GetSettleMs()) > api.SandboxDesktopSettleMaxMS:
 		return nil, 0, 0, "settle_ms is out of range"
 	}
 	argv = []string{sandboxDesktopCmd, "act", "--settle-ms", strconv.Itoa(int(d.GetSettleMs()))}
@@ -87,7 +87,7 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 // under act; desktop_screenshot runs none.
 func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDesktopAction) ([]string, string) {
 	onScreen := func(x, y int32) bool {
-		return x >= 0 && y >= 0 && x < api.SandboxDesktopWidthMax && y < api.SandboxDesktopHeightMax
+		return x >= 0 && y >= 0 && int(x) < api.SandboxDesktopWidthMax && int(y) < api.SandboxDesktopHeightMax
 	}
 	itoa := func(v int32) string { return strconv.Itoa(int(v)) }
 	point := func() ([]string, string) {

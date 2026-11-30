@@ -101,8 +101,8 @@ type Handler struct {
 	// DesktopOpen admits gregale_desktop's sessions (desktop_tool.go),
 	// whose actions BrowserSessions records too; nil leaves the tool
 	// unlisted (ADR-20261124075005 amendment 4).
-	DesktopOpen DesktopOpener
-	callbackLimits  callbackLimiter
+	DesktopOpen    DesktopOpener
+	callbackLimits callbackLimiter
 }
 
 // CreateAgent handles POST /v1/agents.

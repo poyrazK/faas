@@ -58,7 +58,7 @@ func TestDesktopActionFrames(t *testing.T) {
 		t.Fatalf("click frame = %+v", d)
 	}
 	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_scroll", Args: agentstore.SandboxActionArgs{Direction: "down", Amount: 4}})
-	if d.GetHasPoint() || d.GetAmount() != 4 || d.GetSettleMs() != api.SandboxDesktopSettleDefaultMS {
+	if d.GetHasPoint() || d.GetAmount() != 4 || int(d.GetSettleMs()) != api.SandboxDesktopSettleDefaultMS {
 		t.Fatalf("scroll frame = %+v", d)
 	}
 }
