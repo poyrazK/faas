@@ -45,16 +45,23 @@ var ErrMCPContractOverrideCap = errors.New("too many open MCP contract overrides
 // (ADR-20261128135329).
 var ErrMCPToolScanOverrideRequired = errors.New("an MCP tool scan override is required")
 
-// MCP contract override kinds (ADR-20261128135329): an override admits
-// either a contract refusal or a tool scan refusal.
+// ErrMCPBehaviorOverrideRequired: the candidate failed the listing's
+// behavior checks and the app has no open behavior override
+// (ADR-20261129075023).
+var ErrMCPBehaviorOverrideRequired = errors.New("an MCP behavior override is required")
+
+// MCP contract override kinds (ADR-20261128135329, ADR-20261129075023): an
+// override admits a contract refusal, a tool scan refusal or a behavior
+// check refusal, never another kind.
 const (
 	MCPContractOverrideKindContract = "contract"
 	MCPContractOverrideKindToolScan = "tool_scan"
+	MCPContractOverrideKindBehavior = "behavior"
 )
 
 // ValidMCPContractOverrideKind reports whether k names an override kind.
 func ValidMCPContractOverrideKind(k string) bool {
-	return k == MCPContractOverrideKindContract || k == MCPContractOverrideKindToolScan
+	return k == MCPContractOverrideKindContract || k == MCPContractOverrideKindToolScan || k == MCPContractOverrideKindBehavior
 }
 
 // MCPContractBaseline is what a candidate of a listed app is compared with.
@@ -76,6 +83,11 @@ type MCPContractBaseline struct {
 	ToolScan         json.RawMessage
 	ToolScanAt       *time.Time
 	ToolScanReviewed bool
+	// BehaviorChecks are the listing's behavior checks (ADR-20261129075023),
+	// nil when it has none. Unlike the contract they never come from a
+	// deployment.
+	BehaviorChecks       json.RawMessage
+	BehaviorChecksSHA256 string
 }
 
 // MCPContractCheck is one candidate's comparison with the baseline.
@@ -104,10 +116,18 @@ type MCPContractCheck struct {
 	ToolScanNewHigh    int
 	ToolScanOverrideID string
 	ToolScanReviewed   bool
+	// Behavior is the run of the listing's behavior checks
+	// (mcphosting.BehaviorReport JSON, ADR-20261129075023), nil when none
+	// ran. BehaviorFailed failed checks need the behavior override
+	// BehaviorOverrideID.
+	Behavior           json.RawMessage
+	BehaviorFailed     int
+	BehaviorOverrideID string
 }
 
 // MCPContractOverride admits one breaking or unverified candidate (kind
-// contract) or one candidate with high tool scan findings (kind tool_scan).
+// contract), one candidate with high tool scan findings (kind tool_scan) or
+// one that failed behavior checks (kind behavior).
 type MCPContractOverride struct {
 	ID        string
 	Kind      string
@@ -136,8 +156,9 @@ type MCPContractStore interface {
 	// MCPContractClaimAny else the app's oldest unbound one), or reuses the
 	// one an earlier attempt of the same deployment consumed. When a needed
 	// override is missing it consumes none, still records the refused check
-	// and returns it with ErrMCPContractOverrideRequired (contract) or
-	// ErrMCPToolScanOverrideRequired (tool scan). A check already accepted
+	// and returns it with ErrMCPContractOverrideRequired (contract),
+	// ErrMCPToolScanOverrideRequired (tool scan) or
+	// ErrMCPBehaviorOverrideRequired (behavior). A check already accepted
 	// is not rewritten (ErrConflict).
 	RecordMCPContractCheck(ctx context.Context, c MCPContractCheck, claims MCPContractClaims) (MCPContractCheck, error)
 	// CreateMCPContractOverride refuses with ErrMCPContractOverrideCap when
@@ -168,6 +189,7 @@ const (
 type MCPContractClaims struct {
 	Contract MCPContractClaim
 	ToolScan MCPContractClaim
+	Behavior MCPContractClaim
 }
 
 // pgUUIDOrNull is NULL for "".
@@ -181,23 +203,28 @@ func pgUUIDOrNull(id string) pgtype.UUID {
 // validMCPContractCheck checks what a recorded check may hold.
 func validMCPContractCheck(c MCPContractCheck) bool {
 	return ValidMCPContractVerdict(c.Verdict) && (c.Verdict == MCPContractUnverified) == (c.Candidate == nil) &&
-		c.ToolScanHigh >= 0 && c.ToolScanNewHigh >= 0 && c.ToolScanNewHigh <= c.ToolScanHigh && (c.ToolScan != nil || c.ToolScanHigh == 0)
+		c.ToolScanHigh >= 0 && c.ToolScanNewHigh >= 0 && c.ToolScanNewHigh <= c.ToolScanHigh && (c.ToolScan != nil || c.ToolScanHigh == 0) &&
+		c.BehaviorFailed >= 0 && (c.Behavior != nil || c.BehaviorFailed == 0)
 }
 
 // mcpContractCheckRefused: a check a candidate's going live never accepts.
 func mcpContractCheckRefused(c MCPContractCheck) bool {
 	return (c.Verdict == MCPContractBreaking || c.Verdict == MCPContractUnverified) && c.OverrideID == "" ||
-		c.ToolScanNewHigh > 0 && c.ToolScanOverrideID == ""
+		c.ToolScanNewHigh > 0 && c.ToolScanOverrideID == "" ||
+		c.BehaviorFailed > 0 && c.BehaviorOverrideID == ""
 }
 
 // missingClaimError names the override kind a claim found missing: the
-// contract one first, then the tool scan one; nil when none is missing.
-func missingClaimError(contractMissing, scanMissing bool) error {
+// contract one first, then the tool scan one, then the behavior one; nil
+// when none is missing.
+func missingClaimError(contractMissing, scanMissing, behaviorMissing bool) error {
 	switch {
 	case contractMissing:
 		return ErrMCPContractOverrideRequired
 	case scanMissing:
 		return ErrMCPToolScanOverrideRequired
+	case behaviorMissing:
+		return ErrMCPBehaviorOverrideRequired
 	}
 	return nil
 }
@@ -209,6 +236,8 @@ func recordedClaimError(c MCPContractCheck, claims MCPContractClaims) error {
 		return ErrMCPContractOverrideRequired
 	case claims.ToolScan != MCPContractClaimNone && c.ToolScanOverrideID == "":
 		return ErrMCPToolScanOverrideRequired
+	case claims.Behavior != MCPContractClaimNone && c.BehaviorOverrideID == "":
+		return ErrMCPBehaviorOverrideRequired
 	}
 	return nil
 }
@@ -240,6 +269,7 @@ func (m *MemStore) MCPContractBaseline(_ context.Context, appID string) (MCPCont
 	b := MCPContractBaseline{AccountID: l.AccountID, AppID: appID, ListingVersion: l.Version, Endpoint: l.Endpoint,
 		ProbeSecret: l.ProbeSecret, PublishedAt: l.PublishedAt, Contract: l.Contract, SHA256: l.ContractSHA256}
 	b.ToolScan, b.ToolScanAt, b.ToolScanReviewed = l.ToolScan, l.ToolScanAt, l.ToolScanReview != ""
+	b.BehaviorChecks, b.BehaviorChecksSHA256 = slices.Clone(l.BehaviorChecks), l.BehaviorChecksSHA256
 	if newest := m.newestLiveMCPContractCheckLocked(l); newest != nil && newest.Candidate != nil {
 		b.Contract, b.SHA256, b.FromDeployment = newest.Candidate, newest.CandidateSHA256, newest.DeploymentID
 		checked := newest.CheckedAt
@@ -277,23 +307,27 @@ func (m *MemStore) RecordMCPContractCheck(_ context.Context, c MCPContractCheck,
 	if exists && (prev.AcceptedAt != nil || prev.AppID != c.AppID) {
 		return MCPContractCheck{}, ErrConflict
 	}
-	c.OverrideID, c.ToolScanOverrideID = "", ""
+	c.OverrideID, c.ToolScanOverrideID, c.BehaviorOverrideID = "", "", ""
 	if exists {
-		c.OverrideID, c.ToolScanOverrideID = prev.OverrideID, prev.ToolScanOverrideID
+		c.OverrideID, c.ToolScanOverrideID, c.BehaviorOverrideID = prev.OverrideID, prev.ToolScanOverrideID, prev.BehaviorOverrideID
 	}
-	// Claim both kinds or neither.
-	var contract, scan *MCPContractOverride
+	// Claim every needed kind or none.
+	var contract, scan, behavior *MCPContractOverride
 	if claims.Contract != MCPContractClaimNone && c.OverrideID == "" {
 		contract = m.findMCPContractOverrideLocked(c, MCPContractOverrideKindContract, claims.Contract == MCPContractClaimAny)
 	}
 	if claims.ToolScan != MCPContractClaimNone && c.ToolScanOverrideID == "" {
 		scan = m.findMCPContractOverrideLocked(c, MCPContractOverrideKindToolScan, claims.ToolScan == MCPContractClaimAny)
 	}
+	if claims.Behavior != MCPContractClaimNone && c.BehaviorOverrideID == "" {
+		behavior = m.findMCPContractOverrideLocked(c, MCPContractOverrideKindBehavior, claims.Behavior == MCPContractClaimAny)
+	}
 	missing := missingClaimError(claims.Contract != MCPContractClaimNone && c.OverrideID == "" && contract == nil,
-		claims.ToolScan != MCPContractClaimNone && c.ToolScanOverrideID == "" && scan == nil)
+		claims.ToolScan != MCPContractClaimNone && c.ToolScanOverrideID == "" && scan == nil,
+		claims.Behavior != MCPContractClaimNone && c.BehaviorOverrideID == "" && behavior == nil)
 	if missing == nil {
 		now := time.Now().UTC()
-		for _, o := range []*MCPContractOverride{contract, scan} {
+		for _, o := range []*MCPContractOverride{contract, scan, behavior} {
 			if o != nil {
 				o.UsedByDeployment, o.UsedAt = c.DeploymentID, &now
 				m.mcpContractOverrides[o.ID] = *o
@@ -305,6 +339,9 @@ func (m *MemStore) RecordMCPContractCheck(_ context.Context, c MCPContractCheck,
 		if scan != nil {
 			c.ToolScanOverrideID = scan.ID
 		}
+		if behavior != nil {
+			c.BehaviorOverrideID = behavior.ID
+		}
 	}
 	if c.Changes == nil {
 		c.Changes = json.RawMessage("[]")
@@ -312,6 +349,7 @@ func (m *MemStore) RecordMCPContractCheck(_ context.Context, c MCPContractCheck,
 	c.ToolScanReviewed = c.ToolScanHigh > 0 && (c.ToolScanNewHigh == 0 || c.ToolScanOverrideID != "")
 	c.CheckedAt, c.AcceptedAt, c.LiveAt = time.Now().UTC(), nil, nil
 	c.Candidate, c.Changes, c.ToolScan = slices.Clone(c.Candidate), slices.Clone(c.Changes), slices.Clone(c.ToolScan)
+	c.Behavior = slices.Clone(c.Behavior)
 	m.mcpContractChecks[c.DeploymentID] = c
 	if missing != nil {
 		return c, missing
@@ -501,7 +539,11 @@ func fromMCPContractCheck(row sqlc.McpContractCheck) MCPContractCheck {
 		BaselineSHA256: row.BaselineSha256, CandidateSHA256: row.CandidateSha256.String, Verdict: row.Verdict,
 		Changes: json.RawMessage(row.Changes), OverrideID: pgUUIDStringOrEmpty(row.OverrideID), CheckedAt: row.CheckedAt.Time.UTC(),
 		ToolScanHigh: int(row.ToolScanHigh), ToolScanNewHigh: int(row.ToolScanNewHigh),
-		ToolScanOverrideID: pgUUIDStringOrEmpty(row.ToolScanOverrideID), ToolScanReviewed: row.ToolScanReviewed}
+		ToolScanOverrideID: pgUUIDStringOrEmpty(row.ToolScanOverrideID), ToolScanReviewed: row.ToolScanReviewed,
+		BehaviorFailed: int(row.BehaviorFailed), BehaviorOverrideID: pgUUIDStringOrEmpty(row.BehaviorOverrideID)}
+	if row.Behavior != nil {
+		c.Behavior = json.RawMessage(row.Behavior)
+	}
 	if row.Candidate != nil {
 		c.Candidate = json.RawMessage(row.Candidate)
 	}
@@ -541,9 +583,12 @@ func (s *PgStore) MCPContractBaseline(ctx context.Context, appID string) (MCPCon
 	b := MCPContractBaseline{AccountID: pgUUIDString(row.AccountID), AppID: appID, ListingVersion: int(row.ListingVersion),
 		Endpoint: row.Endpoint, ProbeSecret: row.ProbeSecret, PublishedAt: row.PublishedAt.Time.UTC(),
 		Contract: json.RawMessage(row.Contract), SHA256: row.ContractSha256, FromDeployment: row.FromDeployment,
-		ToolScanReviewed: row.ToolScanReviewed}
+		ToolScanReviewed: row.ToolScanReviewed, BehaviorChecksSHA256: row.BehaviorChecksSha256}
 	if row.ToolScan != nil {
 		b.ToolScan = json.RawMessage(row.ToolScan)
+	}
+	if row.BehaviorChecks != nil {
+		b.BehaviorChecks = json.RawMessage(row.BehaviorChecks)
 	}
 	if row.ToolScanAt.Valid {
 		t := row.ToolScanAt.Time.UTC()
@@ -565,7 +610,7 @@ func (s *PgStore) RecordMCPContractCheck(ctx context.Context, c MCPContractCheck
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New()
-	c.OverrideID, c.ToolScanOverrideID = "", ""
+	c.OverrideID, c.ToolScanOverrideID, c.BehaviorOverrideID = "", "", ""
 	prev, err := q.GetMCPContractCheck(ctx, tx, uuidToPgtype(c.DeploymentID))
 	switch {
 	case err == nil:
@@ -573,6 +618,7 @@ func (s *PgStore) RecordMCPContractCheck(ctx context.Context, c MCPContractCheck
 			return MCPContractCheck{}, ErrConflict
 		}
 		c.OverrideID, c.ToolScanOverrideID = pgUUIDStringOrEmpty(prev.OverrideID), pgUUIDStringOrEmpty(prev.ToolScanOverrideID)
+		c.BehaviorOverrideID = pgUUIDStringOrEmpty(prev.BehaviorOverrideID)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return MCPContractCheck{}, fmt.Errorf("read MCP contract check: %w", err)
 	}
@@ -585,7 +631,8 @@ func (s *PgStore) RecordMCPContractCheck(ctx context.Context, c MCPContractCheck
 		AppID: uuidToPgtype(c.AppID), AccountID: uuidToPgtype(c.AccountID), BaselineSha256: c.BaselineSHA256,
 		CandidateSha256: pgText(c.CandidateSHA256), Candidate: []byte(c.Candidate), Verdict: c.Verdict, Changes: []byte(c.Changes),
 		OverrideID: pgUUIDOrNull(c.OverrideID), ToolScan: []byte(c.ToolScan), ToolScanHigh: int32(c.ToolScanHigh),
-		ToolScanNewHigh: int32(c.ToolScanNewHigh), ToolScanOverrideID: pgUUIDOrNull(c.ToolScanOverrideID), ToolScanReviewed: c.ToolScanReviewed})
+		ToolScanNewHigh: int32(c.ToolScanNewHigh), ToolScanOverrideID: pgUUIDOrNull(c.ToolScanOverrideID), ToolScanReviewed: c.ToolScanReviewed,
+		Behavior: []byte(c.Behavior), BehaviorFailed: int32(c.BehaviorFailed), BehaviorOverrideID: pgUUIDOrNull(c.BehaviorOverrideID)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPContractCheck{}, ErrConflict
 	}
@@ -604,13 +651,14 @@ func (s *PgStore) RecordMCPContractCheck(ctx context.Context, c MCPContractCheck
 	return recorded, recordedClaimError(recorded, claims)
 }
 
-// claimMCPContractOverrides consumes the overrides a check needs, both kinds
-// or neither: the claims run under a savepoint that is rolled back when one
-// is missing, and missing names it.
+// claimMCPContractOverrides consumes the overrides a check needs, every
+// needed kind or none: the claims run under a savepoint that is rolled back
+// when one is missing, and missing names it.
 func (s *PgStore) claimMCPContractOverrides(ctx context.Context, tx pgx.Tx, c *MCPContractCheck, claims MCPContractClaims) (missing, err error) {
 	needContract := claims.Contract != MCPContractClaimNone && c.OverrideID == ""
 	needScan := claims.ToolScan != MCPContractClaimNone && c.ToolScanOverrideID == ""
-	if !needContract && !needScan {
+	needBehavior := claims.Behavior != MCPContractClaimNone && c.BehaviorOverrideID == ""
+	if !needContract && !needScan && !needBehavior {
 		return nil, nil
 	}
 	sp, err := tx.Begin(ctx)
@@ -630,7 +678,7 @@ func (s *PgStore) claimMCPContractOverrides(ctx context.Context, tx pgx.Tx, c *M
 		}
 		return pgUUIDString(row.ID), nil
 	}
-	contract, scan := "", ""
+	contract, scan, behavior := "", "", ""
 	if needContract {
 		if contract, err = claim(MCPContractOverrideKindContract, claims.Contract); err != nil {
 			return nil, err
@@ -641,7 +689,12 @@ func (s *PgStore) claimMCPContractOverrides(ctx context.Context, tx pgx.Tx, c *M
 			return nil, err
 		}
 	}
-	if missing := missingClaimError(needContract && contract == "", needScan && scan == ""); missing != nil {
+	if needBehavior {
+		if behavior, err = claim(MCPContractOverrideKindBehavior, claims.Behavior); err != nil {
+			return nil, err
+		}
+	}
+	if missing := missingClaimError(needContract && contract == "", needScan && scan == "", needBehavior && behavior == ""); missing != nil {
 		return missing, nil // the deferred rollback releases whichever was claimed
 	}
 	if err := sp.Commit(ctx); err != nil {
@@ -652,6 +705,9 @@ func (s *PgStore) claimMCPContractOverrides(ctx context.Context, tx pgx.Tx, c *M
 	}
 	if scan != "" {
 		c.ToolScanOverrideID = scan
+	}
+	if behavior != "" {
+		c.BehaviorOverrideID = behavior
 	}
 	return nil, nil
 }

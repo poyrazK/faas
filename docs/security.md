@@ -436,6 +436,18 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
 
+GraphQL endpoints can instead be scored by their values. On `/graphql`,
+`/api/graphql` and any path in the rule's `graphql_paths`
+(`--waf-graphql-paths /query`), the WAF replaces the query text (in the URL,
+a JSON body or an `application/graphql` body) with the string values it
+contains and keeps `variables` as sent, so the query's braces and field
+names no longer score as SQL while an injection in a value still does.
+Query text that is not valid GraphQL (a quote mark, a semicolon, a line
+break inside a string), and a body with anything besides its JSON, are
+scored as sent. The request's path decides, never its `Content-Type`. This is being rolled out per
+account; until it reaches yours, exclude 942190, 932235 and 942290 on
+GraphQL routes.
+
 The WAF accepts any `Content-Type`, or none, and the methods GET, HEAD,
 POST, OPTIONS, PUT, PATCH and DELETE; other methods score as rule 911100,
 which `warn` and `block` check in-path (exclude it if your app serves

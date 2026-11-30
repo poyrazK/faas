@@ -76,6 +76,9 @@ func (r *SnapshotRefresher) refresh(ctx context.Context, nodeID string, t refres
 		return SnapshotRefreshFailed
 	}
 	completed = true
+	// The node holds a usable snapshot again: a later loss opens a new
+	// snapshot grace (wake_snapshot_grace.go).
+	e.snapshotGrace.end(t.dep.ID, nodeID)
 	return SnapshotRefreshRefreshed
 }
 

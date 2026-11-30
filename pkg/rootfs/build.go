@@ -365,8 +365,9 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err // *api.Problem naming cap + observed size
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		// *api.Problem naming cap + observed size, with what fills the layer.
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, false)
 	}
 	in.phase("stage")
 	// The public ephemeral_disk_max_mb contract is the logical capacity of
