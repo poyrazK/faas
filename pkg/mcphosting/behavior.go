@@ -105,7 +105,7 @@ var ErrBehaviorChecksInvalid = errors.New("stored behavior checks are invalid")
 // readOnlyHint: true. Checks left when ctx ends are failed as not run.
 func RunBehaviorChecks(ctx context.Context, client *Client, catalog Catalog, suite SmokeSuite) (BehaviorReport, error) {
 	if err := suite.Validate(); err != nil {
-		return BehaviorReport{}, fmt.Errorf("%w: %v", ErrBehaviorChecksInvalid, err)
+		return BehaviorReport{}, fmt.Errorf("%w: %w", ErrBehaviorChecksInvalid, err)
 	}
 	report := BehaviorReport{Results: make([]BehaviorResult, 0, len(suite.Cases))}
 	for _, c := range suite.Cases {

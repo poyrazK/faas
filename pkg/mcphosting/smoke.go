@@ -291,10 +291,6 @@ func validSmokeContent(content map[string]any) bool {
 	}
 	return false
 }
-func smokeJSONEqual(expected, actual []byte) bool {
-	ok, _ := smokeJSONMatch(expected, actual, false)
-	return ok
-}
 
 // smokeJSONMatch compares a fixture's expected result with the actual one,
 // exactly or as a subset, and returns the JSON path of the first difference.
