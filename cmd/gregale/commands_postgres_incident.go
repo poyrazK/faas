@@ -24,7 +24,7 @@ func cmdPostgresIncident(args []string) int {
 	}
 	ref := strings.TrimSpace(fs.Arg(0))
 	if fs.NArg() != 1 || ref == "" {
-		PrintUsage(os.Stderr, "usage: gregale postgres incident DATABASE [--app SLUG] [--scope SCOPE] [--since DURATION] [--json]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres incident get DATABASE [--app SLUG] [--env SCOPE] [--since DURATION] [--json]", "postgres")
 		return 1
 	}
 	lookback, err := postgresdiagnosis.IncidentLookback(*since)

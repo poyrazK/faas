@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,7 +29,12 @@ func (f *fakeStore) CreateBrowserSession(ctx context.Context, a agentstore.Sandb
 	return f.CreateSandboxTask(ctx, a, call)
 }
 
-func (f *fakeStore) BrowserSessionThread(context.Context, string, string) (agentstore.SandboxThread, error) {
+func (f *fakeStore) BrowserSessionThread(_ context.Context, _, id string) (agentstore.SandboxThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if th, ok := f.threads[id]; ok {
+		return th, nil
+	}
 	return agentstore.SandboxThread{}, agentstore.ErrNotFound
 }
 
@@ -71,7 +77,7 @@ func TestAdmitBrowserSession(t *testing.T) {
 	a := f.store.admitted
 	idx := api.PlanPro.PlanIndex()
 	if p != nil || existing || !a.Browser || a.NetworkMode != api.SandboxNetworkWeb || len(a.Ports) != 0 || a.Task != nil ||
-		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || f.store.openArgs != (agentstore.SandboxActionArgs{URL: "https://example.com/", MaxChars: 4000}) {
+		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || !reflect.DeepEqual(f.store.openArgs, agentstore.SandboxActionArgs{URL: "https://example.com/", MaxChars: 4000}) {
 		t.Fatalf("admitted %+v, %v, %+v, args %+v", a, existing, p, f.store.openArgs)
 	}
 	if want := f.now.Add(time.Duration(api.SandboxBrowserLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {

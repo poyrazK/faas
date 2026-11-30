@@ -60,6 +60,14 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// v6 (2026-11-29 async review) adds apps:invoke on top of v5.
+	constraintFailure(insert(ScopeAppsInvoke))
+	upV6, downV6 := read("20261130073623100_api_key_apps_invoke_scope.sql")
+	for range 2 {
+		if _, err := pool.Exec(ctx, upV6); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for scope := range validScopes {
 		if err := insert(scope); err != nil {
 			t.Errorf("API accepts %s but migrated DB rejects it: %v", scope, err)
@@ -69,6 +77,16 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO api_keys(scopes) VALUES('{}')`); err == nil {
 		t.Fatal("empty scope set accepted")
 	}
+	if _, err := pool.Exec(ctx, downV6); err == nil {
+		t.Fatal("rollback allowed active apps:invoke keys")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE scopes && ARRAY['apps:invoke']`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, downV6); err != nil {
+		t.Fatal(err)
+	}
+	constraintFailure(insert(ScopeAppsInvoke))
 	if _, err := pool.Exec(ctx, downV5); err == nil {
 		t.Fatal("rollback allowed active data:read keys")
 	}
