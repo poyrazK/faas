@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	main "github.com/onebox-faas/faas/cmd/gregale"
@@ -52,3 +54,29 @@ func TestCreateOrFetchApp_ExistingHealthPath(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestDeclaredHealthPath(t *testing.T) {
+	express := `{"dependencies":{"express":"4"}}`
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"declared in gregale.yaml", map[string]string{"package.json": express, "gregale.yaml": "hosting:\n  health: /ready-check\n"}, "/ready-check"},
+		{"inferred from source", map[string]string{"package.json": express, "index.js": "app.get('/healthz', h)"}, ""},
+		{"nothing named", map[string]string{"package.json": express}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, body := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := main.DeclaredHealthPath(dir); got != tc.want {
+				t.Fatalf("DeclaredHealthPath = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

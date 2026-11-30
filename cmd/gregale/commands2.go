@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"io"
 	"maps"
 	"net/http"
@@ -1686,9 +1687,18 @@ func configureExistingApp(ctx context.Context, client *Client, existing api.AppR
 	return err
 }
 
-// existingHealthPathDiffers reports whether a redeploy names a health path
-// (gregale.yaml hosting.health or one found in the source) that the app does
-// not have yet. The edge answers the app's health_path, so a stale value kept
+// declaredHealthPath is the health path gregale.yaml's hosting.health names,
+// or "" when the source has none or only an inferred one.
+func declaredHealthPath(sourceDir string) string {
+	profile, err := frameworkprofile.AnalyzeDir(sourceDir)
+	if err != nil || !profile.HealthFromConfig {
+		return ""
+	}
+	return profile.HealthPath
+}
+
+// existingHealthPathDiffers reports whether a redeploy declares a health path
+// (gregale.yaml hosting.health) that the app does not have yet. The edge answers the app's health_path, so a stale value kept
 // shadowing a route the new release serves itself. An unnamed path never
 // resets it: that stays `gregale app update --health-path`.
 func existingHealthPathDiffers(existing api.AppResponse, health string) bool {
@@ -4539,6 +4549,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			existingReq := createReq
 			if resolvedSimplePlan != nil {
 				existingReq.ExecutionMode = ""
+				// Only gregale.yaml's hosting.health moves an existing app's
+				// health_path; a path inferred from the source must not
+				// overwrite one set with `gregale app update --health-path`.
+				existingReq.HealthPath = declaredHealthPath(sourceDir)
 			}
 			if !*createOnly {
 				if code := guardUnlinkedExistingApp(ctx, client, slug, contextDir, *yes); code != 0 {
