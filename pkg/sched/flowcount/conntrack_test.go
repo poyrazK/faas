@@ -87,6 +87,55 @@ func TestParseConntrack_CountsBidirectionalFlows(t *testing.T) {
 	}
 }
 
+// ADR-20261107122928 amendment 10: only flows a peer opened toward an
+// instance count as inbound, once per flow. In the canned output inst-A and
+// inst-B only dial out; line 4 is inst-A dialing inst-C, inbound for inst-C.
+func TestParseInboundFlows_CountsOnlyPeerOpenedFlows(t *testing.T) {
+	idx := map[string]string{
+		"10.100.0.5": "inst-A",
+		"10.100.0.7": "inst-B",
+		"10.100.0.6": "inst-C",
+	}
+	counts := parseInboundFlows([]byte(cannedConntrack), idx)
+	if len(counts) != 1 || counts["inst-C"] != 1 {
+		t.Fatalf("inbound counts = %v, want only inst-C=1", counts)
+	}
+	if got := parseInboundFlows(nil, idx); len(got) != 0 {
+		t.Fatalf("empty input counts = %v, want none", got)
+	}
+}
+
+func TestReader_OpenInboundSplitsDirection(t *testing.T) {
+	runner := &fakeRunner{out: []byte(cannedConntrack)}
+	r := NewReader(runner, WithTTL(time.Hour))
+	insts := makeInstances(
+		[2]string{"10.100.0.5", "inst-A"},
+		[2]string{"10.100.0.6", "inst-C"},
+	)
+	if got, err := r.OpenInbound(context.Background(), "inst-A"); err != nil || got != 0 {
+		t.Fatalf("OpenInbound before Warm = %d, %v; want 0, nil", got, err)
+	}
+	if err := r.Warm(context.Background(), insts); err != nil {
+		t.Fatalf("Warm: %v", err)
+	}
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
+		t.Fatalf("inst-A total = %d, want 6", got)
+	}
+	if got, err := r.OpenInbound(context.Background(), "inst-A"); err != nil || got != 0 {
+		t.Fatalf("inst-A inbound = %d, %v; want 0 (outbound only)", got, err)
+	}
+	if got, err := r.OpenInbound(context.Background(), "inst-C"); err != nil || got != 1 {
+		t.Fatalf("inst-C inbound = %d, %v; want 1", got, err)
+	}
+
+	runner.err = errors.New("boom")
+	failing := NewReader(runner)
+	_ = failing.Warm(context.Background(), insts)
+	if _, err := failing.OpenInbound(context.Background(), "inst-C"); err == nil {
+		t.Fatal("OpenInbound after a failed Warm returned no error; want fail-open error")
+	}
+}
+
 func TestParseConntrack_EmptyInputs(t *testing.T) {
 	if got := parseConntrack(nil, map[string]string{"10.0.0.1": "x"}); len(got) != 0 {
 		t.Errorf("empty input should produce empty counts, got %v", got)

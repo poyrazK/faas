@@ -28,6 +28,7 @@ func TestApplyIdleLadderConfig(t *testing.T) {
 	s := idleLadderSwitches{
 		idleOut:       runtimeconfig.NewBoolFlag(false),
 		cronWake:      runtimeconfig.NewBoolFlag(true),
+		inboundOnly:   runtimeconfig.NewBoolFlag(false),
 		quietPause:    pause,
 		idleOutWired:  true,
 		cronWakeWired: true,
@@ -38,11 +39,15 @@ func TestApplyIdleLadderConfig(t *testing.T) {
 		{runtimeconfig.KeyIdleLadderIdleOut, "true"},
 		{runtimeconfig.KeyCronPrewake, "false"},
 		{runtimeconfig.KeyQuietPauseAfterMillis, "250"},
+		{runtimeconfig.KeyIdleInboundFlowsOnly, "true"},
 	} {
 		handled, err := applyIdleLadderConfig(s, tc.key, json.RawMessage(tc.value))
 		if !handled || err != nil {
 			t.Fatalf("%s=%s: handled %v err %v", tc.key, tc.value, handled, err)
 		}
+	}
+	if !s.inboundOnly.Load() {
+		t.Fatal("inbound-only switch not applied")
 	}
 	if !s.idleOut.Load() || s.cronWake.Load() || pause.ms != 250 {
 		t.Fatalf("idle-out %v cron pre-wake %v pause %d, want true false 250", s.idleOut.Load(), s.cronWake.Load(), pause.ms)
@@ -53,6 +58,7 @@ func TestApplyIdleLadderConfig(t *testing.T) {
 	}{
 		{runtimeconfig.KeyIdleLadderIdleOut, `"yes"`},
 		{runtimeconfig.KeyQuietPauseAfterMillis, `"fast"`},
+		{runtimeconfig.KeyIdleInboundFlowsOnly, `"on"`},
 	} {
 		if handled, err := applyIdleLadderConfig(s, tc.key, json.RawMessage(tc.value)); !handled || err == nil {
 			t.Fatalf("%s=%s: handled %v err %v, want handled with an error", tc.key, tc.value, handled, err)

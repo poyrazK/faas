@@ -54,6 +54,39 @@ func TestServerOpenConnsUsesComputeHostSnapshot(t *testing.T) {
 	}
 }
 
+type inboundConnsCounter struct {
+	openConnsCounter
+	inbound map[string]int64
+}
+
+func (c *inboundConnsCounter) OpenInbound(_ context.Context, instanceID string) (int64, error) {
+	return c.inbound[instanceID], nil
+}
+
+// ADR-20261107122928 amendment 10: a reader that splits by direction fills
+// the inbound count for every instance with a total; one that does not
+// leaves it absent so schedd keeps the total.
+func TestServerFlowTelemetryInboundSplit(t *testing.T) {
+	hosts := hostIPVMM{hosts: map[string]string{"vm-1": "10.100.0.2", "vm-2": "10.100.0.3"}}
+	split := &inboundConnsCounter{
+		openConnsCounter: openConnsCounter{counts: map[string]int64{"vm-1": 4, "vm-2": 2}},
+		inbound:          map[string]int64{"vm-2": 1},
+	}
+	got := (&Server{vmm: hosts, flowCounter: split}).flowTelemetry(context.Background())
+	if v, ok := got.inboundConns["vm-1"]; !ok || v != 0 {
+		t.Fatalf("vm-1 inbound = %d (present %v), want 0 present", v, ok)
+	}
+	if got.inboundConns["vm-2"] != 1 {
+		t.Fatalf("vm-2 inbound = %d, want 1", got.inboundConns["vm-2"])
+	}
+
+	plain := &openConnsCounter{counts: map[string]int64{"vm-1": 4}}
+	got = (&Server{vmm: hosts, flowCounter: plain}).flowTelemetry(context.Background())
+	if len(got.inboundConns) != 0 {
+		t.Fatalf("inbound without a split = %#v, want none", got.inboundConns)
+	}
+}
+
 // adr: 127 — the vmmd Stats seam preserves OpenConns while exposing the
 // optional bounded endpoint snapshot from the same conntrack warm.
 func TestServerFlowTelemetryIncludesBoundedSummaries(t *testing.T) {
