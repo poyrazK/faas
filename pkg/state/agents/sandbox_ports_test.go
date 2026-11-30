@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -65,6 +66,26 @@ func TestSandboxPorts(t *testing.T) {
 
 // Ports at create are exposed with the session, in its transaction: a
 // refused session leaves no port rows.
+// adr: 20261128180713 §1 — the browser's live view port takes none of the
+// plan's exposed ports.
+func TestLivePortTakesNoExposedPort(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Browser: true, NetworkMode: "web"})
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, api.SandboxBrowserLivePort, agents.SandboxPortPrivate, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{3000, 3001} {
+		if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, port, agents.SandboxPortPrivate, 2); err != nil {
+			t.Fatalf("port %d beside the live port at max 2: %v", port, err)
+		}
+	}
+	var limit *agents.LimitError
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3002, agents.SandboxPortPrivate, 2); !errors.As(err, &limit) || limit.Observed != 2 {
+		t.Fatalf("a third app port at max 2 = %v", err)
+	}
+}
+
 func TestCreateSandboxExposesPorts(t *testing.T) {
 	_, s := agentdFixture(t)
 	ctx := context.Background()

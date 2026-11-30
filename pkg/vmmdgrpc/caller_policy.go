@@ -117,6 +117,7 @@ var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_MountOverlayParent_FullMethodName:                      callerSchedd | callerImaged,
 	vmmdpb.Vmmd_PauseAndSnapshot_FullMethodName:                        callerSchedd,
 	vmmdpb.Vmmd_PersistSandboxWorkspace_FullMethodName:                 callerGateway,
+	vmmdpb.Vmmd_SaveSandboxBrowserProfile_FullMethodName:               callerGateway,
 	vmmdpb.Vmmd_Ping_FullMethodName:                                    callerSchedd | callerGateway | callerBuilder | callerImaged | callerPgproxy,
 	vmmdpb.Vmmd_PrepareLiveMigration_FullMethodName:                    callerSchedd,
 	vmmdpb.Vmmd_PromoteAdmittedRuntime_FullMethodName:                  callerSchedd,

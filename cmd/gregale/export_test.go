@@ -3356,3 +3356,4 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+var DeclaredHealthPath = declaredHealthPath

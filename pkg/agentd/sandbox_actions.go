@@ -153,7 +153,8 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	frame := &scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Action{Action: &scheddpb.SandboxRunAction{
 		ActionId: a.ID, Kind: a.Kind, Url: a.Args.URL, Ref: int32(a.Args.Ref), Text: a.Args.Text, Submit: a.Args.Submit,
 		Key: a.Args.Key, Direction: a.Args.Direction, MaxChars: int32(maxChars), TimeoutMs: timeout.Milliseconds(),
-		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot}}}
+		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
+		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
 	}

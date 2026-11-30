@@ -38,6 +38,11 @@ class FakeGregale {
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
   inputs: { handle: string; data: string }[] = [];
   browserUp = false;
+  actions: Record<string, unknown>[] = [];
+  actionReads = 0;
+  lives: Record<string, unknown>[] = [];
+  profileSaves = 0;
+  profilesDeleted: string[] = [];
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -83,6 +88,30 @@ class FakeGregale {
         created_at: '2026-11-05T00:00:00Z',
         ...(req.visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
       });
+    }
+    if (control && method === 'POST' && path === `${base}/actions`) {
+      this.actions.push(JSON.parse(text));
+      return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    if (control && method === 'GET' && path === `${base}/actions/1`) {
+      // The first read's wait runs out with the action still running.
+      this.actionReads++;
+      return this.actionReads === 1
+        ? json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'running' })
+        : json(200, { sandbox_id: ID, seq: 1, kind: 'click', state: 'done', exit_code: 0, result: { url: 'https://example.test/' } });
+    }
+    if (control && method === 'POST' && path === `${base}/live`) {
+      this.lives.push(JSON.parse(text));
+      return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
+    }
+    if (control && method === 'GET' && path === '/v1/browser-profiles') {
+      return json(200, {
+        items: [{ name: 'shop', bytes: 2048, generation: 3, created_at: 'c', updated_at: 'u', last_used_at: 'l', in_use_by: ID }],
+      });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/browser-profiles/')) {
+      this.profilesDeleted.push(decodeURIComponent(path.slice('/v1/browser-profiles/'.length)));
+      return new Response(null, { status: 204 });
     }
     if (!path.startsWith(base)) return new Response('404 page not found', { status: 404 });
     if (!data) return new Response('404 page not found', { status: 404 });
@@ -132,6 +161,9 @@ class FakeGregale {
       case 'POST /files:remove':
         this.files.delete(JSON.parse(text).path);
         return json(200, {});
+      case 'POST /browser-profile:save':
+        this.profileSaves++;
+        return json(200, { bytes: 2048, sha256: 'cd' });
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
@@ -308,6 +340,29 @@ test('the browser starts once and is reached over a private CDP port', async () 
   fake.commands.length = 0;
   await session.startBrowser();
   assert.deepEqual(fake.commands.map((c) => c.cmd[2]), ['gregale-browser --wait 1'], 'a running browser is not started again');
+});
+
+test('browser actions, the live view and profiles', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, ramMb: 1024, browserProfile: { name: 'shop' } } });
+  assert.deepEqual(fake.created?.browser_profile, { name: 'shop' });
+
+  const res = await session.browserAction({ kind: 'click', ref: 4, waitFor: 'load' });
+  assert.deepEqual(fake.actions, [{ kind: 'click', ref: 4, wait_for: 'load' }]);
+  assert.equal(fake.actionReads, 2, 'the action is read again until it ends');
+  assert.deepEqual(res, { seq: 1, kind: 'click', exitCode: 0, result: { url: 'https://example.test/' } });
+
+  const live = await session.openLiveView({ control: true });
+  assert.deepEqual(fake.lives, [{ control: true }]);
+  assert.equal(live.mode, 'control');
+  assert.equal(JSON.stringify(session.state).includes('sbxp1.live'), false, 'the live link is not session state');
+
+  assert.deepEqual(await session.saveBrowserProfile(), { bytes: 2048, sha256: 'cd' });
+  assert.equal(fake.profileSaves, 1);
+  const profiles = await client.listBrowserProfiles();
+  assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
+  await client.deleteBrowserProfile('shop/x');
+  assert.deepEqual(fake.profilesDeleted, ['shop/x']);
 });
 
 test('state serializes to its identity and resumes only on this API', async () => {
