@@ -181,15 +181,19 @@ func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api
 }
 
 var blockerLabels = map[string]string{
-	"domain_redirect": "custom domain redirecting between a moving and a staying app:",
-	"bucket": "object bucket", "queue": "queue binding", "shared_database": "managed PostgreSQL database also bound to an app that is not moving",
-	"database_restore": "managed PostgreSQL database restored from, or restored into, one that is not moving",
-	"restore_drill":    "running restore drill on database",
-	"backup_bucket":    "backup schedule writing to a bucket that is not moving, for database",
-	"cache_grant":      "cache grant between a moving and a staying app:",
-	"static_egress_ip": "static egress IP", "standard": "application standard assigned by the current organization",
-	"preview": "open preview", "project_slug": "project slug already used in the target",
-	"namespace": "app created by another account (a personal account holds only its own)",
+	"domain_redirect":   "custom domain redirecting between a moving and a staying app:",
+	"environment_clone": "project held for an environment clone:",
+	"gitops_queue":      "queue binding managed by an enforcing Git source:",
+	"shared_database":   "managed PostgreSQL database also bound to an app that is not moving",
+	"database_restore":  "managed PostgreSQL database restored from, or restored into, one that is not moving",
+	"restore_drill":     "running restore drill on database",
+	"backup_bucket":     "backup schedule writing to a bucket that is not moving, for database",
+	"cache_grant":       "cache grant between a moving and a staying app:",
+	"static_egress_ip":  "static egress IP",
+	"standard":          "application standard assigned by the current organization",
+	"preview":           "open preview",
+	"project_slug":      "project slug already used in the target",
+	"namespace":         "app created by another account (a personal account holds only its own)",
 }
 
 func blockedProblem(blocked *state.OrgResourceMoveBlockedError, kind, name string, target state.Org) *api.Problem {

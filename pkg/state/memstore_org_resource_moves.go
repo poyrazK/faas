@@ -12,8 +12,8 @@ import (
 )
 
 // MoveOrgResources mirrors PgStore.MoveOrgResources over the resources the
-// MemStore models. Managed databases and caches live outside it, so their
-// blockers are PostgreSQL-only.
+// MemStore models. Managed databases, caches, environment clone holds and
+// GitOps sources live outside it, so their blockers are PostgreSQL-only.
 func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequest) (OrgResourceMove, error) {
 	if err := validateOrgResourceMove(req); err != nil {
 		return OrgResourceMove{}, err
@@ -89,6 +89,18 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		project.OrgID = req.ToOrgID
 		m.projects[project.ID] = *project
 	}
+	for id, b := range m.objectBuckets {
+		if slices.Contains(ids, b.AppID) {
+			b.OrgID = req.ToOrgID
+			m.objectBuckets[id] = b
+		}
+	}
+	for id, q := range m.queueBindings {
+		if slices.Contains(ids, q.AppID) {
+			q.OrgID = req.ToOrgID
+			m.queueBindings[id] = q
+		}
+	}
 	for id, freeze := range m.releaseFreezes {
 		if freeze.OrgID != "" && slices.Contains(ids, freeze.AppID) {
 			freeze.OrgID = req.ToOrgID
@@ -115,16 +127,6 @@ func (m *MemStore) orgResourceMoveBlockersLocked(req OrgResourceMoveRequest, pro
 	for _, d := range m.domains {
 		if d.RedirectAppID != "" && has(d.AppID) != has(d.RedirectAppID) {
 			add("domain_redirect", d.Domain)
-		}
-	}
-	for _, b := range m.objectBuckets {
-		if has(b.AppID) && b.State != "deleted" {
-			add("bucket", b.Name)
-		}
-	}
-	for _, q := range m.queueBindings {
-		if has(q.AppID) && q.RetiredAt == nil {
-			add("queue", q.Name)
 		}
 	}
 	for _, app := range moving {

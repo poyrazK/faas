@@ -6424,7 +6424,12 @@ CREATE FUNCTION public.bind_object_bucket_organization() RETURNS trigger
     AS $$
 DECLARE parent_org uuid; parent_account uuid;
 BEGIN
- IF TG_OP='UPDATE' AND (NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.account_id<>OLD.account_id OR NEW.app_id<>OLD.app_id) THEN
+ IF TG_OP='UPDATE' AND (NEW.account_id<>OLD.account_id OR NEW.app_id<>OLD.app_id OR (NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND NEW.app_id = ANY (m.app_ids)
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()))) THEN
   RAISE EXCEPTION 'bucket ownership is immutable' USING ERRCODE='23514',CONSTRAINT='object_bucket_organization';
  END IF;
  SELECT a.org_id,a.account_id INTO parent_org,parent_account FROM apps a WHERE a.id=NEW.app_id;
@@ -6504,7 +6509,13 @@ BEGIN
    OR (NEW.org_id IS NOT NULL AND NEW.org_id IS DISTINCT FROM owner_org) THEN
   RAISE EXCEPTION 'queue binding organization does not match its app' USING ERRCODE='23514';
  END IF;
- IF TG_OP='UPDATE' AND (NEW.account_id,NEW.app_id,NEW.org_id) IS DISTINCT FROM (OLD.account_id,OLD.app_id,OLD.org_id) THEN
+ IF TG_OP='UPDATE' AND ((NEW.account_id,NEW.app_id) IS DISTINCT FROM (OLD.account_id,OLD.app_id)
+   OR (NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+     SELECT 1 FROM org_resource_moves m
+     WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+       AND NEW.app_id = ANY (m.app_ids)
+       AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+       AND m.created_at = now()))) THEN
   RAISE EXCEPTION 'queue binding ownership is immutable' USING ERRCODE='23514';
  END IF;
  NEW.org_id:=owner_org;
@@ -25007,6 +25018,8 @@ BEGIN
     UPDATE crons SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     UPDATE custom_domains SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     UPDATE alert_rules SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE object_buckets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE queue_bindings SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
     -- A restored database must share its source's organization, so sources
     -- move first.
     LOOP
@@ -25033,9 +25046,13 @@ CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_proj
  SELECT 'domain_redirect', d.domain FROM custom_domains d
   WHERE d.app_id_redirect IS NOT NULL AND (d.app_id = ANY (p_apps)) <> (d.app_id_redirect = ANY (p_apps))
  UNION ALL
- SELECT 'bucket', b.name FROM object_buckets b WHERE b.app_id = ANY (p_apps) AND b.state <> 'deleted'
+ SELECT 'environment_clone', p.slug FROM projects p
+  JOIN project_environment_clone_configuration_guards g ON g.project_id = p.id
+  WHERE p.id = p_project AND g.state <> 'open'
  UNION ALL
- SELECT 'queue', q.name FROM queue_bindings q WHERE q.app_id = ANY (p_apps) AND q.retired_at IS NULL
+ SELECT 'gitops_queue', q.name FROM queue_bindings q
+  WHERE q.app_id = ANY (p_apps) AND q.environment_id IS NOT NULL AND EXISTS (
+   SELECT 1 FROM active_environment_git_sources s WHERE s.environment_id = q.environment_id AND s.mode = 'enforce')
  UNION ALL
  SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
   JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL

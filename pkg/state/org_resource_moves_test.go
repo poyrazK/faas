@@ -249,6 +249,58 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 	})
 }
 
+// Every row bound to a moving app takes the target organization, and the
+// bucket and queue binding fences refuse an org change outside a move.
+func TestPgOrgResourceMovesBoundRows(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	store := state.NewPgStore(pool)
+	ctx := t.Context()
+	f := newOrgResourceMoveFixture(t, store, "boundmoves")
+	pro, _ := api.LimitsFor(api.PlanPro)
+	app, err := store.CreateApp(ctx, state.App{AccountID: f.alice.ID, OrgID: f.alicePersonal, Slug: "bound-worker", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateCron(ctx, app.ID, "*/5 * * * *", "/tick", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateCustomDomain(ctx, "bound.example.com", app.ID, "token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateAlertRule(ctx, memSampleRule(f.alice.ID, app.ID)); err != nil {
+		t.Fatal(err)
+	}
+	bucketID := uuid.NewString()
+	if _, err := store.ReserveObjectBucket(ctx, state.ObjectBucket{
+		ID: bucketID, AccountID: f.alice.ID, AppID: app.ID, Name: "assets", Scope: "default", Region: "us-east-1",
+		BackendID: "test", BackendFingerprint: strings.Repeat("a", 64), PhysicalName: "gregale-" + strings.ReplaceAll(bucketID, "-", ""),
+	}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateQueueBinding(ctx, state.QueueBinding{AccountID: f.alice.ID, AppID: app.ID, Name: "orders", QueueName: "orders",
+		Mode: "push", WorkloadClass: state.WorkloadClassWorker, Enabled: true, MaxConcurrency: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE object_buckets SET org_id = $1 WHERE id = $2`, f.company.ID, bucketID); err == nil {
+		t.Fatal("a direct bucket org change was accepted")
+	}
+	if _, err := store.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
+		Kind: state.OrgResourceMoveApp, SubjectID: app.ID, FromOrgID: f.alicePersonal, ToOrgID: f.company.ID,
+		ActorAccountID: f.alice.ID, PersonalLimits: pro,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"crons", "custom_domains", "alert_rules", "object_buckets", "queue_bindings", "app_secrets", "app_envs"} {
+		var stale int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE app_id = $1 AND org_id IS DISTINCT FROM $2`, app.ID, f.company.ID).Scan(&stale); err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		if stale != 0 {
+			t.Fatalf("%s: %d rows kept the old organization", table, stale)
+		}
+	}
+}
+
 func TestPgOrgResourceMovesDatabases(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	store := state.NewPgStore(pool)

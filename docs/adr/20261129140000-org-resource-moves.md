@@ -87,8 +87,13 @@ resources.
    redirects between a moving and a staying app refuses the move. The move
    locks the apps' namespaces before the target organization, as cron
    admission does, and checks crons and alert rules per app and per billing
-   subject against the target plan after the rows move. (b) Queues and
-   object buckets.
+   subject against the target plan after the rows move. (b) Object buckets
+   and queue bindings follow their app; their ownership triggers accept the
+   change only inside a recorded move of that app. Object storage usage and
+   queue backlogs are kept per `account_id` namespace, so neither bill nor
+   quota changes hands. A project held for an environment clone, or a queue
+   binding an enforcing Git source manages, refuses the move until it is
+   released.
 4. Dashboard confirm page, CLI hand-off (`gregale project move --to-org`,
    `gregale app move --to-org` for a standalone app),
    docs, journey.
