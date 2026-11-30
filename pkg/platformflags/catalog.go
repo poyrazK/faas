@@ -61,6 +61,9 @@ const (
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
+	// IdleSavingDigest sends the weekly idle-savings email to the billing
+	// subjects it releases (ADR-20261107122928 amendment 10).
+	IdleSavingDigest = "idle_saving_digest"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -455,6 +458,16 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:   IdleSavingDigest,
+		Label: "Idle-savings email",
+		Description: "Email each billing subject it releases once a week the apps that would bill 1 GB-hour or more a week less by sleeping while idle or at a smaller ram_mb, " +
+			"with the cause and the fix; nothing is sent when no app would. A one-click unsubscribe turns it off for the subject. Off, nothing is sent.",
+		ADR:        "ADR-20261107122928",
+		Consumers:  []string{"meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:         PostgresPoolSizing,

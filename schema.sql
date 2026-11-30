@@ -391,6 +391,47 @@ END $$;
 SET default_table_access_method = heap;
 
 --
+-- Name: idle_saving_digest_opt_outs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.idle_saving_digest_opt_outs (
+    subject_id uuid NOT NULL,
+    opted_out_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE idle_saving_digest_opt_outs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.idle_saving_digest_opt_outs IS 'Billing subjects that turned the weekly idle-savings email off. Written by apid (ADR-20261107122928 amendment 10).';
+
+
+--
+-- Name: idle_saving_digests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.idle_saving_digests (
+    subject_id uuid NOT NULL,
+    week date NOT NULL,
+    app_count integer NOT NULL,
+    unsubscribe_token_sha256 bytea,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT idle_saving_digests_app_count_check CHECK ((app_count >= 0)),
+    CONSTRAINT idle_saving_digests_check CHECK (((app_count = 0) = (unsubscribe_token_sha256 IS NULL))),
+    CONSTRAINT idle_saving_digests_unsubscribe_token_sha256_check CHECK ((octet_length(unsubscribe_token_sha256) = 32)),
+    CONSTRAINT idle_saving_digests_week_check CHECK ((EXTRACT(isodow FROM week) = (1)::numeric))
+);
+
+
+--
+-- Name: TABLE idle_saving_digests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.idle_saving_digests IS 'Weekly idle-savings email per billing subject and ISO week (Monday): apps listed, 0 when none was sent, and the sha256 of its unsubscribe token. Written by meterd (ADR-20261107122928 amendment 10).';
+
+
+--
 -- Name: instances; Type: TABLE; Schema: public; Owner: -
 --
 
