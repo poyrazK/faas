@@ -171,7 +171,9 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 
 // CreateSandboxes inserts n queued sessions alike in one transaction under
 // the account's lock: each insert counts the ones before it against the
-// queued and persistent caps, and one refusal admits none.
+// queued and persistent caps, and one refusal admits none. The sessions are
+// read back in the same transaction, so a failed read admits none either:
+// an error never leaves sessions the caller has no IDs for.
 func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) ([]Sandbox, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("create sandboxes: count %d", n)
@@ -180,8 +182,9 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 	if err != nil {
 		return nil, fmt.Errorf("encode labels: %w", err)
 	}
-	ids := make([]string, 0, n)
+	var out []Sandbox
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		ids := make([]string, 0, n)
 		for range n {
 			id, err := s.insertSandbox(ctx, tx, a, labels)
 			if err != nil {
@@ -189,18 +192,18 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 			}
 			ids = append(ids, id)
 		}
+		out = make([]Sandbox, 0, n)
+		for _, id := range ids {
+			sb, err := s.sandboxIn(ctx, tx, a.AccountID, id)
+			if err != nil {
+				return err
+			}
+			out = append(out, sb)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	out := make([]Sandbox, 0, n)
-	for _, id := range ids {
-		sb, err := s.Sandbox(ctx, a.AccountID, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, sb)
 	}
 	return out, nil
 }
@@ -283,10 +286,15 @@ func (s *Store) checkTenant(ctx context.Context, tx pgx.Tx, accountID, tenantID 
 
 // Sandbox reads one session of the account.
 func (s *Store) Sandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
+	return s.sandboxIn(ctx, s.pool, accountID, id)
+}
+
+// sandboxIn reads a session through db, a transaction or the pool.
+func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id string) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
-	row, err := s.q.GetSandboxSession(ctx, s.pool, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
+	row, err := s.q.GetSandboxSession(ctx, db, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Sandbox{}, ErrNotFound
 	}

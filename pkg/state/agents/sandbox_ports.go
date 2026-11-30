@@ -212,6 +212,8 @@ type SandboxPreviewRoute struct {
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
 	Ports map[int]string
+	// TCPPorts maps each port that holds a public TCP port to it.
+	TCPPorts map[int]int
 }
 
 // PreviewRoute reads a session's route. ErrNotFound: no such session.
@@ -227,11 +229,19 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 		return SandboxPreviewRoute{}, fmt.Errorf("read sandbox preview route: %w", err)
 	}
 	r := SandboxPreviewRoute{AccountID: row.AccountID, Plan: row.Plan, State: row.State, NodeID: row.NodeID,
-		InstanceID: row.InstanceID, Ports: map[int]string{}}
+		InstanceID: row.InstanceID, Ports: map[int]string{}, TCPPorts: map[int]int{}}
 	for _, pair := range strings.Split(row.Ports, ",") {
 		p, vis, ok := strings.Cut(pair, ":")
 		if n, err := strconv.Atoi(p); ok && err == nil {
 			r.Ports[n] = vis
+		}
+	}
+	for _, pair := range strings.Split(row.TcpPorts, ",") {
+		p, public, ok := strings.Cut(pair, ":")
+		n, err := strconv.Atoi(p)
+		pub, perr := strconv.Atoi(public)
+		if ok && err == nil && perr == nil {
+			r.TCPPorts[n] = pub
 		}
 	}
 	return r, nil

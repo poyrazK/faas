@@ -99,6 +99,9 @@ type Process = { handle: string; stdoutOffset: number; stderrOffset: number; sta
 const PAUSED_STATES = new Set(['pausing', 'paused', 'resuming']);
 const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen', ...PAUSED_STATES]);
 const PLACED_STATES = new Set(['ready', 'frozen']);
+// A call's token works in these: a paused session's token names no VM, and
+// the data plane resumes the session on the call (ADR-20261122132055).
+const CALLABLE_STATES = new Set([...PLACED_STATES, ...PAUSED_STATES]);
 const DEFAULT_YIELD_MS = 10_000;
 const POLL_MS = 200;
 const TOKEN_MARGIN_MS = 60_000;
@@ -220,6 +223,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   /** Waits until the session runs on a node, or fails if it ended. */
   async waitReady(): Promise<void> {
+    await this.#waitFor(PLACED_STATES);
+  }
+
+  /** Waits until a read mints a token in one of states, or fails if the session ended. */
+  async #waitFor(states: Set<string>): Promise<void> {
     const deadline = Date.now() + (this.#options.readyTimeoutMs ?? 120_000);
     let delay = 250;
     for (;;) {
@@ -230,7 +238,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           { sandboxId: this.sandboxId, state: view.state },
         );
       }
-      if (PLACED_STATES.has(view.state) && this.#token) return;
+      if (states.has(view.state) && this.#token) return;
       if (Date.now() >= deadline) {
         throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not start within ${this.#options.readyTimeoutMs ?? 120_000} ms`, {
           sandboxId: this.sandboxId,
@@ -326,7 +334,9 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} is closed`, { sandboxId: this.sandboxId });
     }
     if (!this.#token || this.#token.expires - TOKEN_MARGIN_MS <= Date.now()) {
-      await this.waitReady();
+      // Not waitReady: a paused session would never get there, while its
+      // fresh token makes the call resume it.
+      await this.#waitFor(CALLABLE_STATES);
     }
     return this.#token!.value;
   }

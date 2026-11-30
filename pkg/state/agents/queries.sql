@@ -1294,9 +1294,13 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- name: GetSandboxPreviewRoute :one
 -- What gatewayd-internal caches to route a preview host: the session's
 -- placement, its plan, and its exposed ports as port:visibility pairs.
+-- tcp_ports pairs each port that holds a public TCP port with it, so
+-- gatewayd-public admits a connection only while the port still owns it.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
+  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: InsertSandboxTemplate :one

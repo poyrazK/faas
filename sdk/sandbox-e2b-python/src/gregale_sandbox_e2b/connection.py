@@ -17,6 +17,9 @@ PAUSED = {"pausing", "paused", "resuming"}
 # A paused persistent session is live: it resumes.
 LIVE = {"queued", "starting", "ready", "frozen"} | PAUSED
 PLACED = {"ready", "frozen"}
+# A call's token works in these: a paused session's token names no VM, and
+# the data plane resumes the session on the call (ADR-20261122132055).
+CALLABLE = PLACED | PAUSED
 MARGIN_S = 60.0
 #: A data-plane answer whose call resumed the session, or found it moved,
 #: carries a fresh token and its expiry (ADR-20261122132055 §1).
@@ -69,6 +72,10 @@ class Connection:
 
     def wait_ready(self, **args: Any) -> Dict[str, Any]:
         """Waits until the session runs on a node; fails if it has ended."""
+        return self._wait_for(PLACED, **args)
+
+    def _wait_for(self, states: Any, **args: Any) -> Dict[str, Any]:
+        """Waits until a read mints a token in one of states; fails if the session has ended."""
         deadline = time.monotonic() + self.ready_timeout
         delay = 0.25
         while True:
@@ -78,7 +85,7 @@ class Connection:
                 outcome = view.get("outcome") or {}
                 code = f" ({outcome['code']})" if outcome.get("code") else ""
                 raise SandboxNotFoundException(f"sandbox {self.sandbox_id} is {'closing' if closing else view.get('state')}{code}")
-            if view.get("state") in PLACED and self._token:
+            if view.get("state") in states and self._token:
                 return view
             if time.monotonic() >= deadline:
                 raise TimeoutException(f"sandbox {self.sandbox_id} did not start within {self.ready_timeout:g} s")
@@ -87,7 +94,9 @@ class Connection:
 
     def token(self) -> str:
         if not self._token or self._token[1] - MARGIN_S <= time.time():
-            self.wait_ready()
+            # Not wait_ready: a paused session would never get there, while
+            # its fresh token makes the call resume it.
+            self._wait_for(CALLABLE)
         assert self._token is not None
         return self._token[0]
 

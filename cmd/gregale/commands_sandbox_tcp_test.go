@@ -3,7 +3,8 @@ package main_test
 // adr: 20261027090013 item 17 — `gregale sandbox session port-forward`
 // splices each local connection to a TCP tunnel with the session's token,
 // adopting a fresh token from the tunnel's answer, and half-closes the
-// tunnel when the local side ends.
+// tunnel when the local side ends. A session still resuming after the
+// gateway's wait (503 sandbox_not_ready) is dialed again after Retry-After.
 
 import (
 	"context"
@@ -95,4 +96,68 @@ func TestSandboxPortForward(t *testing.T) {
 	if err := <-served; err != context.Canceled {
 		t.Fatalf("serve = %v", err)
 	}
+}
+
+func TestSandboxPortForwardWaitsOutAResume(t *testing.T) {
+	var mu sync.Mutex
+	dials := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sandboxes/" + sessionID:
+			exp := time.Now().Add(10 * time.Minute)
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: sessionID, State: "paused", Token: "sbx-paused", TokenExpiresAt: &exp})
+		case "/v1/sandboxes/" + sessionID + "/tcp/7":
+			mu.Lock()
+			dials++
+			n := dials
+			mu.Unlock()
+			if n < 3 {
+				w.Header().Set("Retry-After", "0")
+				api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox not ready", "resuming"))
+				return
+			}
+			up := websocket.Upgrader{Subprotocols: []string{api.SandboxTCPSubprotocol}}
+			ws, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = ws.Close() }()
+			_, msg, err := ws.ReadMessage()
+			if err == nil {
+				_ = ws.WriteMessage(websocket.BinaryMessage, msg)
+			}
+			_, _, _ = ws.ReadMessage()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- main.SandboxPortForward(ctx, srv.URL, "fp_test_x", sessionID, 7, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 2)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hi" {
+		t.Fatalf("echo after the resume = %q %v", buf, err)
+	}
+	_ = conn.Close()
+	mu.Lock()
+	got := dials
+	mu.Unlock()
+	if got != 3 {
+		t.Fatalf("dials = %d, want two refusals and the tunnel", got)
+	}
+	cancel()
+	<-served
 }

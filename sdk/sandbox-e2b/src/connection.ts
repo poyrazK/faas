@@ -37,6 +37,9 @@ const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'pause
 /** The states of a persistent session that has no running VM. */
 export const PAUSED = new Set(['pausing', 'paused', 'resuming']);
 const PLACED = new Set(['ready', 'frozen']);
+// A call's token works in these: a paused session's token names no VM, and
+// the data plane resumes the session on the call (ADR-20261122132055).
+const CALLABLE = new Set([...PLACED, ...PAUSED]);
 const MARGIN_MS = 60_000;
 /**
  * A data-plane answer whose call resumed the session, or found it moved,
@@ -80,6 +83,11 @@ export class Connection {
 
   /** Waits until the session runs on a node; fails if it has ended. */
   async waitReady(args: RequestArgs = {}): Promise<SandboxView> {
+    return this.#waitFor(PLACED, args);
+  }
+
+  /** Waits until a read mints a token in one of states; fails if the session has ended. */
+  async #waitFor(states: Set<string>, args: RequestArgs = {}): Promise<SandboxView> {
     const deadline = Date.now() + this.readyTimeoutMs;
     let delay = 250;
     for (;;) {
@@ -89,7 +97,7 @@ export class Connection {
           `sandbox ${this.sandboxId} is ${view.close_requested_at ? 'closing' : view.state}${view.outcome ? ` (${view.outcome.code})` : ''}`,
         );
       }
-      if (PLACED.has(view.state) && this.#token) return view;
+      if (states.has(view.state) && this.#token) return view;
       if (Date.now() >= deadline) throw new TimeoutError(`sandbox ${this.sandboxId} did not start within ${this.readyTimeoutMs} ms`);
       await sleep(delay);
       delay = Math.min(delay * 2, 2_000);
@@ -97,7 +105,9 @@ export class Connection {
   }
 
   async #token_(): Promise<string> {
-    if (!this.#token || this.#token.expires - MARGIN_MS <= Date.now()) await this.waitReady();
+    // Not waitReady: a paused session would never get there, while its fresh
+    // token makes the call resume it.
+    if (!this.#token || this.#token.expires - MARGIN_MS <= Date.now()) await this.#waitFor(CALLABLE);
     return this.#token!.value;
   }
 

@@ -81,6 +81,41 @@ func TestPrivatePreviewResumesAPausedSession(t *testing.T) {
 	}
 }
 
+// moved fixes a cached route to a VM the node no longer runs, as when the
+// session paused within RouteCacheTTL.
+func moved(f fixture) {
+	f.routes.mu.Lock()
+	f.routes.route.InstanceID = "vm-gone"
+	f.routes.mu.Unlock()
+}
+
+// A private request that reaches a VM the session left resumes the session
+// and is sent again; a public one is asked to retry without a resume.
+func TestPreviewThatMissesItsVMResumes(t *testing.T) {
+	f := newFixture(t)
+	moved(f)
+	res := &fakeResumer{}
+	f.h.Resumer = res
+	tok := f.token(t, sandboxID, 3000)
+	rec := f.do(t, host(3000, sandboxID), "/app", "Authorization", "Bearer "+tok)
+	if rec.Code != http.StatusOK || rec.Body.String() != "hello /app" {
+		t.Fatalf("missed private preview = %d %q", rec.Code, rec.Body.String())
+	}
+	<-f.seen
+	if res.asks() != 1 {
+		t.Fatalf("apid asked %d times", res.asks())
+	}
+
+	g := newFixture(t)
+	moved(g)
+	pub := &fakeResumer{}
+	g.h.Resumer = pub
+	rec = g.do(t, host(8080, sandboxID), "/")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "0" || pub.asks() != 0 {
+		t.Fatalf("missed public preview = %d Retry-After %q, %d asks", rec.Code, rec.Header().Get("Retry-After"), pub.asks())
+	}
+}
+
 func TestPublicPreviewNeverResumes(t *testing.T) {
 	f := newFixture(t)
 	paused(f)

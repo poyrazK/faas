@@ -110,6 +110,10 @@ type sessionUse struct {
 type target struct {
 	sandboxID, nodeID, instanceID string
 	port                          int
+	// token is a private port's preview token; retried marks a request
+	// already sent again after the session was found elsewhere.
+	token   string
+	retried bool
 }
 
 type targetKey struct{}
@@ -159,7 +163,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Preview rate limit reached",
 			"the session's previews got more requests than SandboxPreviewRequestsPerSec allows").
-			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1))
+			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1).WithDocs(api.PlansDocsURL))
 		return
 	}
 	if route.NodeID == "" || route.InstanceID == "" {
@@ -169,8 +173,44 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	stripPlatform(r)
-	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port})
+	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// missed answers a request whose cached route led to a VM the node no
+// longer runs: the session paused or moved within RouteCacheTTL. The route
+// is dropped, so the next request reads it again. A private port's request
+// without a body resumes the session and is sent once more; any other is
+// asked to retry.
+func (h *Handler) missed(w http.ResponseWriter, r *http.Request) {
+	t, _ := r.Context().Value(targetKey{}).(target)
+	h.forget(t.sandboxID)
+	bodyless := r.ContentLength == 0 && (r.Body == nil || r.Body == http.NoBody)
+	if t.token == "" || t.retried || !bodyless || h.Resumer == nil {
+		w.Header().Set("Retry-After", "0")
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox moved",
+			"the session no longer runs on the VM the preview reached; retry"))
+		return
+	}
+	route, found, err := h.route(r.Context(), t.sandboxID)
+	if err != nil || !found || !route.Live {
+		writeUnavailable(w, "the sandbox session is not running")
+		return
+	}
+	route.NodeID, route.InstanceID = "", ""
+	route, ok := h.waitPlaced(w, r, t.sandboxID, t.token, route)
+	if !ok {
+		return
+	}
+	t.nodeID, t.instanceID, t.retried = route.NodeID, route.InstanceID, true
+	h.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
+}
+
+// forget drops a session's cached route.
+func (h *Handler) forget(id string) {
+	h.mu.Lock()
+	delete(h.routes, id)
+	h.mu.Unlock()
 }
 
 // waitPlaced waits for a session with no VM to run on one. A private port's
@@ -317,6 +357,8 @@ var (
 
 func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, sandboxstream.ErrNoSession):
+		h.missed(w, r)
 	case errors.Is(err, sandboxstream.ErrPortClosed):
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeSandboxPortClosed, "Nothing listens on the port",
 			"the sandbox session exposes this port, but nothing in it listens there; start the server on 0.0.0.0 or 127.0.0.1"))
@@ -324,7 +366,7 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 		w.Header().Set("Retry-After", "1")
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeAgentLimit, "Preview connection cap reached",
 			"the session's previews hold SandboxPreviewConnsPerSession connections").
-			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)))
+			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)).WithDocs(api.PlansDocsURL))
 	case errors.Is(err, context.Canceled):
 		// The client went away.
 	default:

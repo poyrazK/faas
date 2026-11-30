@@ -6,7 +6,9 @@ package main
 // session. A paused session resumes on the first connection.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -162,8 +164,13 @@ func (f *sandboxForward) forward(ctx context.Context, local net.Conn) error {
 	return spliceTunnel(ws, local)
 }
 
+// sandboxTunnelResumeRetries bounds how often dial retries a session that
+// is still resuming after the gateway's SandboxResumeWaitSec.
+const sandboxTunnelResumeRetries = 4
+
 // dial opens the tunnel, re-reading the session once when the token no
-// longer reaches it.
+// longer reaches it, and retrying after Retry-After while the session is
+// still resuming.
 func (f *sandboxForward) dial(ctx context.Context) (*websocket.Conn, error) {
 	base, err := url.Parse(f.client.BaseURL())
 	if err != nil {
@@ -174,6 +181,7 @@ func (f *sandboxForward) dial(ctx context.Context) (*websocket.Conn, error) {
 	target.Scheme = map[string]string{"https": "wss", "http": "ws"}[base.Scheme]
 	dialer := websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: sandboxTunnelHandshake,
 		Subprotocols: []string{api.SandboxTCPSubprotocol}}
+	resumeRetries := 0
 	for attempt := 0; ; attempt++ {
 		tok, err := f.token(ctx)
 		if err != nil {
@@ -199,8 +207,41 @@ func (f *sandboxForward) dial(ctx context.Context) (*websocket.Conn, error) {
 			f.adopt("", time.Time{})
 			continue
 		}
+		if wait, ok := stillResuming(resp); ok && resumeRetries < sandboxTunnelResumeRetries {
+			resumeRetries++
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(wait):
+			}
+			continue
+		}
 		return nil, attachDialError(err, resp)
 	}
+}
+
+// stillResuming reports a 503 sandbox_not_ready answer, a session that did
+// not finish resuming within the gateway's wait, and how long to wait
+// before the next try. The body stays readable for attachDialError.
+func stillResuming(resp *http.Response) (time.Duration, bool) {
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		return 0, false
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	var problem struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &problem)
+	if problem.Code != api.CodeSandboxNotReady {
+		return 0, false
+	}
+	secs, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if err != nil || secs < 0 {
+		secs = 1
+	}
+	return time.Duration(min(secs, 10)) * time.Second, true
 }
 
 // spliceTunnel relays a local connection and a tunnel: local bytes as binary

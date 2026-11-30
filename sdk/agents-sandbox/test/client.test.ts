@@ -188,7 +188,9 @@ class FakeGregale {
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
       labels: {},
-      ...(this.state !== 'closed' && this.state !== 'paused' && this.state !== 'pausing' && this.state !== 'resuming' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
+      // As apid: every live session's read mints a token; a paused one's
+      // names no VM, and a call with it resumes the session.
+      ...(this.state !== 'closed' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
     };
   }
 }
@@ -303,6 +305,21 @@ test('a stale token is re-minted once', async () => {
   const res = await session.exec({ cmd: 'true' });
   assert.equal(res.exitCode, 0);
   assert.equal(fake.reads, reads + 1);
+});
+
+// adr: 20261122132055 — a paused session whose token went stale is not
+// waited on until it is placed, which it never would be: the SDK takes the
+// paused session's fresh token, and the call itself resumes the session.
+test('a paused session is reached with a fresh token, not waited on', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  fake.state = 'paused';
+  for (let i = 1; i <= fake.tokens; i++) fake.staleTokens.add(`sbx-${i}`);
+  const commands = fake.commands.length;
+  const res = await session.exec({ cmd: 'true' });
+  assert.equal(res.exitCode, 0);
+  assert.equal(fake.commands.length, commands + 1);
+  assert.deepEqual(fake.controls, [], 'the SDK asked for the resume itself');
 });
 
 // adr: 20261122132055 §1 — an answer whose call resumed the session carries

@@ -54,6 +54,11 @@ func TestSandboxTCPPublicPorts(t *testing.T) {
 			t.Fatalf("port %+v", port)
 		}
 	}
+	// The gateway's route names which port holds which public port.
+	route, err := s.PreviewRoute(ctx, sb.ID)
+	if err != nil || len(route.TCPPorts) != 1 || route.TCPPorts[5432] != p.TCPPublicPort {
+		t.Fatalf("route TCP ports = %+v, %v; want only 5432 -> %d", route.TCPPorts, err, p.TCPPublicPort)
+	}
 	// An ended session leaves the list; its port is reclaimed on the next
 	// allocation.
 	if _, err := s.CloseSandbox(ctx, account, sb.ID); err != nil {

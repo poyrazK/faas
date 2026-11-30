@@ -1659,7 +1659,9 @@ func (q *Queries) GetSandboxForkSource(ctx context.Context, db DBTX, arg GetSand
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
+  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=$1::text::uuid
 `
 
@@ -1670,10 +1672,13 @@ type GetSandboxPreviewRouteRow struct {
 	NodeID     string
 	InstanceID string
 	Ports      string
+	TcpPorts   string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
 // placement, its plan, and its exposed ports as port:visibility pairs.
+// tcp_ports pairs each port that holds a public TCP port with it, so
+// gatewayd-public admits a connection only while the port still owns it.
 func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID string) (GetSandboxPreviewRouteRow, error) {
 	row := db.QueryRow(ctx, getSandboxPreviewRoute, sessionID)
 	var i GetSandboxPreviewRouteRow
@@ -1684,6 +1689,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID
 		&i.NodeID,
 		&i.InstanceID,
 		&i.Ports,
+		&i.TcpPorts,
 	)
 	return i, err
 }

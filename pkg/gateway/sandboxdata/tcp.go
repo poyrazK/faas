@@ -130,7 +130,7 @@ func (h *Handler) dialPort(ctx context.Context, c sandboxtoken.Claims, port int)
 	if !h.tcp.acquire(c.SandboxID) {
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeAgentLimit, "Sandbox TCP connection cap reached",
 			"the session holds SandboxTCPConnsPerSession tunnels; close one first").
-			WithLimit(int64(api.SandboxTCPConnsPerSession), int64(api.SandboxTCPConnsPerSession))
+			WithLimit(int64(api.SandboxTCPConnsPerSession), int64(api.SandboxTCPConnsPerSession)).WithDocs(api.PlansDocsURL)
 	}
 	release := func() { h.tcp.release(c.SandboxID) }
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)

@@ -47,6 +47,9 @@ import (
 // pkg/api for api.Plans, creating a cycle).
 const docsBase = "https://gregale.dev/docs"
 
+// PlansDocsURL is the plan limits page every limit problem links to.
+const PlansDocsURL = docsBase + "/plans"
+
 const CodeApplicationStandardVersionStale = "application_standard_version_stale"
 
 const CodeApplicationStandardsPending = "application_standards_pending"

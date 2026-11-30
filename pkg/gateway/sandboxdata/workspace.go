@@ -115,6 +115,9 @@ func (h *Handler) persist(ctx context.Context, c sandboxtoken.Claims, path strin
 	}
 	resp, prob, missed := h.persistOnce(ctx, c, path)
 	if !missed || !h.canResume(st) {
+		if !missed {
+			markAnswered(st)
+		}
 		return resp, prob
 	}
 	resumed, rprob := h.resume(ctx, st, c, prob)

@@ -100,7 +100,7 @@ func TestPublicPortCarriesToGuest(t *testing.T) {
 	store := &fakeStore{
 		listeners: []agentstore.SandboxTCPListener{{SandboxID: sandboxID, AccountID: "acct", Port: 5432, PublicPort: public}},
 		route: agentstore.SandboxPreviewRoute{AccountID: "acct", State: agentstore.SandboxReady, NodeID: "node-1", InstanceID: "inst-1",
-			Ports: map[int]string{5432: agentstore.SandboxPortPrivate}},
+			Ports: map[int]string{5432: agentstore.SandboxPortPrivate}, TCPPorts: map[int]int{5432: public}},
 	}
 	var dials atomic.Int32
 	fwd := &sandboxtcp.Forwarder{Nodes: nodes{}, Dial: func(_ context.Context, _ vmmdpb.VmmdClient, instance, id string, port int, _ func()) (net.Conn, error) {
@@ -220,7 +220,8 @@ func TestResolveServesTheSnapshot(t *testing.T) {
 
 func TestTargetsRefuse(t *testing.T) {
 	route := tcpd.Route{AppID: sandboxID, GuestPort: 5432, PublicPort: 50001, ListenerName: "port-5432", Protocol: "tcp"}
-	live := agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"}}
+	live := agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: map[int]string{5432: "public"},
+		TCPPorts: map[int]int{5432: 50001}}
 	for _, tc := range []struct {
 		name  string
 		route agentstore.SandboxPreviewRoute
@@ -231,6 +232,11 @@ func TestTargetsRefuse(t *testing.T) {
 		{"resuming", agentstore.SandboxPreviewRoute{State: agentstore.SandboxResuming, NodeID: "n", InstanceID: "i", Ports: live.Ports}, nil},
 		{"closed", agentstore.SandboxPreviewRoute{State: agentstore.SandboxClosed, NodeID: "n", InstanceID: "i", Ports: live.Ports}, nil},
 		{"port removed", agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i"}, nil},
+		// Exposed again without tcp: the preview stays, the public port went
+		// back to the pool and may be another session's now.
+		{"public port released", agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: live.Ports}, nil},
+		{"public port changed", agentstore.SandboxPreviewRoute{State: agentstore.SandboxReady, NodeID: "n", InstanceID: "i", Ports: live.Ports,
+			TCPPorts: map[int]int{5432: 50002}}, nil},
 	} {
 		targets := &sandboxtcp.Targets{Store: &fakeStore{route: tc.route, routeErr: tc.err}}
 		if _, err := targets.ResolveTarget(context.Background(), route); !errors.Is(err, ingressroute.ErrRefused) {

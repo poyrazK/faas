@@ -72,6 +72,10 @@ type callState struct {
 	token  string
 	link   string
 	claims *sandboxtoken.Claims
+	// answered: a VM already answered one of the request's calls, so the
+	// handler may have started its response, and a fresh token set on it
+	// now would never reach the client.
+	answered bool
 }
 
 type callStateKey struct{}
@@ -88,9 +92,18 @@ func callStateFrom(ctx context.Context) *callState {
 	return st
 }
 
-// canResume reports whether a call that missed its VM may ask apid.
+// canResume reports whether a call that missed its VM may ask apid: not
+// once an earlier call of the request was answered, since the resumed
+// session's token could no longer be sent back.
 func (h *Handler) canResume(st *callState) bool {
-	return h.Resumer != nil && st != nil && (st.token != "" || st.link != "")
+	return h.Resumer != nil && st != nil && !st.answered && (st.token != "" || st.link != "")
+}
+
+// markAnswered records that a VM answered one of the request's calls.
+func markAnswered(st *callState) {
+	if st != nil {
+		st.answered = true
+	}
 }
 
 // resume waits for the call's session to run on a VM other than old's and
@@ -113,7 +126,7 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 		case errors.Is(err, ErrResumePlan):
 			// As POST /resume answers it (ADR-20261122132055 amendment).
 			return sandboxtoken.Claims{}, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
-				"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1)
+				"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1).WithDocs(api.PlansDocsURL)
 		case err != nil:
 			if !errors.Is(err, ErrResumeUnavailable) && h.Log != nil {
 				h.Log.Warn("sandboxdata: resume for a call", "sandbox_id", old.SandboxID, "err", err)

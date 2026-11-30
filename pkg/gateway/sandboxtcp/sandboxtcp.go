@@ -167,6 +167,12 @@ func (t *Targets) ResolveTarget(ctx context.Context, route tcpd.Route) (gateway.
 	if _, exposed := r.Ports[route.GuestPort]; !exposed || r.NodeID == "" || r.InstanceID == "" {
 		return gateway.Target{}, fmt.Errorf("%w: sandbox port %d is not exposed", ingressroute.ErrRefused, route.GuestPort)
 	}
+	// The route may come from a snapshot older than the port's release, and
+	// a released number can go to another session at once: admit only while
+	// this session's port still holds the public port the client reached.
+	if r.TCPPorts[route.GuestPort] != route.PublicPort {
+		return gateway.Target{}, fmt.Errorf("%w: sandbox port %d no longer holds public port %d", ingressroute.ErrRefused, route.GuestPort, route.PublicPort)
+	}
 	return gateway.Target{AppID: route.AppID, NodeID: r.NodeID, InstanceID: r.InstanceID, Port: route.GuestPort}, nil
 }
 

@@ -69,7 +69,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, id, token strin
 			return route, false
 		case errors.Is(err, ErrResumePlan):
 			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
-				"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1))
+				"the account's plan has no persistent sandbox sessions; upgrade to resume this one").WithLimit(0, 1).WithDocs(api.PlansDocsURL))
 			return route, false
 		case err != nil:
 			if !errors.Is(err, ErrResumeUnavailable) {

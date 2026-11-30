@@ -178,6 +178,9 @@ func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sand
 	}
 	raw, prob, missed, guest := h.callOnce(ctx, c, req, upload, onFrame)
 	if !missed || !h.canResume(st) {
+		if !missed {
+			markAnswered(st)
+		}
 		return raw, prob, guest
 	}
 	resumed, rprob := h.resume(ctx, st, c, prob)
@@ -194,7 +197,10 @@ func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sand
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resumed",
 			"the session resumed on another VM; "+again), false
 	}
-	raw, prob, _, guest = h.callOnce(ctx, resumed, req, nil, onFrame)
+	raw, prob, missed, guest = h.callOnce(ctx, resumed, req, nil, onFrame)
+	if !missed {
+		markAnswered(st)
+	}
 	return raw, prob, guest
 }
 
@@ -303,7 +309,7 @@ func guestProblem(body []byte) *api.Problem {
 // limitProblem refuses a value over the plan cap the token carries.
 func limitProblem(field string, max, observed int64) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
-		fmt.Sprintf("%s is %d; the plan allows at most %d", field, observed, max)).WithLimit(max, observed)
+		fmt.Sprintf("%s is %d; the plan allows at most %d", field, observed, max)).WithLimit(max, observed).WithDocs(api.PlansDocsURL)
 }
 
 func (h *Handler) now() time.Time {

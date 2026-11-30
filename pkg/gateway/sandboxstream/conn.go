@@ -15,7 +15,14 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+// ErrNoSession is a call the node refused before any frame because it does
+// not run the session's VM there: the session paused or moved. Nothing
+// reached a guest, so the caller may find the session again.
+var ErrNoSession = errors.New("sandboxstream: the node does not run the session's VM")
 
 // ErrPortClosed is a guest port nothing listens on.
 var ErrPortClosed = errors.New("sandboxstream: nothing listens on the guest port")
@@ -61,8 +68,9 @@ type Conn struct {
 	cancel  context.CancelFunc
 	onClose func()
 
-	rbuf []byte
-	rerr error
+	rbuf   []byte
+	rerr   error
+	framed bool
 
 	// ended closes once Read learns how the call ended; endErr is that
 	// result. A Send that finds the call already over waits for it.
@@ -87,8 +95,12 @@ func (c *Conn) Read(p []byte) (int, error) {
 			if !errors.Is(err, io.EOF) {
 				c.rerr = io.ErrUnexpectedEOF
 			}
+			if !c.framed && status.Code(err) == codes.NotFound {
+				c.rerr = ErrNoSession
+			}
 			continue
 		}
+		c.framed = true
 		f := ev.GetFrame()
 		switch f.GetType() {
 		case sandboxproto.FrameData:
