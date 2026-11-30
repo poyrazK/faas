@@ -693,7 +693,7 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	}
 	for field := range record {
 		switch field {
-		case "id", "email", "phone", "password_hash", "legacy_password", "totp_secret", "identities", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
+		case "id", "email", "phone", "password_hash", "legacy_password", "password_at_provider", "totp_secret", "identities", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
 		default:
 			return "unknown_field"
 		}
@@ -716,6 +716,14 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	if value, ok := record["password_hash"]; ok {
 		if json.Unmarshal(value, &hash) != nil || len(hash) > 512 || !supportedAuthPasswordHash(hash) {
 			return "unsupported_password_hash"
+		}
+	}
+	if value, ok := record["password_at_provider"]; ok {
+		if string(value) != "true" {
+			return "invalid_password_at_provider"
+		}
+		if _, legacy := record["legacy_password"]; legacy || hash != "" {
+			return "conflicting_password"
 		}
 	}
 	if value, ok := record["legacy_password"]; ok {

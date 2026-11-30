@@ -176,7 +176,8 @@ func TestAuthImportFromCognitoKeepsTheSubAsTheID(t *testing.T) {
 		t.Fatalf("sent %d users", len(*users))
 	}
 	ann := (*users)[0]
-	if ann["id"] != sub || ann["email_confirmed"] != true || ann["user_metadata"].(map[string]any)["given_name"] != "Ann" {
+	// A confirmed (not EXTERNAL_PROVIDER) user had a password at Cognito.
+	if ann["id"] != sub || ann["email_confirmed"] != true || ann["user_metadata"].(map[string]any)["given_name"] != "Ann" || ann["password_at_provider"] != true {
 		t.Fatalf("ann = %v", ann)
 	}
 	if meta := ann["app_metadata"].(map[string]any); meta["tenant"] != "acme" || meta["legacy_id"] != "ann" || meta["legacy_provider"] != "cognito" {
@@ -237,6 +238,10 @@ func TestAuthImportFromAuth0LinksSocialIdentities(t *testing.T) {
 		t.Fatalf("import = %d\n%s", code, out.String())
 	}
 	identities, _ := (*users)[0]["identities"].([]any)
+	// Social-only users had no password at Auth0: no reset, no remote check.
+	if _, ok := (*users)[0]["password_at_provider"]; ok {
+		t.Fatalf("social user = %v", (*users)[0])
+	}
 	if len(identities) != 2 || identities[1].(map[string]any)["provider_id"] != "583231" || identities[0].(map[string]any)["email"] != "g@example.test" {
 		t.Fatalf("identities = %v", (*users)[0]["identities"])
 	}

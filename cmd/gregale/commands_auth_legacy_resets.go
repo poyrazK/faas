@@ -23,6 +23,7 @@ type authLegacyResetsResult struct {
 	Users       int                   `json:"users"`
 	Sent        int                   `json:"sent"`
 	Failed      []authLegacyResetFail `json:"failed"`
+	NoEmail     int                   `json:"no_email"`
 	LegacyOff   bool                  `json:"legacy_sign_in_off,omitempty"`
 	StoppedNext string                `json:"stopped_at,omitempty"`
 }
@@ -57,12 +58,20 @@ func cmdAuthLegacySendResets(args []string) int {
 		PrintWarn(osStderr, "stopped after %d emails: %v; run the command again to continue", result.Sent, err)
 		return renderAuthLegacyResets(result, 1)
 	}
-	// Users whose email failed keep the old provider's check until they get
-	// a link: the command is run again once the failures are fixed.
-	if len(result.Failed) > 0 && !*dryRun && !*keepLegacy {
+	// The old provider's check stays on for anyone a link did not reach:
+	// failed emails (run the command again once fixed), users with no email,
+	// and other providers' users when --provider picked one.
+	keep := *dryRun || *keepLegacy
+	switch {
+	case keep:
+	case len(result.Failed) > 0:
 		PrintWarn(osStderr, "%d emails failed, so passwords are still checked with the old provider; fix them and run the command again", len(result.Failed))
+	case result.NoEmail > 0:
+		PrintWarn(osStderr, "%d imported users have no email for a reset link, so passwords are still checked with the old provider; run `gregale auth legacy off %s` when they have signed in or no longer need it", result.NoEmail, fs.Arg(0))
+	case *provider != "":
+		PrintWarn(osStderr, "passwords are still checked with the old provider, since --provider sent links to %s users only; run `gregale auth legacy off %s` when every provider's users are done", *provider, fs.Arg(0))
 	}
-	if !*dryRun && !*keepLegacy && len(result.Failed) == 0 {
+	if !keep && len(result.Failed) == 0 && result.NoEmail == 0 && *provider == "" {
 		if result.LegacyOff, err = turnAuthLegacyOff(fs.Arg(0), *scope); err != nil {
 			PrintWarn(osStderr, "could not stop checking passwords with the old provider: %v; run `gregale auth legacy off %s`", err, fs.Arg(0))
 		}
@@ -82,10 +91,11 @@ func sendAuthLegacyResets(origin, key, provider, redirectTo string, dryRun bool)
 	}
 	for {
 		var batch struct {
-			Users  int                   `json:"users"`
-			Sent   int                   `json:"sent"`
-			Failed []authLegacyResetFail `json:"failed"`
-			Next   *string               `json:"next"`
+			Users   int                   `json:"users"`
+			Sent    int                   `json:"sent"`
+			Failed  []authLegacyResetFail `json:"failed"`
+			Next    *string               `json:"next"`
+			NoEmail *int                  `json:"no_email"`
 		}
 		if err := authAdminRequest(origin, key, "/admin/v1/users/legacy-resets", body, &batch); err != nil {
 			if next, ok := body["after"].(string); ok {
@@ -96,6 +106,9 @@ func sendAuthLegacyResets(origin, key, provider, redirectTo string, dryRun bool)
 		result.Users += batch.Users
 		result.Sent += batch.Sent
 		result.Failed = append(result.Failed, batch.Failed...)
+		if batch.NoEmail != nil {
+			result.NoEmail = *batch.NoEmail
+		}
 		if batch.Next == nil {
 			return result, nil
 		}
@@ -144,6 +157,9 @@ func renderAuthLegacyResets(result authLegacyResetsResult, code int) int {
 	}
 	if result.DryRun {
 		PrintOK(osStdout, "%d imported users have no password and would get a reset link", result.Users)
+		if result.NoEmail > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  %d more have no email address and cannot get one\n", result.NoEmail)
+		}
 		return code
 	}
 	PrintOK(osStdout, "Emailed a reset link to %d of %d imported users without a password", result.Sent, result.Users)

@@ -417,7 +417,12 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
   if (!upgraded) return null
   if (!captcha) return retry()
   const session = await legacySession(goTrue, upgraded.user)
-  return session ? { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) } : null
+  if (session) return { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) }
+  // The password was right and is now set, but no session can be minted
+  // without a confirmed email: the user signs in again, and this is not
+  // counted as a failed attempt.
+  const answer = { code: 400, error_code: 'password_upgraded', msg: 'Your password was updated. Sign in again.' }
+  return { status: 400, answer, payload: Buffer.from(JSON.stringify(answer)) }
 }
 
 // goTrueRequest sends one request to GoTrue and reads its JSON answer.

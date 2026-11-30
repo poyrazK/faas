@@ -38,6 +38,9 @@ test('refuses digests that are malformed or too costly to check', () => {
     ['sha256', 'abc'], ['md5', createHash('sha256').update('x').digest('hex')], ['sha256_salted', 'nosalt'],
     ['scrypt', `$scrypt$n=1048576,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`], ['scrypt', `$scrypt$n=1000,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`],
     ['md5', 'x'.repeat(2000)],
+    // A salt that reads as hex and base64 is derived three times: 3 × 1M
+    // iterations is past the limit, and so is a hash longer than a block.
+    ['pbkdf2_sha256', 'pbkdf2_sha256$1000000$abcd1234$' + 'A'.repeat(43) + '='], ['pbkdf2_sha256', 'pbkdf2_sha256$1000$s$' + 'A'.repeat(88)],
   ]) assert.notEqual(legacyDigestError(hasher, digest), null, `${hasher} ${digest.slice(0, 40)}`)
 })
 
@@ -171,7 +174,7 @@ async function listen(server) {
 }
 
 // The fake GoTrue accepts "set" once the legacy check has stored it.
-async function harness(t, { captcha = false } = {}) {
+async function harness(t, { captcha = false, confirmed = true } = {}) {
   const state = { stored: null, tokens: 0 }
   const upstream = http.createServer((req, res) => {
     let body = ''
@@ -188,7 +191,7 @@ async function harness(t, { captcha = false } = {}) {
   const legacy = { async check(subject, given) {
     if (subject !== 'email:ann@example.com' || given !== password) return null
     state.stored = given
-    return { source: 'digest', user: { id, email: 'ann@example.com', email_confirmed: true } }
+    return { source: 'digest', user: { id, email: 'ann@example.com', email_confirmed: confirmed } }
   } }
   const goTrue = async path => ({ status: 200, data: { hashed_token: 'h', access_token: 'minted' } })
   const attempts = memoryAttempts()
@@ -224,11 +227,21 @@ test('with a CAPTCHA the session is minted rather than asked for again', async t
   assert.ok(budgets.passwordAccount)
 })
 
+test('with a CAPTCHA and no confirmed email the user is told to sign in again, not that the password is wrong', async t => {
+  const { base, attempts } = await harness(t, { captcha: true, confirmed: false })
+  const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
+  assert.equal(response.status, 400)
+  assert.equal((await response.json()).error_code, 'password_upgraded')
+  // Not a failed attempt: whatever it took is given back.
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0), 0)
+})
+
 test('emails reset links to imported users still without a password, a batch at a time', async () => {
   const users = Array.from({ length: limits.legacyResetBatch + 2 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, email: `u${i}@example.com` }))
   const queries = []
   const pool = { query: async (sql, args) => {
     queries.push({ sql, args })
+    if (sql.includes("count(*)") && sql.includes("coalesce(u.email, '') = ''")) return { rows: [{ users: 3 }] }
     if (sql.includes('count(*)')) return { rows: [{ users: users.length }] }
     const after = args[1]
     return { rows: users.filter(u => after === null || u.id > after).slice(0, args[2]) }
@@ -243,7 +256,7 @@ test('emails reset links to imported users still without a password, a batch at 
   const emails = { api: 'https://shop-auth.gregale.app/auth/v1', app: 'Shop', mailer: { send: async (message, key) => { sent.push({ message, key }) } } }
   const context = { pool, admin, emails, templates: async () => ({}) }
 
-  assert.deepEqual(await legacyResets(context, { dry_run: true, provider: 'cognito' }), { users: users.length, sent: 0, failed: [], next: null })
+  assert.deepEqual(await legacyResets(context, { dry_run: true, provider: 'cognito' }), { users: users.length, sent: 0, failed: [], next: null, no_email: 3 })
   assert.deepEqual(queries[0].args, ['cognito'])
   assert.equal(sent.length, 0)
 
@@ -251,6 +264,8 @@ test('emails reset links to imported users still without a password, a batch at 
   assert.equal(first.sent, limits.legacyResetBatch - 1)
   assert.deepEqual(first.failed, [{ id: users[1].id, code: 'user_not_found' }])
   assert.equal(first.next, users[limits.legacyResetBatch - 1].id)
+  // Users with only a phone number are counted once, on the first batch.
+  assert.equal(first.no_email, 3)
   assert.equal(links[0].type, 'recovery')
   const ann = sent.find(s => s.message.to === 'u0@example.com')
   assert.equal(ann.key, `legacy-reset-${users[0].id}`)
@@ -264,11 +279,14 @@ test('emails reset links to imported users still without a password, a batch at 
   assert.match(queries.find(q => q.sql.includes('ORDER BY u.id')).sql, /l\.reset_sent_at IS NULL/)
 
   const second = await legacyResets(context, { after: first.next })
-  assert.deepEqual([second.sent, second.next], [2, null])
+  assert.deepEqual([second.sent, second.next, second.no_email], [2, null, undefined])
 
   await assert.rejects(legacyResets({ ...context, emails: { ...emails, mailer: null } }, {}), { code: 'email_not_configured' })
   await assert.rejects(legacyResets(context, { after: "x' OR 1=1" }), { code: 'invalid_cursor' })
   await assert.rejects(legacyResets(context, { provider: 'Bad Name' }), { code: 'invalid_provider' })
-  const down = { ...context, emails: { ...emails, mailer: { send: async () => { throw Object.assign(new Error('x'), { code: 'email_provider_unavailable' }) } } } }
+  // The provider going down stops every worker before the batch answers.
+  let attempts = 0
+  const down = { ...context, emails: { ...emails, mailer: { send: async () => { attempts++; throw Object.assign(new Error('x'), { code: 'email_provider_unavailable' }) } } } }
   await assert.rejects(legacyResets(down, {}), { code: 'email_provider_unavailable' })
+  assert.ok(attempts <= 4, `${attempts} sends after the provider went down`)
 })

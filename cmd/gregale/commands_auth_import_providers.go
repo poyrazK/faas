@@ -51,6 +51,7 @@ type authImportUser struct {
 	provider, legacyID, id string
 	email, phone, hash     string
 	legacy                 map[string]string
+	passwordAtProvider     bool
 	totp                   string
 	identities             []map[string]string
 	emailOK, phoneOK       bool
@@ -132,6 +133,10 @@ func (u *authImportUser) convert() authImportConverted {
 		record["password_hash"] = u.hash
 	} else if u.legacy != nil {
 		record["legacy_password"] = u.legacy
+	} else if u.passwordAtProvider {
+		// Their old password can be checked with the provider, or reset;
+		// a social-only user has none and gets neither.
+		record["password_at_provider"] = true
 	}
 	if len(u.userMeta) > 0 {
 		record["user_metadata"] = u.userMeta
@@ -258,6 +263,7 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		}
 		u.email, u.emailOK = strings.TrimSpace(row.Email), row.EmailVerified
 		u.setPhone(row.PhoneNumber, row.PhoneVerified)
+		u.passwordAtProvider = strings.HasPrefix(row.UserID, "auth0|")
 		for key, value := range row.UserMetadata {
 			u.userMeta[key] = value
 		}
@@ -540,6 +546,7 @@ func convertCognitoImport(path string) ([]authImportConverted, error) {
 		}
 		u.email, u.emailOK = attributes["email"], attributes["email_verified"] == "true"
 		u.setPhone(attributes["phone_number"], attributes["phone_number_verified"] == "true")
+		u.passwordAtProvider = user.UserStatus != "EXTERNAL_PROVIDER"
 		for _, name := range cognitoProfile {
 			if value := attributes[name]; value != "" {
 				u.userMeta[name] = value

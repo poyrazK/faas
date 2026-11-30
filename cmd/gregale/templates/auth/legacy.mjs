@@ -32,7 +32,9 @@ export function legacyDigestError(hasher, digest) {
     const match = pbkdf2Format.exec(digest)
     const family = hasher === 'pbkdf2_sha512' ? '512' : '256'
     const size = family === '512' ? 64 : 32
-    return match && match[1] === family && Number(match[2]) <= limits.legacyPBKDF2MaxIterations && decodings(match[4]).some(d => d.length >= 16 && d.length <= size) ? null : 'invalid_legacy_digest'
+    // Every salt candidate is derived on a wrong guess too, so the limit
+    // bounds their iterations together.
+    return match && match[1] === family && Number(match[2]) * pbkdf2Salts(hasher, match[3]).length <= limits.legacyPBKDF2MaxIterations && decodings(match[4]).some(d => d.length >= 16 && d.length <= size) ? null : 'invalid_legacy_digest'
   }
   if (hasher in plainLengths) return decodings(digest).some(d => d.length === plainLengths[hasher]) && plainFormat.test(digest) ? null : 'invalid_legacy_digest'
   if (hasher.endsWith('_salted')) {
@@ -67,7 +69,7 @@ export async function verifyLegacyPassword(hasher, digest, password) {
   const secret = Buffer.from(password, 'utf8')
   if (hasher.startsWith('pbkdf2_')) {
     const [, family, iterations, salt, hash] = pbkdf2Format.exec(digest)
-    const salts = [Buffer.from(salt, 'utf8'), ...(hasher === 'pbkdf2_sha256_django' ? [] : decodings(salt).filter(d => !d.equals(Buffer.from(salt, 'utf8'))))]
+    const salts = pbkdf2Salts(hasher, salt)
     // A PBKDF2 output's first block does not depend on the length asked
     // for, so one block per salt is derived and each encoding of the hash
     // (at most one block long, legacyDigestError) compared with its prefix.
@@ -96,6 +98,13 @@ export async function verifyLegacyPassword(hasher, digest, password) {
   const expected = Buffer.from(hash, 'base64')
   const computed = await scryptAsync(secret, Buffer.from(salt, 'base64'), expected.length, { N: Number(n), r: Number(r), p: Number(p), maxmem: limits.legacyScryptMaxBytes + 1024 * 1024 })
   return same(computed, expected)
+}
+
+// pbkdf2Salts are the salts a PBKDF2 digest may mean: Django's raw one, or
+// for other exports also its hex or base64 decoding.
+function pbkdf2Salts(hasher, salt) {
+  const raw = Buffer.from(salt, 'utf8')
+  return [raw, ...(hasher === 'pbkdf2_sha256_django' ? [] : decodings(salt).filter(d => !d.equals(raw)))]
 }
 
 const cognitoRegion = /^[a-z]{2}(-[a-z]+)+-[0-9]$/
@@ -242,13 +251,20 @@ export async function legacySession(admin, user) {
   return session.status === 200 && typeof session.data?.access_token === 'string' ? session.data : null
 }
 
-// legacyResetWhere picks imported users who never set a password here, were
-// not sent a reset link yet and can get email, optionally from one provider
-// ($1).
-const legacyResetWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
+// legacyPendingWhere picks imported users who never set a password here and
+// were not sent a reset link yet, optionally from one provider ($1);
+// legacyResetWhere those of them who can get email.
+const legacyPendingWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
   AND EXISTS (SELECT 1 FROM gregale_auth.legacy_passwords l WHERE l.user_id = u.id AND l.reset_sent_at IS NULL AND l.placeholder = coalesce(u.encrypted_password, ''))
-  AND u.email IS NOT NULL AND u.email <> '' AND u.deleted_at IS NULL
-  AND u.is_sso_user = false AND u.is_anonymous = false AND (u.banned_until IS NULL OR u.banned_until < now())`
+  AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false AND (u.banned_until IS NULL OR u.banned_until < now())`
+const legacyResetWhere = `${legacyPendingWhere} AND coalesce(u.email, '') <> ''`
+
+// legacyNoEmail counts the pending users a reset link cannot reach (a phone
+// only): the CLI keeps the old provider's check on for them.
+async function legacyNoEmail(pool, provider) {
+  const { rows: [row] } = await pool.query(`SELECT count(*)::int AS users FROM auth.users u WHERE ${legacyPendingWhere} AND coalesce(u.email, '') = ''`, [provider])
+  return row?.users ?? 0
+}
 
 // legacyResets emails a password reset link to the next batch of imported
 // users still without a password (ADR-20261130090000 slice 3), through the
@@ -256,8 +272,10 @@ const legacyResetWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' O
 // only counts them. A user sent a link is marked and not picked again, so a
 // stopped run is resumed by running it again; the idempotency key is per
 // user for a send the mark missed. It returns
-// { users, sent, failed, next }, next being the cursor for the following
-// batch, or null when this was the last.
+// { users, sent, failed, next, no_email }, next being the cursor for the
+// following batch, or null when this was the last; no_email (first batch
+// and dry run only) the users left without a link because they have no
+// email.
 export async function legacyResets({ pool, admin, emails, templates }, body) {
   const provider = body?.provider ?? ''
   if (typeof provider !== 'string' || (provider !== '' && !/^[a-z0-9]{1,32}$/.test(provider))) throw new HTTPError(400, 'invalid_provider')
@@ -267,16 +285,16 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
   if (redirectTo !== undefined && (typeof redirectTo !== 'string' || redirectTo.length > 2048)) throw new HTTPError(400, 'invalid_redirect_to')
   if (body?.dry_run === true) {
     const { rows: [row] } = await pool.query(`SELECT count(*)::int AS users FROM auth.users u WHERE ${legacyResetWhere}`, [provider])
-    return { users: row?.users ?? 0, sent: 0, failed: [], next: null }
+    return { users: row?.users ?? 0, sent: 0, failed: [], next: null, no_email: await legacyNoEmail(pool, provider) }
   }
   if (!emails?.mailer) throw new HTTPError(409, 'email_not_configured')
   const { rows } = await pool.query(`SELECT u.id, u.email FROM auth.users u WHERE ${legacyResetWhere} AND ($2::uuid IS NULL OR u.id > $2::uuid)
     ORDER BY u.id LIMIT $3`, [provider, after, limits.legacyResetBatch])
   const owned = await templates()
-  let sent = 0, next = 0
+  let sent = 0, next = 0, down = false
   const failed = []
   const worker = async () => {
-    while (next < rows.length) {
+    while (next < rows.length && !down) {
       const { id, email } = rows[next++]
       try {
         const link = await admin('POST', '/admin/generate_link', { type: 'recovery', email, ...(redirectTo ? { redirect_to: redirectTo } : {}) })
@@ -287,13 +305,17 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
         await pool.query('UPDATE gregale_auth.legacy_passwords SET reset_sent_at = now() WHERE user_id = $1', [id])
         sent++
       } catch (err) {
-        // The provider being down stops the batch; it is sent again from
-        // the same cursor.
-        if (err?.code === 'email_provider_unavailable') throw new HTTPError(503, 'email_provider_unavailable')
-        failed.push({ id, code: err?.code ?? 'send_failed' })
+        // The provider being down stops every worker; the users not marked
+        // are picked again by the next run.
+        if (err?.code === 'email_provider_unavailable') down = true
+        else failed.push({ id, code: err?.code ?? 'send_failed' })
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker))
-  return { users: rows.length, sent, failed: failed.sort((x, y) => x.id.localeCompare(y.id)), next: rows.length === limits.legacyResetBatch ? rows.at(-1).id : null }
+  if (down) throw new HTTPError(503, 'email_provider_unavailable')
+  return {
+    users: rows.length, sent, failed: failed.sort((x, y) => x.id.localeCompare(y.id)), next: rows.length === limits.legacyResetBatch ? rows.at(-1).id : null,
+    ...(after === null ? { no_email: await legacyNoEmail(pool, provider) } : {}),
+  }
 }

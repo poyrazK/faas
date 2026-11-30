@@ -1768,8 +1768,13 @@ printf '%s' "$ADMIN_KEY" | gregale auth legacy send-resets shop-auth --admin-key
   again after a stop, or after fixing failed addresses, reaches only the
   users not emailed yet.
 - **Afterwards.** Once every email went out, the command stops checking
-  passwords with the old provider, unless you pass `--keep-legacy`. If some
-  failed, the check stays on until a later run sends them.
+  passwords with the old provider, unless you pass `--keep-legacy`. The
+  check stays on while some emails failed (a later run sends them), while
+  imported users have only a phone number, and when `--provider` picked one
+  source. Turn it off yourself then with `gregale auth legacy off`.
+- **Social sign-ins.** Users who only ever signed in with Google, GitHub or
+  another social provider at the old service had no password there, so they
+  get no reset link; they sign in with that provider as before.
 
 ### Organizations from Auth0 or Clerk
 

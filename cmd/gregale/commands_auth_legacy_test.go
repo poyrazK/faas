@@ -75,7 +75,7 @@ func TestAuthLegacySendResetsPagesThenTurnsLegacyOff(t *testing.T) {
 	resetJSONEnv(t)
 	_, removed, restarts := authSettingsWorld(t, []string{"AUTH_LEGACY_PROVIDER", "AUTH_LEGACY_UNTIL", "AUTH_SITE_URL"}, nil)
 	var bodies []map[string]any
-	failing := true
+	failing, noEmail := true, 0
 	old := (*main.AuthAdminHTTPClient)
 	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
 		var body map[string]any
@@ -88,7 +88,7 @@ func TestAuthLegacySendResetsPagesThenTurnsLegacyOff(t *testing.T) {
 		case failing && body["after"] == nil:
 			main.WriteJSONTest(recorder, map[string]any{"users": 50, "sent": 49, "failed": []any{map[string]any{"id": "u1", "code": "user_not_found"}}, "next": "cursor-1"})
 		default:
-			main.WriteJSONTest(recorder, map[string]any{"users": 3, "sent": 3, "failed": []any{}, "next": nil})
+			main.WriteJSONTest(recorder, map[string]any{"users": 3, "sent": 3, "failed": []any{}, "next": nil, "no_email": noEmail})
 		}
 		return recorder.Result(), nil
 	})}
@@ -113,10 +113,31 @@ func TestAuthLegacySendResetsPagesThenTurnsLegacyOff(t *testing.T) {
 	if len(*removed) != 0 || *restarts != 0 || !strings.Contains(stderr.String(), "1 emails failed, so passwords are still checked") {
 		t.Fatalf("legacy turned off with a failure: removed = %v restarts = %d\n%s", *removed, *restarts, stderr.String())
 	}
+	// Every link sent, but the run was for one provider only, or some users
+	// have no email: the check stays on for the users not reached.
 	failing = false
+	for _, run := range []struct {
+		args    []string
+		noEmail int
+		warn    string
+	}{
+		{[]string{"--provider", "cognito"}, 0, "--provider sent links to cognito users only"},
+		{nil, 2, "2 imported users have no email for a reset link"},
+	} {
+		noEmail = run.noEmail
+		stderr.Reset()
+		(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+		if code := main.CmdAuth(append([]string{"legacy", "send-resets", "shop-auth", "--admin-key-stdin"}, run.args...)); code != 0 {
+			t.Fatalf("send-resets %v = %d\n%s", run.args, code, out.String())
+		}
+		if len(*removed) != 0 || !strings.Contains(stderr.String(), run.warn) {
+			t.Fatalf("send-resets %v: removed = %v\n%s", run.args, *removed, stderr.String())
+		}
+	}
+	noEmail = 0
 	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
-	if code := main.CmdAuth([]string{"legacy", "send-resets", "shop-auth", "--provider", "cognito", "--admin-key-stdin"}); code != 0 {
-		t.Fatalf("second send-resets = %d\n%s", code, out.String())
+	if code := main.CmdAuth([]string{"legacy", "send-resets", "shop-auth", "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("last send-resets = %d\n%s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "Stopped checking passwords with the old provider") {
 		t.Fatalf("output:\n%s", out.String())

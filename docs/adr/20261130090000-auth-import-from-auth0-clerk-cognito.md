@@ -175,7 +175,12 @@ the old provider is being retired.
 As built: each user emailed is marked (`legacy_passwords.reset_sent_at`)
 and not picked again, so a stopped run is resumed by running it again and
 no link already sent is replaced. `legacy_sign_in` is turned off only when
-no email failed.
+no email failed, no pending user lacks an email, and `--provider` was not
+given. Only users who had a password at the old provider are pending: a
+digest, or `password_at_provider` (Auth0 `auth0|…`, Cognito users not in
+`EXTERNAL_PROVIDER` status); social-only users get no link. The links go
+straight to the mailer, outside the per-recipient send budgets, since each
+user is sent one once.
 
 ### Slice 4: authenticator secrets, identities and organizations
 

@@ -234,7 +234,7 @@ const hashFormats = [/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/, /^\$argon2(id|i|d)\
 // an email, an E.164 phone number, or both.
 export function importRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) throw new HTTPError(400, 'invalid_record')
-  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'legacy_password', 'totp_secret', 'identities', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
+  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'legacy_password', 'password_at_provider', 'totp_secret', 'identities', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
   if (Object.keys(record).some(k => !allowed.has(k))) throw new HTTPError(400, 'unknown_field')
   const { id, email, phone, password_hash: hash, email_confirmed: confirmed, phone_confirmed: phoneConfirmed, user_metadata: userMetadata, app_metadata: appMetadata } = record
   if (email === undefined && phone === undefined) throw new HTTPError(400, 'missing_email_or_phone')
@@ -243,6 +243,12 @@ export function importRecord(record) {
   if (id !== undefined && (typeof id !== 'string' || !uuid.test(id))) throw new HTTPError(400, 'invalid_id')
   if (hash !== undefined && (typeof hash !== 'string' || hash.length > 512 || !hashFormats.some(f => f.test(hash)))) throw new HTTPError(400, 'unsupported_password_hash')
   if (hash !== undefined && record.legacy_password !== undefined) throw new HTTPError(400, 'conflicting_password')
+  // password_at_provider: the user signed in with a password at the
+  // provider they came from (app_metadata.legacy_provider), which can still
+  // be asked or reset; a social-only user has none.
+  if (record.password_at_provider !== undefined && record.password_at_provider !== true) throw new HTTPError(400, 'invalid_password_at_provider')
+  if (record.password_at_provider && (hash !== undefined || record.legacy_password !== undefined)) throw new HTTPError(400, 'conflicting_password')
+  if (record.password_at_provider && typeof appMetadata?.legacy_provider !== 'string') throw new HTTPError(400, 'missing_legacy_provider')
   importLegacyPassword(record)
   importExtras(record)
   if (confirmed !== undefined && typeof confirmed !== 'boolean') throw new HTTPError(400, 'invalid_email_confirmed')
@@ -322,7 +328,7 @@ async function importUsers(admin, users, pool) {
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
       const legacy = importLegacyPassword(user)
-      const pending = legacy !== null || (record.password_hash === undefined && typeof record.app_metadata?.legacy_provider === 'string')
+      const pending = legacy !== null || user.password_at_provider === true
       return { index, record, legacy, pending, extras }
     } catch (err) {
       skipped.push({ index, code: err.code })
