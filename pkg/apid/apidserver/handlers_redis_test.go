@@ -121,6 +121,8 @@ func TestRedisCacheCreateBindDelete(t *testing.T) {
 	if oom.Code != http.StatusConflict || !strings.Contains(oom.Body.String(), "managed_cache_app") {
 		t.Fatalf("oom_kills rule on a cache: %d %s, want 409 managed_cache_app", oom.Code, oom.Body.String())
 	}
+	e.store.SeedAlertPresetForTest(state.AlertPreset{Name: "boot_failing", DisplayName: "App is failing to start", Category: "reliability",
+		Metric: api.AlertMetricBootFailures, Comparison: "gte", Threshold: 3, WindowSpec: "15m", DefaultCooldownMinutes: 60, EnabledInCatalog: true, MinimumPlan: "hobby"})
 	if preset := e.do(t, "POST", "/v1/apps/sessions/alert-presets/boot_failing/enable", api.EnableAlertPresetRequest{
 		WebhookURL: "https://hooks.example.com/cache", WebhookSecret: "shh",
 	}, nil); preset.Code != http.StatusConflict {
