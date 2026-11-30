@@ -15,13 +15,17 @@ import (
 
 // usedInstance seeds an app with a live deployment and no snapshot, and a
 // RUNNING instance on node, as a cold-boot wake leaves it.
-func (f *refreshFixture) usedInstance(t *testing.T, node string) (state.App, state.Deployment, state.Instance) {
+func (f *refreshFixture) usedInstance(t *testing.T, node string, opts ...func(*state.App)) (state.App, state.Deployment, state.Instance) {
 	t.Helper()
 	acct, err := f.store.CreateAccount(f.ctx, uuid.NewString()+"@example.com", api.PlanPro)
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	app, err := f.store.CreateApp(f.ctx, state.App{AccountID: acct.ID, Slug: "app-" + uuid.NewString()[:8], RAMMB: 256, MaxConcurrency: 1, IdleTimeoutS: 60})
+	seed := state.App{AccountID: acct.ID, Slug: "app-" + uuid.NewString()[:8], RAMMB: 256, MaxConcurrency: 1, IdleTimeoutS: 60}
+	for _, opt := range opts {
+		opt(&seed)
+	}
+	app, err := f.store.CreateApp(f.ctx, seed)
 	if err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
@@ -119,6 +123,97 @@ func TestCleanRecapture_DefersWithoutHeadroom(t *testing.T) {
 	}
 	if n := f.refresher.PendingCleanRecaptures(); n != 1 {
 		t.Fatalf("pending recaptures = %d, want the deferred request kept", n)
+	}
+}
+
+// customerPark parks app the way `gregale park` does: apid flips the app to
+// evicted_cold, then schedd's ParkApp tears its instances down.
+func (f *refreshFixture) customerPark(t *testing.T, app state.App) {
+	t.Helper()
+	parked := state.AppEvictedCold
+	if _, err := f.store.UpdateApp(f.ctx, app.ID, state.UpdateAppParams{Status: &parked}); err != nil {
+		t.Fatalf("UpdateApp: %v", err)
+	}
+	if _, err := f.engine.ParkApp(f.ctx, app.ID); err != nil {
+		t.Fatalf("ParkApp: %v", err)
+	}
+}
+
+// 2026-11-30: an app parked with `gregale park` after every wake while its
+// node held no init snapshot. Each park queued a clean recapture and the
+// refresher dropped every one because the app was parked, so every wake
+// cold-booted (3–13 s) until the next deploy. A customer park now recaptures;
+// a preview, a parked deployment and a suspended account still drop it.
+func TestCleanRecapture_ParkedApp(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		app         func(*state.App)
+		parkReason  state.ParkReason
+		suspend     bool
+		wantCapture bool
+	}{
+		{name: "customer park recaptures", wantCapture: true},
+		{name: "preview keeps its cold start", app: func(a *state.App) { a.PreviewOfSlug = "parent" }},
+		{name: "liveness-parked deployment drops", parkReason: state.ParkReasonLivenessExhausted},
+		{name: "suspended account drops", suspend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefreshFixture(t)
+			var opts []func(*state.App)
+			if tc.app != nil {
+				opts = append(opts, tc.app)
+			}
+			app, dep, _ := f.usedInstance(t, f.nodeA.ID, opts...)
+			f.customerPark(t, app)
+			if n := f.refresher.PendingCleanRecaptures(); n != 1 {
+				t.Fatalf("pending recaptures after the park = %d, want 1", n)
+			}
+			if tc.parkReason != "" {
+				if err := f.store.SetDeploymentParked(f.ctx, dep.ID, string(tc.parkReason), time.Now().UTC()); err != nil {
+					t.Fatalf("SetDeploymentParked: %v", err)
+				}
+			}
+			if tc.suspend {
+				if err := f.store.UpdateAccountStatus(f.ctx, app.AccountID, state.AccountSuspended); err != nil {
+					t.Fatalf("UpdateAccountStatus: %v", err)
+				}
+			}
+
+			f.refresher.DrainCleanRecaptures(f.ctx)
+			cold, snaps, _ := f.boots.XBootCounts()
+			if got := cold == 1 && snaps == 1; got != tc.wantCapture {
+				t.Fatalf("recapture cold boots %d, snapshots %d; want captured=%v", cold, snaps, tc.wantCapture)
+			}
+			if !tc.wantCapture && cold != 0 {
+				t.Fatalf("recapture cold boots %d, want none", cold)
+			}
+			if n := f.refresher.PendingCleanRecaptures(); n != 0 {
+				t.Fatalf("pending recaptures after drain = %d, want 0", n)
+			}
+		})
+	}
+}
+
+// The recapture boots without the app lock. The reaper parks every parked
+// app on each tick, and its park destroyed any COLD_BOOTING instance that is
+// not a prime boot; the recapture's boot is spared and parks itself.
+func TestCleanRecapture_ReaperSparesTheBootOfAParkedApp(t *testing.T) {
+	f := newRefreshFixture(t)
+	app, _, _ := f.usedInstance(t, f.nodeA.ID)
+	f.customerPark(t, app)
+
+	var acted int
+	var parkErr error
+	f.boots.SetColdBootHook(func() { acted, parkErr = f.engine.ParkApp(f.ctx, app.ID) })
+	f.refresher.DrainCleanRecaptures(f.ctx)
+	if parkErr != nil || acted != 0 {
+		t.Fatalf("reaper park during the recapture boot acted on %d instances (err %v), want 0", acted, parkErr)
+	}
+	if cold, snaps, _ := f.boots.XBootCounts(); cold != 1 || snaps != 1 {
+		t.Fatalf("recapture cold boots %d, snapshots %d; want one clean boot captured", cold, snaps)
+	}
+	if ram := f.refresher.XResidentRAMForNode(f.nodeA.ID); ram != 0 {
+		t.Fatalf("node a resident RAM after the recapture parked = %d MB, want 0", ram)
 	}
 }
 
