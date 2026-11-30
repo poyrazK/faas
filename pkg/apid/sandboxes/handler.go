@@ -84,6 +84,18 @@ type Handler struct {
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
 	CodeInterpreterImage string
+	// UbuntuImage is FAAS_SANDBOX_UBUNTU_IMAGE: the image preset ubuntu
+	// boots, the glibc sandbox computer (ADR-20261128180407). Empty, the
+	// preset is sandbox_unsupported.
+	UbuntuImage string
+	// UbuntuBase is FAAS_SANDBOX_UBUNTU_BASE=1: preset ubuntu is a preset
+	// session booting the platform Ubuntu base that agent-pool imaged
+	// stages, ahead of UbuntuImage (ADR-20261128180407 amendment 2).
+	UbuntuBase bool
+	// EphemeralShape returns the operator's sandbox_ephemeral_shape for a
+	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
+	// caps.
+	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -93,20 +105,36 @@ type Handler struct {
 	EgressPolicy bool
 }
 
-// codeInterpreter turns preset code-interpreter into an image session of
-// the platform's code-interpreter image, which carries the driver guest-init
-// runs code with (ADR-20261027090013 step 14).
-func (h *Handler) codeInterpreter(body *createBody) *api.Problem {
-	if body.Preset != api.SandboxPresetCodeInterpreter {
+// platformImage turns a preset the platform serves from its own image into
+// an image session of that image: code-interpreter, whose image carries the
+// driver guest-init runs code with (ADR-20261027090013 step 14), and ubuntu,
+// the glibc sandbox computer (ADR-20261128180407). Each is
+// sandbox_unsupported until the operator names its published image.
+func (h *Handler) platformImage(body *createBody) *api.Problem {
+	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
+		// The base is the preset's own drive0: no image run, and the
+		// browser runs only on the agent base.
+		if body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser {
+			return api.ErrValidation("preset " + body.Preset + " takes no image, template, pull, registry_auth or browser")
+		}
+		return nil
+	}
+	var image, what string
+	switch body.Preset {
+	case api.SandboxPresetCodeInterpreter:
+		image, what = h.CodeInterpreterImage, "the code interpreter"
+	case api.SandboxPresetUbuntu:
+		image, what = h.UbuntuImage, "the Ubuntu sandbox"
+	default:
 		return nil
 	}
 	switch {
-	case h.CodeInterpreterImage == "":
-		return api.ErrSandboxUnsupported("preset", "the code interpreter is not available on this platform yet")
+	case image == "":
+		return api.ErrSandboxUnsupported("preset", what+" is not available on this platform yet")
 	case body.Image != "" || body.Template != "" || body.Pull != "" || body.RegistryAuth != nil || body.Browser:
-		return api.ErrValidation("preset code-interpreter takes no image, template, pull, registry_auth or browser")
+		return api.ErrValidation("preset " + body.Preset + " takes no image, template, pull, registry_auth or browser")
 	}
-	body.Preset, body.Image = "", h.CodeInterpreterImage
+	body.Preset, body.Image = "", image
 	return nil
 }
 
@@ -122,17 +150,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if prob := h.codeInterpreter(&body); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	admission, prob := h.admission(r.Context(), acct, body)
-	if prob == nil && body.Image != "" {
-		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
-	if prob == nil && body.Template != "" {
-		prob = h.template(r.Context(), acct, body.Template, &admission)
-	}
+	admission, prob := h.createAdmission(r.Context(), acct, &body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -144,6 +162,22 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
+}
+
+// createAdmission checks a create request and returns the session to admit:
+// the platform image, the plan, then the seller image and the template.
+func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+	if prob := h.platformImage(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	admission, prob := h.admission(ctx, acct, *body)
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
+	}
+	if prob == nil && body.Template != "" {
+		prob = h.template(ctx, acct, body.Template, &admission)
+	}
+	return admission, prob
 }
 
 // image caches a seller image for the session after every other check

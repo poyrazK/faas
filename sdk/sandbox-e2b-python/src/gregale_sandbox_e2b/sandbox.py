@@ -182,45 +182,39 @@ class Sandbox:
         if _conn is not None:
             self._attach(_conn)
             return
-        name = template or "base"
-        # A name that is not a preset is one of the account's templates.
-        source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
-        if network is None and allow_internet_access is not None:
-            network = "web" if allow_internet_access else "none"
+        body = _create_body(
+            template,
+            timeout=timeout,
+            metadata=metadata,
+            allow_internet_access=allow_internet_access,
+            network=network,
+            ram_mb=ram_mb,
+            lifetime=lifetime,
+            snapshot_id=snapshot_id,
+            kind=kind,
+            volume_gb=volume_gb,
+            vcpu=vcpu,
+        )
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
-            view = api.control(
-                "POST",
-                "/v1/sandboxes",
-                json_body={
-                    **source,
-                    "ram_mb": ram_mb,
-                    "network": {"mode": network} if network else None,
-                    "idle_timeout_s": math.ceil(timeout) if timeout else None,
-                    "lifetime_s": math.ceil(lifetime) if lifetime else None,
-                    "labels": metadata,
-                    "snapshot_id": snapshot_id,
-                    "kind": kind,
-                    "volume_gb": volume_gb,
-                    "vcpu": vcpu,
-                },
-            )
+            view = api.control("POST", "/v1/sandboxes", json_body=body)
         except ApiError as err:
             raise to_sandbox_error(err, "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
         try:
-            self._conn.wait_ready()
-            # The envs are set in the session, so a later connect sees them.
-            if envs:
-                self.set_envs(envs)
-            for port in ports or []:
-                self.expose_port(port)
+            self._start(envs, ports)
         except BaseException:
-            try:
-                self.kill()
-            except Exception:  # noqa: BLE001 - the first error is the one to raise
-                pass
+            _kill_quietly([self])
             raise
+
+    def _start(self, envs: Optional[Dict[str, str]], ports: Optional[List[int]]) -> None:
+        """Waits until a new session runs, then sets its envs and ports."""
+        self._conn.wait_ready()
+        # The envs are set in the session, so a later connect sees them.
+        if envs:
+            self.set_envs(envs)
+        for port in ports or []:
+            self.expose_port(port)
 
     def _attach(self, conn: Connection) -> None:
         self._conn = conn
@@ -242,6 +236,50 @@ class Sandbox:
         pause() stops it and connect() resumes it; it has no lifetime.
         """
         return cls(template, **opts)
+
+    @classmethod
+    def create_many(
+        cls,
+        count: int,
+        template: Optional[str] = None,
+        *,
+        envs: Optional[Dict[str, str]] = None,
+        ports: Optional[List[int]] = None,
+        port_visibility: str = "private",
+        ready_timeout: float = 120.0,
+        api_key: Optional[str] = None,
+        api_base: Optional[str] = None,
+        request_timeout: Optional[float] = None,
+        transport: Optional[Transport] = None,
+        **opts: Any,
+    ) -> List["Sandbox"]:
+        """Gregale only: creates count sessions alike in one request.
+
+        It takes create's options and waits until every session runs. The
+        batch is admitted whole or not at all, so a plan cap reached partway
+        starts none; if a session then fails to start, every session of the
+        batch is closed and the error is raised.
+        """
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            raise InvalidArgumentException("count must be a whole number of at least 1")
+        body = {**_create_body(template, **opts), "count": count}
+        api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
+        try:
+            page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)
+        except ApiError as err:
+            raise to_sandbox_error(err, "Sandbox.create_many") from err
+        sandboxes = [
+            cls(port_visibility=port_visibility, _conn=Connection(api, view["id"], None, ready_timeout))
+            for view in page["sandboxes"]
+        ]
+        try:
+            # The sessions boot side by side; this waits on each in turn.
+            for sandbox in sandboxes:
+                sandbox._start(envs, ports)
+        except BaseException:
+            _kill_quietly(sandboxes)
+            raise
+        return sandboxes
 
     @classmethod
     def connect(
@@ -495,3 +533,46 @@ class Sandbox:
 class SnapshotInfo:
     snapshot_id: str
     extra: Dict[str, Any] = field(default_factory=dict)
+
+
+def _create_body(
+    template: Optional[str],
+    *,
+    timeout: Optional[float] = None,
+    metadata: Optional[Dict[str, str]] = None,
+    allow_internet_access: Optional[bool] = None,
+    network: Optional[str] = None,
+    ram_mb: Optional[int] = None,
+    lifetime: Optional[float] = None,
+    snapshot_id: Optional[str] = None,
+    kind: Optional[str] = None,
+    volume_gb: Optional[int] = None,
+    vcpu: Optional[int] = None,
+) -> Dict[str, Any]:
+    """The create request for these options, as POST /v1/sandboxes takes it."""
+    name = template or "base"
+    # A name that is not a preset is one of the account's templates.
+    source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
+    if network is None and allow_internet_access is not None:
+        network = "web" if allow_internet_access else "none"
+    return {
+        **source,
+        "ram_mb": ram_mb,
+        "network": {"mode": network} if network else None,
+        "idle_timeout_s": math.ceil(timeout) if timeout else None,
+        "lifetime_s": math.ceil(lifetime) if lifetime else None,
+        "labels": metadata,
+        "snapshot_id": snapshot_id,
+        "kind": kind,
+        "volume_gb": volume_gb,
+        "vcpu": vcpu,
+    }
+
+
+def _kill_quietly(sandboxes: List["Sandbox"]) -> None:
+    """Closes sessions after a failed start; the first error is the one raised."""
+    for sandbox in sandboxes:
+        try:
+            sandbox.kill()
+        except Exception:  # noqa: BLE001 - the first error is the one to raise
+            pass

@@ -169,6 +169,42 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 	return s.Sandbox(ctx, a.AccountID, id)
 }
 
+// CreateSandboxes inserts n queued sessions alike in one transaction under
+// the account's lock: each insert counts the ones before it against the
+// queued and persistent caps, and one refusal admits none.
+func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) ([]Sandbox, error) {
+	if n < 1 {
+		return nil, fmt.Errorf("create sandboxes: count %d", n)
+	}
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return nil, fmt.Errorf("encode labels: %w", err)
+	}
+	ids := make([]string, 0, n)
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		for range n {
+			id, err := s.insertSandbox(ctx, tx, a, labels)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Sandbox, 0, n)
+	for _, id := range ids {
+		sb, err := s.Sandbox(ctx, a.AccountID, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sb)
+	}
+	return out, nil
+}
+
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {

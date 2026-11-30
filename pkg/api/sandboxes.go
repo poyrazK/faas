@@ -319,6 +319,11 @@ const SandboxPresetTemplate = "template"
 // apid turns it into an image session, so sessions record preset image.
 const SandboxPresetCodeInterpreter = "code-interpreter"
 
+// SandboxPresetUbuntu boots the platform's Ubuntu (glibc) sandbox computer
+// (ADR-20261128180407). apid turns it into an image session, so sessions
+// record preset image.
+const SandboxPresetUbuntu = "ubuntu"
+
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.
 const SandboxTemplateRefPrefix = "template:"
@@ -459,6 +464,21 @@ type ForkSandboxRequest struct {
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// CreateSandboxesRequest starts Count sessions alike in one call
+// (ADR-20261027090013 item 16): every field but Count is a create's, and
+// Count is 1-SandboxBatchCreateMax. The batch is admitted whole or not at
+// all.
+type CreateSandboxesRequest struct {
+	CreateSandboxRequest
+	Count int `json:"count"`
+}
+
+// CreateSandboxesResponse lists the queued sessions, each with its session
+// token, in creation order.
+type CreateSandboxesResponse struct {
+	Sandboxes []Sandbox `json:"sandboxes"`
 }
 
 // ForkSandboxResponse lists the queued forks, each with its session token.

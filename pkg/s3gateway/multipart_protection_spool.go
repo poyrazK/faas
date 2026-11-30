@@ -13,6 +13,7 @@ import (
 // parts, sharing PUT's aggregate disk reservation and free-space floor.
 func (h *Handler) stageProtectedMultipartPart(w http.ResponseWriter, r *http.Request, req requestContext, body *requestIntegrityReader) (*os.File, string, func(), bool) {
 	if !h.reserveSpool(r.ContentLength) {
+		h.metrics.slowDown("spool_capacity")
 		closeUnreadUploadConnection(w, r)
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "The upload spool does not have enough reserved capacity.", r.URL.Path, req.requestID)
 		return nil, "", func() {}, false

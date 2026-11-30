@@ -156,3 +156,42 @@ Step 6 starts only from a passing record.
 - Keep `faas_object_gateway_public_endpoint` until the cutover. Step 6 sets
   it back to `''` before `s3.<domain>` moves.
 - Empty and delete the test bucket once no rerun is planned.
+
+## Qualify replica withdrawal on the pilot
+
+On a direct-entry app deployment, keep `public_edge.entry: direct`. The S3
+tunnel has a separate token, connector and hostname. Converge the shared
+connector binary on two pilot nodes and route only `s3-pilot.<domain>` to their
+S3 service. Keep the production S3 record on its current gateway during the
+drill. Use the disposable bucket and credential described above.
+
+1. On the first node, stage the S3 connector token and wait for that connector's
+   readiness. Keep the second connector out of the tunnel for the seed.
+2. Set `S3_FAILOVER_DIR` to a new private path and run
+   `tests/load/s3-gateway/failover.sh seed`. This writes and reads an object and
+   uploads the first part of a multipart session through the first node.
+3. Start the second connector and verify its readiness. Stop
+   `faas-s3-gatewayd-compute.service` on the first node, verify its S3
+   connector withdrew, and run `tests/load/s3-gateway/failover.sh withdrawn`.
+   The surviving node must accept a new signed PUT/GET, list the first part,
+   and complete the multipart upload with matching bytes.
+4. Start the first gateway again, wait for both connectors to become ready,
+   and run `tests/load/s3-gateway/failover.sh recovered`. Then run the
+   `cleanup` phase to remove the fixture. Restore connector state after any
+   unsuccessful drill as well.
+
+Record the times, connector readiness, release and fixture result. If the
+withdrawn phase stops after an ambiguous completion response, use the
+recovered byte check to verify the outcome before restarting the drill.
+
+Pair the drill with the load-test results and these Prometheus queries:
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(s3_gateway_op_duration_seconds_bucket{op="s3_request"}[5m])))
+histogram_quantile(0.95, sum by (le, outcome) (rate(s3_gateway_upload_slot_wait_seconds_bucket[5m])))
+sum by (reason) (rate(s3_gateway_slow_down_total[5m]))
+```
+
+Compare them with app wake p95 and PostgreSQL stall over the same time window.
+The drill establishes gateway replica recovery. PostgreSQL and OVH remain
+shared dependencies of both gateways.

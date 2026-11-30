@@ -167,6 +167,13 @@ func (j *redisJourney) cleanupCache(t *testing.T) {
 	if j.deleted || (j.tg.keep && t.Failed()) {
 		return
 	}
+	// Cleanups run last-in first-out, so the app (registered first) still
+	// exists here, and a cache an app is bound to refuses its delete
+	// (redis_cache_bound). Unbind first; every run leaked its cache before
+	// (prod hunt 2026-11-28).
+	if res := j.tg.run(t, time.Minute, "redis", "unbind", j.cache, "--app", j.app); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+		t.Logf("warning: cleanup could not unbind %s from %s (%s)", j.cache, j.app, res.problem())
+	}
 	if res := j.tg.run(t, 5*time.Minute, "redis", "delete", j.cache, "--yes"); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
 		t.Logf("warning: cleanup could not delete the cache %s (%s); the next run's sweeper removes it", j.cache, res.problem())
 	}

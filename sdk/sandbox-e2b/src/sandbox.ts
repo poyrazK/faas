@@ -170,44 +170,68 @@ export class Sandbox {
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    const opts: SandboxOpts = typeof a === 'string' ? { ...b, template: a } : (a ?? {});
-    const template = opts.template ?? 'base';
-    // A name that is not a preset is one of the account's templates.
-    const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
-    const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+    const opts = sandboxOpts(a, b);
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: {
-          ...source,
-          ram_mb: opts.ramMb,
-          network: network ? { mode: network } : undefined,
-          idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
-          lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
-          labels: opts.metadata,
-          snapshot_id: opts.snapshotId,
-          kind: opts.kind,
-          volume_gb: opts.volumeGb,
-          vcpu: opts.vcpu,
-        },
+        json: createBody(opts),
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
     } catch (err) {
       throw toSandboxError(err, 'Sandbox.create');
     }
-    const conn = new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs });
-    const sandbox = new this(conn, opts.portVisibility) as InstanceType<S>;
+    const sandbox = new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>;
     try {
-      await conn.waitReady({ signal: opts.signal });
-      if (opts.envs && Object.keys(opts.envs).length > 0) await sandbox.setEnvs(opts.envs, { signal: opts.signal });
-      for (const port of opts.ports ?? []) await sandbox.exposePort(port);
+      await sandbox.#start(opts);
     } catch (err) {
       await sandbox.kill().catch(() => undefined);
       throw err;
     }
     return sandbox;
+  }
+
+  /**
+   * Gregale only: creates `count` sessions alike in one request and waits
+   * until they all run. The batch is admitted whole or not at all, so a plan
+   * cap reached partway starts none; if one session then fails to start,
+   * every session of the batch is closed and the error is thrown.
+   */
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
+    if (!Number.isInteger(count) || count < 1) throw new InvalidArgumentError('count must be a whole number of at least 1');
+    const opts = sandboxOpts(a, b);
+    const api = new Api(opts);
+    let views: SandboxView[];
+    try {
+      const page = await api.control<{ sandboxes: SandboxView[] }>('POST', '/v1/sandboxes:batch_create', {
+        json: { ...createBody(opts), count },
+        signal: opts.signal,
+        timeoutMs: opts.requestTimeoutMs,
+      });
+      views = page.sandboxes;
+    } catch (err) {
+      throw toSandboxError(err, 'Sandbox.createMany');
+    }
+    const sandboxes = views.map(
+      (view) => new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>,
+    );
+    const started = await Promise.allSettled(sandboxes.map((s) => s.#start(opts)));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(sandboxes.map((s) => s.kill().catch(() => undefined)));
+      throw failed.reason;
+    }
+    return sandboxes;
+  }
+
+  /** Waits until a new session runs, then sets its envs and exposes its ports. */
+  async #start(opts: SandboxOpts): Promise<void> {
+    await this.#conn.waitReady({ signal: opts.signal });
+    if (opts.envs && Object.keys(opts.envs).length > 0) await this.setEnvs(opts.envs, { signal: opts.signal });
+    for (const port of opts.ports ?? []) await this.exposePort(port);
   }
 
   /**
@@ -447,4 +471,28 @@ export class Sandbox {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
   }
+}
+
+function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
+  return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
+}
+
+/** The create request for opts, as POST /v1/sandboxes takes it. */
+function createBody(opts: SandboxOpts): Record<string, unknown> {
+  const template = opts.template ?? 'base';
+  // A name that is not a preset is one of the account's templates.
+  const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
+  const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  return {
+    ...source,
+    ram_mb: opts.ramMb,
+    network: network ? { mode: network } : undefined,
+    idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
+    lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
+    labels: opts.metadata,
+    snapshot_id: opts.snapshotId,
+    kind: opts.kind,
+    volume_gb: opts.volumeGb,
+    vcpu: opts.vcpu,
+  };
 }

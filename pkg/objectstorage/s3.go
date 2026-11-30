@@ -445,8 +445,8 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	if err != nil {
 		return SignedRequest{}, err
 	}
-	if r.Encryption != nil || r.Protection != nil {
-		return SignedRequest{}, ErrUnsupported // Owned selections are consumed by the branded broker.
+	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" {
+		return SignedRequest{}, ErrUnsupported // The branded broker consumes these managed request fields.
 	}
 	if err := r.Validate(api.MaxObjectSinglePutBytes); err != nil {
 		return SignedRequest{}, err
@@ -457,7 +457,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	}
 	options := func(o *s3.PresignOptions) {
 		o.Expires = ttl
-		if encryption != nil || !capturedWriteProtection(ctx).Empty() {
+		if encryption != nil || !capturedWriteProtection(ctx).Empty() || r.ChecksumSHA256 != "" {
 			// Keep every captured cipher field in signed headers. The SDK's
 			// hoisting allowlist otherwise moves bucket-key-enabled to the URL.
 			o.Presigner = v4.NewSigner(func(s *v4.SignerOptions) {
@@ -491,6 +491,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 			ContentEncoding: stringPtrOrNil(r.ContentEncoding), ContentLanguage: stringPtrOrNil(r.ContentLanguage),
 			Metadata: metadata,
 			IfMatch:  stringPtrOrNil(conditions.IfMatch), IfNoneMatch: stringPtrOrNil(conditions.IfNoneMatch),
+			ChecksumSHA256: stringPtrOrNil(r.ChecksumSHA256),
 		}
 		applyPutEncryption(in, encryption)
 		applyPutProtection(ctx, in)
@@ -512,6 +513,9 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 		}
 		signedURL, parseErr := url.Parse(out.URL)
 		if parseErr != nil || signedURL == nil || !validProtectedSignedPut(ctx, out.SignedHeader, signedURL.Query().Get("X-Amz-SignedHeaders")) {
+			return SignedRequest{}, ErrUnavailable
+		}
+		if r.ChecksumSHA256 != "" && (!oneEncryptionHeader(out.SignedHeader, "X-Amz-Checksum-Sha256", r.ChecksumSHA256) || !strings.Contains(";"+signedURL.Query().Get("X-Amz-SignedHeaders")+";", ";x-amz-checksum-sha256;")) {
 			return SignedRequest{}, ErrUnavailable
 		}
 		result.URL = out.URL

@@ -37,6 +37,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
+		// ADR-20261128180407: the Ubuntu sandbox computer is on once the
+		// operator names its published image.
+		UbuntuImage: strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_IMAGE")),
+		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
+		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
+		EphemeralShape: s.sandboxEphemeralShape,
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
 		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
@@ -87,4 +93,17 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}
+}
+
+// sandboxEphemeralShape is plan's ephemeral sandbox caps from the hot
+// sandbox_ephemeral_shape key (ADR-20261128180407 §3); without runtime config,
+// or with a stored value that no longer parses, the defaults apply.
+func (s *server) sandboxEphemeralShape(plan api.Plan) api.SandboxEphemeralShape {
+	var policy api.SandboxEphemeralShapePolicy
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseSandboxEphemeralShapePolicy(s.runtimeConfig.Value(runtimeConfigSandboxEphemeralShape)); err == nil {
+			policy = parsed
+		}
+	}
+	return policy.For(plan)
 }

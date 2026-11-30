@@ -17,6 +17,11 @@ type ObjectMultipartUpload struct {
 	PartSizeBytes       int64             `json:"part_size_bytes"`
 	PartCount           int32             `json:"part_count"`
 	ContentType         string            `json:"content_type"`
+	ResumeFingerprint   string            `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm   string            `json:"checksum_algorithm,omitempty"`
+	ChecksumSHA256      string            `json:"checksum_sha256,omitempty"`
+	IfMatch             string            `json:"if_match,omitempty"`
+	IfNoneMatch         string            `json:"if_none_match,omitempty"`
 	State               string            `json:"state"`
 	CompletionErrorCode string            `json:"completion_error_code,omitempty"`
 	ETag                string            `json:"etag,omitempty"`
@@ -32,30 +37,37 @@ type ObjectMultipartUploadList struct {
 }
 
 type CreateObjectMultipartUploadRequest struct {
-	Key         string                 `json:"key"`
-	SizeBytes   int64                  `json:"size_bytes"`
-	ContentType string                 `json:"content_type,omitempty"`
-	Encryption  *ObjectEncryption      `json:"encryption,omitempty"`
-	Protection  *ObjectWriteProtection `json:"protection,omitempty"`
+	Key               string                 `json:"key"`
+	SizeBytes         int64                  `json:"size_bytes"`
+	ContentType       string                 `json:"content_type,omitempty"`
+	ResumeFingerprint string                 `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm string                 `json:"checksum_algorithm,omitempty"`
+	IfMatch           string                 `json:"if_match,omitempty"`
+	IfNoneMatch       string                 `json:"if_none_match,omitempty"`
+	Encryption        *ObjectEncryption      `json:"encryption,omitempty"`
+	Protection        *ObjectWriteProtection `json:"protection,omitempty"`
 }
 
 type ObjectMultipartPartSignRequest struct {
-	ExpiresIn int64 `json:"expires_in,omitempty"`
+	ExpiresIn      int64  `json:"expires_in,omitempty"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
 type ObjectMultipartCompletedPart struct {
-	PartNumber int32  `json:"part_number"`
-	ETag       string `json:"etag"`
+	PartNumber     int32  `json:"part_number"`
+	ETag           string `json:"etag"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
 // ObjectMultipartPart is provider-confirmed state for an in-progress upload.
 // The provider upload ID remains private; clients use the ETag when completing
 // the Gregale session.
 type ObjectMultipartPart struct {
-	PartNumber   int32     `json:"part_number"`
-	ETag         string    `json:"etag"`
-	SizeBytes    int64     `json:"size_bytes"`
-	LastModified time.Time `json:"last_modified"`
+	PartNumber     int32     `json:"part_number"`
+	ETag           string    `json:"etag"`
+	SizeBytes      int64     `json:"size_bytes"`
+	LastModified   time.Time `json:"last_modified"`
+	ChecksumSHA256 string    `json:"checksum_sha256,omitempty"`
 }
 
 type ObjectMultipartPartList struct {
