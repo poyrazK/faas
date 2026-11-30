@@ -1,0 +1,7 @@
+# ADR-20261128195037 §3: apid's developer-exec leaf, which may only ask
+# secretd for a non-production scope's values for `gregale env exec`.
+# secretd refuses production and protected environments itself.
+[Service]
+LoadCredential=env_exec_key:/etc/faas/tls/secretd-developer-exec/apid.key
+Environment=FAAS_APID_ENV_EXEC_TLS_CERT_PATH=/etc/faas/tls/secretd-developer-exec/apid.crt
+Environment=FAAS_APID_ENV_EXEC_TLS_KEY_PATH=%d/env_exec_key

@@ -954,6 +954,48 @@ HTTP 409 Conflict · Request ID already used
 
 HTTP 409 Conflict · Configuration changed
 
+### `env_exec_mfa_code_required`
+
+HTTP 403 Forbidden · Authenticator code required
+
+Run `gregale env exec` in a terminal; it asks for the code. Set up an authenticator with `gregale account mfa enroll` first.
+
+See [Environment variables](env.md).
+
+### `env_exec_production_refused`
+
+HTTP 403 Forbidden · Production values stay on the platform
+
+Run against a development or staging environment: `gregale env exec --env staging -- <command>`.
+
+See [Environment variables](env.md).
+
+### `env_exec_rate_limited`
+
+HTTP 429 Too Many Requests · Too many env exec opens
+
+See [Environment variables](env.md).
+
+### `env_exec_session_required`
+
+HTTP 403 Forbidden · Sign in to open values
+
+Run `gregale login` in a terminal, then retry.
+
+See [Environment variables](env.md).
+
+### `env_exec_unavailable`
+
+HTTP 503 Service Unavailable · Env exec is not enabled
+
+See [Environment variables](env.md).
+
+### `env_key_kind_conflict`
+
+HTTP 409 Conflict · Key exists as another kind
+
+See [Environment variables](env.md).
+
 ### `env_scope_invalid`
 
 HTTP 400 Bad Request · Invalid env scope
@@ -3034,6 +3076,12 @@ Change it in the source environment and promote, or run `gregale project apply` 
 
 Run `gregale project apply` or `gregale project promote` and approve the plan, or deploy with no traffic to stage the release.
 
+### `project_environment_config_changed`
+
+HTTP 409 Conflict · Environment configuration changed
+
+Retry the command; it reads the latest configuration first.
+
 ### `project_promotion_queue_full`
 
 HTTP 429 Too Many Requests · Promotion queue is full
@@ -3675,6 +3723,14 @@ HTTP 503 Service Unavailable · Secret storage unavailable
 ### `secret_value_too_large`
 
 HTTP 413 Request Entity Too Large · Secret value too large
+
+See [Secrets](secrets.md).
+
+### `secret_version_not_retained`
+
+HTTP 404 Not Found · No earlier value retained
+
+Set the value again with `gregale env set`.
 
 See [Secrets](secrets.md).
 

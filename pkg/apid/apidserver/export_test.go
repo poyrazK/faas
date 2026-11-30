@@ -275,6 +275,7 @@ const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace
@@ -704,6 +705,12 @@ var NewRuntimeConfigManager = newRuntimeConfigManager
 func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
+
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envExecOpener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
 
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 

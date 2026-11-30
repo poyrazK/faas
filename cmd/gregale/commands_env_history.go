@@ -181,8 +181,13 @@ func envRollback(args []string) int {
 }
 
 func printConfigRollback(out api.ConfigRollbackResponse, app, scope string) {
+	if len(out.SecretsRestored) > 0 {
+		PrintOK(osStdout, "Restored secrets of revision %d from their retained values: %s.", out.RestoredRevision, strings.Join(out.SecretsRestored, ", "))
+	}
 	if len(out.Set) == 0 && len(out.Deleted) == 0 {
-		PrintOK(osStdout, "Variables already match revision %d; nothing changed.", out.RestoredRevision)
+		if len(out.SecretsRestored) == 0 {
+			PrintOK(osStdout, "Variables already match revision %d; nothing changed.", out.RestoredRevision)
+		}
 	} else {
 		PrintOK(osStdout, "Restored variables of revision %d (set %s; deleted %s).", out.RestoredRevision,
 			dashIfEmpty(strings.Join(out.Set, ", ")), dashIfEmpty(strings.Join(out.Deleted, ", ")))

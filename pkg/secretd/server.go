@@ -259,10 +259,11 @@ func (s *Server) caller(ctx context.Context, rpc string) (string, string, error)
 		s.metrics.refuse(rpc, ReasonUnauthenticated)
 		return "", "", rpcErr(codes.Unauthenticated, "secretd refused the caller: no node identity")
 	}
-	// This identity is purpose-bound even if its name is registered as a node.
-	if name == pki.ApidPostgresVerifierClient {
+	// These identities are purpose-bound even if their name is registered as
+	// a node.
+	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient {
 		s.metrics.refuse(rpc, ReasonNotAuthorized)
-		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is verify-only")
+		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is purpose-bound")
 	}
 	id, err := s.store.NodeIDByName(ctx, name)
 	if errors.Is(err, ErrUnknownNode) {

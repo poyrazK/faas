@@ -39,6 +39,42 @@ func TestIdleLevelFor(t *testing.T) {
 	}
 }
 
+// adr: 20261107122928 — amendment 7: L1 starts at an instance's own quiet
+// pause delay while the ladder is on, so a 250 ms delay counts its pauses at
+// L1 instead of as running; observe mode and unmarked instances keep 1 s.
+func TestIdleLevelForL1(t *testing.T) {
+	for _, tc := range []struct {
+		idle, l1 time.Duration
+		want     IdleLevel
+	}{
+		{249 * time.Millisecond, 250 * time.Millisecond, IdleRunning},
+		{250 * time.Millisecond, 250 * time.Millisecond, IdleQuietPause},
+		{600 * time.Millisecond, 250 * time.Millisecond, IdleQuietPause},
+		{600 * time.Millisecond, 0, IdleRunning},
+		{10 * time.Second, 250 * time.Millisecond, IdleFreeze},
+	} {
+		if got := idleLevelForL1(tc.idle, tc.l1); got != tc.want {
+			t.Errorf("idleLevelForL1(%v, %v) = %v, want %v", tc.idle, tc.l1, got, tc.want)
+		}
+	}
+
+	observe := newTestManager(&fakeRunner{}, &fakeVMM{}).WithIdleLadder(IdleLadderConfig{Activity: newFakeQuietActivity()})
+	on := newTestManager(&fakeRunner{}, &fakeVMM{}).WithIdleLadder(IdleLadderConfig{Activity: newFakeQuietActivity(), On: true})
+	fast := &Instance{QuietPauseAfter: 250 * time.Millisecond}
+	if got := on.idleL1(fast); got != 250*time.Millisecond {
+		t.Fatalf("ladder on: L1 = %v, want the instance's 250ms", got)
+	}
+	if got := on.idleL1(&Instance{QuietPauseAfter: 2 * time.Second}); got != time.Second {
+		t.Fatalf("ladder on: L1 = %v, want the ladder's 1s cap", got)
+	}
+	if got := on.idleL1(&Instance{}); got != time.Second {
+		t.Fatalf("ladder on, never paused: L1 = %v, want the ladder's 1s", got)
+	}
+	if got := observe.idleL1(fast); got != time.Second {
+		t.Fatalf("observe: L1 = %v, want the ladder's 1s", got)
+	}
+}
+
 func TestIdleLadderEligibleFor(t *testing.T) {
 	base := admissionWake("w")
 	base.IdleLadderEligible = true

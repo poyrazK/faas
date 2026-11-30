@@ -1541,9 +1541,13 @@ from .debug_running_flow_summary import DebugRunningFlowSummary
 from .debug_running_observation import DebugRunningObservation
 from .debug_running_request_attribution import DebugRunningRequestAttribution
 from .debug_running_response import DebugRunningResponse
+from .debug_status_awake import DebugStatusAwake
+from .debug_status_awake_reason import DebugStatusAwakeReason
+from .debug_status_awake_reasons import DebugStatusAwakeReasons
 from .debug_status_deployment import DebugStatusDeployment
 from .debug_status_health import DebugStatusHealth
 from .debug_status_memory import DebugStatusMemory
+from .debug_status_memory_size import DebugStatusMemorySize
 from .debug_status_oom_kill import DebugStatusOOMKill
 from .debug_status_response import DebugStatusResponse
 from .debug_status_response_verdict import DebugStatusResponseVerdict
@@ -1907,6 +1911,8 @@ from .env_diff_kind import EnvDiffKind
 from .env_diff_response import EnvDiffResponse
 from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
+from .env_exec_response import EnvExecResponse
+from .env_exec_response_variables import EnvExecResponseVariables
 from .environment_definition import EnvironmentDefinition
 from .environment_definition_api_version import EnvironmentDefinitionApiVersion
 from .environment_definition_configuration import EnvironmentDefinitionConfiguration
@@ -9320,9 +9326,13 @@ __all__ = (
     "DebugRunningObservation",
     "DebugRunningRequestAttribution",
     "DebugRunningResponse",
+    "DebugStatusAwake",
+    "DebugStatusAwakeReason",
+    "DebugStatusAwakeReasons",
     "DebugStatusDeployment",
     "DebugStatusHealth",
     "DebugStatusMemory",
+    "DebugStatusMemorySize",
     "DebugStatusOOMKill",
     "DebugStatusResponse",
     "DebugStatusResponseVerdict",
@@ -9684,6 +9694,8 @@ __all__ = (
     "EnvDiffResponse",
     "EnvDiffRow",
     "EnvDiffRowCells",
+    "EnvExecResponse",
+    "EnvExecResponseVariables",
     "EnvironmentDefinition",
     "EnvironmentDefinitionApiVersion",
     "EnvironmentDefinitionConfiguration",

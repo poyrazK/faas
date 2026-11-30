@@ -220,3 +220,27 @@ CREATE TABLE mcp_listings (
     contract     jsonb,
     probe_secret text  NOT NULL DEFAULT ''
 );
+
+-- Projections for `gregale env exec` (ADR-20261128195037 §3): an app's
+-- project, whether that project's environment is protected, and secretd's
+-- record of every developer open.
+CREATE TABLE apps (
+    id         uuid NOT NULL PRIMARY KEY,
+    project_id uuid
+);
+
+CREATE TABLE project_environments (
+    project_id uuid    NOT NULL,
+    slug       text    NOT NULL,
+    protected  boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE secret_developer_open_audit (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id uuid        NOT NULL,
+    app_id     uuid        NOT NULL,
+    scope      text        NOT NULL,
+    user_id    uuid        NOT NULL,
+    entries    integer     NOT NULL,
+    opened_at  timestamptz NOT NULL DEFAULT now()
+);

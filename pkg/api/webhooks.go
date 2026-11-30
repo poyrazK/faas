@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -209,15 +210,24 @@ var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, Ag
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
 // headers, so a receiver could not tell it from Gregale's own event
-// (event-driven hunt #16).
+// (event-driven hunt #16). Account run events and every platform-tenant
+// event (the platform_tenant. prefix, whose names live in pkg/state) are
+// reserved too, since a receiver URL can sit behind more than one scope.
 func ReservedAppWebhookEvent(typ string) bool {
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, DatadogWebhookEvents} {
+	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
+		return true
+	}
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}
 	}
 	return false
 }
+
+// ReservedPlatformTenantWebhookEventPrefix names Gregale's platform-tenant
+// webhook events (platform_tenant.statement.finalized, ...).
+const ReservedPlatformTenantWebhookEventPrefix = "platform_tenant."
 
 // DeploymentLiveWebhookPayload is the payload stored for a deployment.live
 // delivery. The delivery id in the webhook envelope is stable across retries.
