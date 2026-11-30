@@ -1,6 +1,6 @@
 # ADR-20261130205742: Ship only the node_modules files a Node app loads
 
-Status: Proposed
+Status: Accepted
 
 Extends ADR-1500 (shared-runtime source apps), ADR-20261124160000 (Next.js
 standalone output) and ADR-20261129100000 (Nitro output).
@@ -84,18 +84,28 @@ the app ships whole, with the reason in the build log.
 
 All of `/app` outside `node_modules`, and inside it: the traced files, the
 second-pass entry points and their traces, every traced package's
-`package.json`, and `node_modules/.bin`. The build step writes the list to
-`/app/node_modules/.gregale-trace` (paths relative to `/app`, then the
-commands it traced), last, so a list exists only when the trace finished.
-The step never fails a build.
+`package.json`, `node_modules/.bin`, every symlink (pnpm's package links)
+and every whiteout. A traced package's installed `optionalDependencies`
+that declare `os` or `cpu` are kept whole: they are the platform's native
+packages, which packages load by a name built at runtime
+(`@esbuild/linux-x64`, `@img/sharp-linux-x64`); one whose `libc` excludes
+glibc is left out, since the runner base is Debian. The build step writes
+the list to `/app/.gregale-node-trace.json` (the commands it traced and the
+kept paths, relative to `/app`) through a temp file renamed last, so a list
+exists only when the trace finished. The step never fails a build.
 
 imaged keeps only the listed `node_modules` paths when:
 
 - the list is there and parses;
-- the deployment's start and release commands are among the commands the
-  build traced. A start or release set at deploy time that the build did
-  not see ships whole;
-- the app has not opted out (below).
+- the build traced exactly the deployment's start and release commands. A
+  start or release set at deploy time that the build did not see ships
+  whole. The release command's text is part of the app layer reuse key.
+
+A release command that calls npm or `npx` keeps every layer above the runner
+base, toolchain included (ADR-1500): imaged reads those layers once for the
+list and copies them again without the unlisted `node_modules` entries. A
+hardlink to a dropped file, or any error while selecting, ships the layer as
+it would have shipped before.
 
 The plan cap check, layer reuse and the size breakdown (ADR-20261130120000)
 run on the trimmed layer.
@@ -103,25 +113,30 @@ run on the trimmed layer.
 ### Tracer delivery
 
 `@vercel/nft` and its dependencies are bundled with esbuild into one
-CommonJS file. The bundle is checked into the repo with its pinned
-`package-lock.json`, and a make target regenerates it; CI checks the bundle
-matches its lockfile. The builder writes it into the build as a Railpack
-plan asset, the way the Next.js adapter is written; the plan limit is 8 MB.
+CommonJS file (`pkg/sharedruntime/nodetrace/trace.cjs`, about 340 KiB). The
+bundle is checked in with its pinned `package-lock.json`, and `make
+node-trace-bundle` rebuilds it; its first line records the SHA-256 of the
+lockfile and `trace.js`, which a Go test checks, so CI needs no Node.
+builderd sends the script in the build manifest (`node_trace_script`), not
+in guest-init, which every app layer and snapshot carries. guest-init
+writes it into the Railpack plan as an asset of the build step, the way the
+Next.js adapter is written; the plan limit is 8 MB.
 
 ### Switches
 
 - Per app: `trace_dependencies: false` in `gregale.yaml` (top level; `build:`
-  means a Dockerfile build) ships the whole `node_modules`.
+  means a Dockerfile build) ships the whole `node_modules`. The builder
+  reads it from the source and writes no list, so nothing else changes.
 - Per builder node: `FAAS_NODE_TRACE=0` turns tracing off.
 
 ### Diagnosis
 
-The build log says what was traced, for example `Node: shipping 188 MB of
-node_modules (860 MB installed), traced from node index.ts and the release
-command`. When a traced app's process exits on start with
-`ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND` for a path under
-`/app/node_modules`, the deployment's failure says the file was left out by
-dependency tracing, names it, and gives the opt-out.
+The build log says what was traced, for example `Node dependency trace: the
+app loads 204 MB of its 727 MB of node_modules (9682 paths), traced from
+"npm run start" and "npx prisma migrate deploy"`, or why it was not. When an
+app exits on start with Node's `Cannot find module` or `Cannot find
+package`, `gregale deploy` names the module and gives the opt-out, beside
+the startup crash's last output.
 
 ## Consequences
 
@@ -137,7 +152,7 @@ dependency tracing, names it, and gives the opt-out.
   by a name built at runtime (plugin systems), can be missed. nft handles
   the common patterns (`__dirname` joins, Prisma engines, sharp's native
   packages).
-- Ad-hoc task commands (`gregale app task run …`) run on the trimmed app
+- Ad-hoc commands (`gregale app exec …`) run on the trimmed app
   and can need packages the server never loads; such apps opt out.
 - The checked-in bundle is third-party code in the build path: it is pinned
   by lockfile, rebuilt reproducibly, and reviewed like a dependency bump.
@@ -146,9 +161,9 @@ dependency tracing, names it, and gives the opt-out.
 
 ## Rollout
 
-1. Builder: the bundle, entry derivation and the trace step (list written,
-   not yet used).
-2. imaged: keep list, opt-out, failure diagnosis; metal subtests for
-   epic-stack-like (Prisma + release command), Astro and React Router apps
-   on Free; journey cases.
-3. Docs: `docs/build.md`, framework guides.
+1. Builder: the bundle, entry derivation and the trace step.
+2. imaged: the keep list on both paths; the opt-out; the CLI hint; the
+   metal subtest `node-trace-free` (a dependency kept, an unused one
+   dropped, the opt-out); `docs/build.md`.
+3. After release: a journey case on prod, and metal or journey cases for an
+   app with dependencies and a Prisma release command.
