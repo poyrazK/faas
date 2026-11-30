@@ -16,7 +16,7 @@ T = TypeVar("T", bound="EnvExecResponse")
 @_attrs_define
 class EnvExecResponse:
     """The values `gregale env exec` sets for a non-production environment: plain values merged under sealed ones, as at
-    runtime (ADR-20261128195037 §3). Never cached.
+    runtime. Never cached.
 
     """
 

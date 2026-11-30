@@ -10930,7 +10930,7 @@ paths:
       summary: Open a non-production environment's values for a local command.
       description: |
         Returns every variable of a non-production scope, sealed values
-        included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+        included, for `gregale env exec`. The caller
         is a person: a browser session that passed an authenticator check in
         the last 15 minutes, or their own full-access key with a current code
         in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
@@ -29777,8 +29777,7 @@ components:
       description: |
         `true` lets this write change the key's kind: a sealed key becomes
         plain (or the reverse) and the other kind's row is removed. Omitted,
-        a key held as the other kind answers 409 `env_key_kind_conflict`
-        (ADR-20261128195037).
+        a key held as the other kind answers 409 `env_key_kind_conflict`.
     ConfigGuardQuery:
       name: guard
       in: query
@@ -48142,8 +48141,7 @@ components:
           description: |
             The version the caller read. When set, the write answers 409
             `project_environment_config_changed` if another version was stored
-            since; 0 means the environment had no configuration
-            (ADR-20261128195037 §1.6).
+            since; 0 means the environment had no configuration.
     ProjectEnvironmentConfigResponse:
       description: Latest immutable non-secret configuration snapshot for a project environment.
       type: object
@@ -54319,7 +54317,7 @@ components:
         current_version: {type: integer, format: int64}
     EnvExecResponse:
       type: object
-      description: 'The values `gregale env exec` sets for a non-production environment: plain values merged under sealed ones, as at runtime (ADR-20261128195037 §3). Never cached.'
+      description: 'The values `gregale env exec` sets for a non-production environment: plain values merged under sealed ones, as at runtime. Never cached.'
       required: [app, scope, variables, sealed_keys]
       properties:
         app: {type: string}

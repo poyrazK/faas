@@ -20973,6 +20973,19 @@
     "kind": "operational"
   },
   {
+    "table": "secret_developer_open_audit",
+    "columns": [
+      "account_id",
+      "app_id",
+      "entries",
+      "id",
+      "opened_at",
+      "scope",
+      "user_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "secret_open_audit",
     "columns": [
       "app_id",

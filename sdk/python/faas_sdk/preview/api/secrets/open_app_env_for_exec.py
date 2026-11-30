@@ -104,7 +104,7 @@ def sync_detailed(
     """Open a non-production environment's values for a local command.
 
      Returns every variable of a non-production scope, sealed values
-    included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+    included, for `gregale env exec`. The caller
     is a person: a browser session that passed an authenticator check in
     the last 15 minutes, or their own full-access key with a current code
     in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
@@ -149,7 +149,7 @@ def sync(
     """Open a non-production environment's values for a local command.
 
      Returns every variable of a non-production scope, sealed values
-    included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+    included, for `gregale env exec`. The caller
     is a person: a browser session that passed an authenticator check in
     the last 15 minutes, or their own full-access key with a current code
     in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
@@ -189,7 +189,7 @@ async def asyncio_detailed(
     """Open a non-production environment's values for a local command.
 
      Returns every variable of a non-production scope, sealed values
-    included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+    included, for `gregale env exec`. The caller
     is a person: a browser session that passed an authenticator check in
     the last 15 minutes, or their own full-access key with a current code
     in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited
@@ -232,7 +232,7 @@ async def asyncio(
     """Open a non-production environment's values for a local command.
 
      Returns every variable of a non-production scope, sealed values
-    included, for `gregale env exec` (ADR-20261128195037 §3). The caller
+    included, for `gregale env exec`. The caller
     is a person: a browser session that passed an authenticator check in
     the last 15 minutes, or their own full-access key with a current code
     in `Gregale-MFA-Code`. Deploy tokens, agent connections and limited

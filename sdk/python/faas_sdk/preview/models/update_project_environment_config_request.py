@@ -22,8 +22,7 @@ class UpdateProjectEnvironmentConfigRequest:
     expected_version: int | Unset = UNSET
     """The version the caller read. When set, the write answers 409
     `project_environment_config_changed` if another version was stored
-    since; 0 means the environment had no configuration
-    (ADR-20261128195037 §1.6).
+    since; 0 means the environment had no configuration.
     """
 
     def to_dict(self) -> dict[str, Any]:
