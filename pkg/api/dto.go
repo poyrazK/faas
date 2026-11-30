@@ -11172,6 +11172,10 @@ type EdgeRuleResponse struct {
 	UnreleasedFeatures []string  `json:"unreleased_features,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// SetETag is the app's rule-set version the response came with (the
+	// ETag header, ADR-961), for If-Match on a later update. Not in the
+	// JSON body; empty from an apid that does not send it.
+	SetETag string `json:"-"`
 }
 
 // Edge-rule metadata bounds; the edge_rules CHECK constraints mirror them.
