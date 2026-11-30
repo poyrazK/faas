@@ -1351,7 +1351,23 @@ from .managed_postgres_resize import ManagedPostgresResize
 from .managed_postgres_resize_from_class import ManagedPostgresResizeFromClass
 from .managed_postgres_resize_state import ManagedPostgresResizeState
 from .managed_postgres_resize_target_class import ManagedPostgresResizeTargetClass
+from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
+from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
+from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
+from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
+from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
+from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
+from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
+from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
+from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
+from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
+from .managed_postgres_restore_verification import ManagedPostgresRestoreVerification
+from .managed_postgres_restore_verification_status import ManagedPostgresRestoreVerificationStatus
+from .managed_postgres_restore_verification_target_state import ManagedPostgresRestoreVerificationTargetState
 from .managed_postgres_suspend_timeout import ManagedPostgresSuspendTimeout
 from .managed_postgres_usage_response import ManagedPostgresUsageResponse
 from .managed_postgres_usage_response_compute_cap_state import ManagedPostgresUsageResponseComputeCapState
@@ -2884,6 +2900,7 @@ from .source_review_request import SourceReviewRequest
 from .source_review_response import SourceReviewResponse
 from .source_tarball_deploy_request import SourceTarballDeployRequest
 from .source_tarball_deploy_request_tag import SourceTarballDeployRequestTag
+from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .status_incident import StatusIncident
@@ -4673,7 +4690,23 @@ __all__ = (
     "ManagedPostgresResizeFromClass",
     "ManagedPostgresResizeState",
     "ManagedPostgresResizeTargetClass",
+    "ManagedPostgresRestoreDrillBranchCapacity",
+    "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckCode",
+    "ManagedPostgresRestoreDrillCheckStatus",
+    "ManagedPostgresRestoreDrillList",
+    "ManagedPostgresRestoreDrillPlan",
+    "ManagedPostgresRestoreDrillPlanBilling",
+    "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRun",
+    "ManagedPostgresRestoreDrillRunStatus",
+    "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreRange",
+    "ManagedPostgresRestoreReadiness",
+    "ManagedPostgresRestoreReadinessStatus",
+    "ManagedPostgresRestoreVerification",
+    "ManagedPostgresRestoreVerificationStatus",
+    "ManagedPostgresRestoreVerificationTargetState",
     "ManagedPostgresSuspendTimeout",
     "ManagedPostgresUsageResponse",
     "ManagedPostgresUsageResponseComputeCapState",
@@ -6062,6 +6095,7 @@ __all__ = (
     "SourceReviewResponse",
     "SourceTarballDeployRequest",
     "SourceTarballDeployRequestTag",
+    "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StatusIncident",

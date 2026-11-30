@@ -1438,11 +1438,7 @@ type BindingStore interface {
 }
 
 func ValidName(name string) bool {
-	if !utf8.ValidString(name) {
-		return false
-	}
-	validName := regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
-	return validName.MatchString(name)
+	return api.ValidManagedPostgresDatabaseName(name)
 }
 
 // errInvalidName explains ValidName's rule in API problems.
