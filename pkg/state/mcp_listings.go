@@ -43,6 +43,12 @@ type MCPListing struct {
 	ToolScanHigh       int
 	ToolScanReview     string
 	ToolScanReviewedBy string
+	// BehaviorChecks are the seller's example calls (canonical
+	// mcphosting.SmokeSuite JSON) the deploy gate runs against every
+	// production candidate (ADR-20261129075023); nil when none. They need a
+	// contract.
+	BehaviorChecks       json.RawMessage
+	BehaviorChecksSHA256 string
 }
 
 // MCPListingTool is one tool of the published snapshot.
@@ -78,7 +84,7 @@ func (m *MemStore) GetMCPListing(_ context.Context, accountID, appID string) (MC
 		return MCPListing{}, ErrNotFound
 	}
 	l.Tools = append([]MCPListingTool{}, l.Tools...)
-	l.Contract, l.ToolScan = slices.Clone(l.Contract), slices.Clone(l.ToolScan)
+	l.Contract, l.ToolScan, l.BehaviorChecks = slices.Clone(l.Contract), slices.Clone(l.ToolScan), slices.Clone(l.BehaviorChecks)
 	return l, nil
 }
 
@@ -99,6 +105,7 @@ func (m *MemStore) PutMCPListing(_ context.Context, l MCPListing) (MCPListing, e
 	l.Version, l.PublishedAt, l.UpdatedAt = prev.Version+1, now, now
 	l.Tools = append([]MCPListingTool{}, l.Tools...)
 	l.Contract, l.ToolScan, l.ToolScanAt = slices.Clone(l.Contract), slices.Clone(l.ToolScan), nil
+	l.BehaviorChecks = slices.Clone(l.BehaviorChecks)
 	if l.ToolScan != nil {
 		l.ToolScanAt = &now
 	}
@@ -134,7 +141,10 @@ func fromMCPListing(row sqlc.McpListing) (MCPListing, error) {
 		Endpoint: row.Endpoint, RegistryName: row.RegistryName, ShowUsage: row.ShowUsage, Version: int(row.Version),
 		PublishedAt: row.PublishedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(),
 		ContractSHA256: row.ContractSha256.String, ProbeSecret: row.ProbeSecret, ToolScanHigh: int(row.ToolScanHigh),
-		ToolScanReview: row.ToolScanReview, ToolScanReviewedBy: row.ToolScanReviewedBy}
+		ToolScanReview: row.ToolScanReview, ToolScanReviewedBy: row.ToolScanReviewedBy, BehaviorChecksSHA256: row.BehaviorChecksSha256}
+	if row.BehaviorChecks != nil {
+		l.BehaviorChecks = json.RawMessage(row.BehaviorChecks)
+	}
 	if row.Contract != nil {
 		l.Contract = json.RawMessage(row.Contract)
 	}
@@ -177,7 +187,7 @@ func (s *PgStore) PutMCPListing(ctx context.Context, l MCPListing) (MCPListing, 
 		Title: l.Title, Summary: l.Summary, Endpoint: l.Endpoint, Tools: tools, RegistryName: l.RegistryName, ShowUsage: l.ShowUsage,
 		Contract: []byte(l.Contract), ContractSha256: pgText(l.ContractSHA256), ProbeSecret: l.ProbeSecret,
 		ToolScan: []byte(l.ToolScan), ToolScanHigh: int32(l.ToolScanHigh), ToolScanReview: l.ToolScanReview,
-		ToolScanReviewedBy: l.ToolScanReviewedBy})
+		ToolScanReviewedBy: l.ToolScanReviewedBy, BehaviorChecks: []byte(l.BehaviorChecks), BehaviorChecksSha256: l.BehaviorChecksSHA256})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The app's row belongs to another account.
 		return MCPListing{}, ErrNotFound

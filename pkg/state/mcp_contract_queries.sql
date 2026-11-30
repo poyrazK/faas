@@ -13,7 +13,9 @@ SELECT l.account_id, l.version AS listing_version, l.endpoint, l.probe_secret, l
        -- high findings were reviewed.
        (CASE WHEN c.candidate IS NULL THEN l.tool_scan ELSE c.tool_scan END)::jsonb AS tool_scan,
        (CASE WHEN c.candidate IS NULL THEN l.tool_scan_at ELSE c.checked_at END)::timestamptz AS tool_scan_at,
-       (CASE WHEN c.candidate IS NULL THEN l.tool_scan_review <> '' ELSE c.tool_scan_reviewed END)::boolean AS tool_scan_reviewed
+       (CASE WHEN c.candidate IS NULL THEN l.tool_scan_review <> '' ELSE c.tool_scan_reviewed END)::boolean AS tool_scan_reviewed,
+       -- ADR-20261129075023: behavior checks always come from the listing.
+       l.behavior_checks, l.behavior_checks_sha256
   FROM mcp_listings l
   LEFT JOIN LATERAL (
        SELECT k.candidate, k.candidate_sha256, k.deployment_id, k.tool_scan, k.checked_at, k.tool_scan_reviewed
@@ -41,16 +43,20 @@ RETURNING *;
 
 -- name: UpsertMCPContractCheck :one
 INSERT INTO mcp_contract_checks (deployment_id, app_id, account_id, baseline_sha256, candidate_sha256, candidate, verdict, changes, override_id,
-    tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed)
+    tool_scan, tool_scan_high, tool_scan_new_high, tool_scan_override_id, tool_scan_reviewed,
+    behavior, behavior_failed, behavior_override_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, sqlc.narg(tool_scan), sqlc.arg(tool_scan_high), sqlc.arg(tool_scan_new_high),
-    sqlc.narg(tool_scan_override_id), sqlc.arg(tool_scan_reviewed))
+    sqlc.narg(tool_scan_override_id), sqlc.arg(tool_scan_reviewed),
+    sqlc.narg(behavior), sqlc.arg(behavior_failed), sqlc.narg(behavior_override_id))
 ON CONFLICT (deployment_id) DO UPDATE SET
     baseline_sha256 = excluded.baseline_sha256, candidate_sha256 = excluded.candidate_sha256,
     candidate = excluded.candidate, verdict = excluded.verdict, changes = excluded.changes,
     override_id = COALESCE(excluded.override_id, mcp_contract_checks.override_id),
     tool_scan = excluded.tool_scan, tool_scan_high = excluded.tool_scan_high, tool_scan_new_high = excluded.tool_scan_new_high,
     tool_scan_override_id = COALESCE(excluded.tool_scan_override_id, mcp_contract_checks.tool_scan_override_id),
-    tool_scan_reviewed = excluded.tool_scan_reviewed, checked_at = now()
+    tool_scan_reviewed = excluded.tool_scan_reviewed,
+    behavior = excluded.behavior, behavior_failed = excluded.behavior_failed,
+    behavior_override_id = COALESCE(excluded.behavior_override_id, mcp_contract_checks.behavior_override_id), checked_at = now()
 WHERE mcp_contract_checks.accepted_at IS NULL AND mcp_contract_checks.app_id = excluded.app_id
 RETURNING *;
 

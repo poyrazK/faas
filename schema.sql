@@ -83,6 +83,11 @@ BEGIN
         IF prior.tool_scan_new_high > 0 AND prior.tool_scan_override_id IS NULL THEN
             RETURN NEW;
         END IF;
+        -- ADR-20261129075023: failed behavior checks need a behavior
+        -- override.
+        IF prior.behavior_failed > 0 AND prior.behavior_override_id IS NULL THEN
+            RETURN NEW;
+        END IF;
         -- The baseline GetMCPContractBaseline returns right now.
         SELECT COALESCE(k.candidate_sha256, listing_sha) INTO current_sha
           FROM mcp_contract_checks k
@@ -52350,6 +52355,9 @@ CREATE TABLE public.mcp_contract_checks (
     tool_scan_new_high integer DEFAULT 0 NOT NULL,
     tool_scan_override_id uuid,
     tool_scan_reviewed boolean DEFAULT false NOT NULL,
+    behavior jsonb,
+    behavior_failed integer DEFAULT 0 NOT NULL,
+    behavior_override_id uuid,
     CONSTRAINT mcp_contract_checks_baseline_sha256_check CHECK ((baseline_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT mcp_contract_checks_candidate_check CHECK (((candidate IS NULL) OR ((jsonb_typeof(candidate) = 'object'::text) AND (octet_length((candidate)::text) <= 2097152)))),
     CONSTRAINT mcp_contract_checks_candidate_sha256_check CHECK ((candidate_sha256 ~ '^[0-9a-f]{64}$'::text)),
@@ -52380,6 +52388,7 @@ CREATE TABLE public.mcp_contract_overrides (
     CONSTRAINT mcp_contract_overrides_check CHECK ((expires_at > created_at)),
     CONSTRAINT mcp_contract_overrides_check1 CHECK (((used_by_deployment IS NULL) = (used_at IS NULL))),
     CONSTRAINT mcp_contract_overrides_created_by_check CHECK (((char_length(created_by) >= 1) AND (char_length(created_by) <= 200))),
+    CONSTRAINT mcp_contract_overrides_kind_behavior_chk CHECK ((kind = ANY (ARRAY['contract'::text, 'tool_scan'::text, 'behavior'::text]))),
     CONSTRAINT mcp_contract_overrides_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512)))
 );
 
@@ -52408,6 +52417,8 @@ CREATE TABLE public.mcp_listings (
     tool_scan_high integer DEFAULT 0 NOT NULL,
     tool_scan_review text DEFAULT ''::text NOT NULL,
     tool_scan_reviewed_by text DEFAULT ''::text NOT NULL,
+    behavior_checks jsonb,
+    behavior_checks_sha256 text DEFAULT ''::text NOT NULL,
     CONSTRAINT mcp_listings_endpoint_check CHECK (((endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048))),
     CONSTRAINT mcp_listings_registry_name_check CHECK (((registry_name = ''::text) OR (registry_name ~ '^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$'::text))),
     CONSTRAINT mcp_listings_summary_check CHECK ((char_length(summary) <= 500)),
@@ -76782,6 +76793,14 @@ ALTER TABLE ONLY public.mcp_catalog_monitors
 
 
 --
+-- Name: mcp_contract_checks mcp_contract_checks_behavior_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_behavior_chk CHECK ((((behavior IS NULL) OR ((jsonb_typeof(behavior) = 'object'::text) AND (octet_length((behavior)::text) <= 65536))) AND (behavior_failed >= 0) AND ((behavior IS NOT NULL) OR (behavior_failed = 0)))) NOT VALID;
+
+
+--
 -- Name: mcp_contract_checks mcp_contract_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76798,19 +76817,19 @@ ALTER TABLE public.mcp_contract_checks
 
 
 --
--- Name: mcp_contract_overrides mcp_contract_overrides_kind_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.mcp_contract_overrides
-    ADD CONSTRAINT mcp_contract_overrides_kind_chk CHECK ((kind = ANY (ARRAY['contract'::text, 'tool_scan'::text]))) NOT VALID;
-
-
---
 -- Name: mcp_contract_overrides mcp_contract_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.mcp_contract_overrides
     ADD CONSTRAINT mcp_contract_overrides_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: mcp_listings mcp_listings_behavior_checks_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.mcp_listings
+    ADD CONSTRAINT mcp_listings_behavior_checks_chk CHECK ((((behavior_checks IS NULL) = (behavior_checks_sha256 = ''::text)) AND ((behavior_checks IS NULL) OR ((jsonb_typeof(behavior_checks) = 'object'::text) AND (octet_length((behavior_checks)::text) <= 131072))) AND ((behavior_checks_sha256 = ''::text) OR (behavior_checks_sha256 ~ '^[0-9a-f]{64}$'::text)) AND ((behavior_checks IS NULL) OR (contract IS NOT NULL)))) NOT VALID;
 
 
 --
@@ -115165,6 +115184,14 @@ ALTER TABLE ONLY public.mcp_contract_checks
 
 ALTER TABLE ONLY public.mcp_contract_checks
     ADD CONSTRAINT mcp_contract_checks_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mcp_contract_checks mcp_contract_checks_behavior_override_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_contract_checks
+    ADD CONSTRAINT mcp_contract_checks_behavior_override_id_fkey FOREIGN KEY (behavior_override_id) REFERENCES public.mcp_contract_overrides(id) ON DELETE SET NULL;
 
 
 --
