@@ -128,7 +128,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -234,6 +234,8 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--preview` | preview local app defaults; no login needed |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
+| `--postgres-capacity` | check PostgreSQL rollout overlap in an authenticated single-app dry run |  |
+| `--postgres-pool-max <N>` | assume N candidate connections per replica per bound database (1–1000) and enable --postgres-capacity |  |
 | `--explain-files` | with --dry-run, inspect local payload files and exclusion rules without login or remote calls |  |
 | `--yes` | skip the apply confirmation prompt |  |
 | `--strict` | fail on schema/quota/env breaks (default with --dry-run, --diff, or --server-diff) |  |
@@ -877,7 +879,7 @@ Writes functions/&lt;name&gt;/ with a handler whose config `gregale deploy` read
 
 Provision or attach PostgreSQL and inject DATABASE_URL
 
-`gregale add postgres [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--database <REF>] [--region <REGION>] [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--environment-key <KEY>] [--access <MODE>] [--wait-timeout <DURATION>]`
+`gregale add postgres [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--database <REF>] [--region <REGION>] [--postgres-major <N>] [--class <CLASS>] [--availability <MODE>] [--scale-to-zero] [--environment-key <KEY>] [--access <MODE>] [--with-migrations] [--dry-run] [--wait-timeout <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -892,7 +894,16 @@ Provision or attach PostgreSQL and inject DATABASE_URL
 | `--scale-to-zero` | suspend compute when idle |  |
 | `--environment-key <KEY>` | connection environment variable |  |
 | `--access <MODE>` | credential access | one of `read_write` · `read_only` · `migration` · `data_api` · `session` |
+| `--with-migrations` | also bind MIGRATION_DATABASE_URL for the app&#39;s release task |  |
+| `--dry-run` | preview database and binding changes without applying them |  |
 | `--wait-timeout <DURATION>` | readiness timeout |  |
+
+Examples:
+
+```sh
+gregale add postgres --app checkout --scope staging --region eu-central-1 --with-migrations --dry-run --json
+gregale add postgres --database orders --app checkout --scope staging --with-migrations
+```
 
 ### add bucket
 
@@ -3107,13 +3118,14 @@ gregale app health my-api --wait --timeout 2m
 
 Preview or change resources and settings
 
-`gregale app scale [--interactive] [--plan] [--out <PATH>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
+`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--interactive` | choose settings with a preview and confirmation; accepts only --environment |  |
 | `--plan` | show changes and supported plan effects without applying them |  |
 | `--out <PATH>` | write a reusable plan JSON to a new file (requires --plan) |  |
+| `--postgres-pool-max <N>` | total PostgreSQL connections per replica per bound database, 1–1000 (requires --plan and --max-concurrency) |  |
 | `--apply <PATH>` | apply a saved scale plan JSON file |  |
 | `--confirm` | confirm applying the saved plan (requires --apply) |  |
 | `--env <SLUG>` | edit desired workload settings in a project environment (also --environment) |  |
@@ -5035,6 +5047,181 @@ Show one managed PostgreSQL database
 
 `gregale postgres get <database>`
 
+Shows restore bounds, provider lineage verification, the latest drill attempt and the last successful check.
+
+### postgres doctor
+
+Diagnose database health, app credential delivery and releases
+
+`gregale postgres doctor [--app <SLUG>] [--scope <SCOPE>] [--env <KEY>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--scope <SCOPE>` | exact binding and release scope (defaults to the linked environment or default) |  |
+| `--env <KEY>` | runtime environment key to check (default DATABASE_URL) |  |
+
+Examples:
+
+```sh
+gregale postgres doctor orders --app checkout --scope staging --json
+```
+
+Shows the latest attempted and currently serving releases in the selected scope.
+
+Reports restore readiness, provider lineage verification, the latest drill attempt and the last successful check.
+
+Reads metadata and leaves sleeping databases asleep. Optional connection probes are suggested as separate commands.
+
+Exits 1 if a check fails, is pending, or cannot be completed. JSON includes stable check codes and next actions.
+
+### postgres incident
+
+Triage a PostgreSQL incident from recorded evidence
+
+`gregale postgres incident [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
+
+Examples:
+
+```sh
+gregale postgres incident orders --app checkout --since 30m --json
+```
+
+Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
+
+Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
+
+### postgres capacity
+
+Preview managed PostgreSQL connection demand
+
+#### postgres capacity plan
+
+Compare a proposed rollout with the database connection budget
+
+`gregale postgres capacity plan [--app <SLUG>] [--env <SCOPE>] --extra-instances <N> --pool-max <N> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--extra-instances <N>` | peak additional instances, including any extra rollout overlap | required |
+| `--pool-max <N>` | maximum connections per additional instance | required |
+
+Examples:
+
+```sh
+gregale postgres capacity plan orders --app checkout --extra-instances 4 --pool-max 5 --json
+```
+
+Reads the connection budget without waking the database. A successful read exits 0 and reports within_budget, over_budget, or unknown in status.
+
+### postgres migration
+
+Check, run and inspect PostgreSQL migration rehearsals
+
+#### postgres migration init
+
+Set up PostgreSQL rehearsal files using a ready migration binding
+
+`gregale postgres migration init --app <SLUG> [--root <DIR>] [--database <REF>] [--seed-file <FILE>] [--smoke-file <FILE>] [--dry-run] [--apply]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app with the default migration binding | required |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+| `--database <REF>` | bound database name or ID |  |
+| `--seed-file <FILE>` | local SQL file with synthetic fixtures |  |
+| `--smoke-file <FILE>` | local SQL file with an app-specific boolean assertion |  |
+| `--dry-run` | preview the setup (default) |  |
+| `--apply` | create the planned files in the checkout |  |
+
+Examples:
+
+```sh
+gregale postgres migration init --app checkout --root apps/checkout --dry-run --json
+```
+
+Requires postgres:read and access to the app. Apply creates missing files and reuses matching existing files. The JSON plan lists file actions and any missing inputs.
+
+#### postgres migration preflight
+
+Check committed PostgreSQL rehearsal inputs locally
+
+`gregale postgres migration preflight --base-ref <REF> [--head-ref <REF>] [--app <SLUG>] [--root <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--base-ref <REF>` | local Git ref for the deployed base commit | required |
+| `--head-ref <REF>` | local Git ref for the candidate commit (default HEAD) |  |
+| `--app <SLUG>` | app slug to include in the report |  |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+
+Examples:
+
+```sh
+gregale postgres migration preflight --app checkout --base-ref origin/main --head-ref HEAD --json
+```
+
+Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable.
+
+#### postgres migration run
+
+Start a managed PostgreSQL migration rehearsal (preview)
+
+`gregale postgres migration run --app <SLUG> --plan <FILE> [--wait] [--wait-timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app that owns the migration binding | required |
+| `--plan <FILE>` | SQL rehearsal plan with an explicit attempt ID | required |
+| `--wait` | wait for the verdict and exit 1 if the rehearsal fails |  |
+| `--wait-timeout <DURATION>` | maximum wait with --wait (default 76m) |  |
+
+Examples:
+
+```sh
+gregale postgres migration run --app checkout --plan rehearsal.json --wait --json
+```
+
+#### postgres migration status
+
+Read PostgreSQL migration rehearsal status
+
+`gregale postgres migration status [--app <SLUG>] [--pr <NUMBER>] [--report <FILE>] [--repo <OWNER/REPO>] [--base-sha <SHA>] [--head-sha <SHA>] [--require-pass] [--wait] [--timeout <DURATION>] [run-id]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app that owns the managed rehearsal |  |
+| `--pr <NUMBER>` | read the current managed rehearsal for a GitHub pull request |  |
+| `--report <FILE>` | read a downloaded or locally generated report.json |  |
+| `--repo <OWNER/REPO>` | GitHub repository used to download the report (defaults to the current repository) |  |
+| `--base-sha <SHA>` | expected full base commit SHA (paired with --head-sha) |  |
+| `--head-sha <SHA>` | expected full candidate commit SHA (paired with --base-sha) |  |
+| `--require-pass` | exit 1 unless retained evidence passes for the exact PR commit pair |  |
+| `--wait` | poll pending PR evidence with --require-pass |  |
+| `--timeout <DURATION>` | maximum wait with --wait (default 5m) |  |
+
+Examples:
+
+```sh
+gregale postgres migration status --app checkout --pr 42 --json
+gregale postgres migration status --app checkout --pr 42 --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --require-pass --wait --timeout 5m --json
+gregale postgres migration status 123456.1 --repo acme/orders --json
+```
+
+Use --app and --pr together without a run ID to read the current commit pair. Use --app with a run ID for managed evidence, RUN.ATTEMPT for GitHub artifacts, or --report for a local report.
+
+A successful read exits 0 by default. For CI, --require-pass needs --app, --pr, --base-sha and --head-sha. JSON includes readiness.passed, readiness.status and readiness.code.
+
+With --wait, poll only while readiness is pending. A timeout exits 3 and JSON includes wait.code=rehearsal_wait_timeout alongside the last observed status.
+
 ### postgres delete
 
 Delete a managed PostgreSQL database; it can be undone for 7 days
@@ -5193,6 +5380,95 @@ With --switch the app moves to the copy without changing its code: it stops serv
 Writes after the restore point stay only in the source database, which keeps every write.
 
 Follow or cancel the switch with `gregale release rollback status &lt;app&gt; &lt;switch-id&gt;`.
+
+### postgres restore-drill-run
+
+Restore and check a temporary PostgreSQL copy
+
+`gregale postgres restore-drill-run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
+| `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
+| `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres restore-drill-run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
+```
+
+Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
+
+Reuse the run ID with the same restore point and table check to retry safely.
+
+### postgres restore-drill-status
+
+Read PostgreSQL restore drill progress
+
+`gregale postgres restore-drill-status <database> <run_id>`
+
+### postgres restore-drill-list
+
+List restore drill attempts, newest recorded first
+
+`gregale postgres restore-drill-list [--limit <N>] [--cursor <UUID>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | page size from 1 to 100 (default 20) |  |
+| `--cursor <UUID>` | next_cursor from the previous page for this database |  |
+
+Examples:
+
+```sh
+gregale postgres restore-drill-list orders --json
+```
+
+### postgres restore-drill-check
+
+Check restore drill freshness for CI
+
+`gregale postgres restore-drill-check --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
+
+Examples:
+
+```sh
+gregale postgres restore-drill-check orders --max-age 7d --json
+```
+
+Reads recorded evidence and leaves the database idle.
+
+Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
+
+### postgres restore-drill-plan
+
+Preview restore drill eligibility and branch capacity
+
+`gregale postgres restore-drill-plan [--point-in-time <RFC3339>] [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--point-in-time <RFC3339>` | restore point to validate (defaults to a suggested point) |  |
+| `--expect-table <SCHEMA.TABLE>` | table the future drill should check |  |
+
+Examples:
+
+```sh
+gregale postgres restore-drill-plan orders --expect-table public.orders --json
+```
+
+Reads provider and catalog metadata and leaves the database idle.
+
+Read status and command_args to act on the plan.
 
 ### postgres branch
 

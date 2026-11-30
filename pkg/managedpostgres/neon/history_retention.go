@@ -36,6 +36,8 @@ func (p *Provider) ObserveHistoryRetention(ctx context.Context, providerResource
 	if err != nil {
 		return managedpostgres.HistoryRetentionObservation{}, err
 	}
+	// Project metadata reports policy, so the branch's oldest recoverable
+	// point remains unverified.
 	return managedpostgres.HistoryRetentionObservation{Scope: ref.projectID, Seconds: seconds}, nil
 }
 

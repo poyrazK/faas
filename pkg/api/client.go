@@ -602,6 +602,9 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			if err := json.Unmarshal(data, out); err != nil {
 				return result, fmt.Errorf("decode response: %w", err)
 			}
+			if app, ok := out.(*AppResponse); ok {
+				app.ResourcePlan = Plan(resp.Header.Get(AppResourcePlanHeader))
+			}
 		}
 	}
 	return result, nil

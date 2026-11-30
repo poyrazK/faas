@@ -19,6 +19,8 @@ func TestCmdAddPostgresCreatesAndBindsWithoutSecrets(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api":
 			_, _ = w.Write([]byte(`{"id":"app-1","slug":"api"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/postgres/capabilities":
+			_, _ = w.Write([]byte(`{"region":"eu","availability":["single_zone"],"credential_access":["read_write"]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/postgres/databases":
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/postgres/databases":
@@ -57,7 +59,7 @@ func TestCmdAddPostgresCreatesAndBindsWithoutSecrets(t *testing.T) {
 	(*main.OsStdout), (*main.JsonOutput) = &out, false
 	t.Cleanup(func() { (*main.OsStdout), (*main.JsonOutput) = previousOut, previousJSON })
 
-	if code := main.Run([]string{"--json", "add", "postgres", "--app", "api", "--env", "production", "--region", "eu"}); code != 0 {
+	if code := main.Run([]string{"--json", "add", "postgres", "--app", "api", "--env", "production"}); code != 0 {
 		t.Fatalf("exit = %d, output = %s", code, out.String())
 	}
 	var got main.AddPostgresResult
