@@ -1702,6 +1702,48 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
     user signs in with that provider;
   - Clerk `private_metadata`.
 
+Clerk's PBKDF2, SHA-256 and MD5 digests, and Firebase scrypt, are kept.
+Firebase scrypt becomes a hash GoTrue verifies. The others are checked at
+the user's first password sign-in, and then stored as bcrypt. A file in
+Gregale's own format can carry such a digest as
+`"legacy_password": {"hasher": "pbkdf2_sha256", "digest": "pbkdf2_sha256$…"}`
+instead of `password_hash`.
+
+The supported hashers are:
+
+- `pbkdf2_sha256` (Clerk), `pbkdf2_sha256_django` and `pbkdf2_sha512`;
+- `sha256`, `sha512` and `md5` (unsalted);
+- `sha256_salted` and `sha512_salted` (`salt$hex`);
+- `scrypt` (`$scrypt$n=…,r=…,p=…$salt$hash`).
+
+### Old passwords for Cognito and Auth0 users
+
+Cognito never exports password hashes, and Auth0 needs a support request.
+Instead, the Auth app can check a user's password with the old provider the
+first time they sign in, until a date you choose:
+
+```sh
+gregale auth legacy set shop-auth --provider cognito --region us-east-1 --client-id 1a2b3c --until 2027-03-01
+printf '%s' "$AUTH0_SECRET" | gregale auth legacy set shop-auth --provider auth0 --domain shop.us.auth0.com --client-id abc --client-secret-stdin --until 2027-03-01
+gregale auth legacy show shop-auth
+gregale auth legacy off shop-auth
+```
+
+- **When it applies.** Only for an imported user who has no password yet,
+  and only after the Auth app has refused the password. The usual failed
+  sign-in limits apply.
+- **What counts.** A match is stored as the user's password. A sign-in that
+  the old provider would have finished with a second factor or a new
+  password does not count.
+- **Cognito.** Allow `ALLOW_USER_PASSWORD_AUTH` for the app client.
+- **Auth0.** Allow the Password grant for the application, and turn on
+  "Trust Token Endpoint IP Header", so Auth0's attack protection sees the
+  user's address rather than the Auth app's.
+- **The cutoff.** It is at most a year ahead. After it, users who never
+  signed in reset their password.
+- **Password policy.** A password your app's policy refuses is not stored,
+  and that user resets their password too.
+
 ## Current limits
 
 - The Auth app counts as an ordinary deployed app for plan quotas and RAM

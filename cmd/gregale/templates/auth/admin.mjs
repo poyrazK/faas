@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, randomBytes, sign, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import { gotrue, limits } from './config.mjs'
+import { legacyDigestError } from './legacy.mjs'
 import { createTestSession } from './testusers.mjs'
 import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } from './authz.mjs'
 import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
@@ -231,7 +232,7 @@ const hashFormats = [/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/, /^\$argon2(id|i|d)\
 // an email, an E.164 phone number, or both.
 export function importRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) throw new HTTPError(400, 'invalid_record')
-  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
+  const allowed = new Set(['id', 'email', 'phone', 'password_hash', 'legacy_password', 'email_confirmed', 'phone_confirmed', 'user_metadata', 'app_metadata'])
   if (Object.keys(record).some(k => !allowed.has(k))) throw new HTTPError(400, 'unknown_field')
   const { id, email, phone, password_hash: hash, email_confirmed: confirmed, phone_confirmed: phoneConfirmed, user_metadata: userMetadata, app_metadata: appMetadata } = record
   if (email === undefined && phone === undefined) throw new HTTPError(400, 'missing_email_or_phone')
@@ -239,6 +240,8 @@ export function importRecord(record) {
   if (phone !== undefined && (typeof phone !== 'string' || !/^\+[1-9][0-9]{6,14}$/.test(phone))) throw new HTTPError(400, 'invalid_phone')
   if (id !== undefined && (typeof id !== 'string' || !uuid.test(id))) throw new HTTPError(400, 'invalid_id')
   if (hash !== undefined && (typeof hash !== 'string' || hash.length > 512 || !hashFormats.some(f => f.test(hash)))) throw new HTTPError(400, 'unsupported_password_hash')
+  if (hash !== undefined && record.legacy_password !== undefined) throw new HTTPError(400, 'conflicting_password')
+  importLegacyPassword(record)
   if (confirmed !== undefined && typeof confirmed !== 'boolean') throw new HTTPError(400, 'invalid_email_confirmed')
   if (phoneConfirmed !== undefined && typeof phoneConfirmed !== 'boolean') throw new HTTPError(400, 'invalid_phone_confirmed')
   for (const [name, value] of [['user_metadata', userMetadata], ['app_metadata', appMetadata]]) {
@@ -252,6 +255,17 @@ export function importRecord(record) {
   }
 }
 
+// importLegacyPassword returns a record's legacy password ({ hasher,
+// digest }, verified at the user's first sign-in by legacy.mjs), or null.
+export function importLegacyPassword(record) {
+  const legacy = record.legacy_password
+  if (legacy === undefined) return null
+  if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy) || Object.keys(legacy).some(k => k !== 'hasher' && k !== 'digest')) throw new HTTPError(400, 'invalid_legacy_password')
+  const error = legacyDigestError(legacy.hasher, legacy.digest)
+  if (error) throw new HTTPError(400, error)
+  return { hasher: legacy.hasher, digest: legacy.digest }
+}
+
 // importKeys are the values two records of one batch must not share.
 function importKeys(record) {
   return [
@@ -261,7 +275,7 @@ function importKeys(record) {
   ]
 }
 
-async function importUsers(admin, users) {
+async function importUsers(admin, users, pool) {
   if (!Array.isArray(users) || users.length === 0 || users.length > limits.importBatch) throw new HTTPError(400, 'invalid_batch')
   let created = 0
   const skipped = []
@@ -274,7 +288,7 @@ async function importUsers(admin, users) {
       const keys = importKeys(record)
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
-      return { index, record }
+      return { index, record, legacy: importLegacyPassword(user) }
     } catch (err) {
       skipped.push({ index, code: err.code })
       return null
@@ -283,11 +297,12 @@ async function importUsers(admin, users) {
   let next = 0
   const worker = async () => {
     while (next < records.length) {
-      const { index, record } = records[next++]
+      const { index, record, legacy } = records[next++]
       try {
         const response = await admin('POST', '/admin/users', record)
-        if (response.status === 200 || response.status === 201) created++
-        else skipped.push({ index, code: goTrueError(response).code })
+        if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: goTrueError(response).code })
+        else if (!legacy || await storeLegacyPassword(admin, pool, response.data?.id, legacy)) created++
+        else skipped.push({ index, code: 'auth_unavailable' })
       } catch (err) {
         if (err instanceof HTTPError && err.status === 503) throw err
         skipped.push({ index, code: err instanceof HTTPError ? err.code : 'invalid_record' })
@@ -296,6 +311,21 @@ async function importUsers(admin, users) {
   }
   await Promise.all(Array.from({ length: Math.min(4, records.length) }, worker))
   return { created, skipped: skipped.sort((a, b) => a.index - b.index) }
+}
+
+// storeLegacyPassword keeps a just-created user's legacy password. A user
+// whose digest could not be kept is deleted again, so re-running the import
+// creates them with it rather than reporting email_exists.
+async function storeLegacyPassword(admin, pool, id, { hasher, digest }) {
+  try {
+    if (!uuid.test(id ?? '')) throw new Error('GoTrue returned no user id')
+    await pool.query('INSERT INTO gregale_auth.legacy_passwords (user_id, hasher, digest) VALUES ($1, $2, $3)', [id, hasher, digest])
+    return true
+  } catch (err) {
+    console.error(JSON.stringify({ level: 'error', event: 'legacy_password_store_failed', sqlstate: err?.code ?? null }))
+    if (uuid.test(id ?? '')) await admin('DELETE', `/admin/users/${id}`).catch(() => {})
+    return false
+  }
 }
 
 // activity reads GoTrue's audit log (sign-ins, sign-ups, password and
@@ -357,7 +387,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
     const total = Number(response.headers['x-total-count'])
     return [200, { users: (response.data?.users ?? []).map(userView), total: Number.isFinite(total) ? total : null, page, per_page: perPage }]
   }
-  if (path === '/users/import' && method === 'POST') return [200, await importUsers(admin, body?.users)]
+  if (path === '/users/import' && method === 'POST') return [200, await importUsers(admin, body?.users, pool)]
   if (user && parts.length === 2 && method === 'GET') {
     const response = await admin('GET', `/admin/users/${user}`)
     if (response.status !== 200) throw goTrueError(response)

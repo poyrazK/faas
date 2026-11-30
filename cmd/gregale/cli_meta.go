@@ -6121,6 +6121,20 @@ var cliCommands = []cliCommand{
 				{Name: "dry-run", Short: "validate the file without importing"},
 				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 			}, Examples: []string{"gregale auth import shop-auth --file users.jsonl --dry-run", "gregale auth import shop-auth --from clerk --file clerk-users.csv --dry-run", "printf '%s' \"$ADMIN_KEY\" | gregale auth import shop-auth --from auth0 --file users.ndjson --hashes hashes.ndjson --admin-key-stdin"}},
+			{Name: "legacy", Short: "Check imported users' passwords with the provider they came from, until a cutoff", Subcommands: []cliSub{
+				{Name: "show", Short: "Show the old provider passwords are checked with, and until when", Positionals: []string{"<name>"}},
+				{Name: "set", Short: "Check imported users' passwords with Cognito or Auth0 until a date", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "provider", Value: "cognito|auth0", Req: true, Short: "the provider users were imported from"},
+					{Name: "client-id", Value: "ID", Req: true, Short: "the Cognito app client or Auth0 application ID"},
+					{Name: "until", Value: "DATE", Req: true, Short: "stop asking the old provider at this date (YYYY-MM-DD) or RFC 3339 time"},
+					{Name: "region", Value: "REGION", Short: "the Cognito user pool's AWS region"},
+					{Name: "domain", Value: "DOMAIN", Short: "your Auth0 domain, such as example.us.auth0.com"},
+					{Name: "connection", Value: "NAME", Short: "the Auth0 database connection (default Username-Password-Authentication)"},
+					{Name: "client-secret-stdin", Short: "read the client secret from stdin (prompted on a terminal)"},
+					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				}},
+				{Name: "off", Short: "Stop checking passwords with the old provider", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "scope", Value: "SCOPE", Short: "environment scope"}}},
+			}, Examples: []string{"gregale auth legacy set shop-auth --provider cognito --region us-east-1 --client-id 1a2b3c --until 2027-03-01", "printf '%s' \"$AUTH0_SECRET\" | gregale auth legacy set shop-auth --provider auth0 --domain shop.us.auth0.com --client-id abc --client-secret-stdin --until 2027-03-01"}},
 			{Name: "activity", Short: "List sign-ins, sign-ups and account changes, newest first", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "user", Value: "ID", Short: "only this user's activity (user ID)"},
 				{Name: "search", Value: "TEXT", Short: "an event such as login, or part of an email address"},

@@ -390,7 +390,7 @@ func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportRes
 		result.Dropped = append(result.Dropped, c.Dropped...)
 		if c.Skip != "" {
 			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: c.Skip})
-		} else if bytes.Contains(c.Record, []byte(`"password_hash"`)) {
+		} else if bytes.Contains(c.Record, []byte(`"password_hash"`)) || bytes.Contains(c.Record, []byte(`"legacy_password"`)) {
 			withPassword++
 		}
 	}
@@ -619,6 +619,30 @@ func supportedAuthPasswordHash(hash string) bool {
 	return false
 }
 
+// authLegacyHashers are the digest formats the Auth app verifies at a
+// user's first sign-in (ADR-20261130090000 slice 2, legacy.mjs).
+var authLegacyHashers = []string{"pbkdf2_sha256", "pbkdf2_sha256_django", "pbkdf2_sha512", "sha256", "sha512", "sha256_salted", "sha512_salted", "md5", "scrypt"}
+
+// validateAuthLegacyPassword checks a legacy_password's shape; the Auth app
+// checks the digest's format.
+func validateAuthLegacyPassword(raw json.RawMessage) string {
+	var legacy map[string]json.RawMessage
+	if json.Unmarshal(raw, &legacy) != nil || len(legacy) != 2 {
+		return "invalid_legacy_password"
+	}
+	var hasher, digest string
+	if json.Unmarshal(legacy["hasher"], &hasher) != nil || json.Unmarshal(legacy["digest"], &digest) != nil {
+		return "invalid_legacy_password"
+	}
+	if !slices.Contains(authLegacyHashers, hasher) {
+		return "unsupported_legacy_hasher"
+	}
+	if digest == "" || len(digest) > api.AuthLegacyDigestMaxBytes {
+		return "invalid_legacy_digest"
+	}
+	return ""
+}
+
 var (
 	authImportEmail = regexp.MustCompile(`^[^\s@]+@[^\s@]+$`)
 	authImportUUID  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -633,7 +657,7 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	}
 	for field := range record {
 		switch field {
-		case "id", "email", "phone", "password_hash", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
+		case "id", "email", "phone", "password_hash", "legacy_password", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
 		default:
 			return "unknown_field"
 		}
@@ -656,6 +680,14 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	if value, ok := record["password_hash"]; ok {
 		if json.Unmarshal(value, &hash) != nil || len(hash) > 512 || !supportedAuthPasswordHash(hash) {
 			return "unsupported_password_hash"
+		}
+	}
+	if value, ok := record["legacy_password"]; ok {
+		if hash != "" {
+			return "conflicting_password"
+		}
+		if code := validateAuthLegacyPassword(value); code != "" {
+			return code
 		}
 	}
 	for _, field := range []string{"email_confirmed", "phone_confirmed"} {

@@ -50,6 +50,7 @@ type authImportMapRow struct {
 type authImportUser struct {
 	provider, legacyID, id string
 	email, phone, hash     string
+	legacy                 map[string]string
 	emailOK, phoneOK       bool
 	userMeta, appMeta      map[string]any
 	dropped                []authImportDropped
@@ -127,6 +128,8 @@ func (u *authImportUser) convert() authImportConverted {
 	}
 	if u.hash != "" {
 		record["password_hash"] = u.hash
+	} else if u.legacy != nil {
+		record["legacy_password"] = u.legacy
 	}
 	if len(u.userMeta) > 0 {
 		record["user_metadata"] = u.userMeta
@@ -277,8 +280,33 @@ func readAuthImportBytes(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// clerkPasswordHashers are Clerk hashers whose digests GoTrue verifies as is.
-var clerkPasswordHashers = []string{"bcrypt", "argon2i", "argon2id"}
+// clerkPasswordHashers are Clerk hashers whose digests GoTrue verifies as is;
+// clerkLegacyHashers are those the Auth app verifies at first sign-in.
+var (
+	clerkPasswordHashers = []string{"bcrypt", "argon2i", "argon2id"}
+	clerkLegacyHashers   = []string{"pbkdf2_sha256", "pbkdf2_sha256_django", "pbkdf2_sha512", "sha256", "md5"}
+)
+
+// firebaseScryptHash rewrites Clerk's scrypt_firebase digest
+// (hash$salt$signer key$salt separator$rounds$memory cost) as the
+// $fbscrypt$ hash GoTrue verifies.
+func firebaseScryptHash(digest string) (string, bool) {
+	parts := strings.Split(digest, "$")
+	if len(parts) != 6 {
+		return "", false
+	}
+	for _, part := range parts {
+		if part == "" || strings.ContainsAny(part, ", ") {
+			return "", false
+		}
+	}
+	for _, number := range parts[4:] {
+		if strings.Trim(number, "0123456789") != "" {
+			return "", false
+		}
+	}
+	return fmt.Sprintf("$fbscrypt$v=1,n=%s,r=%s,p=1,ss=%s,sk=%s$%s$%s", parts[5], parts[4], parts[3], parts[2], parts[1], parts[0]), true
+}
 
 func convertClerkImport(path string) ([]authImportConverted, error) {
 	body, err := readAuthImportBytes(path)
@@ -348,9 +376,20 @@ func convertClerkRow(record int, get func(string) string) authImportConverted {
 		u.drop("private_metadata", "private_metadata_not_imported")
 	}
 	hasher := strings.ToLower(get("password_hasher"))
-	if digest := get("password_digest"); digest != "" && (hasher == "" || slices.Contains(clerkPasswordHashers, hasher)) {
+	digest := get("password_digest")
+	switch {
+	case digest == "":
+	case hasher == "" || slices.Contains(clerkPasswordHashers, hasher):
 		u.setHash(digest, hasher)
-	} else if digest != "" {
+	case hasher == "scrypt_firebase":
+		if hash, ok := firebaseScryptHash(digest); ok {
+			u.setHash(hash, hasher)
+		} else {
+			u.drop("password", "invalid_password_digest")
+		}
+	case slices.Contains(clerkLegacyHashers, hasher) && len(digest) <= api.AuthLegacyDigestMaxBytes:
+		u.legacy = map[string]string{"hasher": hasher, "digest": digest}
+	default:
 		u.drop("password", "password_hasher_unsupported:"+hasher)
 	}
 	if get("totp_secret") != "" {

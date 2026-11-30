@@ -85,6 +85,10 @@ test('validates import records and refuses plain-text passwords', () => {
     [{ email: 'not-an-email' }, 'invalid_email'],
     [{ user_metadata: { name: 'A' } }, 'missing_email_or_phone'],
     [{ phone: '2025550123' }, 'invalid_phone'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }, password_hash: bcrypt }, 'conflicting_password'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'crc32', digest: 'abc' } }, 'unsupported_legacy_hasher'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: 'abc' } }, 'invalid_legacy_digest'],
+    [{ email: 'a@example.test', legacy_password: { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99', extra: 1 } }, 'invalid_legacy_password'],
     [{ phone: '+12025550123', phone_confirmed: 1 }, 'invalid_phone_confirmed'],
     [{ email: 'a@example.test', password_hash: 'md5:abc' }, 'unsupported_password_hash'],
     [{ email: 'a@example.test', id: 'x' }, 'invalid_id'],
@@ -318,4 +322,28 @@ test('serves email templates behind the admin key', async t => {
   assert.equal(listed.status, 200)
   assert.equal(listed.body.emails.length, 10)
   assert.equal((await call('PATCH', '/admin/v1/emails/signup', { key, body: { body: '{{nope}}' } })).body.code, 'unknown_placeholder')
+})
+
+test('keeps an imported legacy password beside the new user, or undoes the user', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin, calls } = fakeAdmin([[/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })], [/^DELETE /, () => ({ status: 200, headers: {}, data: {} })]])
+  const inserts = []
+  let fail = false
+  const pool = fakePool((sql, args) => {
+    if (sql.startsWith('INSERT INTO gregale_auth.legacy_passwords')) {
+      if (fail) throw Object.assign(new Error('down'), { code: '57P01' })
+      inserts.push(args)
+    }
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const legacy = { hasher: 'md5', digest: '5f4dcc3b5aa765d61d8327deb882cf99' }
+  let result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', legacy_password: legacy }] } })
+  assert.deepEqual(result.body, { created: 1, skipped: [] })
+  assert.deepEqual(inserts, [[user, 'md5', legacy.digest]])
+  assert.equal('legacy_password' in calls[0].body, false)
+  fail = true
+  result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'b@example.test', legacy_password: legacy }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'auth_unavailable' }] })
+  assert.deepEqual(calls.at(-1), { method: 'DELETE', path: `/admin/users/${user}`, body: undefined })
 })

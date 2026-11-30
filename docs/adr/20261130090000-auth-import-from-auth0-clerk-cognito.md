@@ -123,11 +123,14 @@ The owner chose (2026-11-30):
    stores it there instead of passing it to GoTrue.
 2. New sealed setting `legacy_sign_in`: `{provider: cognito|auth0, …
    endpoint, client id and, for Auth0, a client secret and connection,
-   until: <cutoff>}`. It is set with `gregale auth import lazy NAME
-   --provider … --until DATE`, and the secrets are read from stdin.
-3. The Node front sees the answer to `POST /token?grant_type=password`. When
-   GoTrue answers `invalid_credentials` and the user has no password, the
-   front checks:
+   until: <cutoff>}`, kept as the Auth app's `AUTH_LEGACY_*` secrets. It is
+   set with `gregale auth legacy set NAME --provider … --until DATE` (at most
+   `api.AuthLegacySignInMaxDays` ahead) and removed with `gregale auth legacy
+   off`; the client secret is read from stdin.
+3. The Node front sees the answer to `POST /token?grant_type=password`. The
+   check runs only after GoTrue has refused the password, so GoTrue has
+   already checked the CAPTCHA when the app uses one. When GoTrue answers
+   `invalid_credentials` and the user has no password, the front checks:
    - a `legacy_passwords` row, verified locally with `node:crypto`
      (constant-time compare);
    - or, before the cutoff, a user with `app_metadata.legacy_provider`
@@ -135,7 +138,11 @@ The owner chose (2026-11-30):
      `USER_PASSWORD_AUTH`, or the Auth0 `password-realm` grant.
 
    On success it sets the password through GoTrue's admin API (stored as
-   bcrypt), deletes the row, and retries the grant once. Attempt budgets
+   bcrypt) and deletes the row. It then sends the grant again; when the app
+   checks a CAPTCHA, whose token is single-use, it instead answers with a
+   session minted from a magic link for the user's confirmed email. A user
+   without one signs in again. Only a completed sign-in at the old provider
+   counts: one that asks for a second factor or a new password does not. Attempt budgets
    (migration 0024) apply to every legacy check exactly as to a normal
    password attempt. A remote failure answers as GoTrue did, never with
    detail from the old provider.
@@ -145,7 +152,7 @@ The owner chose (2026-11-30):
 
 ### Slice 3: reset links for the users left over
 
-`gregale auth import send-resets NAME [--provider P] [--dry-run]` emails
+`gregale auth legacy send-resets NAME [--provider P] [--dry-run]` emails
 a recovery link to imported users (`app_metadata.legacy_provider` set) who
 still have no password. It goes through the Auth app's existing recovery
 email and send budgets, in batches of `api.AuthImportResetBatch`. It
@@ -160,7 +167,7 @@ the old provider is being retired.
    - `identities: [{provider, provider_id, email}]`: rows in
      `auth.identities` for providers the Auth app has configured.
    - Unconfigured providers are reported, not refused.
-2. `gregale auth import orgs NAME --from auth0|clerk --file FILE` reads:
+2. `gregale auth import-orgs NAME --from auth0|clerk --file FILE` reads:
    - Auth0 Management API organizations with their members and member
      roles;
    - or Clerk Backend API organizations with their memberships.
@@ -171,6 +178,10 @@ the old provider is being retired.
    org metadata.
 3. Auth0's support export can carry MFA secrets too: `--hashes` reads them
    once this slice lands.
+
+Command naming: `gregale auth import` takes the app name as its only
+positional, so the later commands are `gregale auth legacy …` and
+`gregale auth import-orgs` rather than `auth import` subcommands.
 
 ## Consequences
 

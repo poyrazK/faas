@@ -1,0 +1,220 @@
+import { createHash, createHmac, pbkdf2, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import { limits } from './config.mjs'
+
+// Users imported from another provider (ADR-20261130090000 slice 2) sign in
+// with their old password once: when GoTrue refuses a password for a user
+// who has none, the front checks it against the digest kept at import
+// (gregale_auth.legacy_passwords), or, until a cutoff, against the old
+// provider itself. A match sets the password through GoTrue, which stores it
+// as bcrypt, and the sign-in goes ahead.
+
+const pbkdf2Async = promisify(pbkdf2)
+const scryptAsync = promisify(scrypt)
+
+// legacyHashers are the digest formats verified here; GoTrue verifies
+// bcrypt, argon2 and Firebase scrypt itself.
+export const legacyHashers = Object.freeze(['pbkdf2_sha256', 'pbkdf2_sha256_django', 'pbkdf2_sha512', 'sha256', 'sha512', 'sha256_salted', 'sha512_salted', 'md5', 'scrypt'])
+
+const pbkdf2Format = /^pbkdf2_sha(256|512)\$([1-9][0-9]{0,7})\$([^$]{1,256})\$([A-Za-z0-9+/=_-]{16,256})$/
+const plainFormat = /^([0-9a-fA-F]{32,128}|[A-Za-z0-9+/]{22,88}={0,2})$/
+const saltedFormat = /^([^$]{1,256})\$([0-9a-fA-F]{64,128})$/
+const scryptFormat = /^\$scrypt\$n=([1-9][0-9]{0,9}),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/=]{1,344})\$([A-Za-z0-9+/=]{16,344})$/
+const plainLengths = { md5: 16, sha256: 32, sha512: 64 }
+
+// legacyDigestError returns why a digest cannot be verified, or null.
+export function legacyDigestError(hasher, digest) {
+  if (!legacyHashers.includes(hasher)) return 'unsupported_legacy_hasher'
+  if (typeof digest !== 'string' || digest.length > limits.legacyDigestBytes) return 'invalid_legacy_digest'
+  if (hasher.startsWith('pbkdf2_')) {
+    const match = pbkdf2Format.exec(digest)
+    const family = hasher === 'pbkdf2_sha512' ? '512' : '256'
+    return match && match[1] === family && Number(match[2]) <= limits.legacyPBKDF2MaxIterations ? null : 'invalid_legacy_digest'
+  }
+  if (hasher in plainLengths) return decodings(digest).some(d => d.length === plainLengths[hasher]) && plainFormat.test(digest) ? null : 'invalid_legacy_digest'
+  if (hasher.endsWith('_salted')) {
+    const match = saltedFormat.exec(digest)
+    return match && match[2].length === (hasher === 'sha256_salted' ? 64 : 128) ? null : 'invalid_legacy_digest'
+  }
+  const match = scryptFormat.exec(digest)
+  if (!match) return 'invalid_legacy_digest'
+  const [n, r, p] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  return (n & (n - 1)) === 0 && n > 1 && 128 * n * r * p <= limits.legacyScryptMaxBytes ? null : 'invalid_legacy_digest'
+}
+
+// decodings are the byte strings an encoded hash may stand for: hex, then
+// base64 (exports disagree on which they use).
+function decodings(text) {
+  const out = []
+  if (/^[0-9a-fA-F]+$/.test(text) && text.length % 2 === 0) out.push(Buffer.from(text, 'hex'))
+  if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(text)) out.push(Buffer.from(text.replaceAll('-', '+').replaceAll('_', '/'), 'base64'))
+  return out.filter(buffer => buffer.length > 0)
+}
+
+// same compares in constant time; any candidate may match.
+function same(computed, expected) {
+  return computed.length === expected.length && timingSafeEqual(computed, expected)
+}
+
+// verifyLegacyPassword reports whether password matches a legacy digest.
+// Formats whose salt or hash encoding exports disagree on are tried each
+// way (Django's raw salt, or a base64 one; a base64 or hex hash).
+export async function verifyLegacyPassword(hasher, digest, password) {
+  if (legacyDigestError(hasher, digest) !== null || typeof password !== 'string' || password === '') return false
+  const secret = Buffer.from(password, 'utf8')
+  if (hasher.startsWith('pbkdf2_')) {
+    const [, family, iterations, salt, hash] = pbkdf2Format.exec(digest)
+    const salts = [Buffer.from(salt, 'utf8'), ...(hasher === 'pbkdf2_sha256_django' ? [] : decodings(salt).filter(d => !d.equals(Buffer.from(salt, 'utf8'))))]
+    let match = false
+    for (const expected of decodings(hash)) {
+      for (const candidate of salts) {
+        match = same(await pbkdf2Async(secret, candidate, Number(iterations), expected.length, `sha${family}`), expected) || match
+      }
+    }
+    return match
+  }
+  if (hasher in plainLengths) {
+    const computed = createHash(hasher).update(secret).digest()
+    return decodings(digest).reduce((match, expected) => same(computed, expected) || match, false)
+  }
+  if (hasher.endsWith('_salted')) {
+    const [, salt, hash] = saltedFormat.exec(digest)
+    const algorithm = hasher === 'sha256_salted' ? 'sha256' : 'sha512'
+    const expected = Buffer.from(hash, 'hex')
+    const before = same(createHash(algorithm).update(salt).update(secret).digest(), expected)
+    const after = same(createHash(algorithm).update(secret).update(salt).digest(), expected)
+    return before || after
+  }
+  const [, n, r, p, salt, hash] = scryptFormat.exec(digest)
+  const expected = Buffer.from(hash, 'base64')
+  const computed = await scryptAsync(secret, Buffer.from(salt, 'base64'), expected.length, { N: Number(n), r: Number(r), p: Number(p), maxmem: limits.legacyScryptMaxBytes + 1024 * 1024 })
+  return same(computed, expected)
+}
+
+const cognitoRegion = /^[a-z]{2}(-[a-z]+)+-[0-9]$/
+const hostName = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+const clientID = /^[A-Za-z0-9_.-]{1,128}$/
+
+// legacyConfig reads remote verification against the provider users were
+// imported from: AUTH_LEGACY_PROVIDER (cognito or auth0), AUTH_LEGACY_UNTIL
+// (the cutoff, an RFC 3339 time) and the provider's client settings. It is
+// null when off.
+export function legacyConfig(env) {
+  const provider = env.AUTH_LEGACY_PROVIDER ?? ''
+  if (provider === '') return null
+  if (provider !== 'cognito' && provider !== 'auth0') throw new Error('AUTH_LEGACY_PROVIDER must be cognito or auth0')
+  const until = new Date(env.AUTH_LEGACY_UNTIL ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(env.AUTH_LEGACY_UNTIL ?? '') || Number.isNaN(until.getTime())) throw new Error('AUTH_LEGACY_UNTIL must be an RFC 3339 time with AUTH_LEGACY_PROVIDER')
+  const id = env.AUTH_LEGACY_CLIENT_ID ?? '', secret = env.AUTH_LEGACY_CLIENT_SECRET ?? ''
+  if (!clientID.test(id)) throw new Error('AUTH_LEGACY_CLIENT_ID is required with AUTH_LEGACY_PROVIDER')
+  if (secret.length > limits.legacyClientSecretBytes || /\s/.test(secret)) throw new Error('Invalid AUTH_LEGACY_CLIENT_SECRET')
+  if (provider === 'cognito') {
+    if (!cognitoRegion.test(env.AUTH_LEGACY_COGNITO_REGION ?? '')) throw new Error('AUTH_LEGACY_COGNITO_REGION must be an AWS region such as us-east-1')
+    return { provider, until, clientId: id, clientSecret: secret, region: env.AUTH_LEGACY_COGNITO_REGION }
+  }
+  const domain = (env.AUTH_LEGACY_AUTH0_DOMAIN ?? '').toLowerCase()
+  if (!hostName.test(domain)) throw new Error('AUTH_LEGACY_AUTH0_DOMAIN must be your Auth0 domain, such as example.us.auth0.com')
+  if (secret === '') throw new Error('AUTH_LEGACY_CLIENT_SECRET is required for auth0')
+  const connection = env.AUTH_LEGACY_AUTH0_CONNECTION || 'Username-Password-Authentication'
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(connection)) throw new Error('Invalid AUTH_LEGACY_AUTH0_CONNECTION')
+  return { provider, until, clientId: id, clientSecret: secret, domain, connection }
+}
+
+// legacySettings is what /settings/v1 says about remote verification.
+export function legacySettings(config) {
+  return config ? { provider: config.provider, until: config.until.toISOString() } : null
+}
+
+// verifyRemote asks the old provider whether the password is right. Only a
+// completed sign-in counts: a provider that wants a second factor or a new
+// password has not vouched for the user alone.
+export async function verifyRemote(config, user, password, address, fetchImpl = globalThis.fetch) {
+  const signal = AbortSignal.timeout(limits.legacyCheckTimeoutMs)
+  if (config.provider === 'cognito') {
+    if (!user.legacy_id) return false
+    const parameters = { USERNAME: user.legacy_id, PASSWORD: password }
+    if (config.clientSecret) parameters.SECRET_HASH = createHmac('sha256', config.clientSecret).update(user.legacy_id + config.clientId).digest('base64')
+    const response = await fetchImpl(`https://cognito-idp.${config.region}.amazonaws.com/`, {
+      method: 'POST', redirect: 'error', signal,
+      headers: { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
+      body: JSON.stringify({ AuthFlow: 'USER_PASSWORD_AUTH', ClientId: config.clientId, AuthParameters: parameters, UserContextData: { IpAddress: address } }),
+    })
+    const body = await response.json().catch(() => null)
+    return response.status === 200 && typeof body?.AuthenticationResult?.AccessToken === 'string'
+  }
+  if (!user.email) return false
+  const response = await fetchImpl(`https://${config.domain}/oauth/token`, {
+    method: 'POST', redirect: 'error', signal,
+    // Auth0 attributes the attempt to the user's address when the
+    // application trusts this header ("Trust Token Endpoint IP Header").
+    headers: { 'content-type': 'application/json', 'auth0-forwarded-for': address },
+    body: JSON.stringify({ grant_type: 'http://auth0.com/oauth/grant-type/password-realm', client_id: config.clientId, client_secret: config.clientSecret, username: user.email, password, realm: config.connection, scope: 'openid' }),
+  })
+  const body = await response.json().catch(() => null)
+  return response.status === 200 && typeof body?.access_token === 'string'
+}
+
+// legacyUser finds the one imported user a sign-in subject names who has no
+// password yet, with a digest kept at import, or else the provider they came
+// from. Banned, deleted, SSO and anonymous users are never upgraded.
+export async function legacyUser(pool, subject) {
+  const split = subject.indexOf(':')
+  const kind = subject.slice(0, split), value = subject.slice(split + 1)
+  if (kind !== 'email' && kind !== 'phone') return null
+  const { rows } = await pool.query(`SELECT u.id, u.email, u.email_confirmed_at IS NOT NULL AS email_confirmed,
+      u.raw_app_meta_data->>'legacy_provider' AS provider, u.raw_app_meta_data->>'legacy_id' AS legacy_id, l.hasher, l.digest
+    FROM auth.users u LEFT JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id
+    WHERE CASE WHEN $1 = 'email' THEN lower(u.email) = $2 ELSE u.phone = $2 END
+      AND coalesce(u.encrypted_password, '') = '' AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
+      AND (u.banned_until IS NULL OR u.banned_until < now())
+      AND (l.user_id IS NOT NULL OR u.raw_app_meta_data ? 'legacy_provider')
+    LIMIT 2`, [kind, value])
+  return rows.length === 1 ? rows[0] : null
+}
+
+// createLegacySignIn returns check(subject, password, address), which
+// reports how the password was confirmed ('digest' or 'provider') after
+// setting it, or null when it was not.
+export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImpl = globalThis.fetch, now = () => new Date() }) {
+  return {
+    async check(subject, password, address) {
+      if (typeof subject !== 'string' || typeof password !== 'string' || password === '') return null
+      const user = await legacyUser(pool, subject)
+      if (!user) return null
+      let source = null
+      if (user.hasher) {
+        if (await verifyLegacyPassword(user.hasher, user.digest, password)) source = 'digest'
+      } else if (config && now() < config.until && user.provider === config.provider) {
+        try {
+          if (await verifyRemote(config, user, password, address, fetchImpl)) source = 'provider'
+        } catch (err) {
+          console.error(JSON.stringify({ level: 'warning', event: 'legacy_provider_unreachable', provider: config.provider, error: err?.name ?? 'error' }))
+        }
+      }
+      if (source === null) return null
+      // GoTrue applies the app's password policy; a password it refuses
+      // stays unset, and the user resets it instead.
+      const updated = await admin('PUT', `/admin/users/${user.id}`, { password })
+      if (updated.status !== 200) {
+        console.error(JSON.stringify({ level: 'warning', event: 'legacy_password_refused', code: updated.data?.error_code ?? String(updated.status) }))
+        return null
+      }
+      await pool.query('DELETE FROM gregale_auth.legacy_passwords WHERE user_id = $1', [user.id])
+      console.error(JSON.stringify({ level: 'info', event: 'legacy_password_upgraded', source }))
+      return { source, user }
+    },
+  }
+}
+
+// legacySession signs in a user whose password was just set, when the
+// original request cannot be sent again (its CAPTCHA token is spent): a
+// magic link minted and verified here, for a confirmed email only, so this
+// never confirms an address on the user's behalf.
+export async function legacySession(admin, user) {
+  if (!user.email || !user.email_confirmed) return null
+  const link = await admin('POST', '/admin/generate_link', { type: 'magiclink', email: user.email })
+  const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
+  if (link.status !== 200 || typeof tokenHash !== 'string') return null
+  const session = await admin('POST', '/verify', { type: link.data?.verification_type ?? 'magiclink', token_hash: tokenHash })
+  return session.status === 200 && typeof session.data?.access_token === 'string' ? session.data : null
+}

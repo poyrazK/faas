@@ -1,0 +1,69 @@
+package main_test
+
+import (
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+)
+
+func TestAuthLegacySetReplacesSecretsAndOffRemovesThem(t *testing.T) {
+	resetJSONEnv(t)
+	existing := []string{"AUTH_LEGACY_PROVIDER", "AUTH_LEGACY_AUTH0_DOMAIN", "AUTH_LEGACY_CLIENT_SECRET", "AUTH_SITE_URL"}
+	sealed, removed, restarts := authSettingsWorld(t, existing, nil)
+	out := captureAuthStdout(t)
+	until := time.Now().AddDate(0, 2, 0).UTC().Format(time.DateOnly)
+	if code := main.CmdAuth([]string{"legacy", "set", "shop-auth", "--provider", "cognito", "--region", "eu-west-1", "--client-id", "abc123", "--until", until}); code != 0 {
+		t.Fatalf("set = %d\n%s", code, out.String())
+	}
+	want := map[string]string{"AUTH_LEGACY_PROVIDER": "cognito", "AUTH_LEGACY_UNTIL": until + "T00:00:00Z", "AUTH_LEGACY_CLIENT_ID": "abc123", "AUTH_LEGACY_COGNITO_REGION": "eu-west-1"}
+	sort.Strings(*removed)
+	if !reflect.DeepEqual(sealed, want) || !reflect.DeepEqual(*removed, []string{"AUTH_LEGACY_AUTH0_DOMAIN", "AUTH_LEGACY_CLIENT_SECRET"}) || *restarts != 1 {
+		t.Fatalf("sealed = %v removed = %v restarts = %d", sealed, *removed, *restarts)
+	}
+	if !strings.Contains(out.String(), "ALLOW_USER_PASSWORD_AUTH") {
+		t.Fatalf("output = %s", out)
+	}
+	*removed = nil
+	if code := main.CmdAuth([]string{"legacy", "off", "shop-auth"}); code != 0 {
+		t.Fatal("off failed")
+	}
+	if len(*removed) != 3 || slicesContain(*removed, "AUTH_SITE_URL") {
+		t.Fatalf("off removed %v", *removed)
+	}
+}
+
+func slicesContain(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAuthLegacySetRefusesBadSettingsBeforeAnyChange(t *testing.T) {
+	resetJSONEnv(t)
+	sealed, removed, _ := authSettingsWorld(t, nil, nil)
+	captureAuthStdout(t)
+	later := time.Now().AddDate(0, 1, 0).UTC().Format(time.DateOnly)
+	for _, args := range [][]string{
+		{"legacy", "set", "shop-auth", "--provider", "okta", "--client-id", "a", "--until", later},
+		{"legacy", "set", "shop-auth", "--provider", "cognito", "--region", "169.254.169.254", "--client-id", "a", "--until", later},
+		{"legacy", "set", "shop-auth", "--provider", "cognito", "--region", "us-east-1", "--client-id", "a", "--until", "2020-01-01"},
+		{"legacy", "set", "shop-auth", "--provider", "cognito", "--region", "us-east-1", "--client-id", "a", "--until", time.Now().AddDate(2, 0, 0).Format(time.DateOnly)},
+		{"legacy", "set", "shop-auth", "--provider", "auth0", "--domain", "shop.us.auth0.com", "--client-id", "a", "--until", later},
+		{"legacy", "set", "shop-auth", "--provider", "auth0", "--domain", "localhost:8080", "--client-id", "a", "--client-secret-stdin", "--until", later},
+		{"legacy", "frob", "shop-auth"},
+	} {
+		if code := main.CmdAuth(args); code == 0 {
+			t.Fatalf("%v succeeded", args)
+		}
+	}
+	if len(sealed) != 0 || len(*removed) != 0 {
+		t.Fatalf("changed secrets: %v %v", sealed, *removed)
+	}
+}

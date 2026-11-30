@@ -31,7 +31,7 @@ const (
 
 func cmdAuth(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale auth <init|create|status|config|providers|keys|admin-key|users|orgs|signups|impersonations|emails|import|activity|sso|oauth-clients|service-accounts>", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth <init|create|status|config|providers|keys|admin-key|users|orgs|signups|impersonations|emails|import|legacy|activity|sso|oauth-clients|service-accounts>", "auth")
 		return 1
 	}
 	switch args[0] {
@@ -65,6 +65,8 @@ func cmdAuth(args []string) int {
 		return cmdAuthEmails(args[1:])
 	case "import":
 		return cmdAuthImport(args[1:])
+	case "legacy":
+		return cmdAuthLegacy(args[1:])
 	case "activity":
 		return cmdAuthActivity(args[1:])
 	case "sso":
@@ -78,7 +80,7 @@ func cmdAuth(args []string) int {
 		// Gregale account; other CLIs use the same verbs for account login.
 		return printErr("Not an account command", errors.New("`gregale auth` manages application Auth; use `gregale "+args[0]+"` for your Gregale account"))
 	default:
-		return printErr("Unknown auth command", errors.New("use init, create, status, config, providers, keys, admin-key, users, orgs, signups, impersonations, emails, import, activity, sso, oauth-clients or service-accounts"))
+		return printErr("Unknown auth command", errors.New("use init, create, status, config, providers, keys, admin-key, users, orgs, signups, impersonations, emails, import, legacy, activity, sso, oauth-clients or service-accounts"))
 	}
 }
 

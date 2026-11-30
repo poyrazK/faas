@@ -1,0 +1,210 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+import { createHash, createHmac, pbkdf2Sync, scryptSync } from 'node:crypto'
+import { createLegacySignIn, legacyConfig, legacyDigestError, legacySession, verifyLegacyPassword, verifyRemote } from '../legacy.mjs'
+import { createServer } from '../server.mjs'
+import { budgets } from '../attempts.mjs'
+
+const password = 'correct horse battery'
+
+test('verifies each legacy digest format, either encoding', async () => {
+  const django = `pbkdf2_sha256$1000$rawsalt$${pbkdf2Sync(password, 'rawsalt', 1000, 32, 'sha256').toString('base64')}`
+  const clerkSalt = Buffer.from('saltbytes').toString('base64')
+  const clerk = `pbkdf2_sha256$1000$${clerkSalt}$${pbkdf2Sync(password, Buffer.from('saltbytes'), 1000, 32, 'sha256').toString('hex')}`
+  const sha512 = `pbkdf2_sha512$1000$s$${pbkdf2Sync(password, 's', 1000, 64, 'sha512').toString('base64')}`
+  const scrypt = `$scrypt$n=1024,r=8,p=1$${Buffer.from('salt').toString('base64')}$${scryptSync(password, Buffer.from('salt'), 32, { N: 1024, r: 8, p: 1 }).toString('base64')}`
+  for (const [hasher, digest] of [
+    ['pbkdf2_sha256_django', django], ['pbkdf2_sha256', django], ['pbkdf2_sha256', clerk], ['pbkdf2_sha512', sha512],
+    ['sha256', createHash('sha256').update(password).digest('hex')], ['sha512', createHash('sha512').update(password).digest('base64')],
+    ['md5', createHash('md5').update(password).digest('hex')],
+    ['sha256_salted', `pepper$${createHash('sha256').update('pepper' + password).digest('hex')}`],
+    ['sha512_salted', `pepper$${createHash('sha512').update(password + 'pepper').digest('hex')}`],
+    ['scrypt', scrypt],
+  ]) {
+    assert.equal(legacyDigestError(hasher, digest), null, hasher)
+    assert.equal(await verifyLegacyPassword(hasher, digest, password), true, hasher)
+    assert.equal(await verifyLegacyPassword(hasher, digest, password + '!'), false, hasher)
+  }
+  // Django's salt is never read as base64.
+  assert.equal(await verifyLegacyPassword('pbkdf2_sha256_django', clerk, password), false)
+})
+
+test('refuses digests that are malformed or too costly to check', () => {
+  for (const [hasher, digest] of [
+    ['bcrypt', '$2b$10$x'], ['pbkdf2_sha256', 'pbkdf2_sha256$3000000$s$' + 'A'.repeat(44)], ['pbkdf2_sha256', 'pbkdf2_sha512$1000$s$' + 'A'.repeat(88)],
+    ['sha256', 'abc'], ['md5', createHash('sha256').update('x').digest('hex')], ['sha256_salted', 'nosalt'],
+    ['scrypt', `$scrypt$n=1048576,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`], ['scrypt', `$scrypt$n=1000,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`],
+    ['md5', 'x'.repeat(2000)],
+  ]) assert.notEqual(legacyDigestError(hasher, digest), null, `${hasher} ${digest.slice(0, 40)}`)
+})
+
+test('reads remote verification settings', () => {
+  assert.equal(legacyConfig({}), null)
+  const cognito = legacyConfig({ AUTH_LEGACY_PROVIDER: 'cognito', AUTH_LEGACY_UNTIL: '2027-01-31T00:00:00Z', AUTH_LEGACY_CLIENT_ID: 'abc123', AUTH_LEGACY_COGNITO_REGION: 'us-east-1' })
+  assert.equal(cognito.region, 'us-east-1')
+  assert.equal(cognito.until.toISOString(), '2027-01-31T00:00:00.000Z')
+  const auth0 = legacyConfig({ AUTH_LEGACY_PROVIDER: 'auth0', AUTH_LEGACY_UNTIL: '2027-01-31T00:00:00Z', AUTH_LEGACY_CLIENT_ID: 'abc', AUTH_LEGACY_CLIENT_SECRET: 's3cret', AUTH_LEGACY_AUTH0_DOMAIN: 'Shop.us.auth0.com' })
+  assert.deepEqual([auth0.domain, auth0.connection], ['shop.us.auth0.com', 'Username-Password-Authentication'])
+  for (const env of [
+    { AUTH_LEGACY_PROVIDER: 'okta' },
+    { AUTH_LEGACY_PROVIDER: 'cognito', AUTH_LEGACY_UNTIL: 'soon', AUTH_LEGACY_CLIENT_ID: 'a', AUTH_LEGACY_COGNITO_REGION: 'us-east-1' },
+    { AUTH_LEGACY_PROVIDER: 'cognito', AUTH_LEGACY_UNTIL: '2027-01-31T00:00:00Z', AUTH_LEGACY_CLIENT_ID: 'a', AUTH_LEGACY_COGNITO_REGION: '169.254.169.254' },
+    { AUTH_LEGACY_PROVIDER: 'auth0', AUTH_LEGACY_UNTIL: '2027-01-31T00:00:00Z', AUTH_LEGACY_CLIENT_ID: 'a', AUTH_LEGACY_CLIENT_SECRET: 's', AUTH_LEGACY_AUTH0_DOMAIN: 'localhost:8080' },
+    { AUTH_LEGACY_PROVIDER: 'auth0', AUTH_LEGACY_UNTIL: '2027-01-31T00:00:00Z', AUTH_LEGACY_CLIENT_ID: 'a', AUTH_LEGACY_AUTH0_DOMAIN: 'shop.auth0.com' },
+  ]) assert.throws(() => legacyConfig(env), JSON.stringify(env))
+})
+
+function fakeFetch(answer) {
+  const calls = []
+  return { calls, fetch: async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return { status: answer.status, json: async () => answer.body } } }
+}
+
+test('asks Cognito and Auth0, and counts only a completed sign-in', async () => {
+  const cognito = { provider: 'cognito', region: 'eu-west-1', clientId: 'client', clientSecret: 'shh' }
+  let fake = fakeFetch({ status: 200, body: { AuthenticationResult: { AccessToken: 'x' } } })
+  assert.equal(await verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), true)
+  const { url, init, body } = fake.calls[0]
+  assert.equal(url, 'https://cognito-idp.eu-west-1.amazonaws.com/')
+  assert.equal(init.headers['x-amz-target'], 'AWSCognitoIdentityProviderService.InitiateAuth')
+  assert.deepEqual(body.AuthParameters, { USERNAME: 'ann', PASSWORD: password, SECRET_HASH: createHmac('sha256', 'shh').update('annclient').digest('base64') })
+  assert.equal(body.UserContextData.IpAddress, '203.0.113.7')
+  fake = fakeFetch({ status: 200, body: { ChallengeName: 'SOFTWARE_TOKEN_MFA', Session: 's' } })
+  assert.equal(await verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), false)
+
+  const auth0 = { provider: 'auth0', domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
+  fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
+  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com' }, password, '203.0.113.7', fake.fetch), true)
+  assert.equal(fake.calls[0].url, 'https://shop.us.auth0.com/oauth/token')
+  assert.deepEqual([fake.calls[0].body.username, fake.calls[0].body.realm, fake.calls[0].init.headers['auth0-forwarded-for']], ['ann@example.com', 'db', '203.0.113.7'])
+  fake = fakeFetch({ status: 403, body: { error: 'mfa_required' } })
+  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com' }, password, '203.0.113.7', fake.fetch), false)
+})
+
+const id = '11111111-2222-4333-8444-555555555555'
+
+function fakePool(row) {
+  const queries = []
+  return { queries, query: async (sql, args) => { queries.push({ sql, args }); return { rows: sql.startsWith('SELECT') && row ? [row] : [], rowCount: 0 } } }
+}
+
+function fakeAdmin(status = 200) {
+  const calls = []
+  return { calls, admin: async (method, path, body) => { calls.push({ method, path, body }); return { status, data: status === 200 ? { id } : { error_code: 'weak_password' } } } }
+}
+
+test('upgrades a matching legacy digest once and keeps nothing else', async () => {
+  const digest = `md5`
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'md5', digest: createHash(digest).update(password).digest('hex') }
+  let pool = fakePool(row), goTrue = fakeAdmin()
+  const legacy = createLegacySignIn({ pool, admin: goTrue.admin })
+  assert.equal(await legacy.check('email:ann@example.com', 'wrong', '203.0.113.7'), null)
+  assert.equal(goTrue.calls.length, 0)
+  assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
+  assert.deepEqual(goTrue.calls, [{ method: 'PUT', path: `/admin/users/${id}`, body: { password } }])
+  assert.match(pool.queries.at(-1).sql, /^DELETE FROM gregale_auth.legacy_passwords/)
+  assert.deepEqual(pool.queries[0].args, ['email', 'ann@example.com'])
+
+  // GoTrue's password policy refusing the old password keeps the digest.
+  pool = fakePool(row); goTrue = fakeAdmin(422)
+  assert.equal(await createLegacySignIn({ pool, admin: goTrue.admin }).check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.equal(pool.queries.some(q => q.sql.startsWith('DELETE')), false)
+})
+
+test('asks the old provider only before the cutoff and for its own users', async () => {
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'auth0', legacy_id: 'auth0|1', hasher: null, digest: null }
+  const config = { provider: 'auth0', until: new Date('2027-01-31T00:00:00Z'), domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
+  const fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
+  const goTrue = fakeAdmin()
+  const before = createLegacySignIn({ pool: fakePool(row), admin: goTrue.admin, config, fetch: fake.fetch, now: () => new Date('2027-01-01T00:00:00Z') })
+  assert.equal((await before.check('email:ann@example.com', password, '203.0.113.7')).source, 'provider')
+  const after = createLegacySignIn({ pool: fakePool(row), admin: goTrue.admin, config, fetch: fake.fetch, now: () => new Date('2027-02-01T00:00:00Z') })
+  assert.equal(await after.check('email:ann@example.com', password, '203.0.113.7'), null)
+  const other = createLegacySignIn({ pool: fakePool({ ...row, provider: 'cognito' }), admin: goTrue.admin, config, fetch: fake.fetch, now: () => new Date('2027-01-01T00:00:00Z') })
+  assert.equal(await other.check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.equal(fake.calls.length, 1)
+})
+
+test('mints a session only for a confirmed email', async () => {
+  const calls = []
+  const admin = async (method, path, body) => {
+    calls.push(path)
+    if (path === '/admin/generate_link') return { status: 200, data: { hashed_token: 'h', verification_type: 'magiclink' } }
+    return { status: 200, data: { access_token: 'a', refresh_token: 'r' } }
+  }
+  assert.equal(await legacySession(admin, { email: 'ann@example.com', email_confirmed: false }), null)
+  assert.equal(calls.length, 0)
+  assert.equal((await legacySession(admin, { email: 'ann@example.com', email_confirmed: true })).access_token, 'a')
+})
+
+function memoryAttempts() {
+  const counts = new Map()
+  const key = k => k.toString('hex')
+  return {
+    counts,
+    async take({ key: k, budget }) { counts.set(key(k), (counts.get(key(k)) ?? 0) + 1); const count = counts.get(key(k)); return { count, wait: count > budget.limit ? budget.seconds : 0 } },
+    async release(entries) { for (const { key: k } of entries) counts.set(key(k), Math.max(0, (counts.get(key(k)) ?? 0) - 1)) },
+    async clear(entries) { for (const { key: k } of entries) counts.delete(key(k)) },
+  }
+}
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return server.address().port
+}
+
+// The fake GoTrue accepts "set" once the legacy check has stored it.
+async function harness(t, { captcha = false } = {}) {
+  const state = { stored: null, tokens: 0 }
+  const upstream = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      const parsed = JSON.parse(body || '{}')
+      res.setHeader('Content-Type', 'application/json')
+      state.tokens++
+      if (state.stored !== null && parsed.password === state.stored && !captcha) return res.end('{"access_token":"t"}')
+      res.statusCode = 400
+      res.end('{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}')
+    })
+  })
+  const legacy = { async check(subject, given) {
+    if (subject !== 'email:ann@example.com' || given !== password) return null
+    state.stored = given
+    return { source: 'digest', user: { id, email: 'ann@example.com', email_confirmed: true } }
+  } }
+  const goTrue = async path => ({ status: 200, data: { hashed_token: 'h', access_token: 'minted' } })
+  const attempts = memoryAttempts()
+  const front = createServer({ upstreamPort: await listen(upstream), attempts, legacy, goTrue: (method, path) => goTrue(path), captcha })
+  const port = await listen(front)
+  t.after(() => { front.close(); upstream.close() })
+  return { base: `http://127.0.0.1:${port}`, state, attempts }
+}
+
+const signIn = (base, body) => fetch(`${base}/auth/v1/token?grant_type=password`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': '203.0.113.7' }, body: JSON.stringify(body),
+})
+
+test('a refused password that matches the legacy one signs in, and counts as a success', async t => {
+  const { base, state, attempts } = await harness(t)
+  let response = await signIn(base, { email: 'ann@example.com', password: 'wrong' })
+  assert.equal(response.status, 400)
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0) > 0, true)
+  response = await signIn(base, { email: 'ann@example.com', password })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).access_token, 't')
+  assert.equal(state.tokens, 3) // the refusal, then the same request once more
+  // The address's budget is cleared as for any success.
+  assert.equal([...attempts.counts.values()].filter(count => count > 0).length, 1)
+})
+
+test('with a CAPTCHA the session is minted rather than asked for again', async t => {
+  const { base, state } = await harness(t, { captcha: true })
+  const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).access_token, 'minted')
+  assert.equal(state.tokens, 1)
+  assert.ok(budgets.passwordAccount)
+})

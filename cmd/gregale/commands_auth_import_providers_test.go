@@ -59,12 +59,14 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	path := writeImportFile(t, "clerk.csv", "\xef\xbb\xbfid,first_name,last_name,username,primary_email_address,verified_email_addresses,primary_phone_number,verified_phone_numbers,totp_secret,password_digest,password_hasher,public_metadata\n"+
 		"user_a,Ann,Lee,ann,ann@example.test,ann@example.test,+1 202 555 0123,+12025550123,,"+testBcrypt+",bcrypt,\"{\"\"plan\"\":\"\"pro\"\"}\"\n"+
 		"user_b,,,,bob@example.test,,,,JBSWY3DPEHPK3PXP,pbkdf2_sha256$720000$salt$hash,pbkdf2_sha256,\n"+
-		"user_c,,,,,,+442071838750,+442071838750,,,,\n")
+		"user_c,,,,,,+442071838750,+442071838750,,,,\n"+
+		"user_d,,,,dee@example.test,dee@example.test,,,,aGFzaA==$c2FsdA==$c2lnbmVy$Bw==$8$14,scrypt_firebase,\n"+
+		"user_e,,,,eve@example.test,,,,,deadbeef,sha1_custom,\n")
 	out := captureAuthStdout(t)
 	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "clerk", "--file", path, "--admin-key-stdin"}); code != 0 {
 		t.Fatalf("import = %d\n%s", code, out.String())
 	}
-	if len(*users) != 3 {
+	if len(*users) != 5 {
 		t.Fatalf("sent %d users", len(*users))
 	}
 	ann, bob, phoneOnly := (*users)[0], (*users)[1], (*users)[2]
@@ -77,13 +79,16 @@ func TestAuthImportFromClerkMapsUsersAndWritesTheIDMapping(t *testing.T) {
 	if meta := ann["user_metadata"].(map[string]any); meta["first_name"] != "Ann" || meta["username"] != "ann" {
 		t.Fatalf("ann user_metadata = %v", meta)
 	}
-	if _, ok := bob["password_hash"]; ok || bob["email_confirmed"] != false {
+	if legacy, _ := bob["legacy_password"].(map[string]any); legacy["hasher"] != "pbkdf2_sha256" || legacy["digest"] != "pbkdf2_sha256$720000$salt$hash" || bob["email_confirmed"] != false {
 		t.Fatalf("bob = %v", bob)
+	}
+	if dee := (*users)[3]; dee["password_hash"] != "$fbscrypt$v=1,n=14,r=8,p=1,ss=Bw==,sk=c2lnbmVy$c2FsdA==$aGFzaA==" {
+		t.Fatalf("dee = %v", dee)
 	}
 	if _, ok := phoneOnly["email"]; ok || phoneOnly["phone"] != "+442071838750" {
 		t.Fatalf("phone-only = %v", phoneOnly)
 	}
-	for _, want := range []string{"Imported 3 of 3 users", "1 users with a password from clerk", "left out password (password_hasher_unsupported:pbkdf2_sha256): 1 records, first 2", "left out totp_secret (totp_secret_not_imported): 1 records, first 2", "ID mapping: " + path + ".gregale-ids.csv"} {
+	for _, want := range []string{"Imported 5 of 5 users", "3 users with a password from clerk", "left out password (password_hasher_unsupported:sha1_custom): 1 records, first 5", "left out totp_secret (totp_secret_not_imported): 1 records, first 2", "ID mapping: " + path + ".gregale-ids.csv"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
@@ -189,5 +194,27 @@ func TestAuthImportRefusesHashesWithoutAuth0(t *testing.T) {
 		if code := main.CmdAuth(args); code != 1 {
 			t.Fatalf("%v = %d", args, code)
 		}
+	}
+}
+
+func TestAuthImportValidatesLegacyPasswords(t *testing.T) {
+	resetJSONEnv(t)
+	path := writeImportFile(t, "users.jsonl", strings.Join([]string{
+		`{"email":"a@example.test","legacy_password":{"hasher":"pbkdf2_sha256","digest":"pbkdf2_sha256$1000$s$aGFzaGhhc2hoYXNoaGFzaA=="}}`,
+		`{"email":"b@example.test","legacy_password":{"hasher":"crc32","digest":"x"}}`,
+		`{"email":"c@example.test","legacy_password":{"hasher":"md5"}}`,
+		`{"email":"d@example.test","password_hash":"` + testBcrypt + `","legacy_password":{"hasher":"md5","digest":"5f4dcc3b5aa765d61d8327deb882cf99"}}`,
+	}, "\n"))
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--file", path, "--dry-run"}); code != 1 {
+		t.Fatalf("dry run = %d", code)
+	}
+	for _, want := range []string{"would be imported", "record 2: unsupported_legacy_hasher", "record 3: invalid_legacy_password", "record 4: conflicting_password"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "record 1:") {
+		t.Fatalf("a valid legacy password was refused:\n%s", out.String())
 	}
 }
