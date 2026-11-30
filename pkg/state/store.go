@@ -706,11 +706,10 @@ func CheckCronFrequency(limits api.Limits, schedule string) error {
 	if limits.CronMaxRunsPerHour <= 0 {
 		return nil
 	}
-	runs, err := cronexpr.RunsPerHour(schedule)
-	if err != nil || runs <= limits.CronMaxRunsPerHour {
-		return nil
+	if runs, err := cronexpr.RunsPerHour(schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+		return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
 	}
-	return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
+	return nil
 }
 
 // CronFrequencyProblem is CheckCronFrequency as the 402 the API returns, or

@@ -128,7 +128,7 @@ func TestCronPlanGateRanksTheAppsBillingSubject(t *testing.T) {
 	want := map[string]int{
 		"adopted":     api.MustLimitsFor(api.PlanHobby).CronLimitPerAccount,
 		"pro-member":  api.MustLimitsFor(api.PlanPro).CronLimitPerAccount,
-		"free-member": 0,
+		"free-member": api.MustLimitsFor(api.PlanFree).CronLimitPerAccount,
 	}
 	if !maps.Equal(asked, want) {
 		t.Fatalf("ranked subjects (per-account cap) = %v, want %v", asked, want)
