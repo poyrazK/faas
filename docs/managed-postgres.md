@@ -269,7 +269,10 @@ An account that used them through a `postgres_restore` rule needs
 not turn a ready catalog row into a provisioning request.
 
 Health reads provider metadata only. Suspended compute is healthy when the
-resource is ready and its configuration matches. A healthy signal does not
+resource is ready and its configuration matches. A Neon branch that Neon
+archived for inactivity is healthy too while its read-write compute is idle or
+active; the first connection after archiving takes longer while Neon restores
+it. Resize, restore and maintenance still wait for a `ready` branch. A healthy signal does not
 prove SQL connectivity; use `gregale app binding verify <app> --postgres DATABASE_URL`
 for the existing application connection check. Monitoring does not wake compute,
 retrieve credentials, repair roles, or recreate resources. API GET/list never
