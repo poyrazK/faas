@@ -30195,10 +30195,7 @@ func (m *MemStore) ListExpiredInvocationsForReaper(_ context.Context, now time.T
 		}
 		// Terminal rows only, matching PgStore: a past horizon on a live
 		// row must never delete pending or dispatching work.
-		if inv.ResultRetentionUntil == nil || !invocationTerminalStates[inv.State] {
-			continue
-		}
-		if inv.ResultRetentionUntil.After(now) {
+		if !invocationRetentionDue(inv, now) {
 			continue
 		}
 		ids = append(ids, id)
