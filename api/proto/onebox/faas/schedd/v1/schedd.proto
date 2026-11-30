@@ -659,6 +659,11 @@ message WakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 9;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 10;
 }
 
 // AdmitInstanceRequest mirrors WakeRequest for the schedule scale-out
@@ -764,6 +769,11 @@ message AdmitInstanceResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 11;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 12;
 }
 
 // Touch is one instance's most-recent request time.
@@ -1325,6 +1335,11 @@ message EnsureWakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 10;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 11;
 }
 
 message FrameworkReadyReport { string instance_id = 1; }
