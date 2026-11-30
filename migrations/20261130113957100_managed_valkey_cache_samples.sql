@@ -1,4 +1,4 @@
--- filename: 20261130073606100_managed_valkey_cache_samples.sql
+-- filename: 20261130113957100_managed_valkey_cache_samples.sql
 -- migration-compat: expand
 -- Usage samples of managed Redis caches (ADR-20261116192126 amendment 2).
 -- gatewayd-internal asks a cache for INFO on a client session at most once a

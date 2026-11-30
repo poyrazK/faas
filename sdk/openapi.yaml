@@ -19806,7 +19806,10 @@ paths:
         to a terminal state. Server-side cap is 30s on paid plans, 5s
         on Free. Returns 503 (long_poll_timeout) when the cap elapses;
         the customer can immediately re-call /v1/invocations/{id}
-        to pick up the eventual result.
+        to pick up the eventual result. API keys require `apps:invoke`,
+        `deploy:write`, or `admin`. A result larger than 1 MiB minus
+        4 KiB is stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/GregaleRevision'
@@ -20542,7 +20545,11 @@ paths:
       description: |
         Enqueues an invocation row and returns immediately with the
         id. The customer polls /v1/invocations/{id} (or uses the
-        dashboard SSE) for the eventual row state.
+        dashboard SSE) for the eventual row state. API keys require
+        `apps:invoke`, `deploy:write`, or `admin`; polling
+        /v1/invocations/{id} needs `apps:read`. A result larger than 1 MiB minus 4 KiB is
+        stored as `{"result_truncated": true, "result_bytes": N,
+        "limit_bytes": L}`.
       parameters:
         - $ref: '#/components/parameters/Slug'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -37562,7 +37569,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: {type: string, format: date-time}
@@ -53022,7 +53029,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: {type: [string, "null"], format: date-time}
@@ -53105,7 +53112,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
@@ -53136,7 +53143,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project."}
@@ -67571,7 +67578,9 @@ components:
         429 application/problem+json response. Authentication throttling uses
         `auth_rate_limited`; plan and usage limits use their specific stable
         codes such as `plan_limit_concurrency`, `quota_exhausted` and
-        `profile_investigation_limit`.
+        `profile_investigation_limit`. A full queue or backlog answers
+        `plan_queue_depth`, `plan_queue_backlog_bytes` or
+        `plan_async_backlog` with `Retry-After`: it drains as consumers work.
       headers:
         Retry-After:
           schema: {type: integer, example: 60}

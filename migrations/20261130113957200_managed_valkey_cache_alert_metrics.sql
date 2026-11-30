@@ -1,4 +1,4 @@
--- filename: 20261130073606200_managed_valkey_cache_alert_metrics.sql
+-- filename: 20261130113957200_managed_valkey_cache_alert_metrics.sql
 -- migration-compat: expand
 -- Alerts on managed Redis caches (ADR-20261116192126 amendment 2), read from
 -- managed_valkey_cache_samples: cache_memory_used_pct (highest sample in the
