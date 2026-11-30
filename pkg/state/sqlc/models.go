@@ -2311,6 +2311,20 @@ type AppSecretRuntimeReloadObservation struct {
 	ApplicationAckGeneration string
 }
 
+type AppSecretVersion struct {
+	ID          int64
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	Scope       string
+	Key         string
+	Ciphertext  []byte
+	Kid         pgtype.Text
+	ValueHash   pgtype.Text
+	SecretClass string
+	ReplacedBy  string
+	ReplacedAt  pgtype.Timestamptz
+}
+
 type AppServiceAddressCursor struct {
 	AccountID pgtype.UUID
 	LastIndex int32
@@ -15605,6 +15619,19 @@ type ProjectEnvironmentSecret struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type ProjectEnvironmentSecretVersion struct {
+	ID              int64
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	Key             string
+	Ciphertext      []byte
+	Kid             string
+	ValueHash       string
+	ReplacedBy      string
+	ReplacedAt      pgtype.Timestamptz
+}
+
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
 	DeploymentID pgtype.UUID
 	SpecID       pgtype.UUID
@@ -18001,6 +18028,16 @@ type SealDomainProbe struct {
 	Recipient  string
 	SealedBlob []byte
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
 }
 
 type SecretGrant struct {

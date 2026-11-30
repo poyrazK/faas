@@ -16,6 +16,7 @@ def _get_kwargs(
     slug: str,
     key: str,
     *,
+    purge_history: bool | Unset = False,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
     prefer: DeleteSecretPrefer | Unset = UNSET,
@@ -25,6 +26,8 @@ def _get_kwargs(
         headers["Prefer"] = str(prefer)
 
     params: dict[str, Any] = {}
+
+    params["purge_history"] = purge_history
 
     params["guard"] = guard
 
@@ -99,18 +102,22 @@ def sync_detailed(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
     prefer: DeleteSecretPrefer | Unset = UNSET,
 ) -> Response[Any | AppSecretRevocationResponse | Problem]:
     """Delete a sealed secret.
 
-     Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation`
-    to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+     Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo
+    can restore it; pass `purge_history=true` to delete every retained value of the key as well. The
+    legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable,
+    value-free acknowledgement record for the active authorized runtime roster.
 
     Args:
         slug (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
         guard (bool | Unset):
         scope (str | Unset):
         prefer (DeleteSecretPrefer | Unset):
@@ -126,6 +133,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         key=key,
+        purge_history=purge_history,
         guard=guard,
         scope=scope,
         prefer=prefer,
@@ -143,18 +151,22 @@ def sync(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
     prefer: DeleteSecretPrefer | Unset = UNSET,
 ) -> Any | AppSecretRevocationResponse | Problem | None:
     """Delete a sealed secret.
 
-     Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation`
-    to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+     Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo
+    can restore it; pass `purge_history=true` to delete every retained value of the key as well. The
+    legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable,
+    value-free acknowledgement record for the active authorized runtime roster.
 
     Args:
         slug (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
         guard (bool | Unset):
         scope (str | Unset):
         prefer (DeleteSecretPrefer | Unset):
@@ -171,6 +183,7 @@ def sync(
         slug=slug,
         key=key,
         client=client,
+        purge_history=purge_history,
         guard=guard,
         scope=scope,
         prefer=prefer,
@@ -182,18 +195,22 @@ async def asyncio_detailed(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
     prefer: DeleteSecretPrefer | Unset = UNSET,
 ) -> Response[Any | AppSecretRevocationResponse | Problem]:
     """Delete a sealed secret.
 
-     Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation`
-    to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+     Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo
+    can restore it; pass `purge_history=true` to delete every retained value of the key as well. The
+    legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable,
+    value-free acknowledgement record for the active authorized runtime roster.
 
     Args:
         slug (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
         guard (bool | Unset):
         scope (str | Unset):
         prefer (DeleteSecretPrefer | Unset):
@@ -209,6 +226,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         key=key,
+        purge_history=purge_history,
         guard=guard,
         scope=scope,
         prefer=prefer,
@@ -224,18 +242,22 @@ async def asyncio(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
     prefer: DeleteSecretPrefer | Unset = UNSET,
 ) -> Any | AppSecretRevocationResponse | Problem | None:
     """Delete a sealed secret.
 
-     Deletes the sealed value. The legacy default is 204 No Content; send `Prefer: return=representation`
-    to receive the durable, value-free acknowledgement record for the active authorized runtime roster.
+     Deletes the sealed value. The removed value is kept, sealed, for up to 30 days so a rollback or undo
+    can restore it; pass `purge_history=true` to delete every retained value of the key as well. The
+    legacy default is 204 No Content; send `Prefer: return=representation` to receive the durable,
+    value-free acknowledgement record for the active authorized runtime roster.
 
     Args:
         slug (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
         guard (bool | Unset):
         scope (str | Unset):
         prefer (DeleteSecretPrefer | Unset):
@@ -253,6 +275,7 @@ async def asyncio(
             slug=slug,
             key=key,
             client=client,
+            purge_history=purge_history,
             guard=guard,
             scope=scope,
             prefer=prefer,
