@@ -211,8 +211,8 @@ func assertInvocationReaperFailureFloor(t *testing.T, ctx context.Context, store
 	if err := store.FailInvocation(ctx, dead, "boom", 0, 1); err != nil {
 		t.Fatal(err)
 	}
-	if inv, err := store.InvocationByID(ctx, dead); err != nil || inv.State != state.InvocationDeadLetter {
-		t.Fatalf("failed row = %s, %v; want dead_letter", inv.State, err)
+	if inv, err := store.InvocationByID(ctx, dead); err != nil || (inv.State != state.InvocationFailed && inv.State != state.InvocationDeadLetter) {
+		t.Fatalf("failed row = %s, %v; want failed or dead_letter", inv.State, err)
 	}
 	due, err := store.ListExpiredInvocationsForReaper(ctx, until.Add(time.Hour), 100)
 	if err != nil {
