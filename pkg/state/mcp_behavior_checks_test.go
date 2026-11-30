@@ -88,9 +88,12 @@ func checkMCPBehaviorGate(t *testing.T, ctx context.Context, st state.Store, acc
 	if err != nil || recorded.BehaviorOverrideID != behavior.ID {
 		t.Fatalf("admitted = %+v, %v", recorded, err)
 	}
+	if recorded.ToolScanOverrideID != "" || recorded.OverrideID != "" {
+		t.Fatalf("admission claimed kinds it did not need: %+v (tool_scan override %s)", recorded, scan.ID)
+	}
 	open, _ = gate.ListOpenMCPContractOverrides(ctx, accountID, appID)
-	if hasOverride(open, behavior.ID) || !hasOverride(open, scan.ID) {
-		t.Fatalf("open overrides after admission = %+v", open)
+	if hasOverride(open, behavior.ID) {
+		t.Fatalf("behavior override still open after admission: %+v", open)
 	}
 	if err := st.MarkDeploymentLive(ctx, failed.DeploymentID); err != nil {
 		t.Fatal(err)
