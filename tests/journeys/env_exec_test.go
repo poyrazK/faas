@@ -34,6 +34,7 @@ func TestEnvExec(t *testing.T) {
 	const sealedKey, plainKey = "E2E_EXEC_SEALED", "E2E_EXEC_PLAIN"
 	sealedValue := "sealed-" + tg.runID
 	plainValue := "plain-" + tg.runID
+	tg.addSensitive(sealedValue)
 	t.Cleanup(func() {
 		if tg.keep && t.Failed() {
 			return
@@ -85,6 +86,7 @@ func TestEnvExec(t *testing.T) {
 		if strings.Contains(string(res.stdout)+string(res.stderr), sealedValue) {
 			t.Fatal("refused exec disclosed a sealed value")
 		}
+		skipEnvExecUnservable(t, res.problemCode())
 		if res.exit == 0 || res.problemCode() != "mfa_invalid_code" {
 			t.Fatalf("wrong code = exit %d, %s; want mfa_invalid_code", res.exit, tg.redact(res.problem()))
 		}
@@ -101,9 +103,7 @@ func TestEnvExec(t *testing.T) {
 			totp.used()
 			res = run()
 		}
-		if res.problemCode() == "env_exec_unavailable" {
-			t.Skip("env exec is not enabled on this target (faas_env_exec_enabled)")
-		}
+		skipEnvExecUnservable(t, res.problemCode())
 		if res.exit != 0 {
 			t.Fatalf("env exec failed (exit %d): %s", res.exit, tg.redact(res.problem()))
 		}
@@ -148,10 +148,30 @@ func (tg *target) envExecRaw(t *testing.T, slug, scope, code string) (int, strin
 		t.Fatal(err)
 	}
 	var problem struct{ Code string }
-	if json.Unmarshal(b, &problem) == nil && problem.Code == "env_exec_unavailable" {
-		t.Skip("env exec is not enabled on this target")
+	if json.Unmarshal(b, &problem) == nil {
+		skipEnvExecUnservable(t, problem.Code)
 	}
 	return resp.StatusCode, string(b)
+}
+
+// skipEnvExecUnservable skips when the target cannot serve env exec to this
+// journey's credential, rather than failing:
+//   - not_found: an apid from a release before #8282 has no route (the scope
+//     itself exists, set_values wrote it);
+//   - env_exec_unavailable: the operator flag faas_env_exec_enabled is off;
+//   - env_exec_session_required / step_up_required: the credential is not the
+//     person's own full-access key (a limited key, or a cli-login session that
+//     takes the browser step-up path).
+func skipEnvExecUnservable(t *testing.T, code string) {
+	t.Helper()
+	switch code {
+	case "not_found":
+		t.Skip("this apid has no env exec route (a release before #8282)")
+	case "env_exec_unavailable":
+		t.Skip("env exec is not enabled on this target (faas_env_exec_enabled)")
+	case "env_exec_session_required", "step_up_required":
+		t.Skipf("env exec needs the person's own full-access key with a code (%s)", code)
+	}
 }
 
 // totpClock hands out authenticator codes without reusing a 30-second

@@ -227,6 +227,8 @@ func TestMultiServiceProject(t *testing.T) {
 func projectEnvironmentEnv(t *testing.T, tg *target, s *story, project string) {
 	const env, plainKey, sealedKey = "production", "E2E_ENV_PLAIN", "E2E_ENV_SEALED"
 	sealedValue := "sealed-" + tg.runID
+	tg.addSensitive(sealedValue)
+	tg.addSensitive("now-sealed-" + tg.runID)
 	// Whatever a failed step left, remove both keys of both kinds. A missing
 	// key is fine.
 	t.Cleanup(func() {
