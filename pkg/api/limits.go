@@ -18059,6 +18059,11 @@ const (
 	MemoryDownsizeFloorMB          = 128
 	MemoryDownsizeMinSavingMB      = 64
 	MemoryDownsizeMaxRows          = 20000
+	// A guest limit further below ram_mb than the larger of
+	// MemoryDownsizeKernelMaxMB and MemoryDownsizeKernelMaxPercent of it was
+	// measured at another size, and gives no advice.
+	MemoryDownsizeKernelMaxMB      = 64
+	MemoryDownsizeKernelMaxPercent = 12
 	// Awake share (ADR-20261107122928 amendment 9): app health and debug
 	// status report how much of the last AwakeShareWindowHours an app had an
 	// instance awake, from the same resource minutes, once the minutes reach

@@ -189,9 +189,10 @@ func (m *Manager) idleGuardEnd(st *idleLadderState, cause string, now time.Time)
 }
 
 // IdleAwakeReason is why the ladder sees instance awake (api.AwakeReason*,
-// ADR-20261107122928 amendment 9), or "" when the
-// ladder does not measure it (off, or a workload it never pauses) or the
-// guard has no full window yet.
+// ADR-20261107122928 amendment 9), or "" when the ladder does not measure it
+// (off, a workload it never pauses, guarded pausing off on this node) or the
+// guard has no full window yet. not_paused is only for an app whose declared
+// pause keeps it running, never for the node's rollout state.
 func (m *Manager) IdleAwakeReason(instance string) string {
 	m.idleMu.Lock()
 	defer m.idleMu.Unlock()
@@ -199,14 +200,15 @@ func (m *Manager) IdleAwakeReason(instance string) string {
 	if st == nil {
 		return ""
 	}
-	guarded := st.inst.QuietPauseAfter <= 0 && st.inst.IdleLadderGuardedPause && m.idleAppsOn && m.idleGuardOn()
 	switch {
 	case st.idleFrom.IsZero() || st.idle < st.l1:
 		return api.AwakeReasonRequests
 	case st.inst.QuietPauseAfter > 0:
 		return api.AwakeReasonPausable
-	case !guarded:
+	case !st.inst.IdleLadderGuardedPause:
 		return api.AwakeReasonNotPaused
+	case !m.idleAppsOn || !m.idleGuardOn():
+		return ""
 	}
 	switch st.guard.verdict {
 	case idleGuardCPU:

@@ -25,6 +25,12 @@ func RightSizeMemoryDown(appRAMMB, peakMB, guestLimitMB, coveredHours int) (Memo
 		return MemoryDownsizing{}, false
 	}
 	kernel := appRAMMB - guestLimitMB
+	// The guest kernel keeps a few tens of MB. A larger share means the
+	// minutes were measured at another ram_mb (resized since, nothing woke
+	// at the new size): no advice from them.
+	if kernel > max(MemoryDownsizeKernelMaxMB, appRAMMB*MemoryDownsizeKernelMaxPercent/100) {
+		return MemoryDownsizing{}, false
+	}
 	need := kernel + (peakMB*MemoryDownsizeHeadroomPercent+99)/100
 	step := MemoryRightSizeStepMB
 	need = max((need+step-1)/step*step, MemoryDownsizeFloorMB)

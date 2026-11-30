@@ -17,34 +17,42 @@ import (
 // app, the flag turned on lately, or more rows than one read returns).
 type AwakeEvidence struct {
 	Known bool
-	// AwakeMinutes counts the window's minutes with at least one instance
-	// awake; Reasons counts instance-minutes by awake reason
-	// (api.AwakeReason*), leaving out unmeasured ones.
-	AwakeMinutes int
+	// AwakeSeconds is how long in the window at least one instance was
+	// awake; Reasons weighs awake reasons (api.AwakeReason*) by instance
+	// awake seconds, leaving out unmeasured minutes.
+	AwakeSeconds int
 	Reasons      map[string]int
 }
 
-const awakeWindowMinutes = api.AwakeShareWindowHours * 60
+const awakeWindowSeconds = api.AwakeShareWindowHours * 3600
 
-// awakeFrom folds resource minutes, newest first, into the evidence. A guest
-// reports no resource slots while paused, frozen or parked, so a minute
-// with a row is a minute it was awake.
+// awakeFrom folds resource minutes, newest first, into the evidence. guest-init
+// samples once per api.RouteResourceSampleInterval (a second) and not while
+// the guest is paused, frozen or parked, so a minute's samples are about the
+// seconds its instance was awake: an app quiet-paused between pings has a row
+// every minute but a few samples in each. Overlapping instances count once,
+// by the most-sampled instance of each minute.
 func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidence {
 	from := now.Add(-api.AwakeShareWindowHours * time.Hour)
 	oldest := now
-	minutes := map[int64]bool{}
+	perMinute := map[int64]int{}
 	reasons := map[string]int{}
 	for _, r := range rows {
 		if r.Minute.Before(oldest) {
 			oldest = r.Minute
 		}
-		if r.Minute.Before(from) || !r.Minute.Before(now) {
+		if r.Minute.Before(from) || !r.Minute.Before(now) || r.Samples <= 0 {
 			continue
 		}
-		minutes[r.Minute.Unix()] = true
+		k := r.Minute.Unix()
+		perMinute[k] = max(perMinute[k], r.Samples)
 		if r.AwakeReason != "" {
-			reasons[r.AwakeReason]++
+			reasons[r.AwakeReason] += r.Samples
 		}
+	}
+	seconds := 0
+	for _, s := range perMinute {
+		seconds += s
 	}
 	// Without a minute from before the window, its start is not covered: the
 	// app or its measurement may be younger, or the read stopped at its row
@@ -52,15 +60,15 @@ func awakeFrom(rows []routeresources.InstanceMinute, now time.Time) AwakeEvidenc
 	if !oldest.Before(from) {
 		return AwakeEvidence{}
 	}
-	return AwakeEvidence{Known: true, AwakeMinutes: min(len(minutes), awakeWindowMinutes), Reasons: reasons}
+	return AwakeEvidence{Known: true, AwakeSeconds: min(seconds, awakeWindowSeconds), Reasons: reasons}
 }
 
 // Percent is the awake share of the window.
 func (a AwakeEvidence) Percent() int {
-	return a.AwakeMinutes * 100 / awakeWindowMinutes
+	return a.AwakeSeconds * 100 / awakeWindowSeconds
 }
 
-// mainReason is the reason other than pausable with the most instance-minutes;
+// mainReason is the reason other than pausable with the most awake seconds;
 // ties go to the first in a fixed order. "" when none was measured.
 func (a AwakeEvidence) mainReason() string {
 	best, n := "", 0
@@ -104,7 +112,7 @@ func awakeAdvice(percent int, reason string) string {
 // assessAwake adds a passing sleep check that names what kept an app awake,
 // when it was awake most of the window for a reason other than pausing.
 func assessAwake(out *api.AppHealthResponse, e Evidence) {
-	if !e.AssessMemory {
+	if !e.AssessMemory || e.App.Manifest.ExecutionMode == api.ExecutionModeWorker {
 		return
 	}
 	reason := e.Awake.neverSleeps()
@@ -116,12 +124,16 @@ func assessAwake(out *api.AppHealthResponse, e Evidence) {
 }
 
 // DebugAwake is the awake share `gregale debug status` shows; nil when not
-// known.
-func DebugAwake(a AwakeEvidence) *api.DebugStatusAwake {
+// known. A worker serves no requests and does its work awake, so it gets the
+// share without advice.
+func DebugAwake(a AwakeEvidence, executionMode string) *api.DebugStatusAwake {
 	if !a.Known {
 		return nil
 	}
 	out := &api.DebugStatusAwake{Percent: a.Percent(), WindowHours: api.AwakeShareWindowHours, Reasons: a.Reasons}
+	if executionMode == api.ExecutionModeWorker {
+		return out
+	}
 	if reason := a.neverSleeps(); reason != "" {
 		out.Reason, out.Advice = reason, awakeAdvice(out.Percent, reason)
 	}

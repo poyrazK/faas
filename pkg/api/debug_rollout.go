@@ -160,8 +160,6 @@ type DebugStatusDeployment struct {
 	CreatedAt      string `json:"created_at"`
 }
 
-// DebugStatusMemory summarizes an app's memory-pressure rollup and the RAM it
-// needs (ADR-20261102124306 step 3).
 // DebugStatusMemorySize is a smaller ram_mb for an app whose guests' memory
 // peak over WindowHours fits in it with room for twice that peak.
 type DebugStatusMemorySize struct {
@@ -185,6 +183,8 @@ type DebugStatusAwake struct {
 	Advice      string         `json:"advice,omitempty"`
 }
 
+// DebugStatusMemory summarizes an app's memory-pressure rollup and the RAM it
+// needs (ADR-20261102124306 step 3).
 type DebugStatusMemory struct {
 	// Episodes counted in the rollup window; the low point and the guest's
 	// memory in MB; the anonymous memory peak.

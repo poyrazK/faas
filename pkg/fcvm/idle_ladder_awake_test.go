@@ -47,10 +47,18 @@ func TestIdleAwakeReason(t *testing.T) {
 		}
 	}
 
-	// Without the guard's counters an app the guard would watch is not
-	// paused by anything.
+	// Without the guard's counters, or with guarded pausing off on the
+	// node, an app that declared no pause is not measured: its pause
+	// setting is not what keeps it running. A declared pause still is.
 	m.idleCPU = nil
-	if got := m.IdleAwakeReason("cpu"); got != api.AwakeReasonNotPaused {
-		t.Fatalf("guard off: awake reason = %q, want %q", got, api.AwakeReasonNotPaused)
+	if got := m.IdleAwakeReason("cpu"); got != "" {
+		t.Fatalf("guard off: awake reason = %q, want none", got)
+	}
+	m.idleCPU, m.idleAppsOn = counters, false
+	if got := m.IdleAwakeReason("net"); got != "" {
+		t.Fatalf("apps off: awake reason = %q, want none", got)
+	}
+	if got := m.IdleAwakeReason("declared"); got != api.AwakeReasonNotPaused {
+		t.Fatalf("apps off, declared pause: awake reason = %q, want %q", got, api.AwakeReasonNotPaused)
 	}
 }

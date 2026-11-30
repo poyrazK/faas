@@ -93,9 +93,11 @@ func (m MemoryPeakEvidence) downsize(appRAMMB int) (api.MemoryDownsizing, bool) 
 }
 
 // assessMemorySize adds a passing memory_size check that names a smaller
-// ram_mb, when the app is not short of memory and its peak supports one.
+// ram_mb, when the app is known not to be short of memory and its peak
+// supports one. Without the pressure rollup it says nothing, like debug
+// status.
 func assessMemorySize(out *api.AppHealthResponse, e Evidence) {
-	if !e.AssessMemory || memoryUnderPressure(e) {
+	if !e.AssessMemory || !e.Memory.Known || memoryUnderPressure(e) {
 		return
 	}
 	d, ok := e.MemoryPeak.downsize(e.App.RAMMB)

@@ -19,7 +19,7 @@ import (
 // A late slot for an instance-minute merges into it: the first start
 // stands, peaks take the larger value, the end the newer one, CPU adds up.
 // Route minutes add up, and reads stay inside the app and window. An awake
-// reason stands unless a later slot names one (ADR-20261107122928
+// reason, once stored, stands: a late slot cannot flip it (ADR-20261107122928
 // amendment 9).
 func TestRouteResourceMinutesMergeAndRead(t *testing.T) {
 	ctx := t.Context()
@@ -38,7 +38,7 @@ func TestRouteResourceMinutesMergeAndRead(t *testing.T) {
 	}
 	for _, batch := range [][]state.InstanceResourceMinuteRow{
 		{res(app, 100, 400, 300, 50, "cpu"), res(other, 1, 2, 1, 1, "")},
-		{res(app, 300, 350, 320, 25, "")},
+		{res(app, 300, 350, 320, 25, "requests")},
 	} {
 		if err := store.AddInstanceResourceMinutes(ctx, batch); err != nil {
 			t.Fatal(err)

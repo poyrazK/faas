@@ -247,5 +247,5 @@ func (s *server) debugStatusMemory(ctx context.Context, out *api.DebugStatusResp
 	peak, awake := apphealth.ReadResourceEvidence(ctx, s.store, app.ID, now)
 	out.MemorySize = apphealth.DebugMemorySize(peak, pressureRecent, app.RAMMB)
 	// Amendment 9: how much of the last day it was awake, and why.
-	out.Awake = apphealth.DebugAwake(awake)
+	out.Awake = apphealth.DebugAwake(awake, app.Manifest.ExecutionMode)
 }

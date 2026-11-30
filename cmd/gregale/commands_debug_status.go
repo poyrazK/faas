@@ -158,8 +158,6 @@ func renderDebugStatus(w io.Writer, slug string, resp api.DebugStatusResponse) {
 	}
 }
 
-// debugMemoryPressure is the status line for the app's memory-pressure
-// rollup (ADR-20261102124306 step 3).
 // debugAwake is the Awake line: the share of the window the app had an
 // instance awake and, when one reason other than pausing dominated, that
 // reason (ADR-20261107122928 amendment 9).
@@ -178,6 +176,8 @@ func debugAwake(a api.DebugStatusAwake) string {
 	return line
 }
 
+// debugMemoryPressure is the status line for the app's memory-pressure
+// rollup (ADR-20261102124306 step 3).
 func debugMemoryPressure(m api.DebugStatusMemory) string {
 	percent := 0
 	if m.TotalMB > 0 {

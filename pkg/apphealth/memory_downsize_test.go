@@ -98,6 +98,11 @@ func TestMemorySizeHealth(t *testing.T) {
 	if c := find(Evaluate(short)); c != nil {
 		t.Fatalf("under memory pressure: memory_size = %+v, want none", c)
 	}
+	unread := base()
+	unread.Memory = MemoryEvidence{}
+	if c := find(Evaluate(unread)); c != nil {
+		t.Fatalf("pressure rollup unread: memory_size = %+v, want none", c)
+	}
 	young := base()
 	young.MemoryPeak.CoveredHours = 5
 	if c := find(Evaluate(young)); c != nil {

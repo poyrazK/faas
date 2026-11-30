@@ -27,6 +27,10 @@ func TestRightSizeMemoryDown(t *testing.T) {
 		{name: "less than a day of evidence", ram: 1024, peak: 16, limit: 984, coverage: 23},
 		{name: "no peak", ram: 1024, limit: 984, coverage: 168},
 		{name: "limit above ram", ram: 256, peak: 10, limit: 300, coverage: 168},
+		// Raised from 512 MB (limit 481) to 1024 with nothing awake since:
+		// a 543 MB "kernel share" is the old size, not the guest kernel.
+		{name: "evidence from a smaller size", ram: 1024, peak: 100, limit: 481, coverage: 168},
+		{name: "kernel share within bound", ram: 2048, peak: 100, limit: 2008, coverage: 168, want: 256},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := RightSizeMemoryDown(tc.ram, tc.peak, tc.limit, tc.coverage)

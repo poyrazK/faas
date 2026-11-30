@@ -39,7 +39,7 @@ ON CONFLICT (app_id, minute, instance_id) DO UPDATE SET
     cpu_ms = t.cpu_ms + EXCLUDED.cpu_ms,
     cpu_peak_millicores = GREATEST(t.cpu_peak_millicores, EXCLUDED.cpu_peak_millicores),
     cpu_limit_millicores = GREATEST(t.cpu_limit_millicores, EXCLUDED.cpu_limit_millicores),
-    awake_reason = CASE WHEN EXCLUDED.awake_reason <> '' THEN EXCLUDED.awake_reason ELSE t.awake_reason END
+    awake_reason = CASE WHEN t.awake_reason <> '' THEN t.awake_reason ELSE EXCLUDED.awake_reason END
 `
 
 type AddInstanceResourceMinutesParams struct {
