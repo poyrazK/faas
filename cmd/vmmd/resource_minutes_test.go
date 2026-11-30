@@ -97,6 +97,59 @@ func TestResourceMinutesFoldByHostClock(t *testing.T) {
 	}
 }
 
+// adr: 20261107122928 — amendment 9: each minute carries the awake reason
+// sampled most often with its slots; without a sampler it stays untagged.
+func TestResourceMinutesTagAwakeReason(t *testing.T) {
+	client := &fakeResourceMinutesClient{}
+	m := testResourceMinutes(client)
+	reasons := map[string][]string{"i1": {"cpu", "requests", "cpu"}, "i2": {"net", "cpu"}}
+	m.awake = func(instance string) string {
+		r := reasons[instance][0]
+		reasons[instance] = reasons[instance][1:]
+		return r
+	}
+	base := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+	for _, at := range []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second} {
+		m.observe("i1", slot(100, 120, 110, 0, 0), base.Add(at))
+	}
+	m.observe("i2", slot(100, 120, 110, 0, 0), base.Add(10*time.Second))
+	m.observe("i2", slot(100, 120, 110, 0, 0), base.Add(20*time.Second))
+	rows := m.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.GetInstanceId()] = r.GetAwakeReason()
+	}
+	// i1: cpu twice beats requests; i2: a 1-1 tie goes to "cpu" (alphabetical).
+	if got["i1"] != "cpu" || got["i2"] != "cpu" {
+		t.Fatalf("awake reasons = %v, want i1 cpu, i2 cpu", got)
+	}
+	// A slot weighs by its samples: one long pausable slot outweighs two
+	// short cpu ones.
+	weighed := testResourceMinutes(client)
+	order := []string{"pausable", "cpu", "cpu"}
+	weighed.awake = func(string) string { r := order[0]; order = order[1:]; return r }
+	long, short := slot(100, 120, 110, 0, 0), slot(100, 120, 110, 0, 0)
+	long.Samples, short.Samples = 10, 1
+	weighed.observe("i1", long, base.Add(10*time.Second))
+	weighed.observe("i1", short, base.Add(20*time.Second))
+	weighed.observe("i1", short, base.Add(30*time.Second))
+	if rows := weighed.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false); len(rows) != 1 || rows[0].GetAwakeReason() != "pausable" {
+		t.Fatalf("weighed rows = %+v, want pausable", rows)
+	}
+	if len(m.reasons) != 0 {
+		t.Fatalf("reason tallies left after take: %v", m.reasons)
+	}
+
+	plain := testResourceMinutes(client)
+	plain.observe("i1", slot(100, 120, 110, 0, 0), base.Add(10*time.Second))
+	if rows := plain.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false); len(rows) != 1 || rows[0].GetAwakeReason() != "" {
+		t.Fatalf("untagged rows = %+v", rows)
+	}
+}
+
 func TestResourceMinutesKeepsOpenMinutes(t *testing.T) {
 	m := testResourceMinutes(&fakeResourceMinutesClient{})
 	base := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)

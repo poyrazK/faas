@@ -8081,6 +8081,7 @@ type InstanceResourceMinute struct {
 	CpuMs              int64
 	CpuPeakMillicores  int32
 	CpuLimitMillicores int32
+	AwakeReason        string
 }
 
 // Per-instance route activity per minute; written by apid from gateways, swept by meterd (ADR-20261121170000).
