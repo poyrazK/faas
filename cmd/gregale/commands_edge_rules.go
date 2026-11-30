@@ -1155,9 +1155,40 @@ func cmdEdgeRulesUpdate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	var rule *api.EdgeRuleResponse
 	if *ruleApp != "" {
-		if err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp); err != nil {
+		r, err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp)
+		if err != nil {
 			return printErr("Could not update edge rule", err)
+		}
+		rule = &r
+	}
+	if req.Action != nil && *kind == "waf" {
+		// The other WAF settings are kept: merge the flags given into the
+		// stored action rather than rebuild it from defaults.
+		if rule == nil {
+			r, err := client.GetEdgeRule(context.Background(), id)
+			if err != nil {
+				return printErr("Could not update edge rule", err)
+			}
+			rule = &r
+		}
+		if rule.Kind != "waf" {
+			return printErr("Invalid --kind", fmt.Errorf("edge rule %s is kind=%s; --kind waf cannot change a rule's kind", id, rule.Kind))
+		}
+		{
+			merged, err := mergeEdgeRuleWAFAction(rule.Action, edgeRuleActionInputs{
+				WAFMode:             *wafFlags.mode,
+				WAFParanoiaLevel:    *wafFlags.paranoiaLevel,
+				WAFAnomalyThreshold: *wafFlags.anomalyThreshold,
+				WAFExcludeRules:     *wafFlags.excludeRules,
+				WAFGraphQLPaths:     *wafFlags.graphqlPaths,
+				WAFInspectBodyBytes: *wafFlags.inspectBodyBytes,
+			}, visited)
+			if err != nil {
+				return printErr("Invalid flags for --kind=waf", err)
+			}
+			req.Action = &merged
 		}
 	}
 	out, err := client.UpdateEdgeRule(context.Background(), id, req)
@@ -2075,17 +2106,17 @@ func edgeRulePenaltyFromFlags(forDur time.Duration, after int, within time.Durat
 
 // checkEdgeRuleApp refuses an update whose --app is not the app that owns
 // rule id.
-func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) error {
+func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) (api.EdgeRuleResponse, error) {
 	rule, err := client.GetEdgeRule(ctx, id)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	app, err := client.GetApp(ctx, slug)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	if rule.AppID != app.ID {
-		return fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
+		return rule, fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
 	}
-	return nil
+	return rule, nil
 }
