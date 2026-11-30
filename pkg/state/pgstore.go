@@ -6346,6 +6346,11 @@ func (s *PgStore) ApplyProjectPlan(
 				NotAllowed: true,
 			}
 		}
+		for _, cron := range crons {
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return Project{}, nil, nil, err
+			}
+		}
 		// The allowance is the project's billing subject's
 		// (ADR-202610171904), counted under its quota lock.
 		subject, err := cronQuotaSubjectTx(ctx, tx, project.AccountID, mustPgUUID(project.OrgID))

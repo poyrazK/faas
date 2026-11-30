@@ -394,12 +394,11 @@ func TestScanProject_MultiTierFixture_DuplicateSlugsBlocked(t *testing.T) {
 	}
 }
 
-// TestScanProject_FreePlan_CronNotAllowed pins the Free-plan
-// cron gate: the same fixture must surface can_apply=false and
-// crons_not_allowed=true because the Free plan has CronLimitPerAccount=0
-// (per pkg/api/limits.go PlanFree). The app-count check stays
-// under cap (5/1), so the only failing axis is the cron gate.
-func TestScanProject_FreePlan_CronNotAllowed(t *testing.T) {
+// TestScanProject_FreePlan_CannotApply pins the Free-plan gate: the same
+// fixture must surface can_apply=false. Free has one hourly cron
+// (ADR-20261130160000), so crons_not_allowed stays false; the fixture's
+// apps are over Free's one deployed app.
+func TestScanProject_FreePlan_CannotApply(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	if pool == nil {
 		return
@@ -419,8 +418,8 @@ func TestScanProject_FreePlan_CronNotAllowed(t *testing.T) {
 	if plan.CanApply {
 		t.Errorf("CanApply = true on Free plan with cron workload; want false")
 	}
-	if !plan.CronsNotAllowed {
-		t.Errorf("CronsNotAllowed = false on Free plan; want true (CronLimitPerAccount=0)")
+	if plan.CronsNotAllowed {
+		t.Errorf("CronsNotAllowed = true on Free plan; Free has one cron (ADR-20261130160000)")
 	}
 	// Workloads still discovered (the scan path runs regardless of
 	// quota) — the gate is on apply, not scan.

@@ -1656,7 +1656,7 @@ func TestPlanTriggerLimits(t *testing.T) {
 		plan                    Plan
 		wantPerApp, wantPerAcct int
 	}{
-		{PlanFree, 1, 1},
+		{PlanFree, 0, 0},
 		{PlanHobby, 2, 10},
 		{PlanPro, 10, 50},
 		{PlanScale, 50, 200},
@@ -3234,7 +3234,7 @@ func TestPlanConsumerKeysLimits(t *testing.T) {
 		wantPerApp  int
 		wantPerAcct int
 	}{
-		{PlanFree, 1, 1},
+		{PlanFree, 0, 0},
 		{PlanHobby, 100, 250},
 		{PlanPro, 100, 2500},
 		{PlanScale, 1000, 25000},
