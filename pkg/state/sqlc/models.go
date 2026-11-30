@@ -18011,6 +18011,7 @@ type StoredWorkflow struct {
 	TestSuite        []byte
 	TestReport       []byte
 	EnvironmentID    pgtype.UUID
+	EnvironmentKey   pgtype.UUID
 }
 
 type StoredWorkflowFailureGuard struct {
@@ -18046,22 +18047,24 @@ type StoredWorkflowFailurePolicy struct {
 }
 
 type StoredWorkflowLiveBaselinePromotion struct {
-	PromotionID  pgtype.UUID
-	AppID        pgtype.UUID
-	Name         string
-	BaselineName string
-	Revision     int64
-	SuiteID      pgtype.UUID
-	Receipt      []byte
-	PromotedAt   pgtype.Timestamptz
+	PromotionID    pgtype.UUID
+	AppID          pgtype.UUID
+	Name           string
+	BaselineName   string
+	Revision       int64
+	SuiteID        pgtype.UUID
+	Receipt        []byte
+	PromotedAt     pgtype.Timestamptz
+	EnvironmentKey pgtype.UUID
 }
 
 type StoredWorkflowLiveBaselineRetirement struct {
-	RetirementID pgtype.UUID
-	AppID        pgtype.UUID
-	Name         string
-	BaselineName string
-	Receipt      []byte
+	RetirementID   pgtype.UUID
+	AppID          pgtype.UUID
+	Name           string
+	BaselineName   string
+	Receipt        []byte
+	EnvironmentKey pgtype.UUID
 }
 
 type StoredWorkflowLiveSuite struct {
@@ -18075,6 +18078,7 @@ type StoredWorkflowLiveSuite struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	Managed          bool
+	EnvironmentKey   pgtype.UUID
 }
 
 type StoredWorkflowLiveVerification struct {
@@ -18091,6 +18095,7 @@ type StoredWorkflowLiveVerification struct {
 	RequestFingerprint []byte
 	Report             []byte
 	CreatedAt          pgtype.Timestamptz
+	EnvironmentKey     pgtype.UUID
 }
 
 type StoredWorkflowPublishPolicy struct {
@@ -18121,6 +18126,7 @@ type StoredWorkflowRevision struct {
 	PublishedByApiKeyID  pgtype.UUID
 	CheckEvidence        []byte
 	EnvironmentID        pgtype.UUID
+	EnvironmentKey       pgtype.UUID
 }
 
 type StripePushDedupe struct {

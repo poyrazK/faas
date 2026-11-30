@@ -1,4 +1,4 @@
--- filename: 20261129213403300_resolve_duplicate_variable_keys.sql
+-- filename: 20261130013518300_resolve_duplicate_variable_keys.sql
 --
 -- ADR-20261128195037 §1.3: a key holds one kind per scope. Before this rule
 -- the same key could be both a plain variable (app_envs) and a sealed secret
