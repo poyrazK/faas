@@ -2255,6 +2255,14 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
+	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
+		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.Warn("read early canary cache check", "deployment", d.ID, "err", err)
+		}
+		response.CanaryCachePreflight = preflight
+	}
 	if store, ok := s.store.(state.DeploymentConfigurationStore); ok {
 		configuration, err := store.DeploymentConfiguration(r.Context(), acct.ID, d.ID)
 		if errors.Is(err, state.ErrNotFound) {

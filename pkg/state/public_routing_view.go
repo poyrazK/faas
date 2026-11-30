@@ -24,7 +24,9 @@ type PublicRoutingViewKey struct{ AppID, AccountID, ProjectID, Scope string }
 // release graph of an ordinary request, and what host, revision and release
 // pins check (ADR-20261028095914). A view exists only for a verified owner.
 type PublicRoutingView struct {
-	Weights []ServiceDeploymentWeight
+	CacheStageID       string
+	CacheStageRevision int64
+	Weights            []ServiceDeploymentWeight
 	// Lane is the scope a production-lane roster came from, as
 	// PublicProductionDeploymentWeights reports it; "" for a scoped roster.
 	Lane string
@@ -272,7 +274,8 @@ func (v publicRoutingViewRows) result(key PublicRoutingViewKey) PublicRoutingVie
 	if !ok || pgUUIDString(owner.AccountID) != key.AccountID || pgUUIDString(owner.ProjectID) != key.ProjectID {
 		return PublicRoutingViewResult{Err: ErrNotFound}
 	}
-	view := PublicRoutingView{RevisionPins: owner.RevisionPins, RevisionPinsKnown: owner.RevisionPinTtlValid}
+	view := PublicRoutingView{RevisionPins: owner.RevisionPins, RevisionPinsKnown: owner.RevisionPinTtlValid,
+		CacheStageID: pgUUIDString(owner.EdgeStageID), CacheStageRevision: owner.CacheStageRevision.Int64}
 	var err error
 	if view.Weights, view.Lane, err = v.roster(key); err != nil {
 		return PublicRoutingViewResult{Err: err}

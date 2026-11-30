@@ -38,6 +38,33 @@
     "kind": "account_identity"
   },
   {
+    "table": "response_cache_check_grants",
+    "columns": [
+      "digest",
+      "expires_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_wake_refill_observations",
+    "columns": [
+      "fresh_until",
+      "observed_at",
+      "outcome",
+      "rule_id",
+      "wake_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_wake_refills",
+    "columns": [
+      "instance_id",
+      "wake_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "unclaimed_accounts",
     "columns": [
       "account_id",
@@ -8749,6 +8776,9 @@
       "policy_snapshot",
       "rate_counter_mode",
       "reported_at",
+      "response_cache_group_publication_boot",
+      "response_cache_prepared_publication_boot",
+      "response_cache_publication_boot",
       "retry_backend_id",
       "retry_counter_mode",
       "retry_enabled",
@@ -19788,11 +19818,157 @@
     "kind": "account_identity"
   },
   {
+    "table": "canary_cache_preparations",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "checks_passed_at",
+      "cutover_at",
+      "deployment_id",
+      "detail",
+      "first_held_at",
+      "fresh_until",
+      "held_at",
+      "lease_until",
+      "plan_updated_at",
+      "policy",
+      "prestaged",
+      "ready_at",
+      "recovery_action",
+      "recovery_actor",
+      "recovery_at",
+      "requested_at",
+      "stage_id",
+      "state",
+      "step"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "canary_cache_preflights",
+    "columns": [
+      "attempt_id",
+      "attempts",
+      "deployment_id",
+      "lease_until",
+      "plan_updated_at",
+      "result",
+      "retry_at",
+      "started_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_deploy_plans",
+    "columns": [
+      "allow_wake",
+      "app_id",
+      "canary_preparation_policy",
+      "host",
+      "notification_channel_ids",
+      "refill_after_wake",
+      "retain_previous",
+      "routes",
+      "updated_at",
+      "wake_refill_controls",
+      "wake_refill_enabled_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_preparation_gateways",
+    "columns": [
+      "boot_id",
+      "generation",
+      "node_name",
+      "preparation_id",
+      "stage_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_preparations",
+    "columns": [
+      "app_id",
+      "baseline_revision",
+      "cutover_at",
+      "deployment_id",
+      "edge_attempt_id",
+      "edge_stage_id",
+      "expires_at",
+      "id",
+      "payload",
+      "plan_updated_at",
+      "prepared_at",
+      "promotion_only",
+      "publication_id",
+      "scheduled_release_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publication_gateways",
+    "columns": [
+      "boot_id",
+      "generation",
+      "node_name",
+      "publication_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publication_undo",
+    "columns": [
+      "payload",
+      "publication_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publications",
+    "columns": [
+      "additional_routes",
+      "allow_wake",
+      "app_id",
+      "baseline_revision",
+      "confirmed_at",
+      "created_at",
+      "cutover_at",
+      "deploy_plan_updated_at",
+      "expected_release_id",
+      "failed_path",
+      "fresh_until",
+      "host",
+      "id",
+      "lease_until",
+      "next_attempt_at",
+      "observed_release_id",
+      "payload",
+      "published_at",
+      "reason",
+      "request_path",
+      "restored_from",
+      "retain_until",
+      "retry_of",
+      "revision",
+      "rollback_operation_id",
+      "rule_id",
+      "rule_updated_at",
+      "state",
+      "target_deployment_id",
+      "undo_of",
+      "woke_app"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_purge_change_log",
     "columns": [
       "app_id",
       "created_at",
       "id",
+      "is_publication",
       "path_glob",
       "tag"
     ],
@@ -22194,6 +22370,18 @@
     "columns": [
       "account_id",
       "app_id",
+      "cache_candidate_start",
+      "cache_candidate_start_detail",
+      "cache_claim_id",
+      "cache_claim_until",
+      "cache_cutover_delay_reason",
+      "cache_detail",
+      "cache_failure_policy",
+      "cache_outcome",
+      "cache_plan_version",
+      "cache_prestage_attempt_id",
+      "cache_start_candidate",
+      "cache_used_prestage",
       "canary",
       "created_at",
       "deployment_id",

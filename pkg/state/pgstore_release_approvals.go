@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,9 @@ func releaseApprovalEventFromRow(r sqlc.ReleaseApprovalEvent) ReleaseApprovalEve
 		Payload: json.RawMessage(r.Payload), State: r.State, Attempts: int(r.Attempts),
 		NextAttemptAt: r.NextAttemptAt.Time.UTC(), LastError: r.LastError, CreatedAt: r.CreatedAt.Time.UTC(),
 	}
+	if key, ok := strings.CutPrefix(r.Event, "cache_refresh_failed:"); ok {
+		e.CachePublicationID, _, _ = strings.Cut(key, ":")
+	}
 	if r.DeliveredAt.Valid {
 		at := r.DeliveredAt.Time.UTC()
 		e.DeliveredAt = &at
@@ -86,6 +90,14 @@ func (s *PgStore) DueReleaseApprovalEvents(ctx context.Context, now time.Time, l
 		out = append(out, releaseApprovalEventFromRow(r))
 	}
 	return out, nil
+}
+
+func (s *PgStore) ClaimCacheRefreshFailureNotice(ctx context.Context, id string) (bool, error) {
+	claimed, err := sqlc.New().ClaimCacheRefreshFailureNotice(ctx, s.pool, mustPgUUID(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return claimed, err
 }
 
 func (s *PgStore) FinishReleaseApprovalEvent(ctx context.Context, id string, attempt ReleaseApprovalEventAttempt) error {
