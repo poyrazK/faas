@@ -39,6 +39,18 @@ func TestAuthLegacySetReplacesSecretsAndOffRemovesThem(t *testing.T) {
 	}
 }
 
+func TestAuthLegacyOffWhenAlreadyOffDoesNotRestart(t *testing.T) {
+	resetJSONEnv(t)
+	_, removed, restarts := authSettingsWorld(t, []string{"AUTH_SITE_URL"}, nil)
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"legacy", "off", "shop-auth"}); code != 0 {
+		t.Fatalf("off = %d\n%s", code, out.String())
+	}
+	if len(*removed) != 0 || *restarts != 0 || !strings.Contains(out.String(), "nothing to change") {
+		t.Fatalf("removed = %v restarts = %d\n%s", *removed, *restarts, out.String())
+	}
+}
+
 func slicesContain(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {

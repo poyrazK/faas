@@ -1814,6 +1814,8 @@ How the import maps them:
   `Billing Lead` becomes `billing_lead`. `--dry-run` lists the roles used.
   Define any your app lacks in its authorization config first. A role the
   app does not define becomes `member`, and is counted.
+- **Size.** An organization brings at most 500 members, the team page's
+  limit; a larger one is skipped as `too_many_members`.
 - **Owners.** Every organization needs an owner. Clerk's admins become
   owners; for Auth0, name the role whose members become owners with
   `--owner-role ROLE`. Organizations left without an owner are listed.

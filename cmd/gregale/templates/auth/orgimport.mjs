@@ -56,10 +56,19 @@ export async function importOrgs(pool, orgs) {
       await client.query('BEGIN')
       const inserted = await client.query('INSERT INTO gregale_auth.organizations (id, slug, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING RETURNING id', [org.id, org.slug, org.name])
       const { rows: [counts] } = await client.query(membersSQL, [org.id, JSON.stringify(org.members)])
-      // Owner-only actions need an owner; one left without is reported.
-      const { rows: [owned] } = await client.query(`SELECT EXISTS (SELECT 1 FROM gregale_auth.memberships WHERE org_id = $1 AND role = 'owner') AS owned`, [org.id])
+      // Owner-only actions need an owner; one left without is reported. An
+      // organization past the team page's member limit could not be
+      // managed there, so it is not imported (members added to one already
+      // here count too).
+      const { rows: [after] } = await client.query(`SELECT EXISTS (SELECT 1 FROM gregale_auth.memberships WHERE org_id = $1 AND role = 'owner') AS owned,
+        (SELECT count(*) FROM gregale_auth.memberships WHERE org_id = $1)::int AS members`, [org.id])
+      if (after?.members > limits.teamMembers) {
+        await client.query('ROLLBACK')
+        result.skipped.push({ index, code: 'too_many_members' })
+        continue
+      }
       await client.query('COMMIT')
-      if (!owned?.owned) result.without_owner.push(index)
+      if (!after?.owned) result.without_owner.push(index)
       if (inserted.rowCount > 0) result.created++
       else result.existing++
       result.members.added += counts.added

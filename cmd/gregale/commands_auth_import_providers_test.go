@@ -2,6 +2,8 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const testBcrypt = "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
@@ -224,12 +227,14 @@ func TestAuthImportValidatesLegacyPasswords(t *testing.T) {
 		`{"email":"d@example.test","password_hash":"` + testBcrypt + `","legacy_password":{"hasher":"md5","digest":"5f4dcc3b5aa765d61d8327deb882cf99"}}`,
 		`{"email":"e@example.test","password_at_provider":true}`,
 		`{"email":"f@example.test","identities":[{"provider":"google","provider_id":"1","email":"bad"}]}`,
+		`{"email":"g@example.test","identities":[{"provider":"google","provider_id":"7"}]}`,
+		`{"email":"h@example.test","identities":[{"provider":"google","provider_id":"7"}]}`,
 	}, "\n"))
 	out := captureAuthStdout(t)
 	if code := main.CmdAuth([]string{"import", "shop-auth", "--file", path, "--dry-run"}); code != 1 {
 		t.Fatalf("dry run = %d", code)
 	}
-	for _, want := range []string{"would be imported", "record 2: unsupported_legacy_hasher", "record 3: invalid_legacy_password", "record 4: conflicting_password", "record 5: missing_legacy_provider", "record 6: invalid_identities"} {
+	for _, want := range []string{"would be imported", "record 2: unsupported_legacy_hasher", "record 3: invalid_legacy_password", "record 4: conflicting_password", "record 5: missing_legacy_provider", "record 6: invalid_identities", "record 8: duplicate_in_file"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
@@ -354,5 +359,72 @@ func TestAuthLegacyDigestErrorMirrorsTheAuthApp(t *testing.T) {
 		if got := main.AuthLegacyDigestError(tc.hasher, tc.digest); got != tc.want {
 			t.Errorf("%s %q = %q, want %q", tc.hasher, tc.digest, got, tc.want)
 		}
+	}
+}
+
+func TestAuthImportFromAuth0UsesALinkedDatabaseAccount(t *testing.T) {
+	users := fakeAuthImport(t)
+	// A Google primary with a linked database account: the password, and
+	// the remote check, belong to auth0|abc.
+	path := writeImportFile(t, "auth0.ndjson", strings.Join([]string{
+		`{"user_id":"google-oauth2|123","email":"g@example.test","email_verified":true,"identities":[{"provider":"google-oauth2","user_id":"123"},{"provider":"auth0","user_id":"abc"}]}`,
+		`{"user_id":"google-oauth2|456","email":"h@example.test","identities":[{"provider":"google-oauth2","user_id":"456"},{"provider":"auth0","user_id":"def"}]}`,
+	}, "\n"))
+	hashes := writeImportFile(t, "hashes.ndjson", `{"_id":{"$oid":"abc"},"email":"other@example.test","passwordHash":"`+testBcrypt+`"}`)
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--hashes", hashes, "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("import = %d\n%s", code, out.String())
+	}
+	first, second := (*users)[0], (*users)[1]
+	if first["password_hash"] != testBcrypt || first["app_metadata"].(map[string]any)["legacy_password_id"] != "auth0|abc" || first["id"] != importID("auth0", "google-oauth2|123") {
+		t.Fatalf("first = %v", first)
+	}
+	if second["password_at_provider"] != true || second["app_metadata"].(map[string]any)["legacy_password_id"] != "auth0|def" {
+		t.Fatalf("second = %v", second)
+	}
+}
+
+func TestAuthImportOrgsSplitsBatchesUnderTheBodyLimit(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	var sizes []int
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			Organizations []json.RawMessage `json:"organizations"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		if len(raw) > api.AuthAdminBodyBytes {
+			t.Errorf("a request of %d bytes", len(raw))
+		}
+		sizes = append(sizes, len(body.Organizations))
+		recorder := httptest.NewRecorder()
+		main.WriteJSONTest(recorder, map[string]any{"created": len(body.Organizations), "existing": 0, "skipped": []any{}, "members": map[string]any{"added": 0, "missing": 0, "defaulted_role": 0}, "without_owner": []any{}})
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldStdin := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldStdin })
+	var orgs []string
+	for i := range 40 {
+		var members []string
+		for j := range api.AuthOrgImportMembersMax {
+			members = append(members, fmt.Sprintf(`{"role":"org:admin","public_user_data":{"user_id":"user_%d_%d"}}`, i, j))
+		}
+		orgs = append(orgs, fmt.Sprintf(`{"id":"org_%d","name":"Org %d","slug":"org-%d","memberships":[%s]}`, i, i, i, strings.Join(members, ",")))
+	}
+	path := writeImportFile(t, "orgs.json", "["+strings.Join(orgs, ",")+"]")
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "clerk", "--file", path, "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("import-orgs = %d\n%s", code, out.String())
+	}
+	total := 0
+	for _, size := range sizes {
+		total += size
+	}
+	if len(sizes) < 2 || total != 40 {
+		t.Fatalf("batches = %v", sizes)
 	}
 }

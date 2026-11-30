@@ -174,7 +174,7 @@ async function listen(server) {
 }
 
 // The fake GoTrue accepts "set" once the legacy check has stored it.
-async function harness(t, { captcha = false, confirmed = true } = {}) {
+async function harness(t, { captcha = false, confirmed = true, busy = false } = {}) {
   const state = { stored: null, tokens: 0 }
   const upstream = http.createServer((req, res) => {
     let body = ''
@@ -190,6 +190,7 @@ async function harness(t, { captcha = false, confirmed = true } = {}) {
   })
   const legacy = { async check(subject, given) {
     if (subject !== 'email:ann@example.com' || given !== password) return null
+    if (busy) return { busy: true }
     state.stored = given
     return { source: 'digest', user: { id, email: 'ann@example.com', email_confirmed: confirmed } }
   } }
@@ -225,6 +226,14 @@ test('with a CAPTCHA the session is minted rather than asked for again', async t
   assert.equal((await response.json()).access_token, 'minted')
   assert.equal(state.tokens, 1)
   assert.ok(budgets.passwordAccount)
+})
+
+test('a check refused for load answers a rate limit, not a wrong password', async t => {
+  const { base, attempts } = await harness(t, { busy: true })
+  const response = await signIn(base, { email: 'ann@example.com', password })
+  assert.equal(response.status, 429)
+  assert.equal((await response.json()).error_code, 'over_request_rate_limit')
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0), 0)
 })
 
 test('a request naming the password twice is not checked against the legacy one', async t => {
@@ -305,7 +314,7 @@ test('digest checks past the concurrency limit are refused, not queued', async (
   const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'pbkdf2_sha256', digest }
   const legacy = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin })
   const checks = await Promise.all(Array.from({ length: limits.legacyChecksConcurrent + 1 }, () => legacy.check('email:ann@example.com', password, '203.0.113.7')))
-  assert.deepEqual(checks.map(c => c?.source ?? null), [...Array(limits.legacyChecksConcurrent).fill('digest'), null])
+  assert.deepEqual(checks.map(c => c?.source ?? (c?.busy ? 'busy' : null)), [...Array(limits.legacyChecksConcurrent).fill('digest'), 'busy'])
   // Once they finish, a check goes ahead again.
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
 })
@@ -313,11 +322,11 @@ test('digest checks past the concurrency limit are refused, not queued', async (
 test('a password set while the check ran is not replaced, and apps with nothing imported skip the lookup', async () => {
   const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'md5', digest: createHash('md5').update(password).digest('hex') }
   // The user set a password (a reset link) while the check ran: the row's
-  // placeholder no longer matches.
+  // placeholder no longer matches. It is settled: GoTrue is asked again.
   const queries = []
   const pool = { query: async sql => { queries.push(sql); return { rows: sql.includes('l.placeholder = coalesce') && !sql.includes('lower(u.email)') ? [] : [row] } } }
   const goTrue = fakeAdmin()
-  assert.equal(await createLegacySignIn({ pool, admin: goTrue.admin }).check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.deepEqual(await createLegacySignIn({ pool, admin: goTrue.admin }).check('email:ann@example.com', password, '203.0.113.7'), { settled: true })
   assert.equal(goTrue.calls.length, 0)
 
   // Nothing imported: one probe, then no lookups until it is a minute old.

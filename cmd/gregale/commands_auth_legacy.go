@@ -168,6 +168,13 @@ func applyAuthLegacy(ctx context.Context, client *api.Client, app api.AppRespons
 			unset = append(unset, secret.Key)
 		}
 	}
+	if set == nil && len(unset) == 0 {
+		if jsonOutput {
+			return jsonOut(writeJSON(map[string]any{"app": app.Slug, "enabled": false, "changed": false}))
+		}
+		PrintOK(osStdout, "%s does not check passwords with an old provider; nothing to change", app.Slug)
+		return 0
+	}
 	if err := applyAuthSecrets(ctx, client, app.Slug, scope, set, unset); err != nil {
 		return printErr("Could not update legacy sign-in", err)
 	}

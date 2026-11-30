@@ -194,7 +194,7 @@ export async function legacyUser(pool, subject) {
   const kind = subject.slice(0, split), value = subject.slice(split + 1)
   if (kind !== 'email' && kind !== 'phone') return null
   const { rows } = await pool.query(`SELECT u.id, u.email, u.email_confirmed_at IS NOT NULL AS email_confirmed,
-      u.raw_app_meta_data->>'legacy_provider' AS provider, u.raw_app_meta_data->>'legacy_id' AS legacy_id, l.hasher, l.digest
+      u.raw_app_meta_data->>'legacy_provider' AS provider, coalesce(u.raw_app_meta_data->>'legacy_password_id', u.raw_app_meta_data->>'legacy_id') AS legacy_id, l.hasher, l.digest
     FROM auth.users u JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id AND l.placeholder = coalesce(u.encrypted_password, '')
     WHERE CASE WHEN $1 = 'email' THEN lower(u.email) = $2 ELSE u.phone = $2 END
       AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
@@ -205,19 +205,21 @@ export async function legacyUser(pool, subject) {
 }
 
 // createLegacySignIn returns check(subject, password, address), which
-// reports how the password was confirmed ('digest' or 'provider') after
-// setting it, or null when it was not.
+// reports how the password was confirmed ({ source: 'digest' | 'provider',
+// user }) after setting it, { busy } when too many checks run, { settled }
+// when the password was set meanwhile, or null when it did not match.
 export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImpl = globalThis.fetch, now = () => new Date() }) {
   // Digest checks run on Node's small shared threadpool (PBKDF2, scrypt):
   // at most legacyChecksConcurrent at once, and one past that is refused
   // as a wrong password rather than queued behind the others.
   let checking = 0
-  // Most apps never imported anyone: whether any legacy row exists is
-  // looked up at most once a minute, so a wrong password costs no join.
+  // Most apps never imported anyone: "no legacy rows" is kept for five
+  // seconds, so a wrong password costs no join and a fresh import is seen
+  // almost at once. Rows found are not cached.
   let pending = { any: true, at: -Infinity }
   const anyPending = async () => {
     const at = now().getTime()
-    if (at - pending.at >= 60000) {
+    if (pending.any || at - pending.at >= 5000) {
       const { rows } = await pool.query('SELECT 1 FROM gregale_auth.legacy_passwords LIMIT 1')
       pending = { any: rows.length > 0, at }
     }
@@ -226,7 +228,7 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
   const checkDigest = async (hasher, digest, password) => {
     if (checking >= limits.legacyChecksConcurrent) {
       console.error(JSON.stringify({ level: 'warning', event: 'legacy_check_busy' }))
-      return false
+      return 'busy'
     }
     checking++
     try { return await verifyLegacyPassword(hasher, digest, password) } finally { checking-- }
@@ -239,7 +241,9 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
       if (!user) return null
       let source = null
       if (user.hasher) {
-        if (await checkDigest(user.hasher, user.digest, password)) source = 'digest'
+        const matched = await checkDigest(user.hasher, user.digest, password)
+        if (matched === 'busy') return { busy: true }
+        if (matched) source = 'digest'
       } else if (config && now() < config.until && user.provider === config.provider) {
         try {
           if (await verifyRemote(config, user, password, address, fetchImpl)) source = 'provider'
@@ -250,7 +254,10 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
       if (source === null) return null
       // The check may have waited on the old provider: a password the user
       // set meanwhile (a reset link) must not be replaced by the old one.
-      if (!await stillPending(pool, user.id)) return null
+      // (A reset finishing between this and the PUT below can still lose;
+      // GoTrue offers no conditional update.) A concurrent sign-in that set
+      // it first is settled: GoTrue is asked again.
+      if (!await stillPending(pool, user.id)) return { settled: true }
       // GoTrue applies the app's password policy; a password it refuses
       // stays unset, and the user resets it instead.
       const updated = await admin('PUT', `/admin/users/${user.id}`, { password })

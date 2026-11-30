@@ -419,6 +419,12 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
   const password = passwords[0][1]
   const upgraded = await legacy.check(subject, password, address)
   if (!upgraded) return null
+  // Too many checks at once: a rate limit to retry, not a wrong password.
+  if (upgraded.busy) {
+    const answer = { code: 429, error_code: 'over_request_rate_limit', msg: 'Too many sign-ins right now. Try again in a moment.' }
+    return { status: 429, answer, payload: Buffer.from(JSON.stringify(answer)) }
+  }
+  if (upgraded.settled) return captcha ? null : retry()
   if (!captcha) return retry()
   const session = await legacySession(goTrue, upgraded.user)
   if (session) return { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) }

@@ -860,6 +860,13 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	if id != "" {
 		keys = append(keys, "id:"+strings.ToLower(id))
 	}
+	// A social sign-in belongs to one user, as the Auth app checks.
+	var identities []map[string]string
+	if json.Unmarshal(record["identities"], &identities) == nil {
+		for _, identity := range identities {
+			keys = append(keys, "identity:"+identity["provider"]+":"+identity["provider_id"])
+		}
+	}
 	for _, key := range keys {
 		if seen[key] {
 			return "duplicate_in_file"

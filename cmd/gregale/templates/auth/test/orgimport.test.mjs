@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { importOrgs, orgImportRecord } from '../orgimport.mjs'
+import { limits } from '../config.mjs'
 
 const org = '0b0b0b0b-1111-5222-8333-444444444444'
 const ann = '11111111-2222-4333-8444-555555555555'
@@ -47,4 +48,19 @@ test('creates organizations with their members and counts what it could not plac
   exists = false
   const other = '11111111-2222-4333-8444-888888888888'
   assert.deepEqual((await importOrgs(pool, [{ id: org, slug: 'acme', name: 'A' }, { id: other, slug: org, name: 'B' }])).skipped, [])
+})
+
+test('an organization past the team page member limit is not imported', async () => {
+  const statements = []
+  const pool = fakePool(sql => {
+    statements.push(sql.trim().split(/\s+/)[0])
+    if (sql.startsWith('INSERT INTO gregale_auth.organizations')) return { rowCount: 1, rows: [] }
+    if (sql.startsWith('WITH m AS')) return { rows: [{ given: 1, found: 1, defaulted: 0, added: 1 }] }
+    if (sql.includes("role = 'owner'")) return { rows: [{ owned: true, members: limits.teamMembers + 1 }] }
+    return { rows: [] }
+  })
+  const result = await importOrgs(pool, [{ id: org, slug: 'acme', name: 'Acme', members: [] }])
+  assert.deepEqual([result.created, result.skipped], [0, [{ index: 0, code: 'too_many_members' }]])
+  assert.equal(statements.includes('COMMIT'), false)
+  assert.equal(statements.at(-1), 'ROLLBACK')
 })

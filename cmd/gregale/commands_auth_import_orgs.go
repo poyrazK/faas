@@ -293,8 +293,7 @@ func importAuthOrgBatches(origin, key string, orgs []authImportOrg, result *auth
 	// The Auth app reports the organizations left without an owner after
 	// the import, which replaces the file's own count.
 	result.WithoutOwner = []int{}
-	for start := 0; start < len(orgs); start += api.AuthImportBatch {
-		batch := orgs[start:min(start+api.AuthImportBatch, len(orgs))]
+	for _, batch := range authImportOrgBatches(orgs) {
 		var response struct {
 			Created  int `json:"created"`
 			Existing int `json:"existing"`
@@ -341,6 +340,28 @@ func authImportRecordList(records []int) string {
 		parts = append(parts, "…")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// authImportOrgBatches splits organizations into requests of at most
+// AuthImportBatch organizations that fit the Auth app's admin body limit.
+func authImportOrgBatches(orgs []authImportOrg) [][]authImportOrg {
+	const envelope = 4096
+	var batches [][]authImportOrg
+	var batch []authImportOrg
+	size := 0
+	for _, org := range orgs {
+		raw, _ := json.Marshal(org)
+		if len(batch) > 0 && (len(batch) == api.AuthImportBatch || size+len(raw) > api.AuthAdminBodyBytes-envelope) {
+			batches = append(batches, batch)
+			batch, size = nil, 0
+		}
+		batch = append(batch, org)
+		size += len(raw) + 1
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches
 }
 
 func writeAuthImportOrgsMap(path, provider string, orgs []authImportOrg) error {

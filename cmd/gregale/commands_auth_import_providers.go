@@ -263,7 +263,22 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		}
 		u.email, u.emailOK = strings.TrimSpace(row.Email), row.EmailVerified
 		u.setPhone(row.PhoneNumber, row.PhoneVerified)
-		u.passwordAtProvider = strings.HasPrefix(row.UserID, "auth0|")
+		// The user's database (password) account: the primary one, or one
+		// linked to a social primary. Its hash and its remote check go by
+		// that id, kept as legacy_password_id when it is not the primary.
+		database := ""
+		if strings.HasPrefix(row.UserID, "auth0|") {
+			database = row.UserID
+		}
+		for _, identity := range row.Identities {
+			if id, ok := auth0IdentityID(identity.UserID); ok && identity.Provider == "auth0" && database == "" {
+				database = "auth0|" + id
+			}
+		}
+		u.passwordAtProvider = database != ""
+		if database != "" && database != row.UserID {
+			u.appMeta["legacy_password_id"] = database
+		}
 		for key, value := range row.UserMetadata {
 			u.userMeta[key] = value
 		}
@@ -279,6 +294,8 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		// the same email is another Auth0 account and must not get its hash.
 		if hash, ok := hashes[row.UserID]; ok {
 			u.setHash(hash, "auth0")
+		} else if hash, ok := hashes[database]; ok && database != "" {
+			u.setHash(hash, "auth0")
 		} else if hash, ok := hashes["email:"+strings.ToLower(u.email)]; ok && u.email != "" && u.passwordAtProvider {
 			u.setHash(hash, "auth0")
 		}
@@ -290,19 +307,26 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 
 // convertAuth0Identities links the social sign-ins an Auth0 user has: its
 // identities, or, when the export left them out, the one its user_id names.
+// auth0IdentityID reads an Auth0 identity's user_id, a string or a number.
+func auth0IdentityID(raw json.RawMessage) (string, bool) {
+	var id string
+	if json.Unmarshal(raw, &id) == nil {
+		return id, id != ""
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) != nil {
+		return "", false
+	}
+	return number.String(), true
+}
+
 func convertAuth0Identities(u *authImportUser, row auth0ExportUser) {
 	type identity struct{ provider, id string }
 	var found []identity
 	for _, raw := range row.Identities {
-		var id string
-		if json.Unmarshal(raw.UserID, &id) != nil {
-			var number json.Number
-			if json.Unmarshal(raw.UserID, &number) != nil {
-				continue
-			}
-			id = number.String()
+		if id, ok := auth0IdentityID(raw.UserID); ok {
+			found = append(found, identity{raw.Provider, id})
 		}
-		found = append(found, identity{raw.Provider, id})
 	}
 	if len(found) == 0 {
 		provider, id, _ := strings.Cut(row.UserID, "|")

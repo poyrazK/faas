@@ -6152,6 +6152,7 @@ var cliCommands = []cliCommand{
 			{Name: "import-orgs", Short: "Import Auth0 or Clerk organizations with their members and roles", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "from", Value: "auth0|clerk", Req: true, Short: "the export's provider"},
 				{Name: "file", Value: "FILE", Req: true, Short: "organizations with their members (JSON array or JSON Lines)"},
+				{Name: "owner-role", Value: "ROLE|none", Short: "the provider role whose members become owners (default admin for clerk)"},
 				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
 				{Name: "dry-run", Short: "convert and check the file without importing"},
 				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
