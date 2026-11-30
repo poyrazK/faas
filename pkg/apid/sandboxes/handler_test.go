@@ -59,9 +59,11 @@ type fakeStore struct {
 	// profiles are the account's browser profiles, by name.
 	profiles []agentstore.BrowserProfile
 	// threads are browser sessions' threads by session, and apiActions the
-	// HTTP API actions recorded (ADR-20261128180713 §3).
+	// HTTP API actions recorded (ADR-20261128180713 §3); actionErr, when
+	// set, is what recording one returns.
 	threads    map[string]agentstore.SandboxThread
 	apiActions []fakeAPIAction
+	actionErr  error
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
 }

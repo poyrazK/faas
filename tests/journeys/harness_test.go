@@ -641,7 +641,10 @@ func (tg *target) acquireAppSlot(t *testing.T) {
 
 // sharedProbe returns the run's shared v1 probe app, deploying it on first
 // use. Journeys that use it may request it and read its logs, metrics and
-// crons, but must not change its configuration, version or lifecycle.
+// crons, but must not change its configuration, version or lifecycle. The
+// one exception is variables in a non-production scope named for the run
+// (tg.slug), which the journey removes in its cleanup (TestEnvExec):
+// production configuration, and so every other journey's view, is unchanged.
 func (tg *target) sharedProbe(t *testing.T) (slug, base string) {
 	t.Helper()
 	tg.sharedOnce.Do(func() {
