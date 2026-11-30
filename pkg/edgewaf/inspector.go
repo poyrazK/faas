@@ -168,7 +168,7 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 		return 0
 	}
 	start := time.Now()
-	res, err := evaluate(waf, s)
+	res, err := evaluate(waf, graphqlValues(s))
 	took := time.Since(start)
 	elapsed := took.Seconds()
 	if err != nil {

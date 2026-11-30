@@ -540,6 +540,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 		WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 		WAFExcludeRules:                   *wafFlags.excludeRules,
+		WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 		WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 		ChallengeDifficulty:               *challengeFlags.difficulty,
 		ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1120,6 +1121,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 			WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 			WAFExcludeRules:                   *wafFlags.excludeRules,
+			WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 			WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 			ChallengeDifficulty:               *challengeFlags.difficulty,
 			ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1254,6 +1256,7 @@ type edgeRuleActionInputs struct {
 	WAFParanoiaLevel    int
 	WAFAnomalyThreshold int
 	WAFExcludeRules     string
+	WAFGraphQLPaths     string
 	WAFInspectBodyBytes int
 	// challenge (ADR-831 amendments 7 and 8). All optional; zero applies
 	// the default (a fixed difficulty for ChallengeMaxDifficulty).
@@ -1987,7 +1990,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		"on-success-webhook", "on-failure-webhook",
 		"async-max-attempts", "async-retry-base-seconds", "async-retry-max-seconds",
 		"async-retry-jitter-seconds", "async-max-age-seconds",
-		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes",
+		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes", "waf-graphql-paths",
 		"challenge-difficulty", "challenge-pass-ttl", "challenge-max-difficulty",
 		"rewrite-from", "rewrite-to",
 		"redirect-status", "redirect-to", "redirect-header", "template",
