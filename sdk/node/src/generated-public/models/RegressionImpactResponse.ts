@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RegressionImpactRoute } from './RegressionImpactRoute.js';
+/**
+ * Routes affected by a latency regression and how many requests went over budget.
+ */
 export type RegressionImpactResponse = {
   previous_from: string;
   current_from: string;

@@ -245,6 +245,7 @@ from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
 from .api_key_response_approval_categories_item import APIKeyResponseApprovalCategoriesItem
+from .api_key_response_role import APIKeyResponseRole
 from .api_key_response_scopes_item import APIKeyResponseScopesItem
 from .api_key_response_status import APIKeyResponseStatus
 from .api_monetization_funnel_response import APIMonetizationFunnelResponse
@@ -1161,6 +1162,7 @@ from .create_object_storage_compute_binding_request_permission import CreateObje
 from .create_object_upload_route_request import CreateObjectUploadRouteRequest
 from .create_org_api_key_request import CreateOrgAPIKeyRequest
 from .create_org_api_key_request_approval_categories_item import CreateOrgAPIKeyRequestApprovalCategoriesItem
+from .create_org_api_key_request_role import CreateOrgAPIKeyRequestRole
 from .create_org_api_key_request_scopes_item import CreateOrgAPIKeyRequestScopesItem
 from .create_org_object_bucket_body import CreateOrgObjectBucketBody
 from .create_org_request import CreateOrgRequest
@@ -7972,6 +7974,7 @@ __all__ = (
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
     "APIKeyResponseApprovalCategoriesItem",
+    "APIKeyResponseRole",
     "APIKeyResponseScopesItem",
     "APIKeyResponseStatus",
     "APIMonetizationFunnelResponse",
@@ -8867,6 +8870,7 @@ __all__ = (
     "CreateObjectUploadRouteRequest",
     "CreateOrgAPIKeyRequest",
     "CreateOrgAPIKeyRequestApprovalCategoriesItem",
+    "CreateOrgAPIKeyRequestRole",
     "CreateOrgAPIKeyRequestScopesItem",
     "CreateOrgObjectBucketBody",
     "CreateOrgRequest",

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ExecutionPathHistoryStats } from './ExecutionPathHistoryStats.js';
+/**
+ * Requests over the latency budget on one route during a regression.
+ */
 export type RegressionImpactRoute = {
   app: string;
   route: string;
