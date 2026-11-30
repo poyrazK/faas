@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
-import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure } from './logging.mjs'
+import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob } from './logging.mjs'
 import { parseDatabaseTimings, unknownDatabaseTimings } from './database-timing.mjs'
 import { inspect, fingerprint, enrichOpenAPI } from './types.mjs'
 import { openAPI31 } from './openapi31.mjs'
@@ -26,6 +26,7 @@ import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, EmbeddingError } from './embeddings.mjs'
+import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
@@ -49,6 +50,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   const changes = createChangeRelay(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
   // Embeddings (ADR-20261129170000) borrow free engine slots the same way.
   const embedder = createEmbedder(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
+  // Scheduled jobs (ADR-20261130160000) wait for an engine slot like requests.
+  const jobs = createJobs(config, { upstreamPort })
   const transfers = { active: 0 }
   let hooksRequests = 0
   const server = http.createServer(async (req, res) => {
@@ -105,6 +108,19 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (!state) return healthResponse(res, 200, { version: 1, ...embeddings })
       return healthResponse(res, state.publishing === 'retrying' ? 503 : 200, { version: 1, pending: state.pending, failed: state.failed, publishing: state.publishing,
         ...(state.oldestPendingAt ? { oldest_pending_at: state.oldestPendingAt } : {}), ...embeddings })
+    }
+    // A scheduled job's platform cron names a job the owner defined; the
+    // definition, not the request, chooses the function, args and subject.
+    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && req.headers['x-faas-cron'] === 'true') {
+      const parsed = jobRequest(req.url)
+      if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
+      return admitted(req, res, async () => {
+        const answer = await jobs.run(parsed)
+        markJob(res, { name: parsed.name, function: answer.body.function, error: answer.body.error?.code })
+        if (answer.status === 200) return healthResponse(res, 200, answer.body)
+        const { code, ...extra } = answer.body
+        return problem(res, answer.status, code, extra)
+      })
     }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)

@@ -18244,6 +18244,17 @@ const (
 	DataAPIChangeHooksDrainWait        = 45 * time.Second
 	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
 	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
+	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
+	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
+	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
+	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// failed runs over DataAPIJobAlertWindow.
+	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
+	DataAPIJobNameMaxLen   = 32
+	DataAPIJobArgsMaxBytes = 4096
+	DataAPIJobCronTimeout  = 30 * time.Second
+	DataAPIJobAlertWindow  = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation
 	// without workload identity never publishes, and the trigger would

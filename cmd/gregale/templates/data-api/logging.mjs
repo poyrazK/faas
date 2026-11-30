@@ -11,7 +11,8 @@ const codes = new Set(['storage_commit_unknown','storage_sessions_unavailable','
   'data_api_public_read_unsafe', 'data_api_public_rpc_unsafe', 'data_api_change_hooks_off', 'data_api_change_hooks_unavailable', 'data_api_change_hooks_not_production',
   'storage_unavailable', 'storage_busy', 'storage_client_busy', 'storage_backend_unavailable', 'storage_commit_failed', 'storage_forbidden', 'storage_rejected',
   'storage_not_found', 'storage_bucket_not_found', 'storage_invalid_name', 'storage_invalid_content_type', 'storage_invalid_length', 'storage_length_required',
-  'storage_object_too_large', 'storage_range_not_satisfiable'])
+  'storage_object_too_large', 'storage_range_not_satisfiable',
+  'data_api_job_unknown', 'data_api_job_mismatch', 'data_api_job_function_unknown', 'data_api_job_failed'])
 
 // Unavailable codes say the runtime or a backend could not serve; busy codes
 // say it shed load.
@@ -28,6 +29,7 @@ function route(url) {
   if (url.startsWith('/storage/v1/')) return 'storage'
   if (url.startsWith('/__gregale/hooks/')) return 'hooks'
   if (url.startsWith('/__gregale/lifecycle/')) return 'lifecycle'
+  if (url.startsWith('/__gregale/jobs/')) return 'jobs'
   return 'unknown'
 }
 
@@ -61,7 +63,7 @@ export function traceRequest(req, res, emit = writeLog) {
     const result = completed ? outcome(state.code, status) : 'aborted'
     const record = { time: new Date().toISOString(), level: completed && status < 400 ? 'info' : 'warn',
       event: 'data_api_request', request_id: state.id, method, route: category, status,
-      duration_ms: Math.round((finishedAt - started) * 1000) / 1000, outcome: result, code: state.code, ...(state.access ? { access: state.access } : {}), ...(state.admission ? { admission: state.admission } : {}), ...(state.deadline ? { deadline: state.deadline } : {}), ...(state.responseLimit ? { response_limit: state.responseLimit } : {}), ...(state.rateLimit ? { rate_limit: state.rateLimit } : {}), ...(state.concurrencyLimit ? { concurrency_limit: state.concurrencyLimit } : {}), ...(timings ? { timings } : {}), ...(state.databaseTimings ? { database_timings: state.databaseTimings } : {}), ...(state.query ?? {}) }
+      duration_ms: Math.round((finishedAt - started) * 1000) / 1000, outcome: result, code: state.code, ...(state.access ? { access: state.access } : {}), ...(state.admission ? { admission: state.admission } : {}), ...(state.deadline ? { deadline: state.deadline } : {}), ...(state.responseLimit ? { response_limit: state.responseLimit } : {}), ...(state.rateLimit ? { rate_limit: state.rateLimit } : {}), ...(state.concurrencyLimit ? { concurrency_limit: state.concurrencyLimit } : {}), ...(timings ? { timings } : {}), ...(state.databaseTimings ? { database_timings: state.databaseTimings } : {}), ...(state.job ? { job: state.job } : {}), ...(state.query ?? {}) }
     try { emit(record) } catch { /* Logging failure must not change the response. */ }
   }
   res.once('finish', () => finish(true))
@@ -75,6 +77,12 @@ export function markRequest(res, code) {
 // Access kind and server-key slot only: never subjects, client addresses or keys.
 export function markAccess(res, access) {
   if (res[trace] && ['user', 'anonymous', 'server'].includes(access?.kind)) res[trace].access = { kind: access.kind, ...(['a', 'b', 'm'].includes(access.server_key_slot) ? { server_key_slot: access.server_key_slot, ...(access.server_key_restricted === true ? { server_key_restricted: true } : {}) } : {}) }
+}
+
+// A scheduled job's name, function and the error code its function returned
+// (ADR-20261130160000); never its arguments, subject or result.
+export function markJob(res, job) {
+  if (res[trace] && !res[trace].closed) res[trace].job = { name: job.name, function: job.function, ...(job.error ? { error: job.error } : {}) }
 }
 
 export function markAdmission(res, admission) {

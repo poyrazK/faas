@@ -3392,3 +3392,19 @@ var (
 	DataAPISearchCost     = dataAPISearchCost
 	DataAPISearchCostText = dataAPISearchCostText
 )
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)

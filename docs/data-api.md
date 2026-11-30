@@ -2033,6 +2033,62 @@ calls, input tokens and cost per table. Runtimes deployed before this release
 do not tag their calls; `gregale data-api deploy` upgrades it. See
 [ADR 20261130140000](adr/20261130140000-data-api-change-filters-search-tools.md).
 
+## Scheduled jobs
+
+Run database work on a schedule, such as deleting expired sessions every
+night or rolling up yesterday's orders, without another app. A job calls one
+function your API exposes, with fixed arguments:
+
+1. Write the function in a migration, in an exposed schema:
+
+   ```sql
+   create function api.delete_expired_sessions(days int default 30)
+   returns int language sql security definer set search_path = '' as $$
+     with gone as (
+       delete from api.sessions where expires_at < now() - make_interval(days => days) returning 1
+     ) select count(*)::int from gone
+   $$;
+   revoke execute on function api.delete_expired_sessions(int) from public;
+   grant execute on function api.delete_expired_sessions(int) to your_data_api_login;
+   ```
+
+2. Schedule it, try it, and check its runs:
+
+   ```sh
+   gregale data-api cron add shop-data cleanup --call api.delete_expired_sessions \
+     --schedule "0 3 * * *" --args '{"days":30}' --alert ops-email
+   gregale data-api cron run shop-data cleanup    # now, and wait for the outcome
+   gregale data-api cron runs shop-data cleanup   # outcome, duration, error
+   gregale data-api cron list shop-data
+   gregale data-api cron remove shop-data cleanup
+   ```
+
+- **Who the job is.** A job is not the owner. It runs as the API's login role
+  with the claims `gregale_access = 'cron'` and `gregale_cron_job = 'cleanup'`,
+  and with `sub` only when you add `--as USER`. Policies written for users
+  match nothing for a job without `--as`, so a function meant for jobs is
+  `security definer` (as above) or checks the claim:
+  `current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access' = 'cron'`.
+- **Schedules.** `--schedule` takes 5 cron fields; `--timezone` an IANA name
+  (default UTC). Each job is one cron on the Data API app, so it counts toward
+  your plan's crons (the Free plan has none), skips a run while the previous
+  one is still going, and wakes a parked API.
+- **One call, within the request deadline.** A job is one call of 15 seconds
+  at most. Batch long work (delete 10,000 rows per run) and run it more often.
+  The function's result is summarized in the API's log (`route: jobs`): an
+  array becomes its row count.
+- **Failures.** A run fails when the function raises or the API cannot run it
+  (no such job, or a function the API does not expose). `--alert CHANNEL`
+  (a notification channel's id or name, from `gregale channels add`) sends an
+  alert after `--alert-after N` failed runs in 24 hours (default 1); `--alert
+  off` removes it.
+- **Changing a job.** Rerun `cron add` with the same job name. The definition
+  is a sealed app secret (`DATA_API_JOB_<JOB>`), so the API restarts to read
+  it, or reads it on its next wake when parked. Jobs need a runtime from
+  this release; `gregale data-api deploy` upgrades it.
+
+See [ADR 20261130160000](adr/20261130160000-data-api-scheduled-jobs.md).
+
 ## Counting rows
 
 Ask for the total with a read and the response's `Content-Range` carries it,

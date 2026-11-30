@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// GA inventory rows: MCP data tools on a Data API (ADR-20261129150000) and
-// embeddings done by the Data API (ADR-20261129170000 and amendment 1). One
-// database serves both stories, because creating one takes most of the run.
+// GA inventory rows: MCP data tools on a Data API (ADR-20261129150000),
+// embeddings done by the Data API (ADR-20261129170000 and amendment 1) and
+// scheduled jobs (ADR-20261130160000). One database serves every story,
+// because creating one takes most of the run.
 
 // dataAPISearchSQL is the journey's own table: rows a server key may read
 // and write, seeded before search is added, so the backfill embeds them.
@@ -28,6 +29,32 @@ INSERT INTO api.journey_docs (id, title, body) VALUES
   ('refunds', 'Refund policy', 'Refunds are paid within fourteen days of a return'),
   ('shipping', 'Shipping times', 'Parcels leave the warehouse every weekday morning'),
   ('privacy', 'Privacy notice', 'We keep account data only while the account is open');
+`
+
+// dataAPIJobsSQL is the scheduled job's table and functions
+// (ADR-20261130160000): two expired sessions and one live one; the cleanup
+// job deletes the expired ones as the cron identity, and the broken job
+// raises so its run fails.
+const dataAPIJobsSQL = `CREATE TABLE api.journey_sessions (
+  id text PRIMARY KEY,
+  expires_at timestamptz NOT NULL
+);
+ALTER TABLE api.journey_sessions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY servers_read ON api.journey_sessions
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server');
+CREATE POLICY cron_cleans ON api.journey_sessions FOR DELETE
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'cron');
+CREATE POLICY cron_reads ON api.journey_sessions FOR SELECT
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'cron');
+INSERT INTO api.journey_sessions (id, expires_at) VALUES
+  ('old-1', now() - interval '40 days'), ('old-2', now() - interval '31 days'), ('live', now() + interval '1 day');
+CREATE FUNCTION api.journey_expire_sessions(days int DEFAULT 30) RETURNS int
+LANGUAGE sql AS $$
+  WITH gone AS (DELETE FROM api.journey_sessions WHERE expires_at < now() - make_interval(days => days) RETURNING 1)
+  SELECT count(*)::int FROM gone
+$$;
+CREATE FUNCTION api.journey_broken_job() RETURNS int
+LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'journey job fails on purpose'; END $$;
 `
 
 // dataAPIAgentsSearchJourney is the state the steps share.
@@ -77,6 +104,7 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s.check("mcp_searches_by_text", j.mcpSearches)
 	s.check("mcp_write_waits_for_approval", j.mcpWriteWaits)
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
+	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
 	s.step("data_api_delete", j.deleteAPI)
 }
 
@@ -107,6 +135,9 @@ func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
 	j.tg.ok(t, 2*time.Minute, "init", "--template", "data-api-starter", "--path", j.dir)
 	migrations := filepath.Join(j.dir, "migrations")
 	if err := os.WriteFile(filepath.Join(migrations, "sql", "0100_journey_docs.sql"), []byte(dataAPISearchSQL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migrations, "sql", "0101_journey_jobs.sql"), []byte(dataAPIJobsSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	j.tg.ok(t, time.Minute, "data-api", "search", "add", "api.journey_docs", "--embed-with", "text-embedding-3-small",
@@ -228,6 +259,45 @@ func (j *dataAPIAgentsSearchJourney) drainSchedule(t *testing.T) {
 	off := object(t, j.tg.ok(t, time.Minute, "data-api", "search", "drain", j.app, "--every", "off").stdout)
 	if str(off, "drain_every") != "" {
 		t.Fatalf("search drain --every off: %s", compact(off))
+	}
+}
+
+// scheduledJob schedules a cleanup job, runs it now and finds the expired
+// sessions gone and the live one kept (the job's policy is for the cron
+// identity only), sees a failing job's run fail, and removes both.
+func (j *dataAPIAgentsSearchJourney) scheduledJob(t *testing.T) {
+	j.tg.ok(t, 5*time.Minute, "data-api", "cron", "add", j.app, "cleanup", "--call", "api.journey_expire_sessions",
+		"--schedule", "0 3 * * *", "--args", `{"days":30}`)
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "data-api", "cron", "remove", j.app, "cleanup") })
+	listed := j.tg.ok(t, time.Minute, "data-api", "cron", "list", j.app).stdout
+	if !strings.Contains(string(listed), "api.journey_expire_sessions") {
+		t.Fatalf("cron list does not show the job: %s", tail(string(listed), 400))
+	}
+	eventually(t, "cleanup job run succeeds", 6*time.Minute, 20*time.Second, func() (bool, string) {
+		res := j.tg.run(t, 3*time.Minute, "data-api", "cron", "run", j.app, "cleanup", "--wait", "2m")
+		return res.exit == 0 && str(object(t, res.stdout), "outcome") == "success", res.problem() + " " + tail(string(res.stdout), 300)
+	})
+	rows := j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_sessions", "query": "select=id&order=id"})
+	if strings.Contains(rows, "old-1") || strings.Contains(rows, "old-2") || !strings.Contains(rows, `"live"`) {
+		t.Fatalf("the cleanup job should delete only the expired sessions: %s", tail(rows, 400))
+	}
+	runs := j.tg.ok(t, time.Minute, "data-api", "cron", "runs", j.app, "cleanup").stdout
+	if !strings.Contains(string(runs), "success") {
+		t.Fatalf("cron runs does not show the successful run: %s", tail(string(runs), 400))
+	}
+
+	j.tg.ok(t, 5*time.Minute, "data-api", "cron", "add", j.app, "broken", "--call", "api.journey_broken_job", "--schedule", "0 4 * * *")
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "data-api", "cron", "remove", j.app, "broken") })
+	failed := j.tg.run(t, 3*time.Minute, "data-api", "cron", "run", j.app, "broken", "--wait", "2m")
+	if failed.exit == 0 || str(object(t, failed.stdout), "outcome") != "failed" {
+		t.Fatalf("a job whose function raises should fail its run: %s", tail(string(failed.stdout), 400))
+	}
+
+	j.tg.ok(t, time.Minute, "data-api", "cron", "remove", j.app, "cleanup")
+	j.tg.ok(t, time.Minute, "data-api", "cron", "remove", j.app, "broken")
+	crons := j.tg.ok(t, time.Minute, "cron", "list", "--app", j.app).stdout
+	if strings.Contains(string(crons), "/__gregale/jobs/") {
+		t.Fatalf("removed jobs still have crons: %s", tail(string(crons), 400))
 	}
 }
 

@@ -6325,6 +6325,29 @@ var cliCommands = []cliCommand{
 					}, Examples: []string{"gregale data-api search cost shop-data", "gregale data-api search cost shop-data --days 30"}},
 				{Name: "status", Short: "Show embedding progress the Data API last reported, without waking it", Positionals: []string{"<name>"}, Notes: []string{"Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute."}, Examples: []string{"gregale data-api search status shop-data"}},
 			}},
+			{Name: "cron", Short: "Scheduled jobs: call an exposed function on a schedule", Subcommands: []cliSub{
+				{Name: "add", Short: "Schedule a job, or change one", Positionals: []string{"<name>", "<job>"}, Notes: []string{
+					"A job calls one function the API exposes, with fixed arguments, as the cron identity: claims gregale_access=cron and gregale_cron_job=<job>, plus sub with --as. RLS applies; it never runs as the owner.",
+					"Each job is one cron on the Data API app and counts toward the plan's cron limit. Runs get the cron's history, retries and alerts.",
+					"Stores the definition as a sealed app secret and restarts the API so it reads it (a parked API reads it on its next wake)."}, Flags: []cliFlag{
+					{Name: "call", Value: "SCHEMA.FUNCTION", Short: "the exposed function to call", Req: true},
+					{Name: "schedule", Value: "CRON", Short: "5-field cron schedule, e.g. \"0 3 * * *\"", Req: true},
+					{Name: "args", Value: "JSON", Short: "JSON object of arguments, at most 4 KiB"},
+					{Name: "as", Value: "SUBJECT", Short: "JWT subject the job acts as under RLS (default: none)"},
+					{Name: "timezone", Value: "TZ", Short: "IANA timezone for the schedule (default UTC)"},
+					{Name: "alert", Value: "CHANNEL[,...]|off", Short: "notification channels (id or name) to alert when runs fail; off removes the alert"},
+					{Name: "alert-after", Value: "N", Short: "failed runs within 24h that fire the alert (default 1)"},
+				}, Examples: []string{"gregale data-api cron add shop-data cleanup --call api.delete_expired_sessions --schedule \"0 3 * * *\"",
+					"gregale data-api cron add shop-data digest --call api.send_digest --schedule \"0 8 * * 1\" --timezone Europe/Istanbul --args '{\"days\":7}' --alert ops-email"}},
+				{Name: "list", Short: "List scheduled jobs with their schedule, function and last run", Positionals: []string{"<name>"}, Examples: []string{"gregale data-api cron list shop-data"}},
+				{Name: "run", Short: "Run a job now and wait for its outcome", Positionals: []string{"<name>", "<job>"}, Flags: []cliFlag{
+					{Name: "wait", Value: "DURATION", Short: "how long to wait for the run, up to 10m (default 1m; 0 returns once queued)"},
+				}, Examples: []string{"gregale data-api cron run shop-data cleanup"}},
+				{Name: "runs", Short: "Show a job's recent runs: outcome, duration and error", Positionals: []string{"<name>", "<job>"}, Flags: []cliFlag{
+					{Name: "limit", Value: "N", Short: "runs to show, 1 to 100 (default 20)"},
+				}, Examples: []string{"gregale data-api cron runs shop-data cleanup"}},
+				{Name: "remove", Short: "Remove a job: its cron, alert and definition", Positionals: []string{"<name>", "<job>"}, Examples: []string{"gregale data-api cron remove shop-data cleanup"}},
+			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},
 				{Name: "runtime-only", Bool: true, Short: "deploy only the runtime, even when ./migrations exists"},

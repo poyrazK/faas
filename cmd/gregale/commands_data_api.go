@@ -116,8 +116,10 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPIPolicy(args[1:])
 	case "search":
 		return cmdDataAPISearch(args[1:])
+	case "cron":
+		return cmdDataAPICron(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 
