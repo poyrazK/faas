@@ -8,6 +8,7 @@ package sandboxes
 // outlives a pause and ends with its session.
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -50,6 +51,10 @@ func (h *Handler) CreateFileLink(w http.ResponseWriter, r *http.Request, acct st
 	write := body.Op == api.SandboxFileLinkWrite
 	token, err := h.Tokens.SignFile(sandboxtoken.FileClaims{SandboxID: sb.ID, AccountID: sb.AccountID, Path: rel, Write: write,
 		IssuedAt: now, ExpiresAt: now.Add(ttl)})
+	if errors.Is(err, sandboxtoken.ErrFileTokenTooLong) {
+		api.WriteProblem(w, api.ErrValidation("path has too many characters that need escaping (<, >, &, control characters) to fit in a file link; rename the file or link a shorter path"))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.file_link", err))
 		return

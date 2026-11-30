@@ -55,8 +55,11 @@ func TestCreateFileLinkRefusals(t *testing.T) {
 		"no path":               {body: `{}`, code: http.StatusBadRequest},
 		"long path":             {body: `{"path":"` + strings.Repeat("a", api.SandboxFileLinkMaxPathBytes+1) + `"}`, code: http.StatusBadRequest},
 		"unknown op":            {body: `{"path":"a","op":"delete"}`, code: http.StatusBadRequest},
-		"too long a life":       {body: `{"path":"a","expires_in_s":86401}`, code: http.StatusBadRequest},
-		"ended":                 {body: `{"path":"a"}`, end: true, code: http.StatusConflict},
+		// Under SandboxFileLinkMaxPathBytes, but each & is escaped to 6
+		// bytes in the token: refused rather than a link that never works.
+		"escaped path":    {body: `{"path":"` + strings.Repeat("&", 300) + `"}`, code: http.StatusBadRequest},
+		"too long a life": {body: `{"path":"a","expires_in_s":86401}`, code: http.StatusBadRequest},
+		"ended":           {body: `{"path":"a"}`, end: true, code: http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

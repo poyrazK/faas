@@ -136,8 +136,20 @@ type FileClaims struct {
 	ExpiresAt time.Time `json:"x"`
 }
 
-// SignFile returns the file link token for c.
-func (i *Issuer) SignFile(c FileClaims) (string, error) { return i.sign(filePrefix, c) }
+// ErrFileTokenTooLong: a file link's token would be longer than VerifyFile
+// accepts, as a path of escaped characters can make it within
+// api.SandboxFileLinkMaxPathBytes. Refusing it at signing means no link is
+// handed out that can never work.
+var ErrFileTokenTooLong = errors.New("sandboxtoken: the file link's token is too long")
+
+// SignFile returns the file link token for c, or ErrFileTokenTooLong.
+func (i *Issuer) SignFile(c FileClaims) (string, error) {
+	token, err := i.sign(filePrefix, c)
+	if err == nil && len(token) > maxFileBytes {
+		return "", ErrFileTokenTooLong
+	}
+	return token, err
+}
 
 func (i *Issuer) sign(format string, claims any) (string, error) {
 	body, err := json.Marshal(claims)
