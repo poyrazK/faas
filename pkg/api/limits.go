@@ -5064,6 +5064,13 @@ const (
 	// queued recapture gets (after 1, 5 and 15 minutes) before it is
 	// dropped; the app's next park queues it again.
 	SnapshotCleanRecaptureMaxAttempts = 3
+	// PlatformWakeSnapshotGrace is how long after the first cold boot since a
+	// deployment's snapshot on a node stopped being usable (a release, a
+	// failed restore, an eviction, a park that queued a clean recapture) its
+	// wakes stay out of the platform wake SLO, while the platform makes the
+	// snapshot again: a clean recapture usually lands within a minute. A
+	// cold boot after it counts, so a snapshot that never comes back shows.
+	PlatformWakeSnapshotGrace = time.Minute
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off

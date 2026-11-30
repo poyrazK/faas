@@ -570,10 +570,6 @@ func (f *fakeVmmdClient) RetireEnvironmentQualification(context.Context, *vmmdpb
 	panic("RetireEnvironmentQualification: not stubbed")
 }
 
-func (f *fakeVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
-	panic("SaveSandboxBrowserProfile: not stubbed")
-}
-
 func (f *fakeVmmdClient) RestoreEnvironmentQualification(context.Context, *vmmdpb.RestoreEnvironmentQualificationRequest, ...grpc.CallOption) (*vmmdpb.RestoreEnvironmentQualificationResponse, error) {
 	panic("RestoreEnvironmentQualification: not stubbed")
 }
@@ -2090,4 +2086,8 @@ func (s *rejectWarmEventStore) AppendEvent(context.Context, string, string, *str
 
 func (f *fakeVmmdClient) ForwardUDPStream(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse], error) {
 	return nil, status.Error(codes.Unimplemented, "ForwardUDPStream is not used by HTTP gateway tests")
+}
+
+func (f *fakeVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "SaveSandboxBrowserProfile is not used by HTTP gateway tests")
 }
