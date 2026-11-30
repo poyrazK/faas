@@ -3319,6 +3319,14 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PATCH /v1/uploads/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleAppendUpload))))
 	mux.HandleFunc("POST /v1/uploads/{id}/commit", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.handleCommitUpload)))))
 	mux.HandleFunc("DELETE /v1/uploads/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleCancelUpload))))
+	// Compose local images staged for a project apply (ADR-20261130140000).
+	// They share the upload handlers; uploadSessionOwner keeps staged and
+	// app sessions on their own routes. Organization forms are registered
+	// with the other organization project routes.
+	mux.HandleFunc("POST /v1/projects/image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.handleStartProjectImageUpload)))))
+	mux.HandleFunc("GET /v1/projects/image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleGetUpload))))
+	mux.HandleFunc("PATCH /v1/projects/image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleAppendUpload))))
+	mux.HandleFunc("DELETE /v1/projects/image-uploads", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleCancelUpload))))
 	mux.HandleFunc("GET /v1/apps/{slug}/image-base", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.handleGetAppImageBase))))
 	// PR-1 of the deploy-diff cluster — server-side pre-deploy
 	// preview. Read-only (no DB writes, no audit row, no deployment

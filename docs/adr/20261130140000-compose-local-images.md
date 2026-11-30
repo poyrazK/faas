@@ -52,15 +52,20 @@ that app on its own.
    anything and says the server does not support `--local-images` yet.
 4. **Images upload before the apply, staged for the project.** For each
    local-image service, the CLI converts and uploads the image as
-   `--local-image` does (`pkg/ociarchive`, `/v1/uploads` with
-   `source_format = oci_image_archive`). Instead of `app_slug`, the start
-   request names `project_slug` and `workload`, because the service's app may
-   not exist until the apply creates it. The session stores
-   `<project>/<workload>` in `upload_sessions.app_slug`. No app slug contains
-   `/`, and the column has no foreign key, so no migration is needed. The
-   per-app open-session cap and the account spool budget apply unchanged.
-   The size cap is the account plan's image cap. `POST /v1/uploads/{id}/commit`
-   refuses a project-staged session: only the apply commits it.
+   `--local-image` does (`pkg/ociarchive`, an `oci_image_archive` upload
+   session). The session is opened on a project route,
+   `POST /v1/projects/image-uploads` (and its `/v1/orgs/{org}/projects/...`
+   form), naming `project_slug` and `workload` instead of an app, because the
+   service's app may not exist until the apply creates it. Chunks, status and
+   cancel use the same path with `?upload_id=`, which keeps the path literal
+   so it cannot overlap the `/v1/projects/{slug}/...` routes. Being project routes, they
+   resolve the same resource account and organization role as scan and
+   apply. The session stores `<project>/<workload>` in
+   `upload_sessions.app_slug`. No app slug contains `/`, and the column has
+   no foreign key, so no migration is needed. The open-session cap and the
+   account spool budget apply unchanged. The size cap is the account plan's
+   image cap. The app upload routes (`/v1/uploads/{id}...`) treat a staged
+   session as not found, so only the apply commits it.
 5. **The apply consumes the uploads.** `ProjectApplyRequest.local_images` maps
    each workload name to its upload ID. The names must equal the plan's
    local-image services, or the apply fails with `project_submission_mismatch`

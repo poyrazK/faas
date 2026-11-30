@@ -81,9 +81,12 @@ type planTokenWire struct {
 	SafeReleaseID    string                    `json:"safe_release_id,omitempty"`
 	PublicAppsDomain string                    `json:"public_apps_domain,omitempty"`
 	AppSlugs         map[string]string         `json:"app_slugs,omitempty"`
-	Migration        bool                      `json:"migration,omitempty"`
-	Hash             string                    `json:"hash"`
-	AccountID        string                    `json:"account_id"`
+	// LocalImages binds the services `deploy --local-images` supplies from
+	// local Docker (ADR-20261130140000).
+	LocalImages []string `json:"local_images,omitempty"`
+	Migration   bool     `json:"migration,omitempty"`
+	Hash        string   `json:"hash"`
+	AccountID   string   `json:"account_id"`
 	// OrgID binds a company-project scan to its organization, so a plan
 	// reviewed in one context never applies in another (ADR-20261113090000).
 	OrgID                  string `json:"org_id,omitempty"`
@@ -110,9 +113,13 @@ type scanPlanRequest struct {
 	// AppSlugPrefix is `deploy --project --prefix`: new apps are named
 	// <prefix><service>, replacing a Compose x-gregale-slug-prefix.
 	AppSlugPrefix string
-	Migration     bool
-	SourcePath    string // spool path after validateAndSpool + extractTarGzToDir
-	SourceSHA256  string // hex digest of the original compressed bytes
+	// LocalImages maps each service `deploy --local-images` supplies from
+	// local Docker to its staged upload ID; a scan sends empty IDs
+	// (ADR-20261130140000).
+	LocalImages  map[string]string
+	Migration    bool
+	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
+	SourceSHA256 string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
 	// defer (task #19 fix; pre-fix was "cleaned up by caller" but no
 	// caller ever removed it, so every successful scan leaked the dir).
@@ -1154,6 +1161,19 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
+		// A service `deploy --local-images` supplies deploys its staged image
+		// instead of building or pulling (ADR-20261130140000). The staged
+		// source above still carries its gregale.yaml and release command.
+		var localImage projectLocalImage
+		if uploadID := projectLocalImageUpload(ctx, app.WorkloadName); uploadID != "" {
+			var refusal string
+			if localImage, refusal = s.acceptProjectLocalImage(ctx, acct, project, app, uploadID); refusal != "" {
+				_ = os.Remove(staged)
+				res.Error = refusal
+				out = append(out, res)
+				continue
+			}
+		}
 		rate, rateErr := state.AccountDeployRateSnapshot{Allowed: true}, error(nil)
 		if !rateReserved {
 			rate, rateErr = s.consumeAccountDeployRate(ctx, acct, timeNow().UTC())
@@ -1336,8 +1356,11 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if !safe {
 			release.ApplyDefaultToEnqueue(ctx, s.store, s.log, app, acct.Plan, environment, &enqParams)
 		}
+		if localImage.uploadID != "" {
+			useProjectLocalImage(&enqParams, localImage)
+		}
 		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
-		if app.Manifest.ProjectImage != "" {
+		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
 			_ = os.Remove(staged)
 		}
 		if enqErr != nil {
@@ -1363,6 +1386,9 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		res.DeploymentID = enqRes.DeploymentID
+		if localImage.uploadID != "" {
+			s.recordProjectLocalImage(ctx, localImage, enqRes.DeploymentID, enqRes.BuildID)
+		}
 		if managedCrons {
 			res.Configuration = s.readProjectDeploymentConfiguration(ctx, acct.ID, res.DeploymentID)
 		}
@@ -1638,6 +1664,7 @@ func (s *server) scanService(
 			pt.ProductionBranch != req.ProdBranch || pt.InstallID != req.InstallID ||
 			pt.NoTriggers != req.NoTriggers || pt.Environment != req.Environment ||
 			pt.Migration != req.Migration || !maps.Equal(pt.AppSlugs, req.AppSlugs) ||
+			!slices.Equal(pt.LocalImages, localImageNames(req.LocalImages)) ||
 			pt.ConfigHash != environmentConfigHash || !samePlatformTenantPolicy(pt.PlatformTenantRequired, req.PlatformTenantRequired) {
 			return nil, state.Project{}, nil, nil, nil, nil, api.NewProblem(http.StatusConflict,
 				"plan_token_stale", "plan_token does not match project binding",
@@ -2323,6 +2350,9 @@ func (s *server) scanService(
 		}
 		respWorkloads[i] = pw
 	}
+	if prob := s.markProjectLocalImages(acct, req, filteredW, respWorkloads, planToken != ""); prob != nil {
+		return nil, state.Project{}, nil, nil, nil, nil, prob
+	}
 	if shortfall := s.projectDeployRateShortfall(r.Context(), acct, len(filteredW), timeNow().UTC()); shortfall != "" {
 		warnings = append(warnings, "deploy rate: "+strings.TrimPrefix(shortfall, "not deployed: "))
 	}
@@ -2446,7 +2476,7 @@ func (s *server) scanService(
 				reviewedSlugs[workload.Name] = workload.AppSlug
 			}
 		}
-		names := planNameOptions{AppSlugs: reviewedSlugs, Migration: req.Migration, SafeReleaseID: safeProjectReleaseID(req.SafeRelease), Selection: selection,
+		names := planNameOptions{AppSlugs: reviewedSlugs, LocalImages: localImageNames(req.LocalImages), Migration: req.Migration, SafeReleaseID: safeProjectReleaseID(req.SafeRelease), Selection: selection,
 			OrgID: projectaccess.OrganizationID(r.Context())}
 		if req.Migration {
 			names.PublicAppsDomain = s.domain
@@ -3027,7 +3057,7 @@ func (s *server) scanService(
 	if !noTriggers {
 		buildChanged, cronPlans = s.planProjectDeploymentCrons(r.Context(), acct, selectedProjectManifestApps(filteredW, currentProjectApps), buildAdded, buildChanged, desiredCrons)
 	}
-	builds := s.applyBuildsForAddedChangedOrdered(r.Context(), r, acct, project, req.ScanDir, filteredW, filteredMc, buildAdded, buildChanged, req.Environment, req.OverrideFreeze, cronPlans, dependencyReferences)
+	builds := s.applyBuildsForAddedChangedOrdered(withProjectLocalImages(r.Context(), req.LocalImages), r, acct, project, req.ScanDir, filteredW, filteredMc, buildAdded, buildChanged, req.Environment, req.OverrideFreeze, cronPlans, dependencyReferences)
 	// ADR-124: surface the destructive subset on the response so the
 	// apply handler can render Removed in the same blast-radius
 	// envelope the preview offered. SoftDeleteAppCascade runs
@@ -3085,6 +3115,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		releaseConfigSet       bool
 		initialSecrets         api.ProjectInitialSecrets
 		initialSecretsSet      bool
+		localImages            map[string]string
 	)
 	parsed := false
 	defer func() {
@@ -3141,6 +3172,14 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			}
 			sourcePath = path
 			_ = n
+		case api.ProjectLocalImagesField:
+			if localImages != nil {
+				return nil, api.ErrValidation("local_images must be supplied once")
+			}
+			var prob *api.Problem
+			if localImages, prob = parseProjectLocalImages(part); prob != nil {
+				return nil, prob
+			}
 		case "app_slug_prefix":
 			b, readErr := io.ReadAll(io.LimitReader(part, 64))
 			appSlugPrefix = strings.TrimSpace(string(b))
@@ -3320,6 +3359,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 	return &scanPlanRequest{
 		AppSlugs:               appSlugs,
 		AppSlugPrefix:          appSlugPrefix,
+		LocalImages:            localImages,
 		Migration:              migration,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,
@@ -3362,6 +3402,7 @@ func hashFileSHA256(path string) (string, error) {
 }
 
 type planNameOptions struct {
+	LocalImages      []string
 	Selection        *projectselection.Filters
 	PublicAppsDomain string
 	AppSlugs         map[string]string
@@ -3392,6 +3433,7 @@ func mintPlanToken(accountID, slug, repoFullName, productionBranch string, insta
 	}
 	if len(names) > 0 {
 		pt.AppSlugs = names[0].AppSlugs
+		pt.LocalImages = names[0].LocalImages
 		pt.Migration = names[0].Migration
 		pt.PublicAppsDomain = names[0].PublicAppsDomain
 		pt.SafeReleaseID = names[0].SafeReleaseID
