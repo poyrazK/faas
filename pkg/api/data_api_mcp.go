@@ -33,6 +33,9 @@ const (
 	DataAPIMCPUpdate   = "update"
 	DataAPIMCPWriteRPC = "write_rpc"
 	DataAPIMCPDelete   = "delete"
+	// DataAPIMCPIndexes reads the live index inventory of the exposed
+	// tables, for `gregale data-api insights` (ADR-20261130200000).
+	DataAPIMCPIndexes = "indexes"
 )
 
 // Problem codes of the MCP data routes.
@@ -112,7 +115,7 @@ type DataAPIMCPResponse struct {
 // delete. It is empty for an unknown operation.
 func DataAPIMCPRoute(operation string) string {
 	switch operation {
-	case DataAPIMCPSchema, DataAPIMCPSelect, DataAPIMCPReadRPC:
+	case DataAPIMCPSchema, DataAPIMCPSelect, DataAPIMCPReadRPC, DataAPIMCPIndexes:
 		return "read"
 	case DataAPIMCPInsert, DataAPIMCPUpdate, DataAPIMCPWriteRPC:
 		return "write"
@@ -133,9 +136,9 @@ func (r DataAPIMCPRequest) Validate(route string) (url.Values, error) {
 		return nil, errors.New("schema must be a lowercase identifier")
 	}
 	rpc := r.Operation == DataAPIMCPReadRPC || r.Operation == DataAPIMCPWriteRPC
-	if r.Operation == DataAPIMCPSchema {
+	if r.Operation == DataAPIMCPSchema || r.Operation == DataAPIMCPIndexes {
 		if r.Function != "" || r.Relation != "" || r.Query != "" || len(r.Body) > 0 {
-			return nil, errors.New("schema takes no relation, function, query or body")
+			return nil, errors.New(r.Operation + " takes no relation, function, query or body")
 		}
 		return url.Values{}, nil
 	}
@@ -191,6 +194,9 @@ func (r DataAPIMCPRequest) HTTPMethod() string {
 func (r DataAPIMCPRequest) Path() string {
 	if r.Operation == DataAPIMCPSchema {
 		return "/openapi.json"
+	}
+	if r.Operation == DataAPIMCPIndexes {
+		return "/__gregale/indexes"
 	}
 	if r.Function != "" {
 		return "/rest/v1/rpc/" + r.Function

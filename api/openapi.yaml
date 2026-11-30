@@ -102258,7 +102258,7 @@ components:
       type: object
       required: [operation]
       properties:
-        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete] }
+        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes] }
         schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first. }
         relation: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$' }
         function: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }

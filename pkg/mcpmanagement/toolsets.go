@@ -43,6 +43,7 @@ var toolsetOf = map[string]string{
 	// MCP data tools (ADR-20261129150000): reads beside the PostgreSQL
 	// query tools, approval-gated writes with the other operations.
 	"gregale_get_data_schema":          ToolsetDiagnose,
+	"gregale_get_data_insights":        ToolsetDiagnose,
 	"gregale_query_data":               ToolsetDiagnose,
 	"gregale_call_data_function":       ToolsetDiagnose,
 	"gregale_insert_data":              ToolsetOperate,

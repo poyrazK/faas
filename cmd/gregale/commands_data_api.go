@@ -120,8 +120,10 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPICron(args[1:])
 	case "history":
 		return cmdDataAPIHistory(args[1:])
+	case "insights":
+		return cmdDataAPIInsights(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, history, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, history, insights, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 
@@ -335,6 +337,9 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if origin, ok := dataAPIUsageURL(client.BaseURL()); ok {
 		settings[dataAPIUsageURLKey] = origin
 	}
+	// Query shapes (operators and column names, never values) are on for new
+	// APIs so `data-api insights` has something to rank (ADR-20261130200000).
+	settings["DATA_API_QUERY_SHAPES"] = "1"
 	if *aggregates {
 		settings["DATA_API_SQL_DEADLINE"], settings["DATA_API_AGGREGATES"] = "1", "1"
 	}
@@ -409,7 +414,7 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 		}
 	}
 	// Optional owner opt-ins are stored only when requested; absence keeps them off.
-	for _, key := range []string{"DATA_API_ALLOWED_ORIGINS", "DATA_API_PUBLIC_READ", "DATA_API_PUBLIC_RPC", "DATA_API_SQL_DEADLINE", "DATA_API_AGGREGATES", dataAPIUsageURLKey} {
+	for _, key := range []string{"DATA_API_ALLOWED_ORIGINS", "DATA_API_PUBLIC_READ", "DATA_API_PUBLIC_RPC", "DATA_API_SQL_DEADLINE", "DATA_API_AGGREGATES", "DATA_API_QUERY_SHAPES", dataAPIUsageURLKey} {
 		if settings[key] == "" {
 			continue
 		}

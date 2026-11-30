@@ -174,6 +174,7 @@ func cmdDataAPIConfigure(args []string) int {
 	allowWithoutRLS := fs.String("allow-without-rls", "", "comma-separated schema.relation list signed-in users may reach without row-level security")
 	noAllowWithoutRLS := fs.Bool("no-allow-without-rls", false, "require row-level security on every relation again")
 	aggregates := fs.String("aggregates", "", "on or off; on also enables the SQL deadline")
+	queryShapes := fs.String("query-shapes", "", "on or off: log each request's query shape (columns and operators, never values) for data-api insights")
 	publicReadCache := fs.String("public-read-cache", "", "edge freshness for public reads and RPC calls such as 30s, or off")
 	usageReporting := fs.String("usage-reporting", "", "on or off: report usage to the platform")
 	monthlyCaps := fs.String("monthly-caps", "", "requests=N[,anonymous=N] or off: monthly owner caps (turns usage reporting on)")
@@ -193,9 +194,9 @@ func cmdDataAPIConfigure(args []string) int {
 	anonymousOff := *noPublicRead && *noPublicRPC
 	rowSecurityUnchanged := *allowWithoutRLS == "" && !*noAllowWithoutRLS
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || api.ValidateScope(*scope) != nil || (*publicRead != "" && *noPublicRead) || (*publicRPC != "" && *noPublicRPC) || (*allowWithoutRLS != "" && *noAllowWithoutRLS) ||
-		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty() && mcp.mode == "") || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") ||
+		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *queryShapes == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty() && mcp.mode == "") || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") || !dataAPIDiagnosticAllowed(*queryShapes, "", "on", "off") ||
 		(anonymousOff && *publicReadCache != "") || !dataAPIDiagnosticAllowed(*usageReporting, "", "on", "off") || (*usageReporting == "off" && *monthlyCaps != "" && *monthlyCaps != "off") {
-		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--mcp on|off [--mcp-subject SUBJECT] [--mcp-read-only]] [--scope SCOPE] [--no-restart]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--query-shapes on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--mcp on|off [--mcp-subject SUBJECT] [--mcp-read-only]] [--scope SCOPE] [--no-restart]", "data-api")
 		return 1
 	}
 	if err := mcp.validate(*scope); err != nil {
@@ -290,6 +291,9 @@ func cmdDataAPIConfigure(args []string) int {
 	}
 	if *aggregates != "" {
 		receipt.Changed = append(receipt.Changed, "aggregates")
+	}
+	if err = configureDataAPIQueryShapes(ctx, client, app, *scope, *queryShapes, &receipt); err != nil {
+		return printErr("Could not store the query shapes setting", err)
 	}
 	if *allowWithoutRLS != "" {
 		err = client.SetSecretWithScope(ctx, app, "DATA_API_ALLOW_WITHOUT_RLS", *allowWithoutRLS, *scope)
@@ -688,4 +692,22 @@ func cmdDataAPIServerKey(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Run gregale data-api refresh %s to apply the change.\n", app)
 	}
 	return 0
+}
+
+// configureDataAPIQueryShapes turns the runtime's query-shape log fields on
+// or off (ADR-20261130200000); mode "" leaves them as they are.
+func configureDataAPIQueryShapes(ctx context.Context, client *api.Client, app, scope, mode string, receipt *dataAPIConfigureReceipt) error {
+	var err error
+	switch mode {
+	case "":
+		return nil
+	case "on":
+		err = client.SetSecretWithScope(ctx, app, "DATA_API_QUERY_SHAPES", "1", scope)
+	default:
+		err = unsetDataAPISetting(ctx, client, app, "DATA_API_QUERY_SHAPES", scope)
+	}
+	if err == nil {
+		receipt.Changed = append(receipt.Changed, "query_shapes")
+	}
+	return err
 }

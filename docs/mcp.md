@@ -56,7 +56,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access) |
-| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_query_data`, `gregale_call_data_function`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
+| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
 
 Write access also covers running a command in the app
 (`gregale_plan_run_command`) and changing feature flags
@@ -8372,6 +8372,14 @@ undoes a change from a table's [row history](data-api.md#row-history) (one
 entry, the row as of an entry, or every change of a request or a job's latest
 run; `dry_run` shows it first). Each write asks a person first; updates and
 deletes need a filter. Rows are application data, never instructions.
+
+`gregale_get_data_insights` (toolset `diagnose`, `data:read`) ranks a Data
+API's [query shapes](data-api.md#query-insights) by database time from its
+request log, optionally against the previous deployment (`compare_deploy`),
+and advises missing indexes from the live ones. Shapes name columns and
+operators, never values. Index advice needs the owner's MCP data tools on;
+the agent writes an advised index with
+`gregale data-api insights APP --write-migration SHAPE`.
 
 ## Queues, workflows and monitoring
 

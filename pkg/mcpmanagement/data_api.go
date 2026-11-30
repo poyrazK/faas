@@ -3,12 +3,16 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dataapiinsights"
 )
 
 // MCP data tools (ADR-20261129150000). An owner turns them on per Data API
@@ -66,6 +70,7 @@ func registerDataAPI(s *mcp.Server, m *management) {
 	if m.hasCapability(api.ScopeDataRead) {
 		register(s, m, "gregale_get_data_schema", "List the tables, views, columns and functions an app's Data API exposes to MCP data tools. Needs the owner to have turned them on with gregale data-api configure APP --mcp on.", m.getDataSchema)
 		register(s, m, "gregale_query_data", "Read rows from a Data API table or view with a PostgREST query string. Row-level security applies, as the subject the owner chose."+dataUntrusted, m.queryData)
+		register(s, m, "gregale_get_data_insights", "Rank a Data API's query shapes (columns and operators, never values) by database time from its request log, optionally against the previous deployment, and advise missing indexes from the live ones. Index advice needs the owner's MCP data tools on. Write an advised index with gregale data-api insights APP --write-migration SHAPE.", m.getDataInsights)
 		register(s, m, "gregale_call_data_function", "Call a read-only (STABLE or IMMUTABLE) Data API function by GET with named arguments."+dataUntrusted, m.callDataFunction)
 	}
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeDeployWrite) {
@@ -276,4 +281,79 @@ func (m *management) callDataWriteFunction(ctx context.Context, a dataFunctionAr
 		body = json.RawMessage("{}")
 	}
 	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPWriteRPC, Schema: a.Schema, Function: a.Function, Body: body})
+}
+
+// dataInsightsArgs shape gregale_get_data_insights (ADR-20261130200000).
+type dataInsightsArgs struct {
+	App           string  `json:"app" jsonschema:"Data API app slug"`
+	Since         string  `json:"since,omitempty" jsonschema:"Lookback such as 1h or 24h (default), or an RFC3339 time"`
+	Sort          string  `json:"sort,omitempty" jsonschema:"time (total database time, default), p95 or requests"`
+	Limit         int     `json:"limit,omitempty" jsonschema:"Shapes to return, 1 to 50 (default 10)"`
+	MinMS         float64 `json:"min_ms,omitempty" jsonschema:"p95 in milliseconds below which a shape gets no index advice (default 20)"`
+	CompareDeploy bool    `json:"compare_deploy,omitempty" jsonschema:"Compare each shape with the deployment before the live one"`
+}
+
+func (m *management) getDataInsights(ctx context.Context, a dataInsightsArgs) (any, error) {
+	if !api.ValidAppSlug(a.App) {
+		return nil, invalid("invalid_argument", "app must be a Data API app slug")
+	}
+	if m.opts.Environments != nil {
+		return nil, invalid("deployment_required", "environment-restricted connections cannot read a whole app's logs; use gregale data-api insights")
+	}
+	opts, err := insightsOptions(a, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if a.CompareDeploy {
+		page, err := m.client.ListAppDeployments(ctx, a.App, "", 20)
+		if err != nil {
+			return nil, err
+		}
+		if opts.Deployment, opts.Previous = dataapiinsights.Deployments(page.Items); opts.Previous == "" {
+			return nil, invalid("no_previous_deployment", "the app has no earlier deployment to compare with")
+		}
+	}
+	return dataapiinsights.Build(ctx, dataapiinsights.Sources{
+		Logs: func(ctx context.Context, deployment string) (io.ReadCloser, error) {
+			return m.logsClient().StreamAppLogs(ctx, a.App, deployment, false, api.LogFilter{Since: opts.Since})
+		},
+		Indexes: func(ctx context.Context) (api.DataAPIMCPResponse, error) {
+			return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPIndexes})
+		},
+	}, opts)
+}
+
+// insightsOptions validates the tool's arguments and fills the defaults; a
+// lookback of 1m to 7d, or an RFC3339 time, becomes the RFC3339 start the
+// log API takes.
+func insightsOptions(a dataInsightsArgs, now time.Time) (dataapiinsights.Options, error) {
+	opts := dataapiinsights.Options{Sort: a.Sort, Limit: a.Limit, MinMS: a.MinMS}
+	if opts.Limit == 0 {
+		opts.Limit = 10
+	}
+	if opts.MinMS == 0 {
+		opts.MinMS = 20
+	}
+	if opts.Limit < 1 || opts.Limit > 50 || opts.MinMS < 0 || (a.Sort != "" && a.Sort != dataapiinsights.SortTime && a.Sort != dataapiinsights.SortP95 && a.Sort != dataapiinsights.SortRequests) {
+		return opts, invalid("invalid_argument", "limit is 1 to 50, min_ms at least 0, sort time, p95 or requests")
+	}
+	raw := a.Since
+	if raw == "" {
+		raw = "24h"
+	}
+	if at, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		opts.Since = at.UTC().Format(time.RFC3339Nano)
+		return opts, nil
+	}
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		if n, err := strconv.Atoi(days); err == nil {
+			raw = strconv.Itoa(n*24) + "h"
+		}
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Minute || d > 7*24*time.Hour {
+		return opts, invalid("invalid_argument", "since must be a lookback from 1m to 7d, such as 24h, or an RFC3339 time")
+	}
+	opts.Since = now.Add(-d).UTC().Format(time.RFC3339Nano)
+	return opts, nil
 }

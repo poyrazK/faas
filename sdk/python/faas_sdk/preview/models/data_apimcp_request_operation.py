@@ -1,9 +1,10 @@
 from typing import Literal
 
-DataAPIMCPRequestOperation = Literal["delete", "insert", "rpc", "schema", "select", "update", "write_rpc"]
+DataAPIMCPRequestOperation = Literal["delete", "indexes", "insert", "rpc", "schema", "select", "update", "write_rpc"]
 
 DATA_APIMCP_REQUEST_OPERATION_VALUES: set[DataAPIMCPRequestOperation] = {
     "delete",
+    "indexes",
     "insert",
     "rpc",
     "schema",

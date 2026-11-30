@@ -106,6 +106,7 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s.check("mcp_reads_schema_and_rows", j.mcpReads)
 	s.check("mcp_searches_by_text", j.mcpSearches)
 	s.check("mcp_write_waits_for_approval", j.mcpWriteWaits)
+	s.check("query_insights_rank_shapes", j.queryInsights)
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
 	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
 	s.step("data_api_delete", j.deleteAPI)
@@ -346,6 +347,21 @@ func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
 	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
 	if !strings.Contains(shown, "insert by server") || !strings.Contains(shown, "restoring #") {
 		t.Fatalf("history show does not record the restore: %s", tail(shown, 600))
+	}
+}
+
+// queryInsights reads the shapes of the MCP reads above (query shapes are
+// on for new Data APIs) with the live indexes, from the CLI and the MCP tool
+// (ADR-20261130200000).
+func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
+	var report string
+	eventually(t, "insights to rank the journey_docs reads", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		report = string(j.tg.ok(t, time.Minute, "--json", "data-api", "insights", j.app, "--since", "1h", "--min-ms", "0").stdout)
+		return strings.Contains(report, ".journey_docs") && strings.Contains(report, `"indexes":"live"`), tail(report, 600)
+	})
+	tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
+	if !strings.Contains(tool, "journey_docs") {
+		t.Fatalf("gregale_get_data_insights does not rank the journey_docs reads: %s", tail(tool, 600))
 	}
 }
 

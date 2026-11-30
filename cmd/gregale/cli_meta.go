@@ -6325,6 +6325,25 @@ var cliCommands = []cliCommand{
 					}, Examples: []string{"gregale data-api search costs shop-data", "gregale data-api search costs shop-data --days 30"}},
 				{Name: "status", Short: "Show embedding progress the Data API last reported, without waking it", Positionals: []string{"<name>"}, Notes: []string{"Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute."}, Examples: []string{"gregale data-api search status shop-data"}},
 			}},
+			{Name: "insights", Short: "Rank query shapes by database time and advise missing indexes", Positionals: []string{"<name>"}, Notes: []string{
+				"Reads the request log's query shapes (columns and operators, never values; on for new Data APIs, `configure --query-shapes on` for older ones) and the live indexes through the API's MCP data tools.",
+				"--write-migration writes CREATE INDEX IF NOT EXISTS to migrations/sql; building it blocks writes to the table (not reads) until it finishes.",
+				"--alert-over logs requests at or over the threshold and alerts when --alert-count of them land in --alert-window.",
+			}, Flags: []cliFlag{
+				{Name: "since", Value: "DURATION|RFC3339", Short: "lookback (default 24h)"},
+				{Name: "sort", Value: "time|p95|requests", Short: "rank by total database time (default), p95 or requests", ClosedSet: []string{"time", "p95", "requests"}},
+				{Name: "limit", Value: "N", Short: "shapes to show, 1 to 100 (default 10)"},
+				{Name: "min-ms", Value: "MS", Short: "p95 below which a shape gets no index advice (default 20)"},
+				{Name: "compare-deploy", Short: "compare each shape with the deployment before the live one"},
+				{Name: "write-migration", Value: "SHAPE", Short: "write the advised index for the shape with this id prefix"},
+				{Name: "migrations", Value: "DIR", Short: "migration directory whose sql/ receives the file (default migrations)"},
+				{Name: "alert-over", Value: "DURATION", Short: "alert on requests at least this slow, such as 500ms"},
+				{Name: "alert-channel", Value: "ID[,...]", Short: "notification channels the alert notifies (id or name)"},
+				{Name: "alert-count", Value: "N", Short: "slow requests in the window that fire the alert (default 5)"},
+				{Name: "alert-window", Value: "WINDOW", Short: "5m, 15m, 1h, 6h or 24h (default 15m)", ClosedSet: []string{"5m", "15m", "1h", "6h", "24h"}},
+				{Name: "alert-off", Short: "remove the slow-query alert"},
+				{Name: "no-restart", Short: "store the slow-query setting without a fresh restart"},
+			}, Examples: []string{"gregale data-api insights shop-data", "gregale data-api insights shop-data --compare-deploy", "gregale data-api insights shop-data --write-migration 3f2a9c1b04de", "gregale data-api insights shop-data --alert-over 500ms --alert-channel ops"}},
 			{Name: "history", Short: "Row history: who changed which columns of a row, and when", Subcommands: []cliSub{
 				{Name: "add", Short: "Write a migration recording every change to a table", Positionals: []string{"<schema.table>"}, Notes: []string{
 					"Writes migrations/sql/NNNN_history_<table>.sql: a trigger records inserts, updates (changed columns only) and deletes with who made them (user sub, server key, job, or SQL session) and the request id.",
@@ -6398,6 +6417,7 @@ var cliCommands = []cliCommand{
 				{Name: "shared-budget", Value: "POLICY", Short: "shared requests=N,window=DURATION[,claim=JWT_CLAIM], or off"},
 				{Name: "monthly-caps", Value: "requests=N[,anonymous=N]|off", Short: "monthly owner caps; reached caps answer 429 until the next UTC month"},
 				{Name: "aggregates", Value: "on|off", Short: "aggregate queries; on also enables the SQL deadline", ClosedSet: []string{"on", "off"}},
+				{Name: "query-shapes", Value: "on|off", Short: "log query shapes for data-api insights (on for new Data APIs)", ClosedSet: []string{"on", "off"}},
 				{Name: "pool", Value: "N|default", Short: "engine connections per instance, 1 to 8 (default 2)"},
 				{Name: "server-key-concurrency", Value: "N|default", Short: "admission slots server keys may hold together (default: all but one)"},
 				{Name: "server-key-rate-limit", Value: "N[,burst=M]|off", Short: "requests per second per server key; refusals answer 429"},

@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
-import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob } from './logging.mjs'
+import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
+import { indexesPath, readIndexes } from './indexes.mjs'
 import { parseDatabaseTimings, unknownDatabaseTimings } from './database-timing.mjs'
 import { inspect, fingerprint, enrichOpenAPI } from './types.mjs'
 import { openAPI31 } from './openapi31.mjs'
@@ -129,6 +130,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     // File storage (ADR-20261021101510) shares REST's credentials and admission.
     let storage = null
     const hooksOperation = !guarded && ({ '/__gregale/hooks/status': 'status', '/__gregale/hooks/drain': 'drain' })[req.url]
+    const indexes = !guarded && req.url === indexesPath
     if (hooksOperation && req.headers.authorization === undefined) return problem(res, 404, 'not_found')
     if (hooksOperation && req.method !== (hooksOperation === 'status' ? 'GET' : 'POST')) return problem(res, 405, 'method_not_allowed')
     if (config.storage && req.url.startsWith('/storage/v1/') && !guarded) {
@@ -136,7 +138,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (config.storageUnavailable) return problem(res, 503, 'storage_unavailable')
       storage = storageRoute(req, config.storage)
       if (storage.code) return problem(res, storage.status, storage.code)
-    } else if (!hooksOperation && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
+    } else if (!hooksOperation && !indexes && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.
     if (changes && writes) res.once('finish', () => { if (res.statusCode < 300) changes.kick() })
@@ -162,7 +164,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       }
     }
     if (!storage && !['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
-    if (['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
+    if ((indexes || ['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url)) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
     const token = req.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1]
     let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, publicCache = null
     if (req.headers.authorization === undefined) {
@@ -185,6 +187,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     markAccess(res, { kind: access, ...(serverKeySlot ? { server_key_slot: serverKeySlot, ...(serverKeyPermissions ? { server_key_restricted: true } : {}) } : {}) })
     if (serverKeyPermissions && !(storage ? storageServerKeyAllows(storage, serverKeyPermissions, config) : serverKeyAllows(req, serverKeyPermissions, config, rpc))) return problem(res, 403, 'server_key_permission_denied')
     if (hooksOperation && (access !== 'server' || serverKeyPermissions || origin)) return problem(res, 403, 'hooks_owner_required')
+    // The index inventory is for the owner (apid's MCP key), like hooks.
+    if (indexes && (access !== 'server' || serverKeyPermissions || origin)) return problem(res, 403, 'data_api_indexes_owner_required')
     if (access === 'server' && config.readOnly === true && writes) return problem(res, 403, 'read_only_identity')
     // Server keys skip per-user budgets but have their own (ADR-20261021180534).
     if (access === 'server' && serverKeyRate && !admitServerKeyRate(serverKeyRate, serverKeySlot, res, problem)) return
@@ -229,6 +233,14 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             if (!status) return problem(res, 503, 'change_hooks_observation_unavailable')
             return healthResponse(res, 200, { version: 1, ...status })
           } finally { hooksRequests-- }
+        }
+        if (indexes) {
+          try {
+            if (!deadline.enter('readiness')) return
+            const inventory = await readIndexes(config.connection, config.snapshot)
+            if (!deadline.check()) return
+            return healthResponse(res, 200, inventory)
+          } catch { if (deadline.check()) problem(res, 503, 'data_api_indexes_unavailable'); return }
         }
         let payload, concurrencyKey = null
         if (access === 'user') {
@@ -530,6 +542,7 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 
 export async function main(env = process.env) {
   const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {
       const { stdout } = await promisify(execFile)(env.DATA_API_POSTGREST_BIN || '/usr/local/bin/postgrest', ['--version'], { timeout: limits.connectionReportMs, maxBuffer: limits.healthBytes })

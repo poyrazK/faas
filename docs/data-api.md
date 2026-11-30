@@ -2119,6 +2119,58 @@ await db.rpc('history_undo_request', { job: 'cleanup' })
 
 See [ADR 20261130180000](adr/20261130180000-data-api-row-history.md).
 
+## Query insights
+
+`gregale data-api insights NAME` ranks the API's query shapes by the time they
+spend in the database and says which ones lack an index:
+
+```sh
+gregale data-api insights shop-data                    # last 24h, by total database time
+gregale data-api insights shop-data --sort p95 --since 1h
+gregale data-api insights shop-data --compare-deploy   # change since the deployment before the live one
+gregale data-api insights shop-data --write-migration 3f2a9c1b04de
+```
+
+- **Shapes, not queries.** It reads the request log's
+  [query shapes](#observe-redacted-query-shapes): the operation, the filtered
+  and ordered columns and their operators, never values. They are on for new
+  Data APIs; older ones need `gregale data-api configure NAME --query-shapes on`,
+  which the command suggests when it sees unshaped requests. Records whose
+  shape does not hash to its id are dropped.
+- **Database time.** Each shape shows its requests, errors, the database
+  transaction's p95 (pool wait and SQL) beside the overall p95, and the total
+  database time in the window. The default order, total time, puts the shapes
+  that cost the most first: a 5 ms query run 100,000 times outranks a 900 ms
+  one run twice. `--sort p95` finds the slowest calls instead.
+- **Index advice from the live indexes.** For shapes whose p95 is at least
+  `--min-ms` (20 ms), the runtime lists its tables' real indexes (through the
+  API's MCP data tools, so they must be on: `--mcp on --mcp-read-only` is
+  enough) and the command advises a B-tree on the equality columns, then one
+  range column or the ORDER BY columns; containment filters (`cs`, `cd`, `ov`)
+  get a GIN index. A shape an existing non-partial index leads with is
+  reported as served by it. Tables under about 1,000 rows get no advice, and
+  `like`/full-text filters point to `gregale data-api search add --text`.
+- **Write it as a migration.** `--write-migration SHAPE` (an id prefix from the
+  list) writes `migrations/sql/NNNN_index_<schema>_<table>.sql` with
+  `CREATE INDEX IF NOT EXISTS`. It runs in the normal migration transaction,
+  so it is not `CONCURRENTLY`: building it blocks writes to the table (not
+  reads) until it finishes. Tables of 1 GiB or more carry a warning to ship it
+  in a quiet hour. Apply it with `gregale data-api deploy NAME`.
+- **Compare with the last deploy.** `--compare-deploy` reads the live
+  deployment's and the previous one's retained logs and shows each shape's
+  p95 change, or that it is new.
+- **Slow-query alert.** `--alert-over 500ms --alert-channel ops` makes the
+  runtime log a `data_api_slow_query` line for every request whose database
+  transaction takes at least 500 ms, and adds one log-search alert rule
+  (`data-api-slow-queries`) that notifies the channels when `--alert-count`
+  (5) of them land in `--alert-window` (15m). It counts slow requests; it is
+  not a p95 alert. `--alert-off` removes both. Both restart the Data API fresh
+  unless `--no-restart`.
+
+Agents use `gregale_get_data_insights`. These are bounded retained-log
+samples, like `diagnostics`, not complete traffic counts. See
+[ADR 20261130200000](adr/20261130200000-data-api-query-insights.md).
+
 ## Scheduled jobs
 
 Run database work on a schedule, such as deleting expired sessions every
@@ -5448,9 +5500,11 @@ Schema contracts and coverage policies retain their existing validation and boun
 
 ### Observe redacted query shapes
 
-Set runtime environment variable `DATA_API_QUERY_SHAPES=1` to opt in to structural
-query metadata in existing Data API request logs. Operation/query metadata is
-omitted unless enabled. It is attached only after authentication/contract checks for known
+`gregale data-api create` turns structural query metadata on for new Data APIs
+(`DATA_API_QUERY_SHAPES=1`); turn it on or off for an existing one with
+`gregale data-api configure NAME --query-shapes on|off`. Operation/query metadata is
+omitted unless enabled. [Query insights](#query-insights) ranks these shapes by
+database time and advises indexes. It is attached only after authentication/contract checks for known
 catalog relations or RPCs with simple identifiers and a serving schema fingerprint.
 Unknown paths, unsupported names, unauthenticated requests and oversized shapes
 retain their normal request log without operation/query metadata.

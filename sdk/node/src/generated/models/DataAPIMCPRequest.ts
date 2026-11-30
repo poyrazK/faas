@@ -6,7 +6,7 @@
  * One MCP data tool operation forwarded to the Data API.
  */
 export type DataAPIMCPRequest = {
-  operation: 'schema' | 'select' | 'rpc' | 'insert' | 'update' | 'write_rpc' | 'delete';
+  operation: 'schema' | 'select' | 'rpc' | 'insert' | 'update' | 'write_rpc' | 'delete' | 'indexes';
   /**
    * Exposed schema (Accept-Profile); omit for the first.
    */
