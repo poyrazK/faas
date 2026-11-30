@@ -350,7 +350,14 @@ closed by a later slice:
   `cache_resets` are app-scoped on the cache's app, webhook action only, with
   route-alert windows; presets `cache_memory_high` (≥ 90% over 15 min) and
   `cache_reset` (any in 1 h). The cache guard allows the alert rule and
-  preset routes on a cache's app; they never change it.
+  preset routes on a cache's app, and those routes accept only the cache
+  metrics there (and the cache metrics only on a cache), so no rule can roll
+  back, demote or promote a cache. The first sample of a run counts no
+  evictions (it has no baseline), an out-of-order insert re-bases the run's
+  next sample, and the memory metric reads only the newest deployment's
+  samples, so a resize clears it at once. The gateway picks where a reply
+  goes only once it starts arriving, so the INFO reply can never reach the
+  client.
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session

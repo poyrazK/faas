@@ -188,8 +188,11 @@ gregale alert create --app sessions --metric cache_evicted_keys \
   reset within an hour.
 
 These alerts notify only (channels or webhook) and read samples, so a cache
-with no connected app does not fire them. They take windows of 5m, 15m, 1h,
-6h or 24h.
+with no connected app does not fire them; a below-threshold rule (`lt`,
+`lte`) reports no data then instead of zero. They take windows of 5m, 15m,
+1h, 6h or 24h. A cache takes only these three metrics, so no alert can roll
+back or otherwise change it, and they work only on a cache. After a resize
+the memory metric reads only the new cache, so the alert clears at once.
 
 ## Limits
 
