@@ -8470,7 +8470,35 @@ func (v *JailerVMM) apiCall(ctx context.Context, method, instance, path string, 
 			}
 		}
 	}
-	return v.apiCallWithClient(ctx, v.fcClient(instance), method, path, body)
+	return v.apiCallWithClient(ctx, v.fcClientFor(instance, path), method, path, body)
+}
+
+// fcSnapshotAPITimeout bounds /snapshot/create and /snapshot/load.
+// Firecracker answers them only once the whole guest memory is written or
+// mapped: a 2 GB guest on a 125 MB/s volume takes about 16 s, past the 10 s
+// every other call gets.
+const fcSnapshotAPITimeout = 10 * time.Minute
+
+// fcClientFor is fcClient with the snapshot calls' longer timeout. The copy
+// shares the cached client's transport.
+func (v *JailerVMM) fcClientFor(instance, path string) *http.Client {
+	client := v.fcClient(instance)
+	if path != "/snapshot/create" && path != "/snapshot/load" {
+		return client
+	}
+	slow := *client
+	slow.Timeout = fcSnapshotAPITimeout
+	return &slow
+}
+
+// fcDialFailed reports a request that never reached Firecracker: its socket
+// was not there yet or refused the connection. Only those are retried; a
+// request Firecracker received may have run, and its API serves one request
+// at a time, so sending it again would run it again (a snapshot rewrites the
+// whole memory file each time).
+func fcDialFailed(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // apiCallWithClient is the seam that drives a single Firecracker API request.
@@ -8490,7 +8518,8 @@ func (v *JailerVMM) apiCallWithClient(ctx context.Context, client *http.Client, 
 	// Firecracker API socket is created by firecracker itself a few ms
 	// later. On a slow nested-KVM guest (Lima arm64) the first POST
 	// races the socket creation; retry briefly before giving up so the
-	// snapshot-restore path isn't held hostage to the boot timing.
+	// snapshot-restore path isn't held hostage to the boot timing. Only a
+	// failed dial is retried (fcDialFailed).
 	const maxAttempts = 100
 	var lastErr error
 	for i := 0; i < maxAttempts; i++ {
@@ -8515,6 +8544,9 @@ func (v *JailerVMM) apiCallWithClient(ctx context.Context, client *http.Client, 
 				}
 			}
 			return nil
+		}
+		if !fcDialFailed(err) {
+			return err
 		}
 		lastErr = err
 		// Short backoff: 5ms × 20 = 100ms total. The socket appears in
