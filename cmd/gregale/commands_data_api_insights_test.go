@@ -17,11 +17,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// insightsOrder is one ORDER BY entry in the runtime's key order (the shape
+// id hashes the JSON, so a map's sorted keys would not match).
+type insightsOrder struct {
+	Column     string `json:"column"`
+	Ascending  bool   `json:"ascending"`
+	NullsFirst bool   `json:"nulls_first"`
+}
+
 // insightsShape is the runtime's query shape, in its field order.
 type insightsShape struct {
 	Projection []string            `json:"projection"`
 	Filters    []map[string]string `json:"filters"`
-	Order      []map[string]any    `json:"order"`
+	Order      []insightsOrder     `json:"order"`
 	Complex    bool                `json:"complex"`
 	Limit      bool                `json:"limit"`
 	Offset     bool                `json:"offset"`
@@ -104,8 +112,8 @@ func (f *insightsFixture) serve(t *testing.T) {
 }
 
 var (
-	insightsByCustomer = insightsShape{Projection: []string{"*"}, Filters: []map[string]string{{"column": "customer", "operator": "eq"}}, Order: []map[string]any{{"column": "created_at", "ascending": false, "nulls_first": false}}, Limit: true, Count: "none"}
-	insightsByID       = insightsShape{Projection: []string{"*"}, Filters: []map[string]string{{"column": "id", "operator": "eq"}}, Order: []map[string]any{}, Count: "none"}
+	insightsByCustomer = insightsShape{Projection: []string{"*"}, Filters: []map[string]string{{"column": "customer", "operator": "eq"}}, Order: []insightsOrder{{Column: "created_at"}}, Limit: true, Count: "none"}
+	insightsByID       = insightsShape{Projection: []string{"*"}, Filters: []map[string]string{{"column": "id", "operator": "eq"}}, Order: []insightsOrder{}, Count: "none"}
 	insightsIndexes    = `{"version":1,"truncated":false,"tables":[{"schema":"api","name":"orders","rows":50000,"size_bytes":8388608,"indexes":[{"name":"orders_pkey","method":"btree","unique":true,"primary":true,"partial":false,"columns":["id"]}]}]}`
 )
 
@@ -159,6 +167,9 @@ func TestDataAPIInsightsRanksShapesAndWritesTheMissingIndex(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sql"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stdout.Reset()
 	if code := main.Run([]string{"data-api", "insights", "shop-data", "--write-migration", prefix, "--migrations", dir}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr())

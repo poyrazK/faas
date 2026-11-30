@@ -132,7 +132,9 @@ func testDataAPICreateDeploysRuntime(t *testing.T, resume bool, mode string, rea
 			settings++
 			writeJSONTest(w, map[string]any{})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
-			if settings != 6 {
+			// Seven settings: the six configured ones plus query shapes,
+			// on for new Data APIs (ADR-20261130200000).
+			if settings != 7 {
 				t.Errorf("deployment preceded configuration: %d writes", settings)
 			}
 			body, err := io.ReadAll(r.Body)
