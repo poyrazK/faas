@@ -3118,6 +3118,10 @@ type Querier interface {
 	HostingSiteRetireReleases(ctx context.Context, db DBTX, arg HostingSiteRetireReleasesParams) error
 	HostingSiteSuspend(ctx context.Context, db DBTX, arg HostingSiteSuspendParams) (HostingSite, error)
 	IdempotencyReceipt(ctx context.Context, db DBTX, arg IdempotencyReceiptParams) (IdempotencyReceiptRow, error)
+	IdleSavingDigestOptedOut(ctx context.Context, db DBTX, subjectID pgtype.UUID) (bool, error)
+	// Weekly idle-savings email (ADR-20261107122928 amendment 10).
+	// Whether meterd already looked at the subject this ISO week.
+	IdleSavingDigestRecorded(ctx context.Context, db DBTX, arg IdleSavingDigestRecordedParams) (bool, error)
 	ImageRunHasActiveWork(ctx context.Context, db DBTX, jobID pgtype.UUID) (pgtype.Bool, error)
 	// ---------------------------------------------------------------------------
 	// ADR-096 customer-facing automatic error grouping.
@@ -4961,6 +4965,8 @@ type Querier interface {
 	// An account's unlifted freezes that have not ended: active and upcoming
 	// windows, weekly windows and after-rollback policies.
 	ListUnliftedReleaseFreezes(ctx context.Context, db DBTX, arg ListUnliftedReleaseFreezesParams) ([]ReleaseFreeze, error)
+	// Notices recorded at or after since that no email has claimed, oldest first.
+	ListUnmailedManagedPostgresAwakeNotices(ctx context.Context, db DBTX, arg ListUnmailedManagedPostgresAwakeNoticesParams) ([]ListUnmailedManagedPostgresAwakeNoticesRow, error)
 	// The notices still to mail: recorded after since, not yet linked to an
 	// intent, for databases not being deleted.
 	ListUnmailedManagedPostgresPlanExcessNotices(ctx context.Context, db DBTX, arg ListUnmailedManagedPostgresPlanExcessNoticesParams) ([]ListUnmailedManagedPostgresPlanExcessNoticesRow, error)
@@ -6434,6 +6440,11 @@ type Querier interface {
 	OperatorSnapshotPrimeSnapshot(ctx context.Context, db DBTX, arg OperatorSnapshotPrimeSnapshotParams) ([]OperatorSnapshotPrimeSnapshotRow, error)
 	OperatorTenantApps(ctx context.Context, db DBTX, targetAccountID pgtype.UUID) ([]OperatorTenantAppsRow, error)
 	OperatorTenantCounts(ctx context.Context, db DBTX, targetAccountID pgtype.UUID) (OperatorTenantCountsRow, error)
+	OptInIdleSavingDigest(ctx context.Context, db DBTX, subjectID pgtype.UUID) error
+	OptOutIdleSavingDigest(ctx context.Context, db DBTX, subjectID pgtype.UUID) error
+	// Turns the email off for the subject a sent email's token names; the first
+	// opt-out time stands.
+	OptOutIdleSavingDigestByToken(ctx context.Context, db DBTX, unsubscribeTokenSha256 []byte) (pgtype.UUID, error)
 	OrgByID(ctx context.Context, db DBTX, id pgtype.UUID) (OrgByIDRow, error)
 	OrgByPersonalAccount(ctx context.Context, db DBTX, personalOwnerAccountID pgtype.UUID) (OrgByPersonalAccountRow, error)
 	OrgBySlug(ctx context.Context, db DBTX, lower string) (OrgBySlugRow, error)
@@ -6822,6 +6833,8 @@ type Querier interface {
 	PruneFencedCorsPresetChangeLog(ctx context.Context, db DBTX, arg PruneFencedCorsPresetChangeLogParams) (int64, error)
 	PruneFencedResponseCachePurgeChangeLog(ctx context.Context, db DBTX, arg PruneFencedResponseCachePurgeChangeLogParams) (int64, error)
 	PruneGitHubTransportRecoveries(ctx context.Context, db DBTX) error
+	// Forgets weeks before cutoff, and with them their unsubscribe tokens.
+	PruneIdleSavingDigests(ctx context.Context, db DBTX, week pgtype.Date) (int64, error)
 	PruneInvocationAttemptHistory(ctx context.Context, db DBTX, arg PruneInvocationAttemptHistoryParams) (int64, error)
 	PruneMCPOAuthRetirementMetadata(ctx context.Context, db DBTX) error
 	// Deletes up to batch_size wake-with-app claims made before the cutoff.
@@ -7895,6 +7908,9 @@ type Querier interface {
 	RecordFunctionMigrationCapture(ctx context.Context, db DBTX, arg RecordFunctionMigrationCaptureParams) (int64, error)
 	RecordGitHubConnectionVerification(ctx context.Context, db DBTX, arg RecordGitHubConnectionVerificationParams) (int64, error)
 	RecordGitHubDeliveryTarget(ctx context.Context, db DBTX, arg RecordGitHubDeliveryTargetParams) error
+	// Records the week's look: the apps listed (0 when nothing was sent) and the
+	// sent email's unsubscribe token hash. The first record of a week stands.
+	RecordIdleSavingDigest(ctx context.Context, db DBTX, arg RecordIdleSavingDigestParams) error
 	RecordInstanceApplicationStandardPromotionReceipt(ctx context.Context, db DBTX, arg RecordInstanceApplicationStandardPromotionReceiptParams) (int64, error)
 	RecordInstanceApplicationStandardReceipt(ctx context.Context, db DBTX, arg RecordInstanceApplicationStandardReceiptParams) (int64, error)
 	RecordInstanceRuntimeConfigReceipt(ctx context.Context, db DBTX, arg RecordInstanceRuntimeConfigReceiptParams) (int64, error)
@@ -7927,6 +7943,14 @@ type Querier interface {
 	// $6 = expires_at (nullable — null means suppression is permanent
 	//      until operator override; non-null is the TTL deadline)
 	RecordMailSuppression(ctx context.Context, db DBTX, arg RecordMailSuppressionParams) (bool, error)
+	// Records the week's notices (ADR-20261125231222): each ready scale-to-zero
+	// database awake at least min_awake_seconds over [week_start, week_start+7d)
+	// whose most frequent cause holds at least min_cause_percent of its starts.
+	// A database already noticed for the week is left alone. A start ends at
+	// its suspend or else the database's next start; one with neither (its
+	// suspend not read yet) counts no awake time, so a notice never claims time
+	// it cannot show.
+	RecordManagedPostgresAwakeNotices(ctx context.Context, db DBTX, arg RecordManagedPostgresAwakeNoticesParams) (int64, error)
 	// ADR-20261025094915: compute cap thresholds a usage subject reached in a
 	// UTC month. One row per subject, month and threshold; the first sweep to
 	// see a threshold records it and later sweeps leave it alone.

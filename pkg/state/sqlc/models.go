@@ -7945,6 +7945,21 @@ type IdempotencyKey struct {
 	RequestDigest  []byte
 }
 
+// Weekly idle-savings email per billing subject and ISO week (Monday): apps listed, 0 when none was sent, and the sha256 of its unsubscribe token. Written by meterd (ADR-20261107122928 amendment 10).
+type IdleSavingDigest struct {
+	SubjectID              pgtype.UUID
+	Week                   pgtype.Date
+	AppCount               int32
+	UnsubscribeTokenSha256 []byte
+	RecordedAt             pgtype.Timestamptz
+}
+
+// Billing subjects that turned the weekly idle-savings email off. Written by apid (ADR-20261107122928 amendment 10).
+type IdleSavingDigestOptOut struct {
+	SubjectID  pgtype.UUID
+	OptedOutAt pgtype.Timestamptz
+}
+
 type InboundWebhookEndpoint struct {
 	ID                             pgtype.UUID
 	AppID                          pgtype.UUID
