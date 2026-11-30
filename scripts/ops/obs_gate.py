@@ -10,7 +10,8 @@ successful gate. Exit code 1 when any check fails, 0 otherwise.
 Relative checks (PostgreSQL CPU stall, platform wake p95) compare the window
 with a baseline window of the same length that ends at --baseline-end, taken
 before the stack was enabled. The platform wake series excludes deployment
-smokes and startup-OOM wakes (ADR-20261123170000 and its amendment 1); a
+smokes, startup-OOM wakes and cold boots inside the snapshot grace
+(ADR-20261123170000 and its amendments 1 and 2); a
 baseline that ends before a gateway release carrying amendment 1 still
 includes smokes, so its p95 reads high. Both windows need at least 99% fresh evidence
 at one-minute resolution. A production gate requires at least 72 hours and

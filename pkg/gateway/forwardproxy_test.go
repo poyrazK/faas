@@ -2087,3 +2087,7 @@ func (s *rejectWarmEventStore) AppendEvent(context.Context, string, string, *str
 func (f *fakeVmmdClient) ForwardUDPStream(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse], error) {
 	return nil, status.Error(codes.Unimplemented, "ForwardUDPStream is not used by HTTP gateway tests")
 }
+
+func (f *fakeVmmdClient) SaveSandboxBrowserProfile(context.Context, *vmmdpb.SaveSandboxBrowserProfileRequest, ...grpc.CallOption) (*vmmdpb.SaveSandboxBrowserProfileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "SaveSandboxBrowserProfile is not used by HTTP gateway tests")
+}
