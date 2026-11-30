@@ -1709,7 +1709,8 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
 A file in Gregale's own format can carry these as `"totp_secret": "JBSWY3DPEHPK3PXP"`
 and `"identities": [{"provider": "google", "provider_id": "1093…", "email": "ada@example.com"}]`
 (at most 10; providers `apple`, `discord`, `facebook`, `github`, `gitlab`,
-`google`).
+`google`). A sign-in can belong to one user only: a user whose sign-in
+already belongs to another is skipped as `identity_exists`.
 
 Clerk's PBKDF2, SHA-256 and MD5 digests, and Firebase scrypt, are kept.
 Firebase scrypt becomes a hash GoTrue verifies. The others are checked at

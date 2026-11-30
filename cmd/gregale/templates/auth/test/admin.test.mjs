@@ -367,3 +367,21 @@ test('imports an authenticator secret and social identities beside the user', as
   assert.deepEqual(pool.log[1].args, [user, 'JBSWY3DPEHPK3PXP'])
   assert.deepEqual(pool.log[2].args, [user, 'github', '583231', '{"sub":"583231"}'])
 })
+
+test('a social sign-in claimed twice skips the later user with its own code', async t => {
+  const { key, hash } = newAdminKey()
+  const { admin, calls } = fakeAdmin([
+    [/^POST \/admin\/users$/, () => ({ status: 200, headers: {}, data: { id: user } })],
+    [/^DELETE /, () => ({ status: 200, headers: {}, data: {} })],
+  ])
+  const pool = fakePool(sql => {
+    if (sql.includes('auth.identities')) throw Object.assign(new Error('duplicate'), { code: '23505', constraint: 'identities_provider_id_provider_unique' })
+    return { rows: [] }
+  })
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const google = [{ provider: 'google', provider_id: '1093' }]
+  // Within one batch the second claim never reaches GoTrue.
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [{ email: 'a@example.test', identities: google }, { email: 'b@example.test', identities: google }] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'identity_exists' }, { index: 1, code: 'duplicate_in_batch' }] })
+  assert.deepEqual(calls.map(c => c.method), ['POST', 'DELETE'])
+})

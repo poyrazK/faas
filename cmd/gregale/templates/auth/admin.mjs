@@ -317,10 +317,11 @@ async function importUsers(admin, users, pool) {
   const records = users.map((user, index) => {
     try {
       const record = importRecord(user)
-      const keys = importKeys(record)
+      const extras = importExtras(user)
+      const keys = [...importKeys(record), ...extras.identities.map(i => `identity:${i.provider}:${i.provider_id}`)]
       if (keys.some(key => seen.has(key))) throw new HTTPError(400, 'duplicate_in_batch')
       keys.forEach(key => seen.add(key))
-      return { index, record, legacy: importLegacyPassword(user), extras: importExtras(user) }
+      return { index, record, legacy: importLegacyPassword(user), extras }
     } catch (err) {
       skipped.push({ index, code: err.code })
       return null
@@ -333,8 +334,11 @@ async function importUsers(admin, users, pool) {
       try {
         const response = await admin('POST', '/admin/users', record)
         if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: goTrueError(response).code })
-        else if (await storeImportExtras(admin, pool, response.data?.id, legacy, extras)) created++
-        else skipped.push({ index, code: 'auth_unavailable' })
+        else {
+          const code = await storeImportExtras(admin, pool, response.data?.id, legacy, extras)
+          if (code) skipped.push({ index, code })
+          else created++
+        }
       } catch (err) {
         if (err instanceof HTTPError && err.status === 503) throw err
         skipped.push({ index, code: err instanceof HTTPError ? err.code : 'invalid_record' })
@@ -350,9 +354,10 @@ async function importUsers(admin, users, pool) {
 // secret (a verified TOTP factor, which GoTrue then asks for at sign-in) and
 // social identities. A user whose extras could not be kept is deleted again,
 // so re-running the import creates them whole rather than reporting
-// email_exists.
+// email_exists. It returns null, or the code the user was skipped with:
+// identity_exists when a social sign-in already belongs to another user.
 async function storeImportExtras(admin, pool, id, legacy, { totp, identities }) {
-  if (!legacy && !totp && identities.length === 0) return true
+  if (!legacy && !totp && identities.length === 0) return null
   let client = null
   try {
     if (!uuid.test(id ?? '')) throw new Error('GoTrue returned no user id')
@@ -368,12 +373,13 @@ async function storeImportExtras(admin, pool, id, legacy, { totp, identities }) 
         VALUES (gen_random_uuid(), $1, $2, $3, $4::jsonb, now(), now())`, [id, identity.provider, identity.provider_id, JSON.stringify({ sub: identity.provider_id, ...(identity.email ? { email: identity.email } : {}) })])
     }
     await client.query('COMMIT')
-    return true
+    return null
   } catch (err) {
     await client?.query('ROLLBACK').catch(() => {})
-    console.error(JSON.stringify({ level: 'error', event: 'import_extras_store_failed', sqlstate: err?.code ?? null }))
+    const taken = err?.code === '23505' && err?.constraint === 'identities_provider_id_provider_unique'
+    if (!taken) console.error(JSON.stringify({ level: 'error', event: 'import_extras_store_failed', sqlstate: err?.code ?? null }))
     if (uuid.test(id ?? '')) await admin('DELETE', `/admin/users/${id}`).catch(() => {})
-    return false
+    return taken ? 'identity_exists' : 'auth_unavailable'
   } finally {
     client?.release()
   }
