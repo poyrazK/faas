@@ -3229,6 +3229,7 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/moves":                 "MoveIntoOrg",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy
 	"GET /v1/invitations/{token}":                "PeekInvitation",

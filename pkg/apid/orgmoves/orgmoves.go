@@ -1,0 +1,160 @@
+// Package orgmoves moves a project with its apps, or an app that is not in a
+// project, into another organization (ADR-20261129140000). The caller must be
+// an owner or admin of both organizations; the target plan must fit what
+// moves. Moving back is the undo.
+package orgmoves
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Store is what a move reads and writes.
+type Store interface {
+	state.OrgResourceMoveStore
+	OrgBySlug(ctx context.Context, slug string) (state.Org, error)
+	OrgAccessSnapshot(ctx context.Context, orgID, accountID string) (state.OrgAccessSnapshot, error)
+	ProjectByOrgSlug(ctx context.Context, orgID, slug string) (state.Project, error)
+	AppBySlug(ctx context.Context, slug string) (state.App, error)
+}
+
+const docsURL = "https://gregale.dev/docs/organizations#move-a-project"
+
+// Move moves req's project or app from req.FromOrg into target. actor has
+// already been loaded as a member of target with targetRole.
+func Move(ctx context.Context, store Store, actor state.Account, target state.Org, targetRole state.OrgRole, req api.OrgMoveRequest) (api.OrgMoveResponse, *api.Problem) {
+	if req.Kind != api.OrgMoveKindProject && req.Kind != api.OrgMoveKindApp {
+		return api.OrgMoveResponse{}, api.ErrValidation(`kind must be "project" or "app"`)
+	}
+	name, fromSlug := strings.TrimSpace(req.Name), strings.TrimSpace(req.FromOrg)
+	if name == "" || fromSlug == "" {
+		return api.OrgMoveResponse{}, api.ErrValidation("name and from_org are required")
+	}
+	if !ownerOrAdmin(targetRole) {
+		return api.OrgMoveResponse{}, notAdmin(target.Slug)
+	}
+	from, err := store.OrgBySlug(ctx, fromSlug)
+	if err != nil {
+		return api.OrgMoveResponse{}, notFound("organization " + fromSlug)
+	}
+	if !callerAdministers(ctx, store, actor, from) {
+		// Not an admin there reads like no such organization: a caller
+		// learns nothing about organizations they cannot manage.
+		return api.OrgMoveResponse{}, notFound("organization " + fromSlug)
+	}
+	subject, problem := resolveSubject(ctx, store, from, req.Kind, name)
+	if problem != nil {
+		return api.OrgMoveResponse{}, problem
+	}
+	limits, _ := api.LimitsFor(actor.Plan)
+	move, err := store.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
+		Kind: state.OrgResourceMoveKind(req.Kind), SubjectID: subject, FromOrgID: from.ID, ToOrgID: target.ID,
+		ActorAccountID: actor.ID, PersonalLimits: limits,
+	})
+	if err != nil {
+		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target)
+	}
+	return api.OrgMoveResponse{
+		ID: move.ID, Kind: req.Kind, Name: name, FromOrg: from.Slug, ToOrg: target.Slug,
+		AppIDs: move.AppIDs, CreatedAt: move.CreatedAt,
+	}, nil
+}
+
+func ownerOrAdmin(role state.OrgRole) bool {
+	return role == state.OrgRoleOwner || role == state.OrgRoleAdmin
+}
+
+// callerAdministers reports whether actor is an owner or admin of org. A
+// personal account's organization is administered by its owner alone.
+func callerAdministers(ctx context.Context, store Store, actor state.Account, org state.Org) bool {
+	if org.Personal {
+		return org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == actor.ID
+	}
+	snapshot, err := store.OrgAccessSnapshot(ctx, org.ID, actor.ID)
+	return err == nil && ownerOrAdmin(snapshot.Role)
+}
+
+func resolveSubject(ctx context.Context, store Store, from state.Org, kind, name string) (string, *api.Problem) {
+	if kind == api.OrgMoveKindProject {
+		project, err := store.ProjectByOrgSlug(ctx, from.ID, name)
+		if err != nil {
+			return "", notFound(fmt.Sprintf("project %s in %s", name, from.Slug))
+		}
+		return project.ID, nil
+	}
+	app, err := store.AppBySlug(ctx, name)
+	if err != nil || app.OrgID != from.ID {
+		return "", notFound(fmt.Sprintf("app %s in %s", name, from.Slug))
+	}
+	if app.ProjectID != "" {
+		return "", api.NewProblem(http.StatusConflict, api.CodeConflict, "App is in a project",
+			fmt.Sprintf("%s belongs to a project; move the project instead (kind \"project\").", name)).WithDocs(docsURL)
+	}
+	return app.ID, nil
+}
+
+// Problem maps a refused move to its answer.
+func Problem(err error, kind, name string, target state.Org) *api.Problem {
+	var blocked *state.OrgResourceMoveBlockedError
+	var ram *state.OrgResourceMoveRAMError
+	var quota *state.QuotaError
+	switch {
+	case errors.As(err, &blocked):
+		return blockedProblem(blocked, kind, name, target)
+	case errors.As(err, &ram):
+		return api.ErrPlanLimitRAM(ram.Limits, ram.RAMMB).
+			WithHint(fmt.Sprintf("Lower %s's RAM to %d MB or less, or move it to an organization on a larger plan.", ram.AppSlug, ram.Limits.RAMMB))
+	case errors.As(err, &quota):
+		limits, _ := api.LimitsFor(quota.Plan)
+		return api.ErrPlanLimitApps(limits, quota.Observed).
+			WithHint(fmt.Sprintf("%s would have %d apps; upgrade it or delete apps there first.", target.Slug, quota.Observed))
+	case errors.Is(err, state.ErrOrgResourceMoveSameOrg):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Already there",
+			fmt.Sprintf("%s %s is already in %s.", kind, name, target.Slug))
+	case errors.Is(err, state.ErrNotFound):
+		return notFound(fmt.Sprintf("%s %s", kind, name))
+	case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot take apps",
+			fmt.Sprintf("%s is suspended, past due or being deleted.", target.Slug))
+	}
+	return api.ErrInternal("Gregale could not move the " + kind + ".").
+		WithHint("Try again in a moment; if it keeps failing, contact support.")
+}
+
+var blockerLabels = map[string]string{
+	"cron": "cron job", "domain": "custom domain", "bucket": "object bucket", "queue": "queue binding",
+	"alert_rule": "alert rule", "database": "managed PostgreSQL database", "cache": "managed cache",
+	"static_egress_ip": "static egress IP", "standard": "application standard assigned by the current organization",
+	"preview": "open preview", "project_slug": "project slug already used in the target",
+	"namespace": "app created by another account (a personal account holds only its own)",
+}
+
+func blockedProblem(blocked *state.OrgResourceMoveBlockedError, kind, name string, target state.Org) *api.Problem {
+	items := make([]string, 0, len(blocked.Blockers))
+	for _, b := range blocked.Blockers {
+		label := blockerLabels[b.Kind]
+		if label == "" {
+			label = b.Kind
+		}
+		items = append(items, label+" "+b.Name)
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Move blocked",
+		fmt.Sprintf("%s %s cannot move to %s yet: %s.", kind, name, target.Slug, strings.Join(items, "; "))).
+		WithHint("Remove or detach each one, then move again. Databases, caches, domains, crons, queues, buckets and alert rules move in a later release.").
+		WithDocs(docsURL)
+}
+
+func notFound(what string) *api.Problem {
+	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", what+" was not found, or you are not an owner or admin there.")
+}
+
+func notAdmin(org string) *api.Problem {
+	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Owner or admin required",
+		"Moving into "+org+" needs the owner or admin role there.")
+}

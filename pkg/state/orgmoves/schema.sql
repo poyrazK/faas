@@ -1,0 +1,18 @@
+-- Offline projection of migration-owned objects for moving a project or a
+-- standalone app into another organization (ADR-20261129140000).
+CREATE TABLE apps (
+    id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid, project_id uuid,
+    slug text NOT NULL, ram_mb integer NOT NULL, status text NOT NULL,
+    preview_of_slug text, preview_pr_number integer, preview_pr_state text,
+    sandbox_template boolean NOT NULL DEFAULT false
+);
+CREATE TABLE projects (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid, slug text NOT NULL);
+CREATE TABLE org_resource_moves (
+    id uuid PRIMARY KEY, kind text NOT NULL, subject_id uuid NOT NULL,
+    from_org_id uuid NOT NULL, to_org_id uuid NOT NULL, actor_account_id uuid NOT NULL,
+    app_ids uuid[] NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE FUNCTION org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[])
+    RETURNS TABLE (kind text, name text) LANGUAGE sql STABLE AS $$ SELECT ''::text, ''::text $$;
+CREATE FUNCTION org_resource_move_apply(p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid)
+    RETURNS uuid[] LANGUAGE sql AS $$ SELECT '{}'::uuid[] $$;

@@ -41,7 +41,11 @@ resources.
    moved). The org-immutability triggers accept the change only inside that
    procedure (a transaction-local setting it alone sets). `account_id`
    storage namespaces, encrypted bytes, provider resource IDs and runtime
-   identities do not change (ADR-202610171904).
+   identities do not change (ADR-202610171904). Rows that record what
+   happened (usage, invocations, instances, builds, activity, standards
+   evidence) keep the organization they had. The target's app quota fence is
+   taken before any project or app row lock, in the order app creation takes
+   them.
 5. **Billing and usage.** Usage up to the cut-over stays with the source;
    usage after it belongs to the target's billing subject. Replaying a
    minute never moves it. The source's open period is settled normally.
@@ -55,6 +59,13 @@ resources.
    transaction commits. To undo it, an owner or admin of both sides moves the
    project or app back, with the same checks (rules 2 and 3). Nothing stays in
    a pending state, and usage keeps the owner it had at each minute (rule 5).
+9. **Namespaces decide personal targets.** A project and its apps keep their
+   `account_id` storage namespace (rule 4), and a personal account only holds
+   resources in its own namespace. So a move into a personal account is
+   allowed only for resources in that person's namespace: moving a personal
+   app back home always works, but an app another member created in a shared
+   organization can only move to another shared organization. The refusal
+   names the namespace owner.
 
 ## Slices
 

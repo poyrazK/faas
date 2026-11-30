@@ -2674,6 +2674,8 @@ export type { OrgListResponse } from './OrgListResponse.js';
 export type { OrgMeResponse } from './OrgMeResponse.js';
 export type { OrgMemberResponse } from './OrgMemberResponse.js';
 export type { OrgMembershipExportResponse } from './OrgMembershipExportResponse.js';
+export type { OrgMoveRequest } from './OrgMoveRequest.js';
+export type { OrgMoveResponse } from './OrgMoveResponse.js';
 export type { OrgPlanResponse } from './OrgPlanResponse.js';
 export type { OrgProjectApproval } from './OrgProjectApproval.js';
 export type { OrgProjectBefore } from './OrgProjectBefore.js';

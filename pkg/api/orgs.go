@@ -136,6 +136,35 @@ type TransferOwnershipRequest struct {
 	NewOwnerAccountID string `json:"new_owner_account_id"`
 }
 
+// OrgMoveKind names what an organization move takes: a project with every
+// app in it, or one app that is not in a project.
+const (
+	OrgMoveKindProject = "project"
+	OrgMoveKindApp     = "app"
+)
+
+// OrgMoveRequest is the POST /v1/orgs/{slug}/moves body. {slug} is the
+// organization the project or app moves into; FromOrg is the slug of the one
+// it is in now (a personal account's organization included). Name is the
+// project's slug in FromOrg, or the app's slug.
+type OrgMoveRequest struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	FromOrg string `json:"from_org"`
+}
+
+// OrgMoveResponse records a committed move. Moving back is the undo: send
+// the same request with the organizations swapped.
+type OrgMoveResponse struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	FromOrg   string    `json:"from_org"`
+	ToOrg     string    `json:"to_org"`
+	AppIDs    []string  `json:"app_ids"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // SeatUsageResponse is the wire shape for GET
 // /v1/orgs/{slug}/seat_usage. Visibility-only (no billing / meterd
 // change); the dashboard renders "X of Y seats used" from these

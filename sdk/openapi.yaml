@@ -24756,6 +24756,48 @@ paths:
           description: 'code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner''s account is suspended or pending deletion)'
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/moves:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: moveIntoOrg
+      summary: Move a project or a standalone app into this organization.
+      description: |
+        Moves a project with every app in it, or one app that is not in a
+        project, from `from_org` into `{slug}`. The caller must be an owner
+        or admin of both organizations and needs a signed-in browser session
+        with a recent sign-in; an API key gets `browser_session_required`.
+        The target plan must fit the moved apps. Storage namespaces, secrets
+        and usage history keep their values: usage before the move stays
+        with `from_org`. A personal account only takes apps created under
+        it. Moving back is the undo: send the same request with the
+        organizations swapped. Released per organization; while it is off
+        the route answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/OrgMoveRequest'}}
+      responses:
+        '200':
+          description: The committed move.
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OrgMoveResponse'}}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: |
+            The caller is not an owner or admin of `{slug}`, the request did
+            not come from a browser session, or the target plan does not fit
+            (`plan_limit_apps`, `plan_limit_ram` with limit and observed value).
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '404':
+          description: 'code: not_found (no such project, app or source organization the caller administers, or moves are not available)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '409':
+          description: 'code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: bound databases, caches, domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/orgs/{slug}/security-policy:
     parameters:
       - $ref: '#/components/parameters/OrgSlug'
@@ -58031,6 +58073,35 @@ components:
           type: string
           format: date-time
           readOnly: true
+    OrgMoveRequest:
+      description: POST /v1/orgs/{slug}/moves body.
+      type: object
+      required: [kind, name, from_org]
+      properties:
+        kind:
+          type: string
+          enum: [project, app]
+          description: A project moves with every app in it; `app` moves one app that is not in a project.
+        name:
+          type: string
+          description: The project's slug in `from_org`, or the app's slug.
+        from_org:
+          type: string
+          description: Slug of the organization the project or app is in now, a personal account's included.
+    OrgMoveResponse:
+      description: A committed move.
+      type: object
+      required: [id, kind, name, from_org, to_org, app_ids, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [project, app]}
+        name: {type: string}
+        from_org: {type: string}
+        to_org: {type: string}
+        app_ids:
+          type: array
+          items: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
     TransferOwnershipRequest:
       description: |
         POST /v1/orgs/{slug}/transfer_ownership body. The new owner

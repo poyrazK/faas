@@ -1,0 +1,164 @@
+-- filename: 20261130075030100_org_resource_moves.sql
+-- migration-compat: expand
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+-- Moving a project, or a standalone app, into another organization
+-- (ADR-20261129140000). A move rewrites org_id on the project, its apps and
+-- their core children in one transaction. account_id storage namespaces,
+-- usage history and runtime identities keep their values. Moving back is the
+-- undo: it is another row here.
+CREATE TABLE IF NOT EXISTS org_resource_moves (
+    id uuid PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('project', 'app')),
+    subject_id uuid NOT NULL,
+    from_org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
+    to_org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE RESTRICT,
+    actor_account_id uuid NOT NULL,
+    app_ids uuid[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (from_org_id <> to_org_id)
+);
+CREATE INDEX IF NOT EXISTS org_resource_moves_subject_idx ON org_resource_moves (subject_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS org_resource_moves_from_idx ON org_resource_moves (from_org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS org_resource_moves_to_idx ON org_resource_moves (to_org_id, created_at DESC);
+
+-- A project's organization changes only inside org_resource_move_apply: the
+-- transaction must have recorded a move of this project from OLD.org_id to
+-- NEW.org_id and named it in gregale.org_resource_move. Setting the variable
+-- alone is not enough. The account_id namespace never changes, and a personal
+-- organization still holds only its owner's namespace.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.bind_project_resource_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.account_id<>OLD.account_id THEN
+  RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND m.kind = 'project' AND m.subject_id = NEW.id
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()) THEN
+  RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
+ END IF;
+ IF NEW.org_id IS NULL THEN
+  SELECT o.id INTO NEW.org_id FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id=NEW.account_id;
+ END IF;
+ IF NOT EXISTS (SELECT 1 FROM orgs o JOIN resource_namespaces n ON n.id=NEW.account_id
+                WHERE o.id=NEW.org_id AND (NOT o.personal_org OR o.personal_owner_account_id=NEW.account_id)) THEN
+  RAISE EXCEPTION 'invalid project ownership' USING ERRCODE='23503', CONSTRAINT='project_resource_owner';
+ END IF;
+ RETURN NEW;
+END $$;
+-- +goose StatementEnd
+
+-- What keeps these apps from moving to p_to, one row per thing. Bound
+-- resources move in later slices; until then they refuse the move. A
+-- personal target holds only its owner's namespace.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[])
+    RETURNS TABLE (kind text, name text)
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT 'cron', a.slug || ' ' || c.path FROM crons c JOIN apps a ON a.id = c.app_id WHERE c.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'domain', d.domain FROM custom_domains d WHERE d.app_id = ANY (p_apps) OR d.app_id_redirect = ANY (p_apps)
+ UNION ALL
+ SELECT 'bucket', b.name FROM object_buckets b WHERE b.app_id = ANY (p_apps) AND b.state <> 'deleted'
+ UNION ALL
+ SELECT 'queue', q.name FROM queue_bindings q WHERE q.app_id = ANY (p_apps) AND q.retired_at IS NULL
+ UNION ALL
+ SELECT 'alert_rule', r.name FROM alert_rules r WHERE r.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'database', d.name FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
+  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL
+ UNION ALL
+ SELECT 'cache', a.slug FROM managed_valkey_caches v JOIN apps a ON a.id = v.app_id WHERE v.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'static_egress_ip', a.slug FROM apps a WHERE a.id = ANY (p_apps) AND a.static_egress_ip IS NOT NULL
+ UNION ALL
+ SELECT 'standard', s.standard_id::text FROM application_standard_assignments s
+  WHERE s.active AND s.org_id = p_from
+    AND ((s.scope = 'project' AND s.scope_id = p_project) OR (s.scope = 'application' AND s.scope_id = ANY (p_apps)))
+ UNION ALL
+ SELECT 'preview', a.slug FROM apps a
+  WHERE a.id = ANY (p_apps) AND a.preview_pr_number > 0 AND a.status IN ('active', 'evicted_cold')
+    AND coalesce(a.preview_pr_state, 'open') = 'open'
+ UNION ALL
+ SELECT 'preview', p.slug FROM apps a JOIN apps p ON p.preview_of_slug = a.slug AND p.account_id = a.account_id
+  WHERE a.id = ANY (p_apps) AND p_project IS NULL AND p.project_id IS NULL AND p.status <> 'deleted'
+ UNION ALL
+ SELECT 'project_slug', p.slug FROM projects p JOIN projects t ON t.slug = p.slug AND t.org_id = p_to AND t.id <> p.id
+  WHERE p.id = p_project
+ UNION ALL
+ SELECT DISTINCT 'namespace', n.account_id::text FROM (
+   SELECT account_id FROM apps WHERE id = ANY (p_apps)
+   UNION SELECT account_id FROM projects WHERE id = p_project) n
+  JOIN orgs o ON o.id = p_to
+  WHERE o.personal_org AND o.personal_owner_account_id IS DISTINCT FROM n.account_id
+$$;
+-- +goose StatementEnd
+
+-- Move a project with all its apps, or one app that is not in a project, from
+-- p_from to p_to. The caller has checked who may move it and that the target
+-- plan fits, under the target's app quota fence. Returns the moved app IDs.
+-- Rows that record what happened (usage, invocations, instances, builds,
+-- activity) keep the organization they had.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.org_resource_move_apply(
+    p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid)
+    RETURNS uuid[]
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    project uuid;
+    moving uuid[];
+    blocked text;
+BEGIN
+    IF p_from = p_to THEN
+        RAISE EXCEPTION 'already in that organization' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_same_org';
+    END IF;
+    PERFORM 1 FROM orgs WHERE id IN (p_from, p_to) ORDER BY id FOR SHARE;
+    IF p_kind = 'project' THEN
+        SELECT id INTO project FROM projects WHERE id = p_subject AND org_id = p_from FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'project not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+        SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO moving
+        FROM (SELECT id FROM apps WHERE project_id = project ORDER BY id FOR UPDATE) locked;
+    ELSIF p_kind = 'app' THEN
+        SELECT coalesce(array_agg(id), '{}') INTO moving FROM (
+            SELECT id FROM apps
+            WHERE id = p_subject AND project_id IS NULL AND status <> 'deleted'
+              AND coalesce(org_id, (SELECT o.id FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id = apps.account_id)) = p_from
+            FOR UPDATE) locked;
+        IF cardinality(moving) = 0 THEN
+            RAISE EXCEPTION 'standalone app not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'unknown move kind %', p_kind USING ERRCODE = '22023';
+    END IF;
+    SELECT string_agg(b.kind || ':' || b.name, ',' ORDER BY b.kind, b.name) INTO blocked
+    FROM org_resource_move_blockers(p_from, p_to, project, moving) b;
+    IF blocked IS NOT NULL THEN
+        RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
+    END IF;
+    INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids)
+    VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving);
+    PERFORM set_config('gregale.org_resource_move', p_move_id::text, true);
+    IF project IS NOT NULL THEN
+        UPDATE projects SET org_id = p_to WHERE id = project;
+    END IF;
+    UPDATE apps SET org_id = p_to WHERE id = ANY (moving);
+    UPDATE release_freezes SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS NOT NULL;
+    UPDATE app_envs SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE app_secrets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    PERFORM set_config('gregale.org_resource_move', '', true);
+    RETURN moving;
+END $$;
+-- +goose StatementEnd
+
+-- +goose Down
+SELECT 1;

@@ -1,0 +1,199 @@
+package state
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// MoveOrgResources mirrors PgStore.MoveOrgResources over the resources the
+// MemStore models. Managed databases and caches live outside it, so their
+// blockers are PostgreSQL-only.
+func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequest) (OrgResourceMove, error) {
+	if err := validateOrgResourceMove(req); err != nil {
+		return OrgResourceMove{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return OrgResourceMove{}, err
+	}
+	var project *Project
+	var moving []App
+	namespace := ""
+	if req.Kind == OrgResourceMoveProject {
+		p, ok := m.projects[req.SubjectID]
+		if !ok || p.OrgID != req.FromOrgID {
+			return OrgResourceMove{}, ErrNotFound
+		}
+		project, namespace = &p, p.AccountID
+		for _, app := range m.apps {
+			if app.ProjectID == p.ID {
+				moving = append(moving, app)
+			}
+		}
+	} else {
+		app, ok := m.apps[req.SubjectID]
+		if ok {
+			m.ensureAppOrgLocked(&app)
+		}
+		if !ok || app.ProjectID != "" || app.Status == AppDeleted || app.OrgID != req.FromOrgID {
+			return OrgResourceMove{}, ErrNotFound
+		}
+		moving, namespace = []App{app}, app.AccountID
+	}
+	sort.Slice(moving, func(i, j int) bool { return moving[i].ID < moving[j].ID })
+	if blockers := m.orgResourceMoveBlockersLocked(req, project, moving); len(blockers) > 0 {
+		return OrgResourceMove{}, &OrgResourceMoveBlockedError{Blockers: blockers}
+	}
+	probe := App{OrgID: req.ToOrgID, AccountID: namespace}
+	limits, personal, err := m.resolveAppQuotaLocked(&probe, req.PersonalLimits)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
+	proposed := make(map[string]App, len(m.apps))
+	for id, app := range m.apps {
+		proposed[id] = app
+	}
+	moved := make([]App, 0, len(moving))
+	for _, app := range moving {
+		app.OrgID = req.ToOrgID
+		proposed[app.ID] = app
+		moved = append(moved, app)
+	}
+	if err := checkOrgResourceMoveFit(moved, limits, func(app App, kind QuotaErrorKind, limit int) error {
+		if observed := countAppQuotaIn(app, personal, kind, proposed); observed > limit {
+			return &QuotaError{Kind: kind, Plan: limits.Plan, Limit: limit, Observed: observed}
+		}
+		return nil
+	}); err != nil {
+		return OrgResourceMove{}, err
+	}
+	ids := make([]string, 0, len(moved))
+	for _, app := range moved {
+		m.apps[app.ID] = app
+		ids = append(ids, app.ID)
+	}
+	if project != nil {
+		project.OrgID = req.ToOrgID
+		m.projects[project.ID] = *project
+	}
+	for id, freeze := range m.releaseFreezes {
+		if freeze.OrgID != "" && slices.Contains(ids, freeze.AppID) {
+			freeze.OrgID = req.ToOrgID
+			m.releaseFreezes[id] = freeze
+		}
+	}
+	move := OrgResourceMove{
+		ID: uuid.NewString(), Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID,
+		ToOrgID: req.ToOrgID, ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
+	}
+	m.orgResourceMoves = append(m.orgResourceMoves, move)
+	return move, nil
+}
+
+// orgResourceMoveBlockersLocked mirrors org_resource_move_blockers.
+func (m *MemStore) orgResourceMoveBlockersLocked(req OrgResourceMoveRequest, project *Project, moving []App) []OrgResourceMoveBlocker {
+	var out []OrgResourceMoveBlocker
+	add := func(kind, name string) { out = append(out, OrgResourceMoveBlocker{Kind: kind, Name: name}) }
+	ids := make(map[string]App, len(moving))
+	for _, app := range moving {
+		ids[app.ID] = app
+	}
+	has := func(id string) bool { _, ok := ids[id]; return ok }
+	for _, c := range m.crons {
+		if app, ok := ids[c.AppID]; ok {
+			add("cron", app.Slug+" "+c.Path)
+		}
+	}
+	for _, d := range m.domains {
+		if has(d.AppID) || has(d.RedirectAppID) {
+			add("domain", d.Domain)
+		}
+	}
+	for _, b := range m.objectBuckets {
+		if has(b.AppID) && b.State != "deleted" {
+			add("bucket", b.Name)
+		}
+	}
+	for _, q := range m.queueBindings {
+		if has(q.AppID) && q.RetiredAt == nil {
+			add("queue", q.Name)
+		}
+	}
+	for _, r := range m.alertRules {
+		if has(r.AppID) {
+			add("alert_rule", r.Name)
+		}
+	}
+	for _, app := range moving {
+		if app.StaticEgressIP != nil {
+			add("static_egress_ip", app.Slug)
+		}
+		if IsPRPreviewApp(app) && (app.Status == AppActive || app.Status == AppEvictedCold) &&
+			(app.PreviewPrState == "" || app.PreviewPrState == PreviewPrStateOpen) {
+			add("preview", app.Slug)
+		}
+	}
+	for _, s := range m.applicationStandardAssignments {
+		if s.Active && s.OrgID == req.FromOrgID &&
+			(s.Scope == "project" && project != nil && s.ScopeID == project.ID || s.Scope == "application" && has(s.ScopeID)) {
+			add("standard", s.StandardID)
+		}
+	}
+	if project == nil {
+		for _, parent := range moving {
+			for _, p := range m.apps {
+				if p.PreviewOfSlug == parent.Slug && p.AccountID == parent.AccountID && p.ProjectID == "" && p.Status != AppDeleted {
+					add("preview", p.Slug)
+				}
+			}
+		}
+	} else {
+		for _, other := range m.projects {
+			if other.OrgID == req.ToOrgID && other.Slug == project.Slug && other.ID != project.ID {
+				add("project_slug", project.Slug)
+			}
+		}
+	}
+	if target, ok := m.orgs[req.ToOrgID]; ok && target.Personal {
+		namespaces := map[string]struct{}{}
+		if project != nil {
+			namespaces[project.AccountID] = struct{}{}
+		}
+		for _, app := range moving {
+			namespaces[app.AccountID] = struct{}{}
+		}
+		for ns := range namespaces {
+			if target.PersonalOwnerAccountID == nil || *target.PersonalOwnerAccountID != ns {
+				add("namespace", ns)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// ListOrgResourceMoves mirrors PgStore.ListOrgResourceMoves.
+func (m *MemStore) ListOrgResourceMoves(_ context.Context, orgID string, limit int) ([]OrgResourceMove, error) {
+	if _, err := uuid.Parse(orgID); err != nil || limit <= 0 {
+		return nil, ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []OrgResourceMove
+	for i := len(m.orgResourceMoves) - 1; i >= 0 && len(out) < limit; i-- {
+		if move := m.orgResourceMoves[i]; move.FromOrgID == orgID || move.ToOrgID == orgID {
+			out = append(out, move)
+		}
+	}
+	return out, nil
+}

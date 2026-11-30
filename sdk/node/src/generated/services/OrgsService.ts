@@ -65,6 +65,8 @@ import type { OrgBillingEmailResponse } from '../models/OrgBillingEmailResponse.
 import type { OrgInvitationResponse } from '../models/OrgInvitationResponse.js';
 import type { OrgListResponse } from '../models/OrgListResponse.js';
 import type { OrgMemberResponse } from '../models/OrgMemberResponse.js';
+import type { OrgMoveRequest } from '../models/OrgMoveRequest.js';
+import type { OrgMoveResponse } from '../models/OrgMoveResponse.js';
 import type { OrgPlanResponse } from '../models/OrgPlanResponse.js';
 import type { OrgResponse } from '../models/OrgResponse.js';
 import type { OrgSecurityPolicy } from '../models/OrgSecurityPolicy.js';
@@ -2813,6 +2815,60 @@ export class OrgsService {
         `,
         404: `code: NotFound (new owner is not a member)`,
         409: `code: org_last_owner (caller not the active owner OR new owner already owner), or conflict (new owner's account is suspended or pending deletion)`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`.
+        `,
+      },
+    });
+  }
+  /**
+   * Move a project or a standalone app into this organization.
+   * Moves a project with every app in it, or one app that is not in a
+   * project, from `from_org` into `{slug}`. The caller must be an owner
+   * or admin of both organizations and needs a signed-in browser session
+   * with a recent sign-in; an API key gets `browser_session_required`.
+   * The target plan must fit the moved apps. Storage namespaces, secrets
+   * and usage history keep their values: usage before the move stays
+   * with `from_org`. A personal account only takes apps created under
+   * it. Moving back is the undo: send the same request with the
+   * organizations swapped. Released per organization; while it is off
+   * the route answers 404.
+   *
+   * @returns OrgMoveResponse The committed move.
+   * @throws ApiError
+   */
+  public static moveIntoOrg({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody: OrgMoveRequest,
+  }): CancelablePromise<OrgMoveResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/moves',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `The caller is not an owner or admin of \`{slug}\`, the request did
+        not come from a browser session, or the target plan does not fit
+        (\`plan_limit_apps\`, \`plan_limit_ram\` with limit and observed value).
+        `,
+        404: `code: not_found (no such project, app or source organization the caller administers, or moves are not available)`,
+        409: `code: conflict (already in that organization, the app is in a project, or the detail lists what blocks the move: bound databases, caches, domains, crons, queues, buckets or alert rules, open previews, a standard assigned by the current organization, a project slug the target already uses)`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

@@ -1,0 +1,321 @@
+package state
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	movesql "github.com/onebox-faas/faas/pkg/state/orgmoves/sqlc"
+)
+
+// OrgResourceMoveKind names what a move takes (ADR-20261129140000).
+type OrgResourceMoveKind string
+
+const (
+	// OrgResourceMoveProject moves a project with every app in it.
+	OrgResourceMoveProject OrgResourceMoveKind = "project"
+	// OrgResourceMoveApp moves one app that is not in a project.
+	OrgResourceMoveApp OrgResourceMoveKind = "app"
+)
+
+// OrgResourceMoveRequest asks to move a project or a standalone app from
+// FromOrgID to ToOrgID. The caller has checked that the actor is an owner or
+// admin of both. PersonalLimits are the plan limits of the target when it is
+// a personal account; a shared target uses its own plan.
+type OrgResourceMoveRequest struct {
+	Kind           OrgResourceMoveKind
+	SubjectID      string
+	FromOrgID      string
+	ToOrgID        string
+	ActorAccountID string
+	PersonalLimits api.Limits
+}
+
+// OrgResourceMove records one committed move.
+type OrgResourceMove struct {
+	ID             string
+	Kind           OrgResourceMoveKind
+	SubjectID      string
+	FromOrgID      string
+	ToOrgID        string
+	ActorAccountID string
+	AppIDs         []string
+	CreatedAt      time.Time
+}
+
+// OrgResourceMoveBlocker is one thing that keeps a move from happening:
+// a bound resource that does not move yet, a source-organization standard
+// assigned to the project or app, an open preview, a project slug the target
+// already uses, or a namespace a personal target cannot hold.
+type OrgResourceMoveBlocker struct {
+	Kind string
+	Name string
+}
+
+// OrgResourceMoveBlockedError lists every blocker of a refused move.
+type OrgResourceMoveBlockedError struct {
+	Blockers []OrgResourceMoveBlocker
+}
+
+func (e *OrgResourceMoveBlockedError) Error() string {
+	parts := make([]string, 0, len(e.Blockers))
+	for _, b := range e.Blockers {
+		parts = append(parts, b.Kind+":"+b.Name)
+	}
+	return "state: move blocked by " + strings.Join(parts, ", ")
+}
+
+// OrgResourceMoveRAMError refuses a move whose app is larger than the
+// target plan allows.
+type OrgResourceMoveRAMError struct {
+	AppSlug string
+	RAMMB   int
+	Limits  api.Limits
+}
+
+func (e *OrgResourceMoveRAMError) Error() string {
+	return fmt.Sprintf("state: app %s uses %d MB; the %s plan allows %d MB", e.AppSlug, e.RAMMB, e.Limits.Plan, e.Limits.RAMMB)
+}
+
+// ErrOrgResourceMoveSameOrg refuses a move into the organization the
+// project or app is already in.
+var ErrOrgResourceMoveSameOrg = errors.New("state: already in that organization")
+
+// OrgResourceMoveStore moves projects and standalone apps between
+// organizations.
+type OrgResourceMoveStore interface {
+	MoveOrgResources(ctx context.Context, req OrgResourceMoveRequest) (OrgResourceMove, error)
+	ListOrgResourceMoves(ctx context.Context, orgID string, limit int) ([]OrgResourceMove, error)
+}
+
+var (
+	_ OrgResourceMoveStore = (*PgStore)(nil)
+	_ OrgResourceMoveStore = (*MemStore)(nil)
+)
+
+func validateOrgResourceMove(req OrgResourceMoveRequest) error {
+	if req.Kind != OrgResourceMoveProject && req.Kind != OrgResourceMoveApp {
+		return ErrInvalidArgument
+	}
+	for _, id := range []string{req.SubjectID, req.FromOrgID, req.ToOrgID, req.ActorAccountID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return ErrInvalidArgument
+		}
+	}
+	if req.FromOrgID == req.ToOrgID {
+		return ErrOrgResourceMoveSameOrg
+	}
+	return nil
+}
+
+// MoveOrgResources moves a project with its apps, or a standalone app, in one
+// transaction. The target's app quota fence is taken first, as app creation
+// takes it, and the counts are checked after the rows moved.
+func (s *PgStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequest) (OrgResourceMove, error) {
+	if err := validateOrgResourceMove(req); err != nil {
+		return OrgResourceMove{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return OrgResourceMove{}, fmt.Errorf("state: move org resources: %w", err)
+	}
+	defer rollbackOrgAccess(ctx, tx)
+	move, err := moveOrgResourcesTx(ctx, tx, req)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OrgResourceMove{}, fmt.Errorf("state: commit org resource move: %w", mapOrgResourceMoveErr(err))
+	}
+	return move, nil
+}
+
+func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest) (OrgResourceMove, error) {
+	q := movesql.New()
+	rows, err := q.MoveSubject(ctx, tx, movesql.MoveSubjectParams{Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID)})
+	if err != nil {
+		return OrgResourceMove{}, fmt.Errorf("state: read move subject: %w", err)
+	}
+	namespace, projectID := "", ""
+	if req.Kind == OrgResourceMoveProject {
+		p, err := q.MoveProject(ctx, tx, mustPgUUID(req.SubjectID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return OrgResourceMove{}, ErrNotFound
+		}
+		if err != nil {
+			return OrgResourceMove{}, fmt.Errorf("state: read move project: %w", err)
+		}
+		if pgUUIDString(p.OrgID) != req.FromOrgID {
+			return OrgResourceMove{}, ErrNotFound
+		}
+		namespace, projectID = pgUUIDString(p.AccountID), req.SubjectID
+	} else if len(rows) == 0 {
+		return OrgResourceMove{}, ErrNotFound
+	} else {
+		namespace = pgUUIDString(rows[0].AccountID)
+	}
+	if err := checkOrgResourceMoveBlockersTx(ctx, tx, req, projectID, rows); err != nil {
+		return OrgResourceMove{}, err
+	}
+	// The target's quota fence before any project or app row lock: app
+	// creation takes the fence first and then locks the project.
+	probe := App{OrgID: req.ToOrgID, AccountID: namespace}
+	limits, personal, err := resolveAppQuotaTx(ctx, tx, &probe, req.PersonalLimits)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
+	moveID := uuid.NewString()
+	moved, err := q.ApplyMove(ctx, tx, movesql.ApplyMoveParams{
+		MoveID: mustPgUUID(moveID), Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID),
+		FromOrgID: mustPgUUID(req.FromOrgID), ToOrgID: mustPgUUID(req.ToOrgID), ActorAccountID: mustPgUUID(req.ActorAccountID),
+	})
+	if err != nil {
+		return OrgResourceMove{}, mapOrgResourceMoveErr(err)
+	}
+	apps := make([]App, 0, len(rows))
+	for _, row := range rows {
+		apps = append(apps, orgResourceMoveApp(row, req.ToOrgID))
+	}
+	if err := checkOrgResourceMoveFit(apps, limits, func(app App, kind QuotaErrorKind, limit int) error {
+		observed, err := countAppQuotaTx(ctx, tx, app, personal, kind)
+		if err != nil {
+			return err
+		}
+		if observed > limit {
+			return &QuotaError{Kind: kind, Plan: limits.Plan, Limit: limit, Observed: observed}
+		}
+		return nil
+	}); err != nil {
+		return OrgResourceMove{}, err
+	}
+	ids := make([]string, 0, len(moved))
+	for _, id := range moved {
+		ids = append(ids, pgUUIDString(id))
+	}
+	return OrgResourceMove{
+		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
+		ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
+	}, nil
+}
+
+func checkOrgResourceMoveBlockersTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, projectID string, rows []movesql.MoveSubjectRow) error {
+	params := movesql.MoveBlockersParams{FromOrgID: mustPgUUID(req.FromOrgID), ToOrgID: mustPgUUID(req.ToOrgID)}
+	if projectID != "" {
+		params.ProjectID = mustPgUUID(projectID)
+	}
+	for _, row := range rows {
+		params.AppIds = append(params.AppIds, row.ID)
+	}
+	if params.AppIds == nil {
+		params.AppIds = []pgtype.UUID{}
+	}
+	found, err := movesql.New().MoveBlockers(ctx, tx, params)
+	if err != nil {
+		return fmt.Errorf("state: read move blockers: %w", err)
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	blocked := &OrgResourceMoveBlockedError{}
+	for _, b := range found {
+		blocked.Blockers = append(blocked.Blockers, OrgResourceMoveBlocker{Kind: b.Kind, Name: b.Name})
+	}
+	return blocked
+}
+
+func orgResourceMoveApp(row movesql.MoveSubjectRow, orgID string) App {
+	return App{
+		ID: pgUUIDString(row.ID), AccountID: pgUUIDString(row.AccountID), OrgID: orgID, Slug: row.Slug,
+		RAMMB: int(row.RamMb), Status: AppStatus(row.Status), PreviewOfSlug: row.PreviewOfSlug.String,
+		PreviewPrNumber: int(row.PreviewPrNumber.Int32), PreviewPrState: row.PreviewPrState.String,
+		SandboxTemplate: row.SandboxTemplate,
+	}
+}
+
+// checkOrgResourceMoveFit refuses a move whose live apps do not fit the
+// target plan once they are counted there: an app larger than the plan's RAM,
+// or more apps of one kind than it allows. count reports the target's count
+// of one kind, which already includes the moved apps.
+func checkOrgResourceMoveFit(apps []App, limits api.Limits, count func(App, QuotaErrorKind, int) error) error {
+	kinds := map[QuotaErrorKind]App{}
+	for _, app := range apps {
+		if app.Status != AppActive && app.Status != AppEvictedCold {
+			continue
+		}
+		if limits.RAMMB > 0 && app.RAMMB > limits.RAMMB {
+			return &OrgResourceMoveRAMError{AppSlug: app.Slug, RAMMB: app.RAMMB, Limits: limits}
+		}
+		if _, kind := appQuotaLimit(app, limits); kinds[kind].ID == "" {
+			kinds[kind] = app
+		}
+	}
+	order := make([]string, 0, len(kinds))
+	for kind := range kinds {
+		order = append(order, string(kind))
+	}
+	sort.Strings(order)
+	for _, kind := range order {
+		app := kinds[QuotaErrorKind(kind)]
+		limit, k := appQuotaLimit(app, limits)
+		if err := count(app, k, limit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mapOrgResourceMoveErr(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	switch pgErr.ConstraintName {
+	case "org_resource_move_subject":
+		return ErrNotFound
+	case "org_resource_move_same_org":
+		return ErrOrgResourceMoveSameOrg
+	case "org_resource_move_blocked":
+		blocked := &OrgResourceMoveBlockedError{}
+		for _, part := range strings.Split(pgErr.Detail, ",") {
+			kind, name, _ := strings.Cut(part, ":")
+			blocked.Blockers = append(blocked.Blockers, OrgResourceMoveBlocker{Kind: kind, Name: name})
+		}
+		return blocked
+	}
+	return mapErr(err)
+}
+
+// ListOrgResourceMoves lists moves into or out of an organization, newest
+// first.
+func (s *PgStore) ListOrgResourceMoves(ctx context.Context, orgID string, limit int) ([]OrgResourceMove, error) {
+	if _, err := uuid.Parse(orgID); err != nil || limit <= 0 {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := movesql.New().ListMoves(ctx, s.pool, movesql.ListMovesParams{
+		OrgID: mustPgUUID(orgID), RowLimit: int32(min(limit, 1000)), // #nosec G115 -- bounded by min
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list org resource moves: %w", err)
+	}
+	out := make([]OrgResourceMove, 0, len(rows))
+	for _, row := range rows {
+		ids := make([]string, 0, len(row.AppIds))
+		for _, id := range row.AppIds {
+			ids = append(ids, pgUUIDString(id))
+		}
+		out = append(out, OrgResourceMove{
+			ID: pgUUIDString(row.ID), Kind: OrgResourceMoveKind(row.Kind), SubjectID: pgUUIDString(row.SubjectID),
+			FromOrgID: pgUUIDString(row.FromOrgID), ToOrgID: pgUUIDString(row.ToOrgID),
+			ActorAccountID: pgUUIDString(row.ActorAccountID), AppIDs: ids, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return out, nil
+}

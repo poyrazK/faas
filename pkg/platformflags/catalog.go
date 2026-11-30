@@ -150,6 +150,9 @@ const (
 	// EdgeWAFSampledPenalty releases ADR-831 amendment 24: a block rule's
 	// off-path detections count toward its penalty box like its refusals.
 	EdgeWAFSampledPenalty = "edge_waf_sampled_penalty"
+	// OrgResourceMoves releases moving a project or a standalone app into
+	// another organization (ADR-20261129140000).
+	OrgResourceMoves = "org_resource_moves"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -717,6 +720,17 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:        OrgResourceMoves,
+		Capability: "org-resource-moves",
+		Label:      "Organization moves",
+		Description: "Release moving a project, or an app that is not in a project, into another organization with its apps. " +
+			"Decided by the target organization. Off, the move route answers 404.",
+		ADR:          "ADR-20261129140000",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg, AttributePlan},
+		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
 	},
 }
 

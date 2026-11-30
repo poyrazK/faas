@@ -6438,7 +6438,15 @@ CREATE FUNCTION public.bind_project_resource_owner() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- IF TG_OP='UPDATE' AND (NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.account_id<>OLD.account_id) THEN
+ IF TG_OP='UPDATE' AND NEW.account_id<>OLD.account_id THEN
+  RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
+ END IF;
+ IF TG_OP='UPDATE' AND NEW.org_id IS DISTINCT FROM OLD.org_id AND NOT EXISTS (
+   SELECT 1 FROM org_resource_moves m
+   WHERE m.id::text = current_setting('gregale.org_resource_move', true)
+     AND m.kind = 'project' AND m.subject_id = NEW.id
+     AND m.from_org_id = OLD.org_id AND m.to_org_id = NEW.org_id
+     AND m.created_at = now()) THEN
   RAISE EXCEPTION 'project ownership is immutable' USING ERRCODE='23514', CONSTRAINT='project_resource_owner';
  END IF;
  IF NEW.org_id IS NULL THEN
@@ -24933,6 +24941,107 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: org_resource_move_apply(uuid, text, uuid, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_resource_move_apply(p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid) RETURNS uuid[]
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    project uuid;
+    moving uuid[];
+    blocked text;
+BEGIN
+    IF p_from = p_to THEN
+        RAISE EXCEPTION 'already in that organization' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_same_org';
+    END IF;
+    PERFORM 1 FROM orgs WHERE id IN (p_from, p_to) ORDER BY id FOR SHARE;
+    IF p_kind = 'project' THEN
+        SELECT id INTO project FROM projects WHERE id = p_subject AND org_id = p_from FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'project not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+        SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO moving
+        FROM (SELECT id FROM apps WHERE project_id = project ORDER BY id FOR UPDATE) locked;
+    ELSIF p_kind = 'app' THEN
+        SELECT coalesce(array_agg(id), '{}') INTO moving FROM (
+            SELECT id FROM apps
+            WHERE id = p_subject AND project_id IS NULL AND status <> 'deleted'
+              AND coalesce(org_id, (SELECT o.id FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id = apps.account_id)) = p_from
+            FOR UPDATE) locked;
+        IF cardinality(moving) = 0 THEN
+            RAISE EXCEPTION 'standalone app not found in the source organization' USING ERRCODE = 'P0002', CONSTRAINT = 'org_resource_move_subject';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'unknown move kind %', p_kind USING ERRCODE = '22023';
+    END IF;
+    SELECT string_agg(b.kind || ':' || b.name, ',' ORDER BY b.kind, b.name) INTO blocked
+    FROM org_resource_move_blockers(p_from, p_to, project, moving) b;
+    IF blocked IS NOT NULL THEN
+        RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
+    END IF;
+    INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids)
+    VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving);
+    PERFORM set_config('gregale.org_resource_move', p_move_id::text, true);
+    IF project IS NOT NULL THEN
+        UPDATE projects SET org_id = p_to WHERE id = project;
+    END IF;
+    UPDATE apps SET org_id = p_to WHERE id = ANY (moving);
+    UPDATE release_freezes SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS NOT NULL;
+    UPDATE app_envs SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    UPDATE app_secrets SET org_id = p_to WHERE app_id = ANY (moving) AND org_id IS DISTINCT FROM p_to;
+    PERFORM set_config('gregale.org_resource_move', '', true);
+    RETURN moving;
+END $$;
+
+
+--
+-- Name: org_resource_move_blockers(uuid, uuid, uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[]) RETURNS TABLE(kind text, name text)
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT 'cron', a.slug || ' ' || c.path FROM crons c JOIN apps a ON a.id = c.app_id WHERE c.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'domain', d.domain FROM custom_domains d WHERE d.app_id = ANY (p_apps) OR d.app_id_redirect = ANY (p_apps)
+ UNION ALL
+ SELECT 'bucket', b.name FROM object_buckets b WHERE b.app_id = ANY (p_apps) AND b.state <> 'deleted'
+ UNION ALL
+ SELECT 'queue', q.name FROM queue_bindings q WHERE q.app_id = ANY (p_apps) AND q.retired_at IS NULL
+ UNION ALL
+ SELECT 'alert_rule', r.name FROM alert_rules r WHERE r.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'database', d.name FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
+  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL
+ UNION ALL
+ SELECT 'cache', a.slug FROM managed_valkey_caches v JOIN apps a ON a.id = v.app_id WHERE v.app_id = ANY (p_apps)
+ UNION ALL
+ SELECT 'static_egress_ip', a.slug FROM apps a WHERE a.id = ANY (p_apps) AND a.static_egress_ip IS NOT NULL
+ UNION ALL
+ SELECT 'standard', s.standard_id::text FROM application_standard_assignments s
+  WHERE s.active AND s.org_id = p_from
+    AND ((s.scope = 'project' AND s.scope_id = p_project) OR (s.scope = 'application' AND s.scope_id = ANY (p_apps)))
+ UNION ALL
+ SELECT 'preview', a.slug FROM apps a
+  WHERE a.id = ANY (p_apps) AND a.preview_pr_number > 0 AND a.status IN ('active', 'evicted_cold')
+    AND coalesce(a.preview_pr_state, 'open') = 'open'
+ UNION ALL
+ SELECT 'preview', p.slug FROM apps a JOIN apps p ON p.preview_of_slug = a.slug AND p.account_id = a.account_id
+  WHERE a.id = ANY (p_apps) AND p_project IS NULL AND p.project_id IS NULL AND p.status <> 'deleted'
+ UNION ALL
+ SELECT 'project_slug', p.slug FROM projects p JOIN projects t ON t.slug = p.slug AND t.org_id = p_to AND t.id <> p.id
+  WHERE p.id = p_project
+ UNION ALL
+ SELECT DISTINCT 'namespace', n.account_id::text FROM (
+   SELECT account_id FROM apps WHERE id = ANY (p_apps)
+   UNION SELECT account_id FROM projects WHERE id = p_project) n
+  JOIN orgs o ON o.id = p_to
+  WHERE o.personal_org AND o.personal_owner_account_id IS DISTINCT FROM n.account_id
+$$;
 
 
 --
@@ -55319,6 +55428,24 @@ ALTER SEQUENCE public.org_memberships_access_revision_seq OWNED BY public.org_me
 
 
 --
+-- Name: org_resource_moves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_resource_moves (
+    id uuid NOT NULL,
+    kind text NOT NULL,
+    subject_id uuid NOT NULL,
+    from_org_id uuid NOT NULL,
+    to_org_id uuid NOT NULL,
+    actor_account_id uuid NOT NULL,
+    app_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_resource_moves_check CHECK ((from_org_id <> to_org_id)),
+    CONSTRAINT org_resource_moves_kind_check CHECK ((kind = ANY (ARRAY['project'::text, 'app'::text])))
+);
+
+
+--
 -- Name: org_security_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78066,6 +78193,14 @@ ALTER TABLE ONLY public.org_memberships
 
 
 --
+-- Name: org_resource_moves org_resource_moves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: org_security_policies org_security_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92088,6 +92223,27 @@ CREATE INDEX org_memberships_account_idx ON public.org_memberships USING btree (
 --
 
 CREATE UNIQUE INDEX org_memberships_one_owner_idx ON public.org_memberships USING btree (org_id) WHERE ((role = 'owner'::text) AND (removed_at IS NULL));
+
+
+--
+-- Name: org_resource_moves_from_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_from_idx ON public.org_resource_moves USING btree (from_org_id, created_at DESC);
+
+
+--
+-- Name: org_resource_moves_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_subject_idx ON public.org_resource_moves USING btree (subject_id, created_at DESC);
+
+
+--
+-- Name: org_resource_moves_to_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX org_resource_moves_to_idx ON public.org_resource_moves USING btree (to_org_id, created_at DESC);
 
 
 --
@@ -116327,6 +116483,22 @@ ALTER TABLE ONLY public.org_memberships
 
 ALTER TABLE ONLY public.org_memberships
     ADD CONSTRAINT org_memberships_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: org_resource_moves org_resource_moves_from_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_from_org_id_fkey FOREIGN KEY (from_org_id) REFERENCES public.orgs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: org_resource_moves org_resource_moves_to_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_resource_moves
+    ADD CONSTRAINT org_resource_moves_to_org_id_fkey FOREIGN KEY (to_org_id) REFERENCES public.orgs(id) ON DELETE RESTRICT;
 
 
 --
