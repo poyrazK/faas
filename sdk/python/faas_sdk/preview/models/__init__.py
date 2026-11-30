@@ -94,6 +94,7 @@ from .adopt_environment_git_ops_request import AdoptEnvironmentGitOpsRequest
 from .adopt_environment_git_ops_response import AdoptEnvironmentGitOpsResponse
 from .adopt_environment_git_ops_response_status import AdoptEnvironmentGitOpsResponseStatus
 from .advance_canary_request import AdvanceCanaryRequest
+from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
 from .after_restore_hook import AfterRestoreHook
 from .after_restore_hook_identity import AfterRestoreHookIdentity
@@ -822,7 +823,35 @@ from .bulk_issue_action_request import BulkIssueActionRequest
 from .bulk_issue_action_response import BulkIssueActionResponse
 from .bulk_issue_lifecycle_action import BulkIssueLifecycleAction
 from .bulk_issue_lifecycle_action_action import BulkIssueLifecycleActionAction
+from .cache_check_request import CacheCheckRequest
+from .cache_check_request_method import CacheCheckRequestMethod
+from .cache_check_result import CacheCheckResult
+from .cache_check_result_outcome import CacheCheckResultOutcome
+from .cache_check_result_reason import CacheCheckResultReason
+from .cache_cutover_activity import CacheCutoverActivity
+from .cache_cutover_activity_state import CacheCutoverActivityState
+from .cache_deploy_plan import CacheDeployPlan
+from .cache_deploy_plan_canary_preparation_policy import CacheDeployPlanCanaryPreparationPolicy
+from .cache_deploy_plan_wake_refill_controls import CacheDeployPlanWakeRefillControls
+from .cache_deploy_plan_wake_refill_evidence import CacheDeployPlanWakeRefillEvidence
+from .cache_refresh_receipt import CacheRefreshReceipt
+from .cache_refresh_receipt_state import CacheRefreshReceiptState
+from .cache_refresh_request import CacheRefreshRequest
+from .cache_refresh_undo import CacheRefreshUndo
+from .cache_staging_progress import CacheStagingProgress
+from .cache_wake_refill_control import CacheWakeRefillControl
+from .cache_wake_refill_evidence import CacheWakeRefillEvidence
+from .cache_wake_refill_impact import CacheWakeRefillImpact
+from .cache_wake_refill_impact_state import CacheWakeRefillImpactState
+from .cache_wake_refill_pause import CacheWakeRefillPause
+from .cache_wake_refill_window import CacheWakeRefillWindow
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_cache_preparation import CanaryCachePreparation
+from .canary_cache_preparation_policy import CanaryCachePreparationPolicy
+from .canary_cache_preparation_recovery_action import CanaryCachePreparationRecoveryAction
+from .canary_cache_preparation_state import CanaryCachePreparationState
+from .canary_cache_recovery import CanaryCacheRecovery
+from .canary_cache_recovery_action import CanaryCacheRecoveryAction
 from .canary_impact_range import CanaryImpactRange
 from .canary_impact_response import CanaryImpactResponse
 from .canary_impact_response_status import CanaryImpactResponseStatus
@@ -1573,6 +1602,10 @@ from .deployment_audit_response import DeploymentAuditResponse
 from .deployment_audit_response_kind import DeploymentAuditResponseKind
 from .deployment_build_dependency_gate import DeploymentBuildDependencyGate
 from .deployment_build_dependency_gate_status import DeploymentBuildDependencyGateStatus
+from .deployment_cache_preflight import DeploymentCachePreflight
+from .deployment_cache_preflight_route import DeploymentCachePreflightRoute
+from .deployment_cache_preflight_route_reason import DeploymentCachePreflightRouteReason
+from .deployment_cache_preflight_route_result import DeploymentCachePreflightRouteResult
 from .deployment_change import DeploymentChange
 from .deployment_change_after_type_3 import DeploymentChangeAfterType3
 from .deployment_change_before_type_3 import DeploymentChangeBeforeType3
@@ -1782,6 +1815,8 @@ from .edge_rule_budget_action import EdgeRuleBudgetAction
 from .edge_rule_cache_action import EdgeRuleCacheAction
 from .edge_rule_cache_action_methods_item import EdgeRuleCacheActionMethodsItem
 from .edge_rule_cache_action_vary_on_item import EdgeRuleCacheActionVaryOnItem
+from .edge_rule_cache_activity import EdgeRuleCacheActivity
+from .edge_rule_cache_activity_row import EdgeRuleCacheActivityRow
 from .edge_rule_challenge_action import EdgeRuleChallengeAction
 from .edge_rule_circuit_breaker_action import EdgeRuleCircuitBreakerAction
 from .edge_rule_cors_action import EdgeRuleCORSAction
@@ -5415,6 +5450,7 @@ from .prepare_project_rollback_request import PrepareProjectRollbackRequest
 from .prepare_workflow_operation_artifact_x_gregale_operation_execution_kind import (
     PrepareWorkflowOperationArtifactXGregaleOperationExecutionKind,
 )
+from .prepared_cache_promotion_request import PreparedCachePromotionRequest
 from .preview import Preview
 from .preview_account_workflow_actions_body import PreviewAccountWorkflowActionsBody
 from .preview_alert_anomaly_candidate_baseline import PreviewAlertAnomalyCandidateBaseline
@@ -6240,6 +6276,7 @@ from .resume_project_migration_request import ResumeProjectMigrationRequest
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
+from .retry_deployment_cache_refresh_request import RetryDeploymentCacheRefreshRequest
 from .retry_deployment_request import RetryDeploymentRequest
 from .retry_deployment_request_from_stage import RetryDeploymentRequestFromStage
 from .retry_event_execution_lineage_case_request import RetryEventExecutionLineageCaseRequest
@@ -6258,6 +6295,9 @@ from .review_project_binding_verification_request import ReviewProjectBindingVer
 from .revoke_application_standard_exception_request import RevokeApplicationStandardExceptionRequest
 from .revoke_execution_artifact_grant_response import RevokeExecutionArtifactGrantResponse
 from .revoke_platform_tenant_self_consumers_request import RevokePlatformTenantSelfConsumersRequest
+from .rollback_cache_status import RollbackCacheStatus
+from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
+from .rollback_cache_status_status import RollbackCacheStatusStatus
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
 from .rollback_feature_flags_request import RollbackFeatureFlagsRequest
@@ -6768,7 +6808,14 @@ from .schedule_policy_missed_runs import SchedulePolicyMissedRuns
 from .schedule_policy_overlap import SchedulePolicyOverlap
 from .schedule_policy_version import SchedulePolicyVersion
 from .schedule_release_request import ScheduleReleaseRequest
+from .scheduled_cache_preparation import ScheduledCachePreparation
+from .scheduled_cache_preparation_failure_policy import ScheduledCachePreparationFailurePolicy
+from .scheduled_cache_staging import ScheduledCacheStaging
+from .scheduled_cache_staging_state import ScheduledCacheStagingState
 from .scheduled_release import ScheduledRelease
+from .scheduled_release_cache_candidate_start import ScheduledReleaseCacheCandidateStart
+from .scheduled_release_cache_cutover_delay_reason import ScheduledReleaseCacheCutoverDelayReason
+from .scheduled_release_cache_outcome import ScheduledReleaseCacheOutcome
 from .scheduled_release_list_response import ScheduledReleaseListResponse
 from .scheduled_release_state import ScheduledReleaseState
 from .scoped_app_env_response import ScopedAppEnvResponse
@@ -6990,6 +7037,7 @@ from .source_tarball_deploy_request import SourceTarballDeployRequest
 from .source_tarball_deploy_request_tag import SourceTarballDeployRequestTag
 from .stage_project_release_request import StageProjectReleaseRequest
 from .start_consumer_upgrade_request import StartConsumerUpgradeRequest
+from .start_deployment_cache_candidate_request import StartDeploymentCacheCandidateRequest
 from .start_durable_entity_quota_migration_body import StartDurableEntityQuotaMigrationBody
 from .start_durable_entity_quota_migration_response_200 import StartDurableEntityQuotaMigrationResponse200
 from .start_durable_entity_registry_cleanup_body import StartDurableEntityRegistryCleanupBody
@@ -7854,6 +7902,7 @@ __all__ = (
     "AdoptEnvironmentGitOpsResponse",
     "AdoptEnvironmentGitOpsResponseStatus",
     "AdvanceCanaryRequest",
+    "AdvanceDeploymentCanaryResponse202",
     "AdvanceStoredWorkflowLiveSuiteRequest",
     "AfterRestoreHook",
     "AfterRestoreHookIdentity",
@@ -8574,7 +8623,35 @@ __all__ = (
     "BulkIssueActionResponse",
     "BulkIssueLifecycleAction",
     "BulkIssueLifecycleActionAction",
+    "CacheCheckRequest",
+    "CacheCheckRequestMethod",
+    "CacheCheckResult",
+    "CacheCheckResultOutcome",
+    "CacheCheckResultReason",
+    "CacheCutoverActivity",
+    "CacheCutoverActivityState",
+    "CacheDeployPlan",
+    "CacheDeployPlanCanaryPreparationPolicy",
+    "CacheDeployPlanWakeRefillControls",
+    "CacheDeployPlanWakeRefillEvidence",
+    "CacheRefreshReceipt",
+    "CacheRefreshReceiptState",
+    "CacheRefreshRequest",
+    "CacheRefreshUndo",
+    "CacheStagingProgress",
+    "CacheWakeRefillControl",
+    "CacheWakeRefillEvidence",
+    "CacheWakeRefillImpact",
+    "CacheWakeRefillImpactState",
+    "CacheWakeRefillPause",
+    "CacheWakeRefillWindow",
     "CanaryAdvanceResponse",
+    "CanaryCachePreparation",
+    "CanaryCachePreparationPolicy",
+    "CanaryCachePreparationRecoveryAction",
+    "CanaryCachePreparationState",
+    "CanaryCacheRecovery",
+    "CanaryCacheRecoveryAction",
     "CanaryImpactRange",
     "CanaryImpactResponse",
     "CanaryImpactResponseStatus",
@@ -9292,6 +9369,10 @@ __all__ = (
     "DeploymentAuditResponseKind",
     "DeploymentBuildDependencyGate",
     "DeploymentBuildDependencyGateStatus",
+    "DeploymentCachePreflight",
+    "DeploymentCachePreflightRoute",
+    "DeploymentCachePreflightRouteReason",
+    "DeploymentCachePreflightRouteResult",
     "DeploymentChange",
     "DeploymentChangeAfterType3",
     "DeploymentChangeBeforeType3",
@@ -9502,6 +9583,8 @@ __all__ = (
     "EdgeRuleCacheAction",
     "EdgeRuleCacheActionMethodsItem",
     "EdgeRuleCacheActionVaryOnItem",
+    "EdgeRuleCacheActivity",
+    "EdgeRuleCacheActivityRow",
     "EdgeRuleChallengeAction",
     "EdgeRuleCircuitBreakerAction",
     "EdgeRuleCORSAction",
@@ -12894,6 +12977,7 @@ __all__ = (
     "PreflightReport",
     "PreflightSource",
     "PreflightVerdict",
+    "PreparedCachePromotionRequest",
     "PrepareManagedPostgresCutoverRequest",
     "PrepareProjectRollbackRequest",
     "PrepareWorkflowOperationArtifactXGregaleOperationExecutionKind",
@@ -13684,6 +13768,7 @@ __all__ = (
     "ResumeStoredWorkflowFailurePauseRequest",
     "ResumeWorkflowRunRequest",
     "RetireStoredWorkflowLiveBaselineRequest",
+    "RetryDeploymentCacheRefreshRequest",
     "RetryDeploymentRequest",
     "RetryDeploymentRequestFromStage",
     "RetryEventExecutionLineageCaseRequest",
@@ -13698,6 +13783,9 @@ __all__ = (
     "RevokeApplicationStandardExceptionRequest",
     "RevokeExecutionArtifactGrantResponse",
     "RevokePlatformTenantSelfConsumersRequest",
+    "RollbackCacheStatus",
+    "RollbackCacheStatusFirstHitState",
+    "RollbackCacheStatusStatus",
     "RollbackCrossedRelease",
     "RollbackEdgeRulesRequest",
     "RollbackFeatureFlagsRequest",
@@ -14199,7 +14287,14 @@ __all__ = (
     "ScenarioWorkerFault",
     "ScenarioWorkerFaultState",
     "ScenarioWorkerTermination",
+    "ScheduledCachePreparation",
+    "ScheduledCachePreparationFailurePolicy",
+    "ScheduledCacheStaging",
+    "ScheduledCacheStagingState",
     "ScheduledRelease",
+    "ScheduledReleaseCacheCandidateStart",
+    "ScheduledReleaseCacheCutoverDelayReason",
+    "ScheduledReleaseCacheOutcome",
     "ScheduledReleaseListResponse",
     "ScheduledReleaseState",
     "ScheduleOccurrenceResponse",
@@ -14418,6 +14513,7 @@ __all__ = (
     "SourceTarballDeployRequestTag",
     "StageProjectReleaseRequest",
     "StartConsumerUpgradeRequest",
+    "StartDeploymentCacheCandidateRequest",
     "StartDurableEntityQuotaMigrationBody",
     "StartDurableEntityQuotaMigrationResponse200",
     "StartDurableEntityRegistryCleanupBody",

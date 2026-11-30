@@ -7,6 +7,18 @@
 # Verify:    make sqlc-check
 version: "2"
 sql:
+  - engine: postgresql
+    queries: pkg/state/cache_publication_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: responsecachepublicationdb
+        out: pkg/state/responsecachepublicationdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+
   # Trusted read-only hosted Task credential qualification.
   - engine: "postgresql"
     queries: "pkg/tasktoolbinding/probedb/queries.sql"

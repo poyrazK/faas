@@ -96972,10 +96972,13 @@ func (q *Queries) ReadPublicRoutingHostPin(ctx context.Context, db DBTX, arg Rea
 }
 
 const readPublicRoutingOwner = `-- name: ReadPublicRoutingOwner :one
-SELECT EXISTS (
-    SELECT 1 FROM apps WHERE id = $1::uuid AND account_id = $2::uuid
-      AND project_id IS NOT DISTINCT FROM $3::uuid AND status <> 'deleted' AND deleted_at IS NULL
-)::boolean AS verified
+SELECT (a.id IS NOT NULL)::boolean AS verified, edge.edge_stage_id, edge.revision AS cache_stage_revision
+FROM (SELECT 1) gate
+LEFT JOIN apps a ON a.id = $1::uuid AND a.account_id = $2::uuid
+    AND a.project_id IS NOT DISTINCT FROM $3::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true
 `
 
 type ReadPublicRoutingOwnerParams struct {
@@ -96984,11 +96987,17 @@ type ReadPublicRoutingOwnerParams struct {
 	ProjectID pgtype.UUID
 }
 
-func (q *Queries) ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (bool, error) {
+type ReadPublicRoutingOwnerRow struct {
+	Verified           bool
+	EdgeStageID        pgtype.UUID
+	CacheStageRevision pgtype.Int8
+}
+
+func (q *Queries) ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (ReadPublicRoutingOwnerRow, error) {
 	row := db.QueryRow(ctx, readPublicRoutingOwner, arg.AppID, arg.AccountID, arg.ProjectID)
-	var verified bool
-	err := row.Scan(&verified)
-	return verified, err
+	var i ReadPublicRoutingOwnerRow
+	err := row.Scan(&i.Verified, &i.EdgeStageID, &i.CacheStageRevision)
+	return i, err
 }
 
 const readPublicRoutingProductionWeights = `-- name: ReadPublicRoutingProductionWeights :many
@@ -97220,18 +97229,23 @@ func (q *Queries) ReadPublicRoutingViewLive(ctx context.Context, db DBTX, arg Re
 }
 
 const readPublicRoutingViewOwners = `-- name: ReadPublicRoutingViewOwners :many
-SELECT id, account_id, project_id,
+SELECT a.id, a.account_id, a.project_id, edge.edge_stage_id, edge.revision AS cache_stage_revision,
        (coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$')::boolean AS revision_pin_ttl_valid,
        (CASE WHEN coalesce(manifest->>'revision_pin_ttl_seconds', '0') ~ '^-?[0-9]{1,9}$'
              THEN coalesce(manifest->>'revision_pin_ttl_seconds', '0')::integer > 0 ELSE false END)::boolean AS revision_pins
-FROM apps
-WHERE id = ANY($1::uuid[]) AND status <> 'deleted' AND deleted_at IS NULL
+FROM apps a
+LEFT JOIN LATERAL (
+    SELECT edge_stage_id, revision FROM response_cache_committed_edge_stages WHERE app_id = a.id ORDER BY revision DESC LIMIT 1
+) edge ON true
+WHERE a.id = ANY($1::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL
 `
 
 type ReadPublicRoutingViewOwnersRow struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
 	ProjectID           pgtype.UUID
+	EdgeStageID         pgtype.UUID
+	CacheStageRevision  pgtype.Int8
 	RevisionPinTtlValid bool
 	RevisionPins        bool
 }
@@ -97255,6 +97269,8 @@ func (q *Queries) ReadPublicRoutingViewOwners(ctx context.Context, db DBTX, appI
 			&i.ID,
 			&i.AccountID,
 			&i.ProjectID,
+			&i.EdgeStageID,
+			&i.CacheStageRevision,
 			&i.RevisionPinTtlValid,
 			&i.RevisionPins,
 		); err != nil {

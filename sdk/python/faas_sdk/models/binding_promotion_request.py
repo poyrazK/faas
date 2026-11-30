@@ -20,6 +20,8 @@ class BindingPromotionRequest:
 
     """
 
+    use_regular_cache_refresh: bool | Unset = UNSET
+    """Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run."""
     expected_serving_deployment_id: UUID | Unset = UNSET
     max_verification_age: str | Unset = "10m"
     """Positive Go duration; maximum age of passed verification evidence."""
@@ -32,6 +34,8 @@ class BindingPromotionRequest:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        use_regular_cache_refresh = self.use_regular_cache_refresh
+
         expected_serving_deployment_id: str | Unset = UNSET
         if not isinstance(self.expected_serving_deployment_id, Unset):
             expected_serving_deployment_id = str(self.expected_serving_deployment_id)
@@ -45,6 +49,8 @@ class BindingPromotionRequest:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if use_regular_cache_refresh is not UNSET:
+            field_dict["use_regular_cache_refresh"] = use_regular_cache_refresh
         if expected_serving_deployment_id is not UNSET:
             field_dict["expected_serving_deployment_id"] = expected_serving_deployment_id
         if max_verification_age is not UNSET:
@@ -59,6 +65,8 @@ class BindingPromotionRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        use_regular_cache_refresh = d.pop("use_regular_cache_refresh", UNSET)
+
         _expected_serving_deployment_id = d.pop("expected_serving_deployment_id", UNSET)
         expected_serving_deployment_id: UUID | Unset
         if isinstance(_expected_serving_deployment_id, Unset):
@@ -73,6 +81,7 @@ class BindingPromotionRequest:
         require_application_ack = d.pop("require_application_ack", UNSET)
 
         binding_promotion_request = cls(
+            use_regular_cache_refresh=use_regular_cache_refresh,
             expected_serving_deployment_id=expected_serving_deployment_id,
             max_verification_age=max_verification_age,
             allow_unsupported=allow_unsupported,

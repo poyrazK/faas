@@ -884,6 +884,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCachePreflightWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.plainRollbacks().Run(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.operation.RunOperationArtifactCleanup(ctx) })
@@ -2093,6 +2095,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		Metrics: budgetMetrics,
 		Log:     log,
 		DefaultFor: func(r *http.Request) time.Duration {
+			if reqbudget.IsPreparedCachePromotionRequest(r) {
+				return api.CachePreparedPromotionTimeout
+			}
+			if reqbudget.IsDeploymentCacheCandidateStartRequest(r) {
+				return api.CachePreflightStartTimeout
+			}
+			if reqbudget.IsDeploymentCachePreflightRequest(r) {
+				return api.CachePreflightTimeout
+			}
 			if reqbudget.IsDeploymentResponseCheckRequest(r) {
 				return api.DeploymentResponseCheckTimeout
 			}
@@ -2206,7 +2217,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-847: synthetic route probes stay off unless the public origin the
 	// probes enter through is configured.
 	if origin := strings.TrimSpace(deps.getenv("FAAS_ROUTE_PROBE_URL")); origin != "" {
-		srv.WithRouteProbes(routeprobe.Client{BaseURL: origin, AppsDomain: cfg.GetAppsDomain(deps.getenv), HTTP: &http.Client{Timeout: api.RouteHealthProbeRequestTimeout}})
+		client := routeprobe.Client{BaseURL: origin, AppsDomain: cfg.GetAppsDomain(deps.getenv), HTTP: &http.Client{Timeout: api.RouteHealthProbeRequestTimeout}}
+		if store, ok := srv.store.(interface {
+			AuthorizeCacheCheck(context.Context, string, string, string, string, string) error
+		}); ok {
+			client.AuthorizeCacheCheck = store.AuthorizeCacheCheck
+		}
+		srv.WithRouteProbes(client)
 	}
 	go srv.runStatusEvaluator(ctx)
 	buildQueueMetrics := operatorobs.NewBuildQueueMetrics(srv.ops.Registry())

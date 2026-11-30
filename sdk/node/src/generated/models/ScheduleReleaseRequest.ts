@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CanaryPresetSpec } from './CanaryPresetSpec.js';
+import type { ScheduledCachePreparation } from './ScheduledCachePreparation.js';
 /**
  * When and how a release waiting without traffic starts its rollout.
  */
@@ -17,5 +18,9 @@ export type ScheduleReleaseRequest = {
    * Release into the deploy freezes active at release_at; audited when the release starts.
    */
   override_freeze?: string;
+  /**
+   * Optional for an all-traffic-at-once release. Omission keeps the cache settings of a pending schedule for the same deployment.
+   */
+  cache_preparation?: ScheduledCachePreparation;
 };
 

@@ -312,27 +312,37 @@ func (c *cacheWriter) Flush() {
 //     (typically a HEAD-shaped response on a non-HEAD method)
 //     and shouldn't bloat the cache.
 func (c *cacheWriter) shouldStore() bool {
+	return c.storeDenial() == ""
+}
+
+func (c *cacheWriter) storeDenial() string {
 	if c.bypass {
-		return false
+		return "response_too_large"
 	}
 	if c.badTags {
-		return false
+		return "invalid_cache_tags"
 	}
 	if !c.wroteBody {
-		return false
+		return "incomplete_response"
 	}
 	switch c.status {
 	case 200, 203, 300, 301, 308, 404, 410:
 	default:
-		return false
+		return "unexpected_status"
+	}
+	if len(c.header.Values("Set-Cookie")) != 0 {
+		return "sets_cookie"
 	}
 	if responseForbidsSharedCaching(c.header) {
-		return false
+		return "cache_control"
 	}
 	if c.rule != nil && c.rule.DataAPIPublicRead && !c.isPublicDataAPIJSON() {
-		return false
+		return "response_ineligible"
 	}
-	return c.varyCoveredByKey()
+	if !c.varyCoveredByKey() {
+		return "unsupported_vary"
+	}
+	return ""
 }
 
 func (c *cacheWriter) isPublicDataAPIJSON() bool {
