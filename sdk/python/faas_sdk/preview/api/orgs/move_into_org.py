@@ -98,7 +98,8 @@ def sync_detailed(
     """Move a project or a standalone app into this organization.
 
      Moves a project with every app in it, or one app that is not in a
-    project, from `from_org` into `{slug}`. The caller must be an owner
+    project, from `from_org` into `{slug}`, with the managed PostgreSQL
+    databases and caches bound only to those apps. The caller must be an owner
     or admin of both organizations and needs a signed-in browser session
     with a recent sign-in; an API key gets `browser_session_required`.
     The target plan must fit the moved apps. Storage namespaces, secrets
@@ -141,7 +142,8 @@ def sync(
     """Move a project or a standalone app into this organization.
 
      Moves a project with every app in it, or one app that is not in a
-    project, from `from_org` into `{slug}`. The caller must be an owner
+    project, from `from_org` into `{slug}`, with the managed PostgreSQL
+    databases and caches bound only to those apps. The caller must be an owner
     or admin of both organizations and needs a signed-in browser session
     with a recent sign-in; an API key gets `browser_session_required`.
     The target plan must fit the moved apps. Storage namespaces, secrets
@@ -179,7 +181,8 @@ async def asyncio_detailed(
     """Move a project or a standalone app into this organization.
 
      Moves a project with every app in it, or one app that is not in a
-    project, from `from_org` into `{slug}`. The caller must be an owner
+    project, from `from_org` into `{slug}`, with the managed PostgreSQL
+    databases and caches bound only to those apps. The caller must be an owner
     or admin of both organizations and needs a signed-in browser session
     with a recent sign-in; an API key gets `browser_session_required`.
     The target plan must fit the moved apps. Storage namespaces, secrets
@@ -220,7 +223,8 @@ async def asyncio(
     """Move a project or a standalone app into this organization.
 
      Moves a project with every app in it, or one app that is not in a
-    project, from `from_org` into `{slug}`. The caller must be an owner
+    project, from `from_org` into `{slug}`, with the managed PostgreSQL
+    databases and caches bound only to those apps. The caller must be an owner
     or admin of both organizations and needs a signed-in browser session
     with a recent sign-in; an API key gets `browser_session_required`.
     The target plan must fit the moved apps. Storage namespaces, secrets

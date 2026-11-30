@@ -23,6 +23,8 @@ class OrgMoveResponse:
     from_org: str
     to_org: str
     app_ids: list[UUID]
+    database_ids: list[UUID]
+    """Managed PostgreSQL databases that moved with the apps."""
     created_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -42,6 +44,11 @@ class OrgMoveResponse:
             app_ids_item = str(app_ids_item_data)
             app_ids.append(app_ids_item)
 
+        database_ids = []
+        for database_ids_item_data in self.database_ids:
+            database_ids_item = str(database_ids_item_data)
+            database_ids.append(database_ids_item)
+
         created_at = self.created_at.isoformat()
 
         field_dict: dict[str, Any] = {}
@@ -54,6 +61,7 @@ class OrgMoveResponse:
                 "from_org": from_org,
                 "to_org": to_org,
                 "app_ids": app_ids,
+                "database_ids": database_ids,
                 "created_at": created_at,
             }
         )
@@ -80,6 +88,13 @@ class OrgMoveResponse:
 
             app_ids.append(app_ids_item)
 
+        database_ids = []
+        _database_ids = d.pop("database_ids")
+        for database_ids_item_data in _database_ids:
+            database_ids_item = UUID(database_ids_item_data)
+
+            database_ids.append(database_ids_item)
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         org_move_response = cls(
@@ -89,6 +104,7 @@ class OrgMoveResponse:
             from_org=from_org,
             to_org=to_org,
             app_ids=app_ids,
+            database_ids=database_ids,
             created_at=created_at,
         )
 
