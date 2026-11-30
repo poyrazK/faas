@@ -137,20 +137,20 @@ func renderPostgresMigrationPRStatus(result postgresMigrationPRStatusResult) int
 		return exit
 	}
 	if result.Wait != nil {
-		fmt.Fprintf(osStdout, "Wait: %s (%s)\n", result.Wait.Status, result.Wait.Code)
+		_, _ = fmt.Fprintf(osStdout, "Wait: %s (%s)\n", result.Wait.Status, result.Wait.Code)
 	}
 	if result.Readiness != nil {
-		fmt.Fprintf(osStdout, "CI verdict: %s (%s)\n", result.Readiness.Status, result.Readiness.Code)
+		_, _ = fmt.Fprintf(osStdout, "CI verdict: %s (%s)\n", result.Readiness.Status, result.Readiness.Code)
 	}
-	fmt.Fprintf(osStdout, "PostgreSQL rehearsal for %s PR #%d: %s\n", result.App, result.PR, result.Status)
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL rehearsal for %s PR #%d: %s\n", result.App, result.PR, result.Status)
 	if result.Code != "" {
-		fmt.Fprintf(osStdout, "Reason: %s\n", result.Code)
+		_, _ = fmt.Fprintf(osStdout, "Reason: %s\n", result.Code)
 	}
 	if result.BaseSHA != "" {
-		fmt.Fprintf(osStdout, "Base: %s\nCandidate: %s\n", result.BaseSHA, result.HeadSHA)
+		_, _ = fmt.Fprintf(osStdout, "Base: %s\nCandidate: %s\n", result.BaseSHA, result.HeadSHA)
 	}
 	if result.Run != nil {
-		fmt.Fprintf(osStdout, "Run: %s\nStep: %s\n", result.Run.RunID, result.Run.Step)
+		_, _ = fmt.Fprintf(osStdout, "Run: %s\nStep: %s\n", result.Run.RunID, result.Run.Step)
 		printManagedMigrationRunChecks(*result.Run)
 	}
 	return exit

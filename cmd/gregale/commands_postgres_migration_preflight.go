@@ -52,25 +52,25 @@ func cmdPostgresMigrationPreflight(args []string) int {
 			return exit
 		}
 	} else {
-		fmt.Fprintf(osStdout, "PostgreSQL rehearsal preflight: %s\nSource directory: %q\n", report.Status, report.Root)
+		_, _ = fmt.Fprintf(osStdout, "PostgreSQL rehearsal preflight: %s\nSource directory: %q\n", report.Status, report.Root)
 		if report.BaseSHA != "" {
-			fmt.Fprintf(osStdout, "Base: %s\n", report.BaseSHA)
+			_, _ = fmt.Fprintf(osStdout, "Base: %s\n", report.BaseSHA)
 		}
 		if report.HeadSHA != "" {
-			fmt.Fprintf(osStdout, "Candidate: %s\n", report.HeadSHA)
+			_, _ = fmt.Fprintf(osStdout, "Candidate: %s\n", report.HeadSHA)
 		}
 		if report.Status == "ready" {
-			fmt.Fprintf(osStdout, "Migrations: %d base, %d new\n", report.BaseMigrations, report.NewMigrations)
+			_, _ = fmt.Fprintf(osStdout, "Migrations: %d base, %d new\n", report.BaseMigrations, report.NewMigrations)
 		}
 		for _, finding := range report.Findings {
 			_, _ = fmt.Fprintln(osStdout, finding.Code)
 			if finding.Path != "" {
-				fmt.Fprintf(osStdout, "  File: %q\n", finding.Path)
+				_, _ = fmt.Fprintf(osStdout, "  File: %q\n", finding.Path)
 			}
 			if finding.Revision != "" {
-				fmt.Fprintf(osStdout, "  Revision: %s\n", finding.Revision)
+				_, _ = fmt.Fprintf(osStdout, "  Revision: %s\n", finding.Revision)
 			}
-			fmt.Fprintf(osStdout, "  %s\n", finding.NextAction)
+			_, _ = fmt.Fprintf(osStdout, "  %s\n", finding.NextAction)
 		}
 	}
 	if report.Status == "blocked" {
