@@ -18049,6 +18049,27 @@ type SecretGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SecretGroupValue struct {
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type SecretOpenAudit struct {
 	ID       int64
 	NodeID   pgtype.UUID

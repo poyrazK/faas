@@ -20985,6 +20985,43 @@ $$;
 
 
 --
+-- Name: guard_secret_group_value_write(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_secret_group_value_write() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('release-secret-key-retirement', 0));
+    PERFORM generation FROM release_secret_key_retirement_fence WHERE singleton FOR SHARE;
+    IF EXISTS (SELECT 1 FROM release_secret_key_retirements r WHERE r.kid = NEW.kid) THEN
+        RAISE EXCEPTION 'encrypted release input uses a retired or unlabelled key'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_secret_key_retired';
+    END IF;
+    IF TG_OP = 'INSERT' AND NOT EXISTS (
+        SELECT 1 FROM secret_groups g WHERE g.id = NEW.group_id AND g.account_id = NEW.account_id) THEN
+        RAISE EXCEPTION 'a secret group value must use its group''s namespace'
+            USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_namespace';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (NEW.group_id, NEW.account_id, NEW.key) IS DISTINCT FROM (OLD.group_id, OLD.account_id, OLD.key) THEN
+            RAISE EXCEPTION 'secret group value identity is immutable'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_identity_immutable';
+        END IF;
+        IF NEW.secret_version = OLD.secret_version
+           AND (NEW.value_hash IS DISTINCT FROM OLD.value_hash
+                OR (NEW.ciphertext IS DISTINCT FROM OLD.ciphertext
+                    AND current_setting('faas.release_secret_rekey', true) IS DISTINCT FROM 'on')) THEN
+            RAISE EXCEPTION 'a secret group value change must advance its version'
+                USING ERRCODE = '23514', CONSTRAINT = 'secret_group_values_version_advances';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_sidecar_layer_artifact(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28209,6 +28246,41 @@ CREATE FUNCTION public.release_secret_document_envelopes(payload jsonb, kind tex
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_snapshot[*]') WHERE kind IN ('capture','promotion')
  UNION ALL SELECT jsonb_path_query(payload,'$.workloads[*].secret_target[*]') WHERE kind IN ('capture','promotion')
 $_$;
+
+
+--
+-- Name: secret_group_values; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_values (
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_group_values_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_values_key_shape CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_values_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
+    CONSTRAINT secret_group_values_secret_version_positive CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_values_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: release_secret_group_document(public.secret_group_values); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_secret_group_document(s public.secret_group_values) RETURNS jsonb
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT jsonb_build_array(jsonb_build_object('key', (s).key, 'kid', (s).kid,
+        'ciphertext', encode((s).ciphertext, 'base64'), 'value_hash', (s).value_hash,
+        'secret_version', (s).secret_version, 'created_at', (s).created_at, 'updated_at', (s).updated_at))
+$$;
 
 
 --
@@ -61746,7 +61818,12 @@ UNION ALL
  SELECT 'project'::text AS kind,
     (((((((p.account_id)::text || '/'::text) || (p.project_id)::text) || '/'::text) || p.environment_slug) || '/'::text) || p.key) AS id,
     public.release_secret_project_document(p.*) AS payload
-   FROM public.project_environment_secrets p;
+   FROM public.project_environment_secrets p
+UNION ALL
+ SELECT 'group'::text AS kind,
+    (((((g.account_id)::text || '/'::text) || (g.group_id)::text) || '/'::text) || g.key) AS id,
+    public.release_secret_group_document(g.*) AS payload
+   FROM public.secret_group_values g;
 
 
 --
@@ -65330,6 +65407,21 @@ CREATE TABLE public.secret_grants (
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT secret_grants_expiry_check CHECK ((expires_at > granted_at))
+);
+
+
+--
+-- Name: secret_groups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_groups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_groups_name_shape CHECK ((name ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'::text))
 );
 
 
@@ -82674,6 +82766,30 @@ ALTER TABLE ONLY public.secret_grants
 
 
 --
+-- Name: secret_group_values secret_group_values_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_pkey PRIMARY KEY (group_id, key);
+
+
+--
+-- Name: secret_groups secret_groups_account_name_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_name_unique UNIQUE (account_id, name);
+
+
+--
+-- Name: secret_groups secret_groups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_open_audit secret_open_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95540,6 +95656,13 @@ CREATE INDEX secret_grants_expires_idx ON public.secret_grants USING btree (expi
 
 
 --
+-- Name: secret_group_values_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_values_account_idx ON public.secret_group_values USING btree (account_id);
+
+
+--
 -- Name: secret_open_audit_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104140,6 +104263,13 @@ CREATE TRIGGER scenario_webhook_delivery_fence BEFORE INSERT OR UPDATE ON public
 --
 
 CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.scenario_worker_faults FOR EACH ROW EXECUTE FUNCTION public.scenario_worker_fault_guard();
+
+
+--
+-- Name: secret_group_values secret_group_value_write_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_write_guard BEFORE INSERT OR UPDATE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.guard_secret_group_value_write();
 
 
 --
@@ -122312,6 +122442,30 @@ ALTER TABLE ONLY public.secret_grants
 
 ALTER TABLE ONLY public.secret_grants
     ADD CONSTRAINT secret_grants_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_values secret_group_values_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_values
+    ADD CONSTRAINT secret_group_values_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_groups secret_groups_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_groups
+    ADD CONSTRAINT secret_groups_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
 
 
 --

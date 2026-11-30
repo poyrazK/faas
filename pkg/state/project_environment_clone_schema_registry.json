@@ -20971,6 +20971,33 @@
     "kind": "platform_configuration"
   },
   {
+    "table": "secret_groups",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "id",
+      "name",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_values",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "created_at",
+      "group_id",
+      "key",
+      "kid",
+      "secret_version",
+      "updated_at",
+      "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "secret_grants",
     "columns": [
       "app_id",

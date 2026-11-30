@@ -116,6 +116,7 @@ var registry = []Spec{
 	{Domain: Runtime, Readers: []string{"vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_secrets", "ciphertext"),
 		cols("project_environment_secrets", "ciphertext"),
+		cols("secret_group_values", "ciphertext"),
 		cols("app_config_guard_secrets", "ciphertext"),
 		// ADR-20261128195037 §2: replaced values kept up to 30 days so a
 		// rollback restores them; copied as stored, never opened by apid.

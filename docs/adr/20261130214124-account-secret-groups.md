@@ -35,6 +35,15 @@ owner's own projects and apps. Moving a project or app to another owner is
 refused while it is linked to a group of the old owner; the refusal lists the
 links to remove.
 
+The owner is a resource namespace, the `account_id` apps and projects carry
+and runtime envelopes are bound to (ADR-20261023173624): the personal account,
+or an organization that owns its resources. An organization still on the
+legacy model (`resource_ownership_enabled` off, resources in each member's
+namespace) cannot hold groups (`409 secret_group_ownership_required`), since
+no single namespace would match the apps it links into. Personal groups live
+at `/v1/secret-groups`, organization groups at
+`/v1/orgs/{organization}/secret-groups`, as organization projects do.
+
 ### 2. One value set per group
 
 A group holds one value per key. There are no per-environment variants: live
@@ -123,10 +132,12 @@ values, as it does not open project environment secrets.
 
 ### 9. API, CLI, permissions and limits
 
-- API: `/v1/secret-groups` (create, list), `/v1/secret-groups/{name}` (get,
-  delete), `/{name}/values` (set, rotate, unset, list), `/{name}/links` (link,
-  unlink, list). Organization groups are addressed with the existing org
-  context, as other org-owned resources are.
+- API: `/v1/secret-groups` (create, list), `/v1/secret-groups/{name}` (get
+  with its keys, delete), `/{name}/values/{key}` (PUT set, DELETE unset),
+  `/{name}/values/{key}/rotate` (POST), `/{name}/links` (link, unlink, list).
+  Organization groups use the same paths under
+  `/v1/orgs/{organization}/secret-groups` (§1); reads need
+  `org.read_project`.
 - CLI: `gregale secret-group create|list|get|delete`, `secret-group set|rotate|
   unset NAME …` (`--from-stdin`, `--file` as `env set`), `secret-group link|
   unlink NAME (--project P --env E | --app A --env S)`. The compound noun
