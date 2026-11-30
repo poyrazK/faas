@@ -73,7 +73,49 @@ func registerDataAPI(s *mcp.Server, m *management) {
 		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. A person approves each write first. Row-level security applies.", false, m.updateData)
 		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. A person approves each delete first. Row-level security applies.", false, m.deleteData)
 		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. A person approves each call first. Row-level security applies.", false, m.callDataWriteFunction)
+		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A person approves each call. Row-level security applies.", false, m.restoreDataHistory)
 	}
+}
+
+// dataRestoreArgs picks what gregale_restore_data_history puts back
+// (ADR-20261130180000 amendment 1): one of entry_id, request_id and job.
+type dataRestoreArgs struct {
+	dataTarget
+	EntryID   int64  `json:"entry_id,omitempty" jsonschema:"History entry id (id in history_<table> results)"`
+	RequestID string `json:"request_id,omitempty" jsonschema:"Undo every change this request id made"`
+	Job       string `json:"job,omitempty" jsonschema:"Undo every change of this scheduled job's latest run"`
+	AsOf      bool   `json:"as_of,omitempty" jsonschema:"With entry_id: put the whole row back as it was right after the entry"`
+	Force     bool   `json:"force,omitempty" jsonschema:"Restore even when a later change touched the same columns"`
+	DryRun    bool   `json:"dry_run,omitempty" jsonschema:"Report the change and roll it back"`
+}
+
+func (m *management) restoreDataHistory(ctx context.Context, a dataRestoreArgs) (any, error) {
+	if err := m.writesAllowed(); err != nil {
+		return nil, err
+	}
+	named := 0
+	for _, set := range []bool{a.EntryID > 0, a.RequestID != "", a.Job != ""} {
+		if set {
+			named++
+		}
+	}
+	if named != 1 || a.EntryID < 0 || (a.AsOf && a.EntryID == 0) {
+		return nil, invalid("invalid_argument", "name one of entry_id, request_id or job; as_of needs entry_id")
+	}
+	function, args := "history_restore", map[string]any{"entry_id": a.EntryID, "as_of": a.AsOf, "force": a.Force, "dry_run": a.DryRun}
+	if a.EntryID == 0 {
+		function, args = "history_undo_request", map[string]any{"force": a.Force, "dry_run": a.DryRun}
+		if a.RequestID != "" {
+			args["request_id"] = a.RequestID
+		} else {
+			args["job"] = a.Job
+		}
+	}
+	body, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPWriteRPC, Schema: a.Schema, Function: function, Body: body})
 }
 
 func (m *management) dataRequest(ctx context.Context, app string, req api.DataAPIMCPRequest) (api.DataAPIMCPResponse, error) {

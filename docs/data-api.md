@@ -2078,6 +2078,45 @@ gregale data-api history show shop-data api.orders id=42
   (`gregale data-api configure shop-data --mcp on --mcp-read-only`).
   The table needs a primary key.
 
+### Restore from history
+
+Undo a bad change from a row's history. Each entry in `history show` has a
+`#number`:
+
+```sh
+gregale data-api history restore shop-data 42            # dry run: shows the change
+gregale data-api history restore shop-data 42 --yes      # undo entry 42
+gregale data-api history restore shop-data 42 --as-of --yes   # the whole row as it was right after 42
+gregale data-api history restore shop-data --job cleanup --yes   # undo the job's latest run
+gregale data-api history restore shop-data --request 4f0c… --yes # undo one request
+```
+
+```ts
+await db.rpc('history_restore', { entry_id: 42, dry_run: true })
+await db.rpc('history_undo_request', { job: 'cleanup' })
+// { applied: true, refused: false, steps: [{ entry_id, table, row_key, action: 'insert', before, after, conflicts: [] }] }
+```
+
+- **What it puts back.** Undoing an update writes the old values of the
+  columns it changed; undoing a delete inserts the row again; undoing an
+  insert deletes the row. `--as-of` rebuilds the whole row from every later
+  entry, and fails when retention or a 64 KiB entry left a gap. Excluded and
+  generated columns are never written, so a re-inserted row has its
+  excluded columns empty (or their defaults).
+- **Conflicts.** When a later change touched the same columns (or a deleted
+  row exists again), the restore is refused and nothing changes; `--force`
+  overwrites. Undoing a request or job run applies its changes newest first
+  in one transaction: all of them or none.
+- **Who may restore.** It runs as the caller, so it needs the same rights
+  the change itself would: policies decide which rows it may update, insert
+  or delete, and the caller must be able to read the entry (a deleted row's
+  entries: server keys and jobs). The CLI runs through the MCP data tools as
+  their subject, with writes on (`--mcp on` without `--mcp-read-only`);
+  agents use `gregale_restore_data_history`, which a person approves.
+- **It is a change too.** A restore is recorded like any other change, with
+  its actor and `restored_from` naming the entry it put back, so it can be
+  undone the same way.
+
 See [ADR 20261130180000](adr/20261130180000-data-api-row-history.md).
 
 ## Scheduled jobs

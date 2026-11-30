@@ -76,7 +76,7 @@ func TestDataAPIHistoryShowPrintsATimeline(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(api.DataAPIMCPResponse{Status: 200, Body: json.RawMessage(`[
- {"id":3,"op":"update","changed":["status"],"old_values":{"status":"paid"},"new_values":{"status":"shipped"},"truncated":false,"actor_sub":null,"actor_access":"cron","actor_job":"ship","request_id":"req-3","changed_at":"2026-11-30T10:02:00Z"},
+ {"id":3,"op":"update","changed":["status"],"old_values":{"status":"paid"},"new_values":{"status":"shipped"},"truncated":false,"actor_sub":null,"actor_access":"cron","actor_job":"ship","request_id":"req-3","changed_at":"2026-11-30T10:02:00Z","restored_from":1},
  {"id":2,"op":"update","changed":["notes","status"],"truncated":true,"actor_sub":"alice","actor_access":"user","changed_at":"2026-11-30T10:01:00Z"},
  {"id":1,"op":"insert","changed":[],"new_values":{"id":42,"status":"new"},"truncated":false,"actor_sub":"owner","actor_access":"sql","changed_at":"2026-11-30T10:00:00Z"}]`)})
 		default:
@@ -96,7 +96,7 @@ func TestDataAPIHistoryShowPrintsATimeline(t *testing.T) {
 	}
 	text := main.DataAPIHistoryText(receipt)
 	for _, want := range []string{"History of api.orders id = 42 as support, newest first:",
-		"2026-11-30 10:02:00Z  update by job ship (request req-3)", `status: "paid" -> "shipped"`,
+		"#3  2026-11-30 10:02:00Z  update by job ship (request req-3), restoring #1", `status: "paid" -> "shipped"`,
 		"update by user alice", "changed notes, status (values over 64 KiB not kept)",
 		"insert by SQL as owner", "+ id: 42", `+ status: "new"`} {
 		if !strings.Contains(text, want) {
@@ -109,5 +109,73 @@ func TestDataAPIHistoryShowPrintsATimeline(t *testing.T) {
 	enabled = false
 	if _, err := main.DataAPIHistoryShow(context.Background(), client, "shop-data", "api", "orders", key, 20); err == nil || !strings.Contains(err.Error(), "--mcp on") {
 		t.Fatalf("MCP off: %v", err)
+	}
+}
+
+func TestDataAPIHistoryTargetNamesOneThing(t *testing.T) {
+	if target, err := main.DataAPIHistoryTarget("#42", "", "", true); err != nil || target.Entry != 42 || !target.AsOf {
+		t.Fatalf("%+v %v", target, err)
+	}
+	for _, tc := range []struct{ entry, request, job string }{
+		{"", "", ""}, {"42", "req-1", ""}, {"", "req-1", "cleanup"}, {"x", "", ""}, {"0", "", ""}, {"", "", "Bad-Job"},
+	} {
+		if _, err := main.DataAPIHistoryTarget(tc.entry, tc.request, tc.job, false); err == nil {
+			t.Fatalf("%+v accepted", tc)
+		}
+	}
+	if _, err := main.DataAPIHistoryTarget("", "", "cleanup", true); err == nil || !strings.Contains(err.Error(), "--as-of") {
+		t.Fatalf("--as-of without an entry: %v", err)
+	}
+}
+
+func TestDataAPIHistoryRestoreDryRunsThroughTheWriteRoute(t *testing.T) {
+	var asked api.DataAPIMCPRequest
+	settings := api.DataAPIMCPSettingsResponse{App: "shop-data", Enabled: true, Subject: "support"}
+	answer := `{"applied":false,"dry_run":true,"refused":false,"request_id":"req-3","steps":[
+ {"entry_id":7,"table":"api.sessions","row_key":{"id":"old-1"},"action":"insert","before":null,"after":{"id":"old-1","note":"x"},"conflicts":[]}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/apps/shop-data/data-api/mcp":
+			_ = json.NewEncoder(w).Encode(settings)
+		case "/v1/apps/shop-data/data-api/mcp/write":
+			_ = json.NewDecoder(r.Body).Decode(&asked)
+			_ = json.NewEncoder(w).Encode(api.DataAPIMCPResponse{Status: 200, Body: json.RawMessage(answer)})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := api.NewClient(server.URL, "test-token")
+	ctx := context.Background()
+
+	receipt, err := main.DataAPIHistoryRestore(ctx, client, "shop-data", "api", main.DataAPIHistoryTargetSpec{Job: "cleanup", DryRun: true})
+	if err != nil || len(receipt.Steps) != 1 || receipt.RequestID != "req-3" {
+		t.Fatalf("%+v %v", receipt, err)
+	}
+	if asked.Operation != api.DataAPIMCPWriteRPC || asked.Function != "history_undo_request" || string(asked.Body) != `{"dry_run":true,"force":false,"job":"cleanup"}` {
+		t.Fatalf("request %+v %s", asked, asked.Body)
+	}
+	text := main.DataAPIHistoryRestoreText(receipt)
+	for _, want := range []string{"Dry run: nothing changed. The restore would (as support):", `#7 api.sessions id = "old-1": insert the row again`, `+ note: "x"`, "Apply it with --yes."} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text %q lacks %q", text, want)
+		}
+	}
+
+	answer = `{"applied":false,"dry_run":false,"refused":true,"steps":[{"entry_id":9,"table":"api.orders","row_key":{"id":1},"action":"update","before":{"status":"shipped"},"after":{"status":"new"},"conflicts":["status"]}]}`
+	receipt, err = main.DataAPIHistoryRestore(ctx, client, "shop-data", "api", main.DataAPIHistoryTargetSpec{Entry: 9})
+	if err != nil || !receipt.Refused || string(asked.Body) != `{"as_of":false,"dry_run":false,"entry_id":9,"force":false}` {
+		t.Fatalf("%+v %v %s", receipt, err, asked.Body)
+	}
+	text = main.DataAPIHistoryRestoreText(receipt)
+	for _, want := range []string{"Restore refused", `status: "shipped" -> "new"`, "conflict: changed since: status", "--force restores anyway"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text %q lacks %q", text, want)
+		}
+	}
+
+	settings.ReadOnly = true
+	if _, err := main.DataAPIHistoryRestore(ctx, client, "shop-data", "api", main.DataAPIHistoryTargetSpec{Entry: 9}); err == nil || !strings.Contains(err.Error(), "--mcp on") {
+		t.Fatalf("read-only MCP: %v", err)
 	}
 }

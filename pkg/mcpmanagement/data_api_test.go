@@ -51,7 +51,7 @@ func TestDataToolsFollowScopes(t *testing.T) {
 		}
 	}
 	write, _ := newDataFixture(t, []string{api.ScopeDataRead, api.ScopeDeployWrite}, true)
-	for _, name := range []string{"gregale_insert_data", "gregale_update_data", "gregale_delete_data", "gregale_call_data_write_function"} {
+	for _, name := range []string{"gregale_insert_data", "gregale_update_data", "gregale_delete_data", "gregale_call_data_write_function", "gregale_restore_data_history"} {
 		if !write.toolNames[name] || !write.toolWrites[name] {
 			t.Fatalf("write catalog lacks %s as a write tool", name)
 		}
@@ -77,13 +77,25 @@ func TestDataToolsSendEachOperationToItsRoute(t *testing.T) {
 		func() (any, error) {
 			return m.callDataWriteFunction(ctx, dataFunctionArgs{dataTarget: target, Function: "archive"})
 		},
+		func() (any, error) {
+			return m.restoreDataHistory(ctx, dataRestoreArgs{dataTarget: target, Job: "cleanup", DryRun: true})
+		},
 	}
 	for i, call := range calls {
 		if _, err := call(); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	if got := strings.Join(f.routes, ","); got != "read,read,write,write,delete,write" {
+	if r := f.requests[6]; r.Operation != api.DataAPIMCPWriteRPC || r.Function != "history_undo_request" || string(r.Body) != `{"dry_run":true,"force":false,"job":"cleanup"}` {
+		t.Fatalf("restore request = %+v %s", r, r.Body)
+	}
+	if _, err := m.restoreDataHistory(ctx, dataRestoreArgs{dataTarget: target, Job: "cleanup", RequestID: "r-1"}); err == nil {
+		t.Fatal("a job and a request accepted together")
+	}
+	if _, err := m.restoreDataHistory(ctx, dataRestoreArgs{dataTarget: target, Job: "cleanup", AsOf: true}); err == nil {
+		t.Fatal("as_of without an entry accepted")
+	}
+	if got := strings.Join(f.routes, ","); got != "read,read,write,write,delete,write,write" {
 		t.Fatalf("routes = %s", got)
 	}
 	if q := f.requests[1].Query; q != "limit=5&q=milk" {

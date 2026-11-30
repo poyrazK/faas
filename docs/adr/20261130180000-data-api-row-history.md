@@ -70,3 +70,43 @@ Details:
 - Batch 8's guidance that job functions may be `SECURITY DEFINER` was wrong
   (the API never exposes them); docs and ADR-20261130160000 now say to give
   jobs a policy on `gregale_access = 'cron'`.
+
+## Amendment 1 (2026-11-30): restore from history
+
+Owner decisions: restore one entry and a row as of an entry; run as the
+caller under RLS; refuse on conflict unless forced; dry runs, undoing a
+whole request or job run, an MCP tool behind approval, and a journey step.
+
+- **SQL, as the caller.** `gregale_history.restore_entry` (invoker) reads
+  the entry under the entries' RLS (so a user cannot restore a row they
+  cannot read, nor a deleted row's history), computes the target and writes
+  it with the caller's grants and policies. An update or delete that RLS
+  hides affects no row and is reported as refused by row-level security,
+  never silently skipped.
+- **Undo one entry:** update → its old values for the columns it changed;
+  delete → insert the old row (`OVERRIDING SYSTEM VALUE`, so identity keys
+  come back); insert → delete. **As of an entry:** walk back from the row
+  now through every later entry; any gap (truncated entry, update with no
+  row) fails rather than guessing. Excluded and generated columns are never
+  written.
+- **Conflicts:** current values of the entry's columns must still equal
+  what it wrote (for a delete: the row must still be gone). Otherwise the
+  step lists conflicts and the whole call rolls back unless `force`.
+- **Dry runs and all-or-nothing** use one subtransaction: steps apply in
+  order (newest first for a request), then a dry run or a refusal raises a
+  private SQLSTATE that rolls them back; the steps are still returned. So a
+  dry run also proves the caller may write the rows.
+- **API:** `<schema>.history_restore(entry_id, as_of, force, dry_run)` and
+  `<schema>.history_undo_request(request_id | job, force, dry_run)`, both
+  `@gregale:rpc` invoker functions returning JSON; `job` picks the request
+  id of the job's latest visible entry, since the platform's cron run list
+  does not know the runtime's request ids. At most 1000 entries per call.
+- **Audit:** a restore is recorded like any change, with the caller as actor
+  and `restored_from` (set through a transaction-local setting the trigger
+  reads) naming the entry; `history show` prints `#id` and `restoring #n`.
+- **CLI:** `gregale data-api history restore NAME (ENTRY | --request ID |
+  --job JOB) [--as-of] [--force] [--yes]`, a dry run unless `--yes`, through
+  the MCP data tools write route as their subject (a human key needs no
+  approval; MCP must not be read-only). **MCP:**
+  `gregale_restore_data_history` (operate toolset) calls the same functions
+  through the write route, so a person approves each call.

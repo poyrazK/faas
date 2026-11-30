@@ -6339,6 +6339,18 @@ var cliCommands = []cliCommand{
 					"Reads through the MCP data tools as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only)."}, Flags: []cliFlag{
 					{Name: "limit", Value: "N", Short: "entries to show, newest first, 1 to 200 (default 20)"},
 				}, Examples: []string{"gregale data-api history show shop-data api.orders id=42"}},
+				{Name: "restore", Short: "Undo a change, a request or a job run from row history", Positionals: []string{"<name>", "[entry]"}, Notes: []string{
+					"ENTRY is a #number from history show: an update gets its old values back, a delete re-inserts the row, an insert deletes it. --as-of puts the whole row back as it was right after the entry.",
+					"--request ID or --job JOB undoes every change of one request, or of the job's latest run, newest first, in one transaction.",
+					"Without --yes it is a dry run that shows the change. A later change to the same columns refuses the restore unless --force.",
+					"Runs through the MCP data tools as their subject with writes on (data-api configure NAME --mcp on): row-level security decides what it may write. Excluded columns stay empty on a re-inserted row."}, Flags: []cliFlag{
+					{Name: "request", Value: "ID", Short: "undo every change this request id made"},
+					{Name: "job", Value: "JOB", Short: "undo every change of this scheduled job's latest run"},
+					{Name: "as-of", Short: "put the whole row back as it was right after the entry"},
+					{Name: "force", Short: "restore even when a later change touched the same columns"},
+					{Name: "schema", Value: "SCHEMA", Short: "schema holding history_restore (default api)"},
+					{Name: "yes", Short: "apply the restore; without it, only show what it would change"},
+				}, Examples: []string{"gregale data-api history restore shop-data 42", "gregale data-api history restore shop-data 42 --as-of --yes", "gregale data-api history restore shop-data --job cleanup --yes"}},
 			}},
 			{Name: "cron", Short: "Scheduled jobs: call an exposed function on a schedule", Subcommands: []cliSub{
 				{Name: "add", Short: "Schedule a job, or change one", Positionals: []string{"<name>", "<job>"}, Notes: []string{

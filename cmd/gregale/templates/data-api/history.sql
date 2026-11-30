@@ -4,7 +4,9 @@
 -- columns only) and deletes in gregale_history.entries, inside the writing
 -- transaction, with who made the change. The schema is not exposed: callers
 -- read a row's history through history_<table>(row_key), and RLS on the
--- entries shows only the history of rows the caller can read.
+-- entries shows only the history of rows the caller can read. Restores
+-- (amendment 1) run as the caller too, so they need the caller's own write
+-- rights on the table.
 
 CREATE SCHEMA IF NOT EXISTS gregale_history;
 REVOKE ALL ON SCHEMA gregale_history FROM PUBLIC;
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS gregale_history.entries (
   actor_access text NOT NULL CHECK (actor_access IN ('user', 'anonymous', 'server', 'cron', 'sql', 'other')),
   actor_job text CHECK (octet_length(actor_job) <= 64),
   request_id text CHECK (octet_length(request_id) <= 64),
+  restored_from bigint,
   txid bigint NOT NULL DEFAULT txid_current(),
   changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -130,10 +133,11 @@ BEGIN
   ELSIF access NOT IN ('user', 'anonymous', 'server', 'cron') THEN
     access := 'other';
   END IF;
-  INSERT INTO gregale_history.entries (relation_schema, relation_name, row_key, op, changed, old_values, new_values, truncated, actor_sub, actor_access, actor_job, request_id)
+  INSERT INTO gregale_history.entries (relation_schema, relation_name, row_key, op, changed, old_values, new_values, truncated, actor_sub, actor_access, actor_job, request_id, restored_from)
   VALUES (TG_TABLE_SCHEMA, TG_TABLE_NAME, key, lower(TG_OP), ch, o, n, cut,
     CASE WHEN access = 'sql' THEN left(session_user::text, 255) ELSE left(claims ->> 'sub', 255) END,
-    access, left(claims ->> 'gregale_cron_job', 64), left(claims ->> 'gregale_request_id', 64));
+    access, left(claims ->> 'gregale_cron_job', 64), left(claims ->> 'gregale_request_id', 64),
+    nullif(current_setting('gregale_history.restoring', true), '')::bigint);
   IF t.keep IS NOT NULL AND random() < 0.01 THEN
     DELETE FROM gregale_history.entries WHERE id IN (
       SELECT id FROM gregale_history.entries
@@ -150,7 +154,173 @@ BEGIN
   IF to_regtype('{{schema}}.history_entry') IS NULL THEN
     CREATE TYPE {{schema}}.history_entry AS (
       id bigint, op text, changed text[], old_values jsonb, new_values jsonb, truncated boolean,
-      actor_sub text, actor_access text, actor_job text, request_id text, changed_at timestamptz);
+      actor_sub text, actor_access text, actor_job text, request_id text, changed_at timestamptz, restored_from bigint);
   END IF;
 END
 $gregale_history_type$;
+
+-- restore_entry (amendment 1) puts back what one entry changed, or with
+-- as_of the whole row as it was right after the entry, as the caller: RLS
+-- and grants decide whether it may write the row. It returns the step; a
+-- non-empty conflicts list means a later change touched the same columns
+-- (restore() then rolls everything back unless forced). Excluded and
+-- generated columns are never written.
+CREATE OR REPLACE FUNCTION gregale_history.restore_entry(entry_id bigint, as_of boolean, force boolean) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  e gregale_history.entries;
+  l gregale_history.entries;
+  t gregale_history.tracked;
+  rel text;
+  cond text;
+  skip text[];
+  cur jsonb;
+  target jsonb;
+  conflicts text[] := '{}';
+  cols text[];
+  action text := 'none';
+  n bigint;
+BEGIN
+  SELECT * INTO e FROM gregale_history.entries WHERE id = $1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'history entry % does not exist or the caller cannot read its row', $1 USING ERRCODE = 'P0002';
+  END IF;
+  IF e.truncated THEN
+    RAISE EXCEPTION 'history entry % kept no values (over 64 KiB); restore it by hand', $1 USING ERRCODE = '22023';
+  END IF;
+  SELECT * INTO t FROM gregale_history.tracked WHERE relation_schema = e.relation_schema AND relation_name = e.relation_name;
+  rel := format('%I.%I', e.relation_schema, e.relation_name);
+  cond := (SELECT string_agg(format('t.%1$I = k.%1$I', c), ' AND ') FROM unnest(t.key_columns) c);
+  SELECT t.excluded_columns || coalesce(array_agg(a.attname::text), '{}') INTO skip FROM pg_attribute a
+   WHERE a.attrelid = rel::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated <> '';
+  EXECUTE format('SELECT to_jsonb(t) FROM %1$s t, jsonb_populate_record(NULL::%1$s, $1) k WHERE %2$s', rel, cond) INTO cur USING e.row_key;
+  cur := cur - skip;
+  IF $2 THEN
+    -- Walk back from the row as it is now through every later change.
+    target := cur;
+    FOR l IN SELECT * FROM gregale_history.entries
+      WHERE relation_schema = e.relation_schema AND relation_name = e.relation_name AND row_key = e.row_key AND id > e.id ORDER BY id DESC LOOP
+      IF l.truncated OR (l.op = 'update' AND target IS NULL) THEN
+        RAISE EXCEPTION 'the history after entry % is incomplete (entry %); restore the row by hand', e.id, l.id USING ERRCODE = '22023';
+      END IF;
+      target := CASE l.op WHEN 'update' THEN target || (l.old_values - skip) WHEN 'delete' THEN l.old_values - skip ELSE NULL END;
+    END LOOP;
+    IF (e.op = 'delete') <> (target IS NULL) THEN
+      RAISE EXCEPTION 'the history after entry % is incomplete; restore the row by hand', e.id USING ERRCODE = '22023';
+    END IF;
+  ELSIF e.op = 'update' THEN
+    IF cur IS NULL THEN
+      RAISE EXCEPTION 'the row of entry % no longer exists; restore its delete first', e.id USING ERRCODE = '22023';
+    END IF;
+    SELECT coalesce(array_agg(c ORDER BY c), '{}') INTO conflicts FROM unnest(e.changed) c
+     WHERE NOT c = ANY (skip) AND cur -> c IS DISTINCT FROM e.new_values -> c;
+    target := cur || (e.old_values - skip);
+  ELSIF e.op = 'delete' THEN
+    IF cur IS NOT NULL THEN conflicts := ARRAY['(the row exists again)']; END IF;
+    target := CASE WHEN cur IS NULL THEN e.old_values - skip ELSE cur || (e.old_values - skip) END;
+  ELSE
+    IF cur IS NOT NULL THEN
+      SELECT coalesce(array_agg(c ORDER BY c), '{}') INTO conflicts FROM jsonb_object_keys(e.new_values - skip) c WHERE cur -> c IS DISTINCT FROM e.new_values -> c;
+    END IF;
+    target := NULL;
+  END IF;
+  PERFORM set_config('gregale_history.restoring', e.id::text, true);
+  IF target IS NULL AND cur IS NOT NULL THEN
+    action := 'delete';
+    EXECUTE format('DELETE FROM %1$s t USING jsonb_populate_record(NULL::%1$s, $1) k WHERE %2$s', rel, cond) USING e.row_key;
+    GET DIAGNOSTICS n = ROW_COUNT;
+  ELSIF target IS NOT NULL AND cur IS NULL THEN
+    action := 'insert';
+    SELECT array_agg(quote_ident(c) ORDER BY c) INTO cols FROM jsonb_object_keys(target) c;
+    EXECUTE format('INSERT INTO %1$s (%2$s) OVERRIDING SYSTEM VALUE SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, $1)', rel, array_to_string(cols, ', ')) USING target;
+    GET DIAGNOSTICS n = ROW_COUNT;
+  ELSIF target IS NOT NULL THEN
+    SELECT array_agg(quote_ident(c) ORDER BY c) INTO cols FROM jsonb_object_keys(target) c WHERE cur -> c IS DISTINCT FROM target -> c;
+    IF cols IS NOT NULL THEN
+      action := 'update';
+      EXECUTE format('UPDATE %1$s t SET (%3$s) = (SELECT %3$s FROM jsonb_populate_record(NULL::%1$s, $2)) FROM jsonb_populate_record(NULL::%1$s, $1) k WHERE %2$s',
+        rel, cond, array_to_string(cols, ', ')) USING e.row_key, target;
+      GET DIAGNOSTICS n = ROW_COUNT;
+    END IF;
+  END IF;
+  PERFORM set_config('gregale_history.restoring', '', true);
+  IF action <> 'none' AND n <> 1 THEN
+    RAISE EXCEPTION 'the caller may not % the row of entry % (row-level security)', action, e.id USING ERRCODE = '42501';
+  END IF;
+  -- Report only the columns that change.
+  IF action = 'update' THEN
+    SELECT jsonb_object_agg(c, cur -> c), jsonb_object_agg(c, target -> c) INTO cur, target
+      FROM jsonb_object_keys(target) c WHERE cur -> c IS DISTINCT FROM target -> c;
+  END IF;
+  RETURN jsonb_build_object('entry_id', e.id, 'table', e.relation_schema || '.' || e.relation_name, 'row_key', e.row_key,
+    'action', action, 'before', cur, 'after', target, 'conflicts', to_jsonb(conflicts));
+END $$;
+REVOKE ALL ON FUNCTION gregale_history.restore_entry(bigint, boolean, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gregale_history.restore_entry(bigint, boolean, boolean) TO PUBLIC;
+
+-- restore applies entries in the order given, newest first, in one
+-- transaction. A dry run, or a conflict without force, rolls every step back
+-- and still reports them.
+CREATE OR REPLACE FUNCTION gregale_history.restore(entry_ids bigint[], as_of boolean, force boolean, dry_run boolean) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  steps jsonb := '[]';
+  step jsonb;
+  refused boolean := false;
+  applied boolean := false;
+  i bigint;
+BEGIN
+  IF cardinality($1) > 1000 THEN
+    RAISE EXCEPTION 'a restore covers at most 1000 entries, not %', cardinality($1) USING ERRCODE = '22023';
+  END IF;
+  BEGIN
+    FOREACH i IN ARRAY $1 LOOP
+      step := gregale_history.restore_entry(i, $2, $3);
+      steps := steps || jsonb_build_array(step);
+      refused := refused OR (jsonb_array_length(step -> 'conflicts') > 0 AND NOT $3);
+    END LOOP;
+    IF $4 OR refused THEN
+      RAISE EXCEPTION 'rolled back' USING ERRCODE = 'GH001';
+    END IF;
+    applied := true;
+  EXCEPTION WHEN SQLSTATE 'GH001' THEN
+    applied := false;
+  END;
+  RETURN jsonb_build_object('applied', applied, 'dry_run', $4, 'refused', refused, 'steps', steps);
+END $$;
+REVOKE ALL ON FUNCTION gregale_history.restore(bigint[], boolean, boolean, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gregale_history.restore(bigint[], boolean, boolean, boolean) TO PUBLIC;
+
+-- The API's restore calls, run as the caller. history_restore puts back one
+-- entry (or the row as of it); history_undo_request undoes every change one
+-- request made, or the latest run of a scheduled job.
+CREATE OR REPLACE FUNCTION {{schema}}.history_restore(entry_id bigint, as_of boolean DEFAULT false, force boolean DEFAULT false, dry_run boolean DEFAULT false)
+  RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = pg_catalog AS $body$
+    SELECT gregale_history.restore(ARRAY[$1], coalesce($2, false), coalesce($3, false), coalesce($4, false))
+  $body$;
+REVOKE ALL ON FUNCTION {{schema}}.history_restore(bigint, boolean, boolean, boolean) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.history_restore(bigint, boolean, boolean, boolean) IS '@gregale:rpc';
+
+CREATE OR REPLACE FUNCTION {{schema}}.history_undo_request(request_id text DEFAULT NULL, job text DEFAULT NULL, force boolean DEFAULT false, dry_run boolean DEFAULT false)
+  RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $body$
+DECLARE
+  rid text := $1;
+  ids bigint[];
+BEGIN
+  IF (rid IS NULL) = ($2 IS NULL) THEN
+    RAISE EXCEPTION 'name a request_id or a job, not both' USING ERRCODE = '22023';
+  END IF;
+  IF rid IS NULL THEN
+    SELECT e.request_id INTO rid FROM gregale_history.entries e WHERE e.actor_job = $2 AND e.request_id IS NOT NULL ORDER BY e.id DESC LIMIT 1;
+    IF rid IS NULL THEN
+      RAISE EXCEPTION 'job % made no change the caller can see', $2 USING ERRCODE = 'P0002';
+    END IF;
+  END IF;
+  SELECT array_agg(e.id ORDER BY e.id DESC) INTO ids FROM gregale_history.entries e WHERE e.request_id = rid;
+  IF ids IS NULL THEN
+    RAISE EXCEPTION 'request % made no change the caller can see', rid USING ERRCODE = 'P0002';
+  END IF;
+  RETURN gregale_history.restore(ids, false, coalesce($3, false), coalesce($4, false)) || jsonb_build_object('request_id', rid);
+END $body$;
+REVOKE ALL ON FUNCTION {{schema}}.history_undo_request(text, text, boolean, boolean) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.history_undo_request(text, text, boolean, boolean) IS '@gregale:rpc';

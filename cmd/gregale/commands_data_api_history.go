@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	dataAPIHistoryUsage     = "usage: gregale data-api history <add|show> ..."
-	dataAPIHistoryAddUsage  = "usage: gregale data-api history add SCHEMA.TABLE [--exclude COLUMNS] [--keep DURATION] [--migrations DIR] [--print]"
-	dataAPIHistoryShowUsage = "usage: gregale data-api history show NAME SCHEMA.TABLE COL=VALUE [COL=VALUE...] [--limit N]"
-	dataAPIHistoryMaxLimit  = 200
-	dataAPIHistoryMaxKeep   = 3650 * 24 * time.Hour
+	dataAPIHistoryUsage        = "usage: gregale data-api history <add|show|restore> ..."
+	dataAPIHistoryAddUsage     = "usage: gregale data-api history add SCHEMA.TABLE [--exclude COLUMNS] [--keep DURATION] [--migrations DIR] [--print]"
+	dataAPIHistoryShowUsage    = "usage: gregale data-api history show NAME SCHEMA.TABLE COL=VALUE [COL=VALUE...] [--limit N]"
+	dataAPIHistoryRestoreUsage = "usage: gregale data-api history restore NAME (ENTRY | --request ID | --job JOB) [--as-of] [--force] [--schema SCHEMA] [--yes]"
+	dataAPIHistoryMaxLimit     = 200
+	dataAPIHistoryMaxKeep      = 3650 * 24 * time.Hour
 )
 
 // dataAPIHistorySpec is what history add records for one table.
@@ -43,7 +44,10 @@ func cmdDataAPIHistory(args []string) int {
 	if len(args) > 0 && args[0] == "show" {
 		return cmdDataAPIHistoryShow(args[1:])
 	}
-	PrintUsage(os.Stderr, dataAPIHistoryUsage+"\n       "+dataAPIHistoryAddUsage+"\n       "+dataAPIHistoryShowUsage, "data-api")
+	if len(args) > 0 && args[0] == "restore" {
+		return cmdDataAPIHistoryRestore(args[1:])
+	}
+	PrintUsage(os.Stderr, dataAPIHistoryUsage+"\n       "+dataAPIHistoryAddUsage+"\n       "+dataAPIHistoryShowUsage+"\n       "+dataAPIHistoryRestoreUsage, "data-api")
 	return 1
 }
 
@@ -173,7 +177,7 @@ func renderDataAPIHistory(s dataAPIHistorySpec) (string, error) {
 	// SECURITY INVOKER: the entries' RLS shows only rows the caller can read.
 	fmt.Fprintf(&b, "CREATE OR REPLACE FUNCTION %s(row_key jsonb, max_entries integer DEFAULT 50, before_id bigint DEFAULT NULL)\n", fn)
 	fmt.Fprintf(&b, "  RETURNS SETOF %s.history_entry LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $body$\n", schema)
-	b.WriteString("    SELECT e.id, e.op, e.changed, e.old_values, e.new_values, e.truncated, e.actor_sub, e.actor_access, e.actor_job, e.request_id, e.changed_at\n")
+	b.WriteString("    SELECT e.id, e.op, e.changed, e.old_values, e.new_values, e.truncated, e.actor_sub, e.actor_access, e.actor_job, e.request_id, e.changed_at, e.restored_from\n")
 	b.WriteString("      FROM gregale_history.entries e\n")
 	// Positional parameters: in a SQL function a column named like a
 	// parameter (row_key) would win, matching every entry.
@@ -230,6 +234,8 @@ type dataAPIHistoryEntry struct {
 	ActorJob    string                     `json:"actor_job"`
 	RequestID   string                     `json:"request_id"`
 	ChangedAt   time.Time                  `json:"changed_at"`
+	// RestoredFrom names the entry a restore put back (amendment 1).
+	RestoredFrom *int64 `json:"restored_from,omitempty"`
 }
 
 type dataAPIHistoryReceipt struct {
@@ -282,7 +288,11 @@ func dataAPIHistoryText(r dataAPIHistoryReceipt) string {
 		return b.String()
 	}
 	for _, e := range r.Entries {
-		fmt.Fprintf(&b, "\n%s  %s by %s\n", e.ChangedAt.UTC().Format("2006-01-02 15:04:05Z"), e.Op, dataAPIHistoryActor(e))
+		fmt.Fprintf(&b, "\n#%d  %s  %s by %s", e.ID, e.ChangedAt.UTC().Format("2006-01-02 15:04:05Z"), e.Op, dataAPIHistoryActor(e))
+		if e.RestoredFrom != nil {
+			fmt.Fprintf(&b, ", restoring #%d", *e.RestoredFrom)
+		}
+		b.WriteString("\n")
 		if e.Truncated {
 			fmt.Fprintf(&b, "  changed %s (values over 64 KiB not kept)\n", strings.Join(e.Changed, ", "))
 			continue
@@ -311,6 +321,218 @@ func dataAPIHistoryActor(e dataAPIHistoryEntry) string {
 		who += " (request " + e.RequestID + ")"
 	}
 	return who
+}
+
+// dataAPIHistoryTarget is what history restore puts back: one entry (or
+// the row as of it), every change of a request, or a job's latest run.
+type dataAPIHistoryTarget struct {
+	Entry   int64
+	Request string
+	Job     string
+	AsOf    bool
+	Force   bool
+	DryRun  bool
+}
+
+// dataAPIHistoryStep is one row a restore changes (or would change).
+type dataAPIHistoryStep struct {
+	EntryID   int64                      `json:"entry_id"`
+	Table     string                     `json:"table"`
+	RowKey    map[string]json.RawMessage `json:"row_key"`
+	Action    string                     `json:"action"`
+	Before    map[string]json.RawMessage `json:"before"`
+	After     map[string]json.RawMessage `json:"after"`
+	Conflicts []string                   `json:"conflicts"`
+}
+
+type dataAPIHistoryRestoreReceipt struct {
+	App       string               `json:"app"`
+	Subject   string               `json:"subject,omitempty"`
+	Applied   bool                 `json:"applied"`
+	DryRun    bool                 `json:"dry_run"`
+	Refused   bool                 `json:"refused"`
+	RequestID string               `json:"request_id,omitempty"`
+	Steps     []dataAPIHistoryStep `json:"steps"`
+}
+
+func cmdDataAPIHistoryRestore(args []string) int {
+	fs := newFlagSet("data-api history restore", flag.ContinueOnError)
+	request := fs.String("request", "", "undo every change this request id made")
+	job := fs.String("job", "", "undo every change of this scheduled job's latest run")
+	asOf := fs.Bool("as-of", false, "put the whole row back as it was right after ENTRY")
+	force := fs.Bool("force", false, "restore even when a later change touched the same columns")
+	schema := fs.String("schema", "api", "schema holding history_restore (any schema with a history table)")
+	yes := fs.Bool("yes", false, "apply the restore; without it, only show what it would change")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() < 1 || fs.NArg() > 2 || !api.ValidAppSlug(fs.Arg(0)) {
+		PrintUsage(os.Stderr, dataAPIHistoryRestoreUsage, "data-api")
+		return 1
+	}
+	target, err := parseDataAPIHistoryTarget(fs.Arg(1), *request, *job, *asOf)
+	if err == nil && !dataAPIIdentifier(*schema) {
+		err = fmt.Errorf("--schema %q must be a lowercase identifier", *schema)
+	}
+	if err != nil {
+		return printErr("Invalid restore", err)
+	}
+	target.Force, target.DryRun = *force, !*yes
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	receipt, err := dataAPIHistoryRestore(context.Background(), client, fs.Arg(0), *schema, target)
+	if err != nil {
+		return printErr("Could not restore", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(receipt))
+	}
+	_, _ = fmt.Fprint(osStdout, dataAPIHistoryRestoreText(receipt))
+	if receipt.Refused {
+		return 1
+	}
+	return 0
+}
+
+// parseDataAPIHistoryTarget takes exactly one of ENTRY, --request and --job.
+func parseDataAPIHistoryTarget(entry, request, job string, asOf bool) (dataAPIHistoryTarget, error) {
+	target := dataAPIHistoryTarget{Request: request, Job: job, AsOf: asOf}
+	named := 0
+	for _, s := range []string{entry, request, job} {
+		if s != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		return target, errors.New("name one entry (its #number in history show), --request ID or --job JOB")
+	}
+	if entry != "" {
+		id, err := strconv.ParseInt(strings.TrimPrefix(entry, "#"), 10, 64)
+		if err != nil || id < 1 {
+			return target, fmt.Errorf("entry %q must be a history entry number such as 42", entry)
+		}
+		target.Entry = id
+	}
+	switch {
+	case asOf && entry == "":
+		return target, errors.New("--as-of restores a row as of one entry; name the entry")
+	case len(request) > 64:
+		return target, errors.New("--request must be at most 64 characters")
+	case job != "" && !dataAPIJobName.MatchString(job):
+		return target, fmt.Errorf("--job %q is not a job name", job)
+	}
+	return target, nil
+}
+
+// dataAPIHistoryRestore calls history_restore or history_undo_request
+// through the MCP data tools write route, as their subject: RLS decides
+// which rows the restore may write. A dry run rolls back inside the call.
+func dataAPIHistoryRestore(ctx context.Context, client *api.Client, slug, schema string, target dataAPIHistoryTarget) (dataAPIHistoryRestoreReceipt, error) {
+	receipt := dataAPIHistoryRestoreReceipt{App: slug, Steps: []dataAPIHistoryStep{}}
+	settings, err := client.DataAPIMCPSettings(ctx, slug)
+	if err != nil {
+		return receipt, err
+	}
+	if !settings.Enabled || settings.ReadOnly {
+		return receipt, fmt.Errorf("history restore writes through the API's MCP data tools; turn them on with writes: `gregale data-api configure %s --mcp on`", slug)
+	}
+	receipt.Subject = settings.Subject
+	function, args := "history_restore", map[string]any{"entry_id": target.Entry, "as_of": target.AsOf, "force": target.Force, "dry_run": target.DryRun}
+	if target.Entry == 0 {
+		function, args = "history_undo_request", map[string]any{"force": target.Force, "dry_run": target.DryRun}
+		if target.Request != "" {
+			args["request_id"] = target.Request
+		} else {
+			args["job"] = target.Job
+		}
+	}
+	body, _ := json.Marshal(args)
+	answer, err := client.DataAPIMCP(ctx, slug, api.DataAPIMCPRequest{Operation: api.DataAPIMCPWriteRPC, Schema: schema, Function: function, Body: body})
+	if err != nil {
+		return receipt, err
+	}
+	switch {
+	case answer.Status == 404 && dataAPIProblemCode(answer.Body) == "PGRST202":
+		return receipt, fmt.Errorf("%s has no %s; add history to a table in it with `gregale data-api history add %s.TABLE` and deploy (or pass --schema)", schema, function, schema)
+	case answer.Status != 200:
+		return receipt, errors.New(dataAPISearchError(answer))
+	}
+	if err := json.Unmarshal(answer.Body, &receipt); err != nil {
+		return receipt, fmt.Errorf("the restore answer is not readable: %w", err)
+	}
+	receipt.App, receipt.Subject = slug, settings.Subject
+	return receipt, nil
+}
+
+func dataAPIHistoryRestoreText(r dataAPIHistoryRestoreReceipt) string {
+	var b strings.Builder
+	switch {
+	case r.Refused:
+		b.WriteString("Restore refused: a later change touched the same columns. Nothing changed.\n")
+	case r.Applied:
+		b.WriteString("Restored")
+	default:
+		b.WriteString("Dry run: nothing changed. The restore would")
+	}
+	if r.Subject != "" && !r.Refused {
+		fmt.Fprintf(&b, " (as %s)", r.Subject)
+	}
+	if !r.Refused {
+		b.WriteString(":\n")
+	}
+	for _, step := range r.Steps {
+		fmt.Fprintf(&b, "\n#%d %s %s: %s\n", step.EntryID, step.Table, dataAPIHookWhenText(step.RowKey), dataAPIHistoryStepAction(step.Action))
+		for _, line := range dataAPIHistoryStepDiff(step) {
+			b.WriteString("  " + line + "\n")
+		}
+		if len(step.Conflicts) > 0 {
+			fmt.Fprintf(&b, "  conflict: changed since: %s\n", strings.Join(step.Conflicts, ", "))
+		}
+	}
+	switch {
+	case r.Refused:
+		b.WriteString("\nCheck the row with `gregale data-api history show`; --force restores anyway.\n")
+	case !r.Applied:
+		b.WriteString("\nApply it with --yes.\n")
+	}
+	return b.String()
+}
+
+func dataAPIHistoryStepAction(action string) string {
+	switch action {
+	case "insert":
+		return "insert the row again"
+	case "delete":
+		return "delete the row"
+	case "update":
+		return "update"
+	}
+	return "already as it was; nothing to do"
+}
+
+// dataAPIHistoryStepDiff prints col: now -> restored, sorted by column.
+func dataAPIHistoryStepDiff(step dataAPIHistoryStep) []string {
+	columns := make([]string, 0, len(step.After)+len(step.Before))
+	for column := range step.After {
+		columns = append(columns, column)
+	}
+	for column := range step.Before {
+		if _, ok := step.After[column]; !ok {
+			columns = append(columns, column)
+		}
+	}
+	slices.Sort(columns)
+	lines := make([]string, 0, len(columns))
+	for _, column := range columns {
+		switch step.Action {
+		case "insert":
+			lines = append(lines, fmt.Sprintf("+ %s: %s", column, dataAPIHistoryValue(step.After[column])))
+		case "delete":
+			lines = append(lines, fmt.Sprintf("- %s: %s", column, dataAPIHistoryValue(step.Before[column])))
+		case "update":
+			lines = append(lines, fmt.Sprintf("%s: %s -> %s", column, dataAPIHistoryValue(step.Before[column]), dataAPIHistoryValue(step.After[column])))
+		}
+	}
+	return lines
 }
 
 // dataAPIHistoryDiff prints col: old -> new for updates, and the row's

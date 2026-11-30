@@ -49,6 +49,7 @@ var toolsetOf = map[string]string{
 	"gregale_update_data":              ToolsetOperate,
 	"gregale_delete_data":              ToolsetOperate,
 	"gregale_call_data_write_function": ToolsetOperate,
+	"gregale_restore_data_history":     ToolsetOperate,
 
 	"gregale_invoke_tool":                       ToolsetInvoke,
 	"gregale_get_tool_invocation":               ToolsetInvoke,

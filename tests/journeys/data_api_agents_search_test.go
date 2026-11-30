@@ -319,6 +319,34 @@ func (j *dataAPIAgentsSearchJourney) deletedSessionHistory(t *testing.T) {
 	if !strings.Contains(shown, "delete") || !strings.Contains(shown, "cleanup") {
 		t.Fatalf("history show does not show the delete by the job: %s", tail(shown, 600))
 	}
+	j.undoCleanupRun(t)
+}
+
+// undoCleanupRun undoes the cleanup job's run from row history (amendment
+// 1): a dry run changes nothing, --yes brings both sessions back, and the
+// restore is itself recorded.
+func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
+	dry := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup").stdout)
+	if !strings.Contains(dry, "Dry run") || !strings.Contains(dry, `id = "old-1": insert the row again`) {
+		t.Fatalf("the dry run should show the sessions coming back: %s", tail(dry, 600))
+	}
+	sessions := func() string {
+		return j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_sessions", "query": "select=id&order=id"})
+	}
+	if rows := sessions(); strings.Contains(rows, "old-1") {
+		t.Fatalf("a dry run restored rows: %s", tail(rows, 400))
+	}
+	done := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup", "--yes").stdout)
+	if !strings.Contains(done, "Restored") {
+		t.Fatalf("restore did not apply: %s", tail(done, 600))
+	}
+	if rows := sessions(); !strings.Contains(rows, "old-1") || !strings.Contains(rows, "old-2") {
+		t.Fatalf("undoing the cleanup run should bring both sessions back: %s", tail(rows, 400))
+	}
+	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
+	if !strings.Contains(shown, "insert by server") || !strings.Contains(shown, "restoring #") {
+		t.Fatalf("history show does not record the restore: %s", tail(shown, 600))
+	}
 }
 
 func (j *dataAPIAgentsSearchJourney) deleteAPI(t *testing.T) {

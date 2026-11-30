@@ -3411,8 +3411,16 @@ var (
 
 // Data API row history (ADR-20261130180000).
 var (
-	DataAPIHistoryShow = dataAPIHistoryShow
-	DataAPIHistoryText = dataAPIHistoryText
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
 )
 
 // DataAPIHistoryMigration renders history add's migration from its flags.
