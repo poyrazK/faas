@@ -10576,6 +10576,10 @@ const (
 	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
 	// W1's 2 ms. Stock Coraza managed 6.
 	EdgeWAFMaxInlineBodyFields = 12
+	// MaxEdgeWAFGraphQLPaths bounds a kind=waf rule's graphql_paths, and
+	// MaxEdgeWAFGraphQLPathBytes each entry (ADR-831 amendment 26).
+	MaxEdgeWAFGraphQLPaths     = 8
+	MaxEdgeWAFGraphQLPathBytes = 256
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a

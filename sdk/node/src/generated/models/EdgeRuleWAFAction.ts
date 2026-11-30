@@ -36,5 +36,9 @@ export type EdgeRuleWAFAction = {
    * Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values use more of the app's inspection budget.
    */
   inspect_body_bytes?: number;
+  /**
+   * Exact request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On these paths, and for bodies sent as application/graphql, checks score a GraphQL request's values (string literals in the query, and variables) instead of its query text, which the Core Rule Set reads as SQL. Query text that is not valid GraphQL is still scored as sent. A trailing slash is ignored.
+   */
+  graphql_paths?: Array<string>;
 };
 

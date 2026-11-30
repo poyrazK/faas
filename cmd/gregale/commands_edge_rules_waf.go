@@ -18,6 +18,7 @@ type edgeRuleWAFFlags struct {
 	anomalyThreshold *int
 	excludeRules     *string
 	inspectBodyBytes *int
+	graphqlPaths     *string
 }
 
 func addEdgeRuleWAFFlags(fs *flag.FlagSet) edgeRuleWAFFlags {
@@ -32,6 +33,8 @@ func addEdgeRuleWAFFlags(fs *flag.FlagSet) edgeRuleWAFFlags {
 			"kind=waf: comma-separated CRS rule IDs to leave out of scoring, e.g. 942100,920350"),
 		inspectBodyBytes: fs.Int("waf-inspect-body-bytes", 0,
 			fmt.Sprintf("kind=waf: request body bytes to inspect, 1..%d (default %d)", api.MaxEdgeWAFInspectBodyBytes, api.EdgeWAFDefaultInspectBodyBytes)),
+		graphqlPaths: fs.String("waf-graphql-paths", "",
+			"kind=waf: comma-separated GraphQL endpoint paths besides /graphql and /api/graphql, e.g. /query; checks there score values, not query text"),
 	}
 }
 
@@ -52,6 +55,11 @@ func buildEdgeRuleWAFAction(in edgeRuleActionInputs) (json.RawMessage, error) {
 			return nil, fmt.Errorf("--waf-exclude-rules: %q is not a rule ID", field)
 		}
 		a.ExcludeRuleIDs = append(a.ExcludeRuleIDs, id)
+	}
+	for _, p := range strings.Split(in.WAFGraphQLPaths, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			a.GraphQLPaths = append(a.GraphQLPaths, p)
+		}
 	}
 	if err := a.Validate(); err != nil {
 		return nil, errToError(err)

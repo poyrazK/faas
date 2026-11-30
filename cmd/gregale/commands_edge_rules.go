@@ -540,6 +540,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 		WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 		WAFExcludeRules:                   *wafFlags.excludeRules,
+		WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 		WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 		ChallengeDifficulty:               *challengeFlags.difficulty,
 		ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1120,6 +1121,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 			WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 			WAFExcludeRules:                   *wafFlags.excludeRules,
+			WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 			WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 			ChallengeDifficulty:               *challengeFlags.difficulty,
 			ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1254,6 +1256,7 @@ type edgeRuleActionInputs struct {
 	WAFParanoiaLevel    int
 	WAFAnomalyThreshold int
 	WAFExcludeRules     string
+	WAFGraphQLPaths     string
 	WAFInspectBodyBytes int
 	// challenge (ADR-831 amendments 7 and 8). All optional; zero applies
 	// the default (a fixed difficulty for ChallengeMaxDifficulty).

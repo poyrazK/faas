@@ -1787,3 +1787,57 @@ attacker; one /24; one IPv6 /48; one burst; one dominant client; clients
 tripping other signatures; GraphQL's two catalog rules),
 `TestWAFReviewGroupsAndAssesses`, `TestWAFReviewSpreadIsNotAFalsePositive`,
 `TestEdgeWAFReviewAndExclusionsAPI`, `TestDashboardEdgeWAFReview`.
+
+## Amendment 26 (2026-11-30): score a GraphQL request's values, not its query text
+
+**Context.** GraphQL query text is the most common false positive in the
+catalog (amendment 6): 942190 fires on `GET /graphql?query={...}`, and 932235
+and 942290 on GraphQL request bodies. Under `block` the first refuses every
+GraphQL GET, and the second is why `edge_waf_inline_body` (amendment 22)
+cannot be widened: GraphQL bodies would start answering 403. The owner's
+only fix was to exclude the three rules, which also stops them catching
+SQL injection in that route's values.
+
+**Decision.** On a GraphQL endpoint a check scores the request's values:
+
+- Each query text (the `query` URL parameter, the `query` member of a JSON
+  body or of each request in a batch array, or a whole `application/graphql`
+  body) is replaced by the string literals it contains, quoted and block
+  strings, decoded. Names, numbers, punctuation and comments are dropped.
+  `variables`, `operationName` and `extensions` are kept as sent.
+- A GraphQL endpoint is a path in `api.EdgeWAFGraphQLDefaultPaths`
+  (`/graphql`, `/api/graphql`), a path in the rule's new `graphql_paths`
+  (exact paths, at most `api.MaxEdgeWAFGraphQLPaths`, trailing slash
+  ignored; CLI `--waf-graphql-paths`), or any request whose body is sent as
+  `application/graphql`. The user chose detection plus configuration
+  (2026-11-30): automatic for the usual paths and the GraphQL media type,
+  `graphql_paths` for anything else.
+- Dropping names loses no attack surface on a real GraphQL server, which
+  rejects any name outside its schema before a resolver runs. A path that
+  only looks like GraphQL is the risk, so query text holding a byte GraphQL
+  has no token for (a quote mark `'`, a semicolon, a slash, a line break in a
+  string) is not GraphQL and is scored as sent. SQL injection written in
+  GraphQL's own alphabet on a path that is not GraphQL (`query x union
+  select ...` to `/graphql` of a REST app) would be dropped; the auto paths
+  are named for GraphQL, and other paths need the owner to say so.
+- The rewrite applies to the in-path check (before the body field bound of
+  amendment 22, so the literals and variables are what it counts) and to the
+  sampled check alike, so a sampled detection and its penalty (amendment
+  24) agree with what block would have done. A body cut by the check's
+  prefix keeps what it holds: a cut query keeps its literals so far, and a
+  member cut inside its value is kept as a string of its raw bytes. A URI
+  past the inspection bound is left alone, so it is still reported as
+  uninspected (amendment 21).
+- Platform flag `edge_waf_graphql_values` (off by default) releases it per
+  account, because it changes what existing rules score on those paths.
+
+**Consequences.** The benign corpus's GraphQL GET and POST stop tripping
+942190, 932235 and 942290, sampled and in-path, so `edge_waf_inline_body`
+can be widened to GraphQL apps. SQL injection or XSS in a string literal or
+in variables is still detected, and SQL sent as `application/graphql` to a
+REST path is scored whole. Persisted queries (a hash, no query text) are
+scored as before. The false-positive catalog keeps the three rules: they
+still fire where the flag is off or on a GraphQL path the rule does not
+know. Tests: `TestGraphQLLiterals`, `TestGraphQLJSONBody`, `TestGraphQLURI`,
+`TestGraphQLValues` (pkg/edgewaf), `TestWAFGraphQLRequest` (pkg/gateway),
+`TestEdgeRuleWAFActionGraphQLPaths` (pkg/api).
