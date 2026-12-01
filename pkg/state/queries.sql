@@ -10570,13 +10570,43 @@ SELECT EXISTS (
 )::boolean AS granted;
 
 -- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id)
-VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid)
-ON CONFLICT (cache_app_id, app_id) DO NOTHING;
+-- A repeat binding records its variable. A hand or Compose binding keeps
+-- its source when gregale.yaml binds the same pair, so a deploy never takes
+-- it over and never removes it later; a hand binding takes over a manifest
+-- one (ADR-20261116192126 amendment 3).
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid,
+        sqlc.arg(env_key)::text, sqlc.arg(source)::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+    source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END;
 
--- name: RevokeManagedValkeyCacheGrant :execrows
-DELETE FROM managed_valkey_cache_grants
+-- name: GetManagedValkeyCacheGrant :one
+SELECT env_key, source FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
+
+-- name: ListManagedValkeyCacheGrants :many
+-- One cache's bindings to live apps.
+SELECT a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY a.slug;
+
+-- name: RevokeManagedValkeyCacheGrant :one
+DELETE FROM managed_valkey_cache_grants
+WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
+RETURNING env_key, source;
+
+-- name: ListAccountManagedValkeyCacheGrants :many
+-- Every binding of an account's caches to its live apps, so a deploy can
+-- find the bindings its gregale.yaml no longer declares.
+SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.account_id = sqlc.arg(account_id)::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY g.cache_app_id, a.slug;
 
 -- name: ListManagedValkeyCacheGrantees :many
 -- The live apps bound to a cache, so deleting it can name them.

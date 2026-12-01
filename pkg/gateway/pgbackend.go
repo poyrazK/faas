@@ -1188,10 +1188,23 @@ const RouteCacheCap = 10_000
 // per-gateway budget; a read past the budget is errRouteLookupShed
 // (route_miss_guard.go).
 func (b *PGBackend) LookupHostPolicy(ctx context.Context, host string) (App, bool, error) {
+	resolve := b.lookup
 	if b.requiresFreshHostPolicy() {
-		return b.router.ResolveHost(ctx, host)
+		resolve = b.router.ResolveHost
 	}
-	return b.lookup(ctx, host)
+	app, found, err := resolve(ctx, host)
+	// The route cache pins this preview, not the production app it depends
+	// on. A stale binding must refuse traffic even with a warm guest.
+	if err == nil && found && app.IsPreview {
+		if guard, ok := b.router.(interface {
+			CheckSupabasePreviewRoute(context.Context, App) error
+		}); ok {
+			if err := guard.CheckSupabasePreviewRoute(ctx, app); err != nil {
+				return App{}, false, err
+			}
+		}
+	}
+	return app, found, err
 }
 
 func (b *PGBackend) requiresFreshHostPolicy() bool {
@@ -1202,7 +1215,7 @@ func (b *PGBackend) requiresFreshHostPolicy() bool {
 // Lookup is LookupHostPolicy for callers without an error path: a shed or
 // failed read is a miss there.
 func (b *PGBackend) Lookup(ctx context.Context, host string) (App, bool) {
-	app, found, _ := b.lookup(ctx, host)
+	app, found, _ := b.LookupHostPolicy(ctx, host)
 	return app, found
 }
 

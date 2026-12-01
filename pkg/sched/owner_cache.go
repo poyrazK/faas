@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apisupabase"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -395,6 +396,11 @@ func (e *Engine) loadOwnerEntry(ctx context.Context, appID string) (ownerEntry, 
 		return ownerEntry{}, err
 	}
 	valueReads := e.readRuntimeDeploymentInputs(ctx, app.AccountID, dep)
+	// The preview generation does not fence its parent's serving config.
+	// Bindings must take the uncached path and be checked on every wake.
+	if apisupabase.HasBinding(valueReads.snapshot) {
+		return ownerEntry{}, errNoOwnerEntry
+	}
 	if _, err := buildRuntimeDeploymentValues(resolved, dep, valueReads, false); err != nil {
 		return ownerEntry{}, err
 	}
