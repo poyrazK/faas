@@ -19,6 +19,15 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
+Gregale Flags (inventory row 154, internal behind `customer_flags`) has
+`TestFeatureFlagsJourney`: a project app evaluating flags with the Node
+runtime SDK, a customer rule served to one verified customer (API key),
+an `app.plan` attribute rule, a kill delivered by the gateway's
+`X-Faas-Flag-Kills` header and undone, and the lifecycle report. It skips
+while Flags are off for the account.
+Not covered: gateway-verified attributes (`gregale.country`,
+`gregale.ua_family`), variants and progression plans.
+
 Selling an MCP server (API monetization, dark behind the `api_monetization`
 flag) is not a GA row either. `TestMCPSeller` (full tier) skips while the
 account lacks the flag. It deploys its own OAuth issuer (a static app serving
