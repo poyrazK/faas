@@ -347,8 +347,9 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 		}
 		// typescript alone is about 23 MB of files.
 		if limit := guestInit.Size() + 8<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
-			for _, line := range strings.Split(deploymentBuildLog(t, pool, "cccccccc-0000-4000-8000-000000000020"), "\n") {
-				if strings.Contains(line, "dependency trace") || strings.Contains(line, "node_modules files") {
+			lines := strings.Split(deploymentBuildLog(t, pool, dep.ID), "\n")
+			for i, line := range lines {
+				if i >= len(lines)-80 || strings.Contains(line, "dependency trace") || strings.Contains(line, "node_modules files") {
 					t.Logf("build log: %s", line)
 				}
 			}
