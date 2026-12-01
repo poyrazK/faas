@@ -43,8 +43,8 @@ func TestRollbackOn5xxLeavesAConfigChangeToItsGuard(t *testing.T) {
 		t.Fatalf("guarded env write = %d %s", rec.Code, rec.Body)
 	}
 	guard, err := (*e.Store()).LatestConfigGuard(ctx, app.ID, "default")
-	if err != nil || guard.Status != state.ConfigGuardWatching {
-		t.Fatalf("guard after the write = %+v, %v; want watching", guard, err)
+	if err != nil || guard.Status != state.ConfigGuardWatching || !guard.LastChangeAt.After(release.CreatedAt) {
+		t.Fatalf("guard after the write = %+v, %v; want watching, changed after the release (%s)", guard, err, release.CreatedAt)
 	}
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 40, serverErrors: 38}
 	(*(*e.S()).Store()) = store
@@ -58,7 +58,10 @@ func TestRollbackOn5xxLeavesAConfigChangeToItsGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.LastAutoRollbackReason != "" || got.Status != state.DeployLive {
-		t.Fatalf("release under a watching config guard = status %s reason %q; want live, no code rollback", got.Status, got.LastAutoRollbackReason)
+		latest, _ := (*e.Store()).LatestConfigGuard(ctx, app.ID, "default")
+		candidates, _ := (*e.Store()).ListRollbackOn5xxCandidates(ctx, time.Hour, 10)
+		t.Fatalf("release under a watching config guard = status %s reason %q; want live, no code rollback\nrelease created %s scope %q\nguard %s scope %q last change %s\ncandidates %+v",
+			got.Status, got.LastAutoRollbackReason, got.CreatedAt, got.Scope, latest.Status, latest.Scope, latest.LastChangeAt, candidates)
 	}
 }
 
