@@ -23,7 +23,7 @@ type routeReleaseOverlapReader interface {
 	ReadRouteReleaseOverlap(context.Context, sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error)
 }
 
-func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool) *api.RouteReleaseVerdict {
+func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) *api.RouteReleaseVerdict {
 	policy, ok := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
 	if !ok {
 		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unavailable", Signals: []api.RouteReleaseVerdictSignal{}}
@@ -34,7 +34,7 @@ func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, wind
 			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}
 	}
 	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
-	out := releaseRouteVerdict(policy, *budget, rows[0], reason, baseline, candidate)
+	out := releaseRouteVerdict(policy, *budget, rows[0], reason, baseline, candidate, gaps)
 	return &out
 }
 
@@ -80,9 +80,10 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 	return grouped, ""
 }
 
-func releaseRouteVerdict(policy api.EnvironmentRouteBudgets, budget api.RouteMonitorRoute, rows []sqlc.ReadRouteReleaseOverlapRow, reason, baseline, candidate string) api.RouteReleaseVerdict {
+func releaseRouteVerdict(policy api.EnvironmentRouteBudgets, budget api.RouteMonitorRoute, rows []sqlc.ReadRouteReleaseOverlapRow, reason, baseline, candidate string, gaps []string) api.RouteReleaseVerdict {
 	out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: reason, BudgetSource: policy.BudgetSource,
-		BudgetRevision: &policy.Config.Revision, Signals: newRouteVerdictSignals(budget)}
+		BudgetRevision: &policy.Config.Revision, MinimumSharedMinutes: api.RouteHealthWindows,
+		TelemetryGaps: gaps, Signals: newRouteVerdictSignals(budget)}
 	if reason == "" {
 		evaluateRouteReleaseVerdict(&out, rows, baseline, candidate)
 	}

@@ -161,10 +161,10 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 		return out, nil
 	}
 	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, out.AppID, window)
-	complete, _ = coverageUnknownVerdict(complete, gaps)
+	complete, gaps = coverageUnknownVerdict(complete, gaps)
 	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
 	for i, route := range routes {
-		verdict := releaseRouteVerdict(policy, route, rows[i], reason, out.BaselineDeployment, out.CandidateDeployment)
+		verdict := releaseRouteVerdict(policy, route, rows[i], reason, out.BaselineDeployment, out.CandidateDeployment, gaps)
 		out.Routes = append(out.Routes, routeReleaseReviewRow(route, verdict, rows[i], out.BaselineDeployment))
 	}
 	sort.Slice(out.Routes, func(i, j int) bool {

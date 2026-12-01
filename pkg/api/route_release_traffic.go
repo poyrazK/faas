@@ -34,16 +34,18 @@ type RouteReleaseComparison struct {
 // RouteReleaseVerdict applies the current route budget to shared settled
 // observation minutes. It has no rollout or recovery side effects.
 type RouteReleaseVerdict struct {
-	Status            string                      `json:"status"`
-	Reason            string                      `json:"reason"`
-	BudgetSource      string                      `json:"budget_source,omitempty"`
-	BudgetRevision    *int64                      `json:"budget_revision,omitempty"`
-	SharedMinutes     int64                       `json:"shared_minutes"`
-	From              *time.Time                  `json:"from,omitempty"`
-	Until             *time.Time                  `json:"until,omitempty"`
-	BaselineRequests  *int64                      `json:"baseline_requests,omitempty"`
-	CandidateRequests *int64                      `json:"candidate_requests,omitempty"`
-	Signals           []RouteReleaseVerdictSignal `json:"signals"`
+	Status               string                      `json:"status"`
+	Reason               string                      `json:"reason"`
+	BudgetSource         string                      `json:"budget_source,omitempty"`
+	BudgetRevision       *int64                      `json:"budget_revision,omitempty"`
+	SharedMinutes        int64                       `json:"shared_minutes"`
+	MinimumSharedMinutes int64                       `json:"minimum_shared_minutes,omitempty"`
+	TelemetryGaps        []string                    `json:"telemetry_gaps,omitempty"`
+	From                 *time.Time                  `json:"from,omitempty"`
+	Until                *time.Time                  `json:"until,omitempty"`
+	BaselineRequests     *int64                      `json:"baseline_requests,omitempty"`
+	CandidateRequests    *int64                      `json:"candidate_requests,omitempty"`
+	Signals              []RouteReleaseVerdictSignal `json:"signals"`
 }
 
 type RouteReleaseVerdictSignal struct {

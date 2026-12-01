@@ -147,7 +147,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		BaselineDeployment: baseline, CandidateDeployment: candidate,
 		Baseline: read(selected[baseline]), Candidate: read(selected[candidate]),
 	}
-	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete)
+	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps)
 	return out, nil
 }
 

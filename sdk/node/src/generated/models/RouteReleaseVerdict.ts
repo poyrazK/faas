@@ -12,6 +12,14 @@ export type RouteReleaseVerdict = {
   budget_source?: string;
   budget_revision?: number;
   shared_minutes: number;
+  /**
+   * Shared settled minutes required before evaluating the budget.
+   */
+  minimum_shared_minutes?: number;
+  /**
+   * Reasons the selected window could not be confirmed, including pending ingestion or missing coverage.
+   */
+  telemetry_gaps?: Array<string>;
   from?: string;
   until?: string;
   baseline_requests?: number;

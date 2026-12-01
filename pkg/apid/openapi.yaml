@@ -139155,6 +139155,11 @@ components:
         budget_source: { type: string }
         budget_revision: { type: integer, format: int64 }
         shared_minutes: { type: integer, format: int64, minimum: 0 }
+        minimum_shared_minutes: { type: integer, format: int64, minimum: 1, description: Shared settled minutes required before evaluating the budget. }
+        telemetry_gaps:
+          type: array
+          description: Reasons the selected window could not be confirmed, including pending ingestion or missing coverage.
+          items: { type: string }
         from: { type: string, format: date-time }
         until: { type: string, format: date-time }
         baseline_requests: { type: integer, format: int64, minimum: 0 }

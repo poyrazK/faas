@@ -146,8 +146,11 @@ func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
 			AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging", From: from, Until: from.Add(time.Hour),
 			BaselineDeployment: baseline, CandidateDeployment: candidate,
 			Routes: []api.RouteReleaseReviewRow{
-				{Method: "GET", Path: "/orders", Verdict: api.RouteReleaseVerdict{Status: "regressed"}},
-				{Method: "GET", Path: "/quiet", Verdict: api.RouteReleaseVerdict{Status: "unknown"}},
+				{Method: "GET", Path: "/orders", Verdict: api.RouteReleaseVerdict{Status: "regressed",
+					SharedMinutes: 2, MinimumSharedMinutes: 2, BaselineRequests: new(int64(124)), CandidateRequests: new(int64(35)),
+					Signals: []api.RouteReleaseVerdictSignal{{Metric: "p95_ms", Status: "unknown", Reason: "insufficient_requests", Threshold: 200, MinimumRequests: 100}}}},
+				{Method: "GET", Path: "/quiet", Verdict: api.RouteReleaseVerdict{Status: "unknown", Reason: "telemetry_unavailable",
+					MinimumSharedMinutes: 2, TelemetryGaps: []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}}},
 			},
 		})
 	}))
@@ -159,11 +162,18 @@ func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
 	*main.OsStdout = &output
 	t.Cleanup(func() { *main.OsStdout = old })
 	main.ResetJSONOut(t)
-	code := main.Run([]string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
-		"--environment", "staging", "--since", "1h", "--fail-on-regression", "--json"})
+	args := []string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
+		"--environment", "staging", "--since", "1h", "--fail-on-regression"}
+	if code := main.Run(args); code != 1 || !strings.Contains(output.String(), "candidate 35 of 100 requests") ||
+		!strings.Contains(output.String(), "telemetry is still settling") || !strings.Contains(output.String(), "window has a telemetry gap") {
+		t.Fatalf("review text missed the evidence diagnostics: %d %s", code, &output)
+	}
+	output.Reset()
+	code := main.Run(append(args, "--json"))
 	var review api.RouteReleaseReview
 	if code != 1 || json.Unmarshal(output.Bytes(), &review) != nil || len(review.Routes) != 2 ||
-		review.Routes[0].Verdict.Status != "regressed" || review.Routes[1].Verdict.Status != "unknown" {
+		review.Routes[0].Verdict.Status != "regressed" || review.Routes[1].Verdict.Status != "unknown" ||
+		review.Routes[0].Verdict.MinimumSharedMinutes != 2 || len(review.Routes[1].Verdict.TelemetryGaps) != 2 {
 		t.Fatalf("review JSON and exit status: %d %s", code, &output)
 	}
 }

@@ -70,7 +70,7 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 	store.rows[0].RouteOrdinal, store.rows[1].RouteOrdinal = 1, 1
 	exact := s.routeReleaseVerdict(t.Context(), testRouteBaseline, window, api.RouteReleaseTraffic{
 		AppID: input.AppID, EnvironmentID: input.EnvironmentID, Scope: input.Scope, Method: "GET", Path: "/orders",
-	}, testRouteBaseline, testRouteCandidate, new(true))
+	}, testRouteBaseline, testRouteCandidate, new(true), nil)
 	if !reflect.DeepEqual(*exact, regressed) {
 		t.Fatalf("review verdict differs from the exact-route verdict: %+v / %+v", regressed, exact)
 	}
@@ -84,5 +84,37 @@ func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	window, err := routeReleaseReviewWindow(request, candidate, now, 72*time.Hour)
 	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
 		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	}
+}
+
+func TestRouteReleaseReviewPreservesTelemetryGaps(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	input := api.RouteReleaseReview{AppID: testRouteEnvID, Scope: "staging", EnvironmentID: testRouteEnvID,
+		BaselineDeployment: testRouteBaseline, CandidateDeployment: testRouteCandidate}
+	for _, gaps := range [][]string{
+		{"telemetry_ingestion_pending"},
+		{"telemetry_coverage_unknown"},
+		{"telemetry_ingestion_pending", "telemetry_window_incomplete"},
+	} {
+		t.Run(gaps[0], func(t *testing.T) {
+			store := &routeReviewTestStore{
+				routeReleaseTestStore: routeReleaseTestStore{gaps: gaps},
+				policy: api.EnvironmentRouteBudgets{AppID: input.AppID, Scope: input.Scope, EnvironmentID: input.EnvironmentID,
+					Config: api.RouteMonitorConfig{AppID: input.AppID, Enabled: true,
+						Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/orders", MaxP95MS: 150}}}},
+			}
+			s := &server{store: store}
+			out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+			if problem != nil || len(out.Routes) != 1 || len(store.args) != 0 {
+				t.Fatalf("unexpected review or overlap read: %+v %v %+v", out, problem, store.args)
+			}
+			verdict := out.Routes[0].Verdict
+			if verdict.Status != routeVerdictUnknown || verdict.Reason != "telemetry_unavailable" ||
+				!reflect.DeepEqual(verdict.TelemetryGaps, gaps) || verdict.MinimumSharedMinutes != api.RouteHealthWindows ||
+				verdict.BaselineRequests != nil || verdict.CandidateRequests != nil {
+				t.Fatalf("missing or invented evidence: %+v", verdict)
+			}
+		})
 	}
 }

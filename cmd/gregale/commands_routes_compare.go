@@ -207,15 +207,31 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 	}
 	_, _ = fmt.Fprintf(w, "\nAdvisory verdict  %s (%s)\n", routeReleaseVerdictLabel(verdict.Status),
 		previewReportText(strings.ReplaceAll(verdict.Reason, "_", " ")))
-	if verdict.SharedMinutes > 0 {
+	if verdict.Reason == "insufficient_shared_minutes" {
+		if verdict.MinimumSharedMinutes > 0 {
+			_, _ = fmt.Fprintf(w, "%d of %d shared settled minutes.\n", verdict.SharedMinutes, verdict.MinimumSharedMinutes)
+		}
+		_, _ = fmt.Fprintln(w, "Choose a window in which both releases served traffic.")
+	} else if verdict.SharedMinutes > 0 {
 		_, _ = fmt.Fprintf(w, "%d shared settled minutes, %s baseline requests, %s candidate requests\n",
 			verdict.SharedMinutes, comparisonMetric(true, verdict.BaselineRequests, "%d"),
 			comparisonMetric(true, verdict.CandidateRequests, "%d"))
+	}
+	if verdict.Reason == "telemetry_unavailable" {
+		renderRouteVerdictCoverage(w, verdict.TelemetryGaps)
+	} else if verdict.Reason == "telemetry_unattributed" {
+		_, _ = fmt.Fprintln(w, "Some requests lack a deployment ID. Check deployment attribution for this route.")
 	}
 	for _, signal := range verdict.Signals {
 		label, unit, deltaUnit := "p95 latency", " ms", " ms"
 		if signal.Metric == "server_error_rate_pct" {
 			label, unit, deltaUnit = "5xx error rate", "%", " pp"
+		}
+		if signal.Reason == "insufficient_requests" {
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s, baseline %s of %d requests, candidate %s of %d requests). Inspect a window with larger samples.\n",
+				label, signal.Threshold, unit, comparisonMetric(true, verdict.BaselineRequests, "%d"), signal.MinimumRequests,
+				comparisonMetric(true, verdict.CandidateRequests, "%d"), signal.MinimumRequests)
+			continue
 		}
 		format := "%.2f" + strings.ReplaceAll(unit, "%", "%%")
 		_, _ = fmt.Fprintf(w, "  %s  %s (budget %.2f%s, baseline %s, candidate %s, change %s, minimum %d per release)\n",
@@ -223,6 +239,30 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 			comparisonMetric(true, signal.Baseline, format),
 			comparisonMetric(true, signal.Candidate, format),
 			comparisonMetric(true, signal.Delta, "%+.2f"+deltaUnit), signal.MinimumRequests)
+		if signal.Reason == "candidate_exceeds_budget_without_regression" {
+			_, _ = fmt.Fprintln(w, "    The candidate remains over budget with a flat or improved result.")
+		}
+	}
+}
+
+func renderRouteVerdictCoverage(w io.Writer, gaps []string) {
+	if len(gaps) == 0 {
+		_, _ = fmt.Fprintln(w, "Check telemetry coverage for the selected window.")
+		return
+	}
+	seen := make(map[string]bool, len(gaps))
+	for _, gap := range gaps {
+		message := "Telemetry coverage could not be confirmed. Check coverage or inspect another window."
+		switch gap {
+		case "telemetry_ingestion_pending":
+			message = "Request telemetry is still settling. Rerun the comparison after ingestion catches up."
+		case "telemetry_window_incomplete":
+			message = "The selected window has a telemetry gap. Choose a fully covered window."
+		}
+		if !seen[message] {
+			_, _ = fmt.Fprintln(w, message)
+			seen[message] = true
+		}
 	}
 }
 
