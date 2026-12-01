@@ -1,9 +1,12 @@
 from typing import Literal
 
-CreateInboundWebhookEndpointRequestProvider = Literal["generic", "stripe"]
+CreateInboundWebhookEndpointRequestProvider = Literal["generic", "github", "shopify", "standard_webhooks", "stripe"]
 
 CREATE_INBOUND_WEBHOOK_ENDPOINT_REQUEST_PROVIDER_VALUES: set[CreateInboundWebhookEndpointRequestProvider] = {
     "generic",
+    "github",
+    "shopify",
+    "standard_webhooks",
     "stripe",
 }
 
