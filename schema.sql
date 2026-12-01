@@ -27959,6 +27959,31 @@ END $$;
 
 
 --
+-- Name: record_secret_group_value_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_secret_group_value_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A cascade from the group's or owner's removal: nothing to keep.
+    IF NOT EXISTS (SELECT 1 FROM secret_groups WHERE id = OLD.group_id) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO secret_group_value_versions (group_id, account_id, key, ciphertext, kid, value_hash, secret_version, replaced_by)
+    VALUES (OLD.group_id, OLD.account_id, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_version,
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+    DELETE FROM secret_group_value_versions v
+     WHERE v.group_id = OLD.group_id AND v.key = OLD.key
+       AND v.id NOT IN (SELECT id FROM secret_group_value_versions
+                         WHERE group_id = OLD.group_id AND key = OLD.key
+                         ORDER BY id DESC LIMIT 10);
+    RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_telemetry_coverage(text, uuid, bigint, boolean, integer, bigint, integer, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -65566,6 +65591,43 @@ CREATE TABLE public.secret_grants (
 
 
 --
+-- Name: secret_group_value_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_group_value_versions (
+    id bigint NOT NULL,
+    group_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key text NOT NULL,
+    ciphertext bytea NOT NULL,
+    kid text NOT NULL,
+    value_hash text NOT NULL,
+    secret_version bigint NOT NULL,
+    replaced_by text NOT NULL,
+    replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT secret_group_value_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
+    CONSTRAINT secret_group_value_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_group_value_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
+    CONSTRAINT secret_group_value_versions_secret_version_check CHECK ((secret_version >= 1)),
+    CONSTRAINT secret_group_value_versions_value_hash_check CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
+);
+
+
+--
+-- Name: secret_group_value_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.secret_group_value_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.secret_group_value_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: secret_groups; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82929,6 +82991,14 @@ ALTER TABLE ONLY public.secret_group_links
 
 
 --
+-- Name: secret_group_value_versions secret_group_value_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_group_values secret_group_values_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95854,6 +95924,20 @@ CREATE UNIQUE INDEX secret_group_links_environment_unique ON public.secret_group
 
 
 --
+-- Name: secret_group_value_versions_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_key_idx ON public.secret_group_value_versions USING btree (group_id, key, id DESC);
+
+
+--
+-- Name: secret_group_value_versions_replaced_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_group_value_versions_replaced_at_idx ON public.secret_group_value_versions USING btree (replaced_at);
+
+
+--
 -- Name: secret_group_values_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104496,6 +104580,20 @@ CREATE TRIGGER secret_group_value_change AFTER UPDATE ON public.secret_group_val
 --
 
 CREATE TRIGGER secret_group_value_runtime_change AFTER INSERT OR DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.secret_group_value_runtime_change();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_delete AFTER DELETE ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.record_secret_group_value_version();
+
+
+--
+-- Name: secret_group_values secret_group_value_version_on_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_group_value_version_on_update AFTER UPDATE OF ciphertext ON public.secret_group_values FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) AND (old.value_hash IS DISTINCT FROM new.value_hash))) EXECUTE FUNCTION public.record_secret_group_value_version();
 
 
 --
@@ -122707,6 +122805,22 @@ ALTER TABLE ONLY public.secret_group_links
 
 ALTER TABLE ONLY public.secret_group_links
     ADD CONSTRAINT secret_group_links_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_group_value_versions secret_group_value_versions_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_group_value_versions
+    ADD CONSTRAINT secret_group_value_versions_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
 
 
 --

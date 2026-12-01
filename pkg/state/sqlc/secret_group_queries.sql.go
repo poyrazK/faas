@@ -372,6 +372,62 @@ func (q *Queries) ListSecretGroupLinks(ctx context.Context, db DBTX, arg ListSec
 	return items, nil
 }
 
+const listSecretGroupValueVersions = `-- name: ListSecretGroupValueVersions :many
+SELECT v.id, v.key, v.ciphertext, v.kid, v.value_hash, v.secret_version, v.replaced_by, v.replaced_at
+FROM secret_group_value_versions v
+JOIN secret_groups g ON g.id = v.group_id
+WHERE g.account_id = $1::uuid AND g.name = $2::text AND v.key = $3::text
+  AND v.replaced_at > clock_timestamp() - interval '30 days'
+ORDER BY v.id DESC
+`
+
+type ListSecretGroupValueVersionsParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Key       string
+}
+
+type ListSecretGroupValueVersionsRow struct {
+	ID            int64
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	ReplacedBy    string
+	ReplacedAt    pgtype.Timestamptz
+}
+
+// Retained previous sealed values of one key, newest first.
+func (q *Queries) ListSecretGroupValueVersions(ctx context.Context, db DBTX, arg ListSecretGroupValueVersionsParams) ([]ListSecretGroupValueVersionsRow, error) {
+	rows, err := db.Query(ctx, listSecretGroupValueVersions, arg.AccountID, arg.Name, arg.Key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSecretGroupValueVersionsRow{}
+	for rows.Next() {
+		var i ListSecretGroupValueVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Ciphertext,
+			&i.Kid,
+			&i.ValueHash,
+			&i.SecretVersion,
+			&i.ReplacedBy,
+			&i.ReplacedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSecretGroupValues = `-- name: ListSecretGroupValues :many
 SELECT key, kid, value_hash, secret_version, created_at, updated_at
 FROM secret_group_values
@@ -496,6 +552,26 @@ SELECT pg_advisory_xact_lock(hashtextextended('secret-groups:' || $1::uuid::text
 func (q *Queries) LockSecretGroupOwner(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
 	_, err := db.Exec(ctx, lockSecretGroupOwner, accountID)
 	return err
+}
+
+const purgeSecretGroupValueVersions = `-- name: PurgeSecretGroupValueVersions :execrows
+DELETE FROM secret_group_value_versions v USING secret_groups g
+WHERE g.id = v.group_id AND g.account_id = $1::uuid AND g.name = $2::text
+  AND v.key = $3::text
+`
+
+type PurgeSecretGroupValueVersionsParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Key       string
+}
+
+func (q *Queries) PurgeSecretGroupValueVersions(ctx context.Context, db DBTX, arg PurgeSecretGroupValueVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, purgeSecretGroupValueVersions, arg.AccountID, arg.Name, arg.Key)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const secretGroupAppTarget = `-- name: SecretGroupAppTarget :one
@@ -708,6 +784,19 @@ func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroup
 		return nil, err
 	}
 	return items, nil
+}
+
+const sweepSecretGroupValueVersions = `-- name: SweepSecretGroupValueVersions :execrows
+DELETE FROM secret_group_value_versions WHERE id IN (
+  SELECT id FROM secret_group_value_versions WHERE replaced_at < $1::timestamptz LIMIT 1000)
+`
+
+func (q *Queries) SweepSecretGroupValueVersions(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, sweepSecretGroupValueVersions, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchSecretGroup = `-- name: TouchSecretGroup :exec

@@ -18083,6 +18083,19 @@ type SecretGroupValue struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type SecretGroupValueVersion struct {
+	ID            int64
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	ReplacedBy    string
+	ReplacedAt    pgtype.Timestamptz
+}
+
 type SecretOpenAudit struct {
 	ID       int64
 	NodeID   pgtype.UUID
