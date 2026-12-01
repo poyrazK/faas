@@ -30504,6 +30504,28 @@ func (q *Queries) GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const getManagedValkeyCacheGrant = `-- name: GetManagedValkeyCacheGrant :one
+SELECT env_key, source FROM managed_valkey_cache_grants
+WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+`
+
+type GetManagedValkeyCacheGrantParams struct {
+	CacheAppID pgtype.UUID
+	AppID      pgtype.UUID
+}
+
+type GetManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, getManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i GetManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
+}
+
 const getNativeWorkflowRun = `-- name: GetNativeWorkflowRun :one
 SELECT id, app_id, workflow_name, status, current_step, input, output, definition_snapshot, scheduled_for, started_at, finished_at, last_error, created_at, updated_at, lease_until, operation_id, resume_count, cancelled_at, platform_tenant_id, create_idempotency_key, create_request_fingerprint, deployment_id FROM workflow_runs WHERE id=$1::uuid
 `
@@ -32248,19 +32270,33 @@ func (q *Queries) GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX
 }
 
 const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id)
-VALUES ($1::uuid, $2::uuid, $3::uuid)
-ON CONFLICT (cache_app_id, app_id) DO NOTHING
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+VALUES ($1::uuid, $2::uuid, $3::uuid,
+        $4::text, $5::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+    source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END
 `
 
 type GrantManagedValkeyCacheParams struct {
 	CacheAppID pgtype.UUID
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
+	EnvKey     string
+	Source     string
 }
 
+// A repeat binding records its variable. A hand or Compose binding keeps
+// its source when gregale.yaml binds the same pair, so a deploy never takes
+// it over and never removes it later; a hand binding takes over a manifest
+// one (ADR-20261116192126 amendment 3).
 func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg GrantManagedValkeyCacheParams) error {
-	_, err := db.Exec(ctx, grantManagedValkeyCache, arg.CacheAppID, arg.AppID, arg.AccountID)
+	_, err := db.Exec(ctx, grantManagedValkeyCache,
+		arg.CacheAppID,
+		arg.AppID,
+		arg.AccountID,
+		arg.EnvKey,
+		arg.Source,
+	)
 	return err
 }
 
@@ -46248,6 +46284,49 @@ func (q *Queries) ListAccountDeletedApps(ctx context.Context, db DBTX, arg ListA
 	return items, nil
 }
 
+const listAccountManagedValkeyCacheGrants = `-- name: ListAccountManagedValkeyCacheGrants :many
+SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.account_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY g.cache_app_id, a.slug
+`
+
+type ListAccountManagedValkeyCacheGrantsRow struct {
+	CacheAppID pgtype.UUID
+	AppSlug    string
+	EnvKey     string
+	Source     string
+}
+
+// Every binding of an account's caches to its live apps, so a deploy can
+// find the bindings its gregale.yaml no longer declares.
+func (q *Queries) ListAccountManagedValkeyCacheGrants(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listAccountManagedValkeyCacheGrants, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListAccountManagedValkeyCacheGrantsRow
+		if err := rows.Scan(
+			&i.CacheAppID,
+			&i.AppSlug,
+			&i.EnvKey,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveRegressionsByApp = `-- name: ListActiveRegressionsByApp :many
 SELECT deployment_id, route,
        p95_ms, p95_base_ms, affected_count,
@@ -56004,6 +56083,42 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 			return nil, err
 		}
 		items = append(items, slug)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
+SELECT a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY a.slug
+`
+
+type ListManagedValkeyCacheGrantsRow struct {
+	AppSlug string
+	EnvKey  string
+	Source  string
+}
+
+// One cache's bindings to live apps.
+func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheGrants, cacheAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListManagedValkeyCacheGrantsRow
+		if err := rows.Scan(&i.AppSlug, &i.EnvKey, &i.Source); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -106549,7 +106664,21 @@ WITH filtered AS (
 ), ranked AS (
     SELECT dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), cold_latency_values AS (
     SELECT dimension,
@@ -106672,9 +106801,9 @@ WITH filtered AS (
 ), percentiles AS (
     SELECT dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY dimension, method
 ), totals AS (
@@ -106821,14 +106950,28 @@ WITH filtered AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY route, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY route, method) AS total
+           SUM(sample_count) OVER (PARTITION BY route, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT route,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY route, method
 )
@@ -107054,7 +107197,21 @@ WITH filtered AS (
     SELECT latency_ms,
            sample_count,
            SUM(sample_count) OVER (ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER () AS total
+           SUM(sample_count) OVER () AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), totals AS (
     SELECT COALESCE(SUM(request_count), 0)::bigint AS requests,
@@ -107065,9 +107222,9 @@ WITH filtered AS (
 SELECT requests,
        error_requests,
        cold_boots,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
 FROM totals
 `
 
@@ -107091,8 +107248,10 @@ type RequestTelemetryAnalyticsSummaryRow struct {
 // The recorder collapses identical requests into bounded latency-bucket
 // rows with `count`, so all request/error/cold-boot totals and percentiles
 // must expand that weight rather than treating each stored row as one
-// request. Latency representatives are conservative within the bucket
-// width documented by requestTelemetryLatencyBucketUpperBound.
+// request. A row's latency_ms is the upper bound of its latency bucket
+// (api.RequestTelemetryLatencyBucketUpperBound); percentiles interpolate
+// inside the bucket (bucket_floor_ms) rather than report that bound, which
+// put a 10 ms floor under fast apps.
 func (q *Queries) RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsSummaryParams) (RequestTelemetryAnalyticsSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryAnalyticsSummary,
 		arg.AppID,
@@ -107148,13 +107307,27 @@ WITH buckets AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start
 ), totals AS (
@@ -107323,15 +107496,29 @@ WITH buckets AS (
 ), ranked AS (
     SELECT bucket_start, dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
            dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start, dimension, method
 ), totals AS (
@@ -110827,9 +111014,10 @@ func (q *Queries) RevokeManagedPostgresCutoverCredential(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
-const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :execrows
+const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+RETURNING env_key, source
 `
 
 type RevokeManagedValkeyCacheGrantParams struct {
@@ -110837,12 +111025,16 @@ type RevokeManagedValkeyCacheGrantParams struct {
 	AppID      pgtype.UUID
 }
 
-func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (int64, error) {
-	result, err := db.Exec(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+type RevokeManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i RevokeManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
 }
 
 const revokeRuntimeReleaseQualification = `-- name: RevokeRuntimeReleaseQualification :one

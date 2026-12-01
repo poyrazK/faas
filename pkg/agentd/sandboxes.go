@@ -280,7 +280,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
 		s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
 }
 
@@ -322,6 +322,9 @@ type session struct {
 	// its saves' requests to their reservations (ADR-20261128180713 §2).
 	profile      *agentstore.SessionBrowserProfile
 	profileSaves map[string]string
+	// recordingSegs maps each recording segment's persist request to its
+	// reservation (ADR-20261201081510 §4).
+	recordingSegs map[string]recordingSegment
 	// usage is the last usage record counted in the metrics; records are
 	// cumulative, so each adds its growth.
 	usage agentstore.SandboxUsage
@@ -377,10 +380,21 @@ func (ss *session) decided() *sessionEnd {
 	return ss.end
 }
 
+// errSandboxPlanNoPersistent is why a resume went back to paused: the
+// account's plan has no persistent sessions any more.
+var errSandboxPlanNoPersistent = status.Error(codes.FailedPrecondition, "the account's plan has no persistent sandbox sessions")
+
 // drive holds one claimed session to its end.
 func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	plan := api.Plan(claim.Plan)
-	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 {
+	if !plan.Valid() || api.SandboxMaxLifetimeSec[plan.PlanIndex()] == 0 || claim.Resuming && api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+		// A paused session asked to resume after a downgrade stays paused
+		// with its capture and volume: failing it would let the sweeps delete
+		// both. apid refuses such a resume; this covers one asked before.
+		if claim.Resuming {
+			s.returnResume(ctx, claim, false, errSandboxPlanNoPersistent)
+			return
+		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeUnplanned, "the account's plan has no sandbox sessions"})
 		return
 	}
@@ -433,6 +447,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	start.BrowserProfile = profileStart
+	if start.BrowserRecording, err = s.sessionBrowserRecording(ctx, claim); err != nil {
+		s.log.Warn("agentd: sandbox start waits for its browser recording", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -476,7 +495,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]string{}, pauseAsked: claimed,
-		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{}}
+		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		recordingSegs: map[string]recordingSegment{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -672,14 +692,17 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.frozen, ss.lastActivity = false, s.now()
 			ss.mu.Unlock()
 		case ev.GetPersistRequested() != nil:
-			if ev.GetPersistRequested().GetKind() == persistKindBrowserProfile {
+			switch ev.GetPersistRequested().GetKind() {
+			case persistKindBrowserProfile:
 				go s.grantProfileSave(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
-			} else {
+			case persistKindBrowserRecording:
+				go s.grantRecordingSegment(ctx, ss, ev.GetPersistRequested(), send)
+			default:
 				go s.grantPersist(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
 			}
 		case ev.GetPersistDone() != nil:
 			go func(done *scheddpb.SandboxRunPersistDone) {
-				if !s.recordProfileSave(ctx, ss, done, send) {
+				if !s.recordProfileSave(ctx, ss, done, send) && !s.recordRecordingSegment(ctx, ss, done, send) {
 					s.recordPersist(ctx, ss, done, send)
 				}
 			}(ev.GetPersistDone())

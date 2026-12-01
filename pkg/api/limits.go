@@ -12439,6 +12439,20 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	// ADR-20261201081510 §4: a browser session started with record: true
+	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
+	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
+	// (frames stop there, events go on). A recording is kept
+	// SandboxBrowserRecordingRetentionDays after its session ends. An account
+	// stores at most SandboxBrowserRecordingGBPerAccount of recordings; a
+	// recording started past it is truncated from the start. Free records
+	// nothing (MaxMB 0). Recordings do not count toward
+	// SandboxSnapshotBytesPerAccount.
+	SandboxBrowserRecordingMaxMB         = [4]int{0, 100, 250, 500}
+	SandboxBrowserRecordingRetentionDays = [4]int{0, 7, 30, 90}
+	SandboxBrowserRecordingGBPerAccount  = [4]int{0, 5, 50, 200}
+	SandboxBrowserRecordingFPS           = 2
+	SandboxBrowserRecordingSegmentSec    = 10
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -12508,12 +12522,31 @@ var (
 	SandboxPersistentRunMaxSec    = [4]int{0, 86_400, 259_200, 604_800}
 	SandboxPausedRetentionDays    = [4]int{0, 7, 30, 90}
 	SandboxResumeWaitSec          = 30
+	// SandboxTCPConnsPerSession bounds a session's open TCP tunnels per
+	// gateway, and SandboxTCPMaxMessageBytes one tunnel message
+	// (ADR-20261027090013 item 17).
+	SandboxTCPConnsPerSession = 32
+	SandboxTCPMaxMessageBytes = 1 << 20
+	// SandboxFileLinkDefaultSec is a sandbox file link's lifetime when none
+	// is asked for, and SandboxFileLinkMaxSec the longest one may ask for
+	// (ADR-20261027090013 amendment "file links"); a link also stops working
+	// when its session ends. SandboxFileLinkMaxPathBytes bounds the
+	// workspace path a link names, which rides in the link.
+	SandboxFileLinkDefaultSec   = 900
+	SandboxFileLinkMaxSec       = 86_400
+	SandboxFileLinkMaxPathBytes = 512
 	// SandboxReattachGraceSec is how long vmmd keeps a persistent session's VM
 	// running after its stream ended without a close or a pause, for agentd
 	// to take it over again (§7: schedd and agentd restarts).
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxBatchCreateMax bounds the sessions one batch create starts
+	// (ADR-20261027090013 item 16); the queued and persistent caps still
+	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
+	// clients wait for every session of a batch to run, so a larger batch
+	// would leave some queued until the clients gave up on all of it.
+	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
@@ -12545,6 +12578,11 @@ var (
 	SandboxExposedPortsMax       = [4]int{0, 2, 5, 10}
 	SandboxPreviewRequestsPerSec = [4]int{0, 20, 50, 200}
 	SandboxPublicPreview         = [4]bool{false, false, true, true}
+	// SandboxTCPPublicPortsMax bounds an account's public TCP ports: raw TCP
+	// listeners on the edge, from 50000-59999, in front of live sessions'
+	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
+	// address connects; the preview token does not apply to them.
+	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
