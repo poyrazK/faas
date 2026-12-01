@@ -4048,6 +4048,11 @@ const (
 	// stopped running or stopped succeeding. An app rule without a cron
 	// filter reports its latest enabled cron.
 	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// Managed cache usage alerts, read from managed_valkey_cache_samples
+	// (ADR-20261116192126 amendment 2).
+	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
+	AlertMetricCacheEvictedKeys   AlertMetric = "cache_evicted_keys"
+	AlertMetricCacheResets        AlertMetric = "cache_resets"
 	// AlertMetricSLOBurnRate is the customer-facing ADR-082 API
 	// availability burn-rate signal. The evaluator combines the 1h
 	// 14.4x and 6h 6x Google SRE windows into one effective value.
@@ -8389,7 +8394,16 @@ type ProjectEnvironmentConfig struct {
 	ConfigHash      string
 	Values          json.RawMessage
 	CreatedAt       time.Time
+	// ExpectedVersion, when set on a write, is the version the writer read;
+	// the write fails with ErrProjectEnvironmentConfigChanged if another
+	// version was stored since (ADR-20261128195037 §1.6). Zero means the
+	// environment had no configuration.
+	ExpectedVersion *int64
 }
+
+// ErrProjectEnvironmentConfigChanged rejects a configuration write whose
+// ExpectedVersion is no longer the latest version.
+var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment configuration changed")
 
 // ProjectEnvironmentPromotion is the durable operation envelope for a
 // project-environment promotion. The operation remains available after the

@@ -17,6 +17,7 @@ import {
   type SandboxSessionResumeValidationInput,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
 import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions } from './session.js';
 
 export interface GregaleSandboxClientOptions extends SandboxClientOptions {
@@ -48,6 +49,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * at a time may hold a profile read_write.
    */
   browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  /**
+   * Record the browser session (needs browser): its frames, paused while a
+   * person holds control, and a timeline of its actions, kept for the
+   * plan's retention days. session.recording() reads it.
+   */
+  record?: boolean;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -108,6 +115,56 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
     args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest,
     manifestOptions?: GregaleSandboxClientOptions,
   ): Promise<GregaleSandboxSession> {
+    const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', { json: createBody(options) });
+    const session = this.#session(
+      { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
+      options,
+    );
+    try {
+      await startSession(session, normalized.manifest);
+    } catch (err) {
+      await session.delete().catch(() => undefined);
+      throw err;
+    }
+    return session;
+  }
+
+  /**
+   * Gregale only: creates `count` sessions alike in one request
+   * (POST /v1/sandboxes:batch_create, ADR-20261027090013 item 16), for eval
+   * harnesses, and applies the manifest to each. The batch is admitted whole
+   * or not at all, so a plan cap reached partway starts none; if one session
+   * then fails to start, every session of the batch is deleted and the error
+   * is thrown.
+   */
+  async createMany(
+    count: number,
+    args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest,
+    manifestOptions?: GregaleSandboxClientOptions,
+  ): Promise<GregaleSandboxSession[]> {
+    if (!Number.isInteger(count) || count < 1) throw new SandboxConfigurationError('count must be a whole number of at least 1', { count });
+    const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    const page = await this.#api.control<{ sandboxes: SandboxView[] }>('POST', '/v1/sandboxes:batch_create', {
+      json: { ...createBody(options), count },
+    });
+    const sessions = page.sandboxes.map((view) =>
+      this.#session(
+        { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
+        options,
+      ),
+    );
+    const started = await Promise.allSettled(sessions.map((s) => startSession(s, normalized.manifest)));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(sessions.map((s) => s.delete().catch(() => undefined)));
+      throw failed.reason;
+    }
+    return sessions;
+  }
+
+  /** Normalizes create's arguments and refuses what cannot be built before a VM is started for it. */
+  async #prepare(args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest, manifestOptions?: GregaleSandboxClientOptions) {
     const normalized = normalizeSandboxClientCreateArgs(args, manifestOptions);
     const options = { ...this.#defaults, ...normalized.options };
     if (normalized.snapshot && !isNoopSnapshotSpec(normalized.snapshot)) {
@@ -116,39 +173,9 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
         { type: normalized.snapshot.type },
       );
     }
-    // Refuse what cannot be built before a VM is started for it.
     validateManifest(normalized.manifest);
     const environment = await normalized.manifest.resolveEnvironment();
-    const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', {
-      json: {
-        preset: options.preset ?? 'codex',
-        ram_mb: options.ramMb,
-        network: options.network ? { mode: options.network } : undefined,
-        idle_timeout_s: options.idleTimeoutS,
-        lifetime_s: options.lifetimeS,
-        labels: options.labels,
-        tenant: options.tenant,
-        snapshot_id: options.snapshotId,
-        browser: options.browser || undefined,
-        kind: options.kind,
-        volume_gb: options.volumeGb,
-        vcpu: options.vcpu,
-        browser_profile: options.browserProfile,
-      },
-    });
-    const session = this.#session(
-      { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
-      options,
-    );
-    try {
-      await session.waitReady();
-      await session.applyManifest(normalized.manifest);
-      session.state.workspaceReady = true;
-    } catch (err) {
-      await session.delete().catch(() => undefined);
-      throw err;
-    }
-    return session;
+    return { normalized, options, environment };
   }
 
   async resume(
@@ -190,6 +217,21 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** Deletes a saved browser profile; refused while a live session holds it. */
   async deleteBrowserProfile(name: string): Promise<void> {
     await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * The account's browser recordings, newest first; pass a page's next as
+   * before for older ones.
+   */
+  async listBrowserRecordings(before?: string): Promise<{ items: GregaleBrowserRecording[]; next?: string }> {
+    const q = before ? `?before=${encodeURIComponent(before)}` : '';
+    const list = await this.#api.control<{ items: BrowserRecordingView[]; next?: string }>('GET', `/v1/browser-recordings${q}`);
+    return { items: list.items.map(browserRecording), ...(list.next ? { next: list.next } : {}) };
+  }
+
+  /** Deletes a session's browser recording. */
+  async deleteBrowserRecording(sandboxId: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/sandboxes/${encodeURIComponent(sandboxId)}/recording`);
   }
 
   async delete(state: GregaleSandboxSessionState): Promise<void> {
@@ -239,4 +281,31 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
     const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, readyTimeoutMs: options.readyTimeoutMs };
     return new GregaleSandboxSession({ state, api: this.#api, options: sessionOptions });
   }
+}
+
+/** The create request for options, as POST /v1/sandboxes takes it. */
+function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  return {
+    preset: options.preset ?? 'codex',
+    ram_mb: options.ramMb,
+    network: options.network ? { mode: options.network } : undefined,
+    idle_timeout_s: options.idleTimeoutS,
+    lifetime_s: options.lifetimeS,
+    labels: options.labels,
+    tenant: options.tenant,
+    snapshot_id: options.snapshotId,
+    browser: options.browser || undefined,
+    kind: options.kind,
+    volume_gb: options.volumeGb,
+    vcpu: options.vcpu,
+    browser_profile: options.browserProfile,
+    record: options.record || undefined,
+  };
+}
+
+/** Waits until a new session runs and builds its workspace from the manifest. */
+async function startSession(session: GregaleSandboxSession, manifest: Manifest): Promise<void> {
+  await session.waitReady();
+  await session.applyManifest(manifest);
+  session.state.workspaceReady = true;
 }

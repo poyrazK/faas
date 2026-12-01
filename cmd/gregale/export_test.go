@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -538,6 +539,13 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -2250,6 +2258,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -3361,3 +3370,14 @@ var (
 var MCPListingRunChecks = mcpListingRunChecks
 
 var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines

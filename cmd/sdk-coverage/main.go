@@ -364,6 +364,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/sandboxes":                                        true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
@@ -375,6 +376,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true,
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
@@ -385,6 +387,12 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                          true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
+	"GET /v1/sandboxes/{id}/recording/player":                   true,
+	"DELETE /v1/sandboxes/{id}/recording":                       true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
@@ -1673,6 +1681,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
+	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
+	"POST /v1/apps/{slug}/env/exec":                                      "OpenAppEnvForExec",
 	"GET /v1/apps/{slug}/secret-references":                              "ListAppSecretReferences",
 	"PUT /v1/apps/{slug}/secret-references/{key}":                        "SetAppSecretReference",
 	"DELETE /v1/apps/{slug}/secret-references/{key}":                     "DeleteAppSecretReference",

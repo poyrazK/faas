@@ -6,6 +6,7 @@ package agents
 // under the session's lease; apid publishes the end into the call's thread.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -161,19 +162,30 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 }
 
 // ErrIdempotencyKeyReused is an Idempotency-Key already used for another
-// kind of action on the session.
+// action (another kind, or the same kind with other arguments) on the
+// session.
 var ErrIdempotencyKeyReused = errors.New("agents: idempotency key already used for another action")
+
+// ErrSandboxActionsFull is a live session that already has its plan's
+// actions (SandboxBrowserActionsMax).
+var ErrSandboxActionsFull = errors.New("agents: sandbox session has its most actions")
+
+// ErrSandboxActionBusy is an action that lost the race for the session's
+// next seq apiActionInsertAttempts times; the caller retries it.
+var ErrSandboxActionBusy = errors.New("agents: sandbox session is taking other actions; retry")
 
 // apiActionInsertAttempts bounds the inserts an API action takes when
 // concurrent actions race for the session's next seq.
 const apiActionInsertAttempts = 5
 
 // CreateSandboxAPIAction records an HTTP API action as the session's next
-// (ADR-20261128180713 §3). A key already used on the session returns its
-// action with existing set; a session that is not live is
-// ErrSandboxNotLive, and one that is not the account's ErrNotFound.
+// (ADR-20261128180713 §3), while it has fewer than maxActions. A key
+// already used on the session for the same action returns that action with
+// existing set, and for another action ErrIdempotencyKeyReused. A session
+// that is not live is ErrSandboxNotLive, a full one ErrSandboxActionsFull,
+// and one that is not the account's ErrNotFound.
 func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
-	idempotencyKey string) (a SandboxAction, existing bool, err error) {
+	idempotencyKey string, maxActions int) (a SandboxAction, existing bool, err error) {
 	if !isUUID(sessionID) {
 		return SandboxAction{}, false, ErrNotFound
 	}
@@ -184,7 +196,8 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
-	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID, AccountID: accountID}
+	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
+		AccountID: accountID, MaxActions: int32(maxActions)}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -192,34 +205,70 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
 		row, err = s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	}
-	if err == nil {
+	switch {
+	case err == nil:
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	case isUniqueViolation(err):
+		return SandboxAction{}, false, ErrSandboxActionBusy
+	case !errors.Is(err, pgx.ErrNoRows):
 		return SandboxAction{}, false, fmt.Errorf("insert sandbox action: %w", err)
 	}
-	found, err := s.q.SandboxActionByIdempotencyKey(ctx, s.pool, sqlc.SandboxActionByIdempotencyKeyParams{SessionID: sessionID,
-		AccountID: accountID, IdempotencyKey: idempotencyKey})
-	if err == nil {
-		if found.Kind != kind {
+	if found, ok, err := s.apiActionByKey(ctx, accountID, sessionID, idempotencyKey); err != nil || ok {
+		if err == nil && (found.Kind != kind || !sameActionArgs(found.Args, args)) {
 			return SandboxAction{}, false, ErrIdempotencyKeyReused
 		}
-		return SandboxAction{ID: found.ID, SessionID: sessionID, Seq: int(found.Seq), Kind: kind, Args: args}, true, nil
+		return found, ok, err
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	return SandboxAction{}, false, s.apiActionRefusal(ctx, accountID, sessionID, maxActions)
+}
+
+// apiActionByKey reads the session's action recorded under key, if any.
+func (s *Store) apiActionByKey(ctx context.Context, accountID, sessionID, key string) (SandboxAction, bool, error) {
+	found, err := s.q.SandboxActionByIdempotencyKey(ctx, s.pool, sqlc.SandboxActionByIdempotencyKeyParams{SessionID: sessionID,
+		AccountID: accountID, IdempotencyKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxAction{}, false, nil
+	}
+	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("read sandbox action: %w", err)
 	}
-	// Nothing was inserted and no action has the key: the session is not
-	// the account's, or it ended.
-	if _, err := s.Sandbox(ctx, accountID, sessionID); err != nil {
-		return SandboxAction{}, false, err
+	a := SandboxAction{ID: found.ID, SessionID: sessionID, Seq: int(found.Seq), Kind: found.Kind}
+	if err := json.Unmarshal(found.Args, &a.Args); err != nil {
+		return SandboxAction{}, false, fmt.Errorf("decode sandbox action %d: %w", found.Seq, err)
 	}
-	return SandboxAction{}, false, ErrSandboxNotLive
+	return a, true, nil
+}
+
+// sameActionArgs reports whether two actions' arguments are the same, as
+// their stored JSON.
+func sameActionArgs(a, b SandboxActionArgs) bool {
+	ra, errA := json.Marshal(a)
+	rb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ra, rb)
+}
+
+// apiActionRefusal says why an action inserted nothing and had no key: the
+// session is not the account's, it ended, or it has maxActions.
+func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID string, maxActions int) error {
+	if _, err := s.Sandbox(ctx, accountID, sessionID); err != nil {
+		return err
+	}
+	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
+	if err == nil && th.Actions >= maxActions && !slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
+		return ErrSandboxActionsFull
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return ErrSandboxNotLive
 }
 
 // SandboxActionSummary is one action as GET /v1/sandboxes/{id}/actions
 // lists it.
 type SandboxActionSummary struct {
+	// ID is the action's ID, which a recording's timeline names
+	// (ADR-20261201081510 §5).
+	ID              string
 	Seq             int
 	Kind            string
 	Args            SandboxActionArgs
@@ -246,7 +295,7 @@ func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID str
 	}
 	out := make([]SandboxActionSummary, 0, len(rows))
 	for _, row := range rows {
-		a := SandboxActionSummary{Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
+		a := SandboxActionSummary{ID: row.ID, Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
 			ScreenshotBytes: row.ScreenshotBytes}
 		if err := json.Unmarshal(row.Args, &a.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %d: %w", row.Seq, err)
@@ -390,6 +439,8 @@ type SandboxThread struct {
 	EndpointID string
 	ThreadID   string
 	Actions    int
+	// Record: the session records its browser (ADR-20261201081510 §2).
+	Record bool
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -405,7 +456,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	if err != nil {
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
-	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions)}, nil
+	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

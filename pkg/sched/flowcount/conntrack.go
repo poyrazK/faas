@@ -65,6 +65,14 @@ type Snapshotter interface {
 	Snapshot(context.Context, string) ([]FlowSummary, error)
 }
 
+// InboundCounter is the optional direction split alongside FlowCounter:
+// OpenInbound counts only the flows a peer opened toward the instance
+// (original-direction destination is the instance), one per flow. Flows the
+// guest opened itself are left out. Same fail-open contract as Open.
+type InboundCounter interface {
+	OpenInbound(context.Context, string) (int64, error)
+}
+
 // Option configures a Reader at construction time.
 type Option func(*Reader)
 
@@ -121,6 +129,7 @@ type Reader struct {
 	mu        sync.Mutex
 	hostIndex map[string]string        // IP -> instance.ID, rebuilt on each Warm
 	counts    map[string]int64         // instance.ID -> open-flow count
+	inbound   map[string]int64         // instance.ID -> flows a peer opened toward it
 	summaries map[string][]FlowSummary // instance.ID -> bounded endpoint summaries
 	cacheAt   time.Time                // when the cache was last successfully filled
 	cachedOut []byte                   // last successful conntrack output, reused on cache-fresh Warm
@@ -172,6 +181,7 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		r.mu.Lock()
 		r.hostIndex = map[string]string{}
 		r.counts = map[string]int64{}
+		r.inbound = map[string]int64{}
 		r.summaries = map[string][]FlowSummary{}
 		r.cacheAt = time.Time{}
 		r.cachedOut = nil
@@ -214,6 +224,7 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 
 	hostIndex := buildHostIndex(instances)
 	counts := parseConntrack(out, hostIndex)
+	inbound := parseInboundFlows(out, hostIndex)
 	summaries := parseFlowSummaries(out, hostIndex, r.maxSummaries)
 
 	r.mu.Lock()
@@ -225,6 +236,7 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 	}
 	r.hostIndex = hostIndex
 	r.counts = counts
+	r.inbound = inbound
 	r.summaries = summaries
 	// cacheAt is when the conntrack table was read, not when it was last
 	// re-parsed. Refreshing it on a cache hit kept the snapshot fresh forever
@@ -257,6 +269,24 @@ func (r *Reader) Open(_ context.Context, instanceID string) (int64, error) {
 		return 0, nil
 	}
 	return r.counts[instanceID], nil
+}
+
+// OpenInbound returns the cached count of flows a peer opened toward
+// instanceID. It shares Open's fail-open latch: after a failed Warm it
+// returns an error rather than a stale zero.
+func (r *Reader) OpenInbound(_ context.Context, instanceID string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failed {
+		return 0, fmt.Errorf("flowcount: cache poisoned by prior Warm failure (fail-open)")
+	}
+	value, ok := r.inbound[instanceID]
+	if !ok {
+		// Not in the last read (never warmed, or warmed out): unknown, so
+		// the caller keeps the total rather than trusting a zero.
+		return 0, fmt.Errorf("flowcount: instance %s not in the last conntrack read", instanceID)
+	}
+	return value, nil
 }
 
 // Snapshot returns the bounded endpoint summary for instanceID. It shares
@@ -334,6 +364,50 @@ func parseConntrack(data []byte, hostIndex map[string]string) map[string]int64 {
 				counts[id]++
 			}
 		}
+	}
+	return counts
+}
+
+// parseInboundFlows counts, per instance, the flows whose original-direction
+// destination is the instance: a peer (the bridge, another app, a client of
+// an exposed port) opened them. Unlike parseConntrack it counts each flow
+// once and ignores flows the guest opened, so an instance whose only open
+// flows are its own outbound connections counts zero.
+func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int64 {
+	// Every warmed instance gets an entry, so OpenInbound can tell a real
+	// zero from an instance this read never saw.
+	counts := make(map[string]int64, len(hostIndex))
+	for _, id := range hostIndex {
+		counts[id] = 0
+	}
+	if len(hostIndex) == 0 || len(data) == 0 {
+		return counts
+	}
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		flow, ok := parseOriginalTuple(line)
+		if !ok {
+			continue
+		}
+		if id, ok := hostIndex[flow.dst]; ok {
+			counts[id]++
+			continue
+		}
+		// A peer that reached the instance through a NAT in the host
+		// namespace (a published port, another app via the node address)
+		// leaves the instance only in the reply tuple: the reply's source
+		// is the instance and the flow was not the instance's own.
+		srcs := extractAllAddrs(line, "src=")
+		if len(srcs) < 2 {
+			continue
+		}
+		replyID, ok := hostIndex[srcs[1]]
+		if !ok {
+			continue
+		}
+		if origID, own := hostIndex[flow.src]; own && origID == replyID {
+			continue
+		}
+		counts[replyID]++
 	}
 	return counts
 }

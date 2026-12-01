@@ -618,7 +618,9 @@ type MemStore struct {
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
-	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
+	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
+	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> ManagedValkeyCacheGrant (ADR-20261124174500)
+	managedValkeyGrantMu      sync.Mutex             // serialises grant upserts that keep a source
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
 	scenarioPostgres          map[string]rehearsalpg.Resource
@@ -1531,6 +1533,10 @@ type MemStore struct {
 	// secrets is keyed by (app_id, key) per the schema's PRIMARY KEY.
 	// Value carries account_id for the ownership check on delete.
 	secrets map[secretKey]AppSecret
+	// secretVersions mirrors app_secret_versions (ADR-20261128195037 §2),
+	// newest first per key.
+	secretVersions   map[secretKey][]SecretVersion
+	secretVersionSeq int64
 	// sidecarSecretReloadSignals mirrors the image-derived opt-in table,
 	// keyed by deployment ID + NUL + workload name.
 	sidecarSecretReloadSignals map[string]string
@@ -4640,6 +4646,12 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			m.deleteRuntimeAppSecretLocked(key)
 		}
 	}
+	// Teardown takes retained sealed values too (ADR-20261128195037 §2.5).
+	for key := range m.secretVersions {
+		if app, ok := m.apps[key.AppID]; ok && key.Scope == slug && app.ProjectID == projectID {
+			delete(m.secretVersions, key)
+		}
+	}
 	for domain, customDomain := range m.domains {
 		if customDomain.EnvironmentID == environmentID {
 			delete(m.domains, domain)
@@ -4892,6 +4904,11 @@ func (m *MemStore) ApplyProjectPlan(
 			return Project{}, nil, nil, &QuotaError{
 				Kind:       QuotaErrorKindCrons,
 				NotAllowed: true,
+			}
+		}
+		for _, cron := range crons {
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return Project{}, nil, nil, err
 			}
 		}
 		// The allowance is the project's billing subject's (ADR-202610171904).
@@ -5174,6 +5191,9 @@ func (m *MemStore) ApplyProjectReconcile(
 		desiredPerWorkload := make(map[string]int)
 		for _, cron := range desiredCrons {
 			desiredPerWorkload[cron.WorkloadName]++
+			if err := checkProjectCronFrequency(limits, cron.Schedule); err != nil {
+				return ProjectReconcileResult{}, err
+			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
 				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
@@ -14463,6 +14483,9 @@ func (m *MemStore) CreateCronIfUnderQuota(ctx context.Context, appID, schedule, 
 // CreateCronIfUnderQuotaWithOptions is the option-aware customer-facing
 // variant of CreateCronIfUnderQuota.
 func (m *MemStore) CreateCronIfUnderQuotaWithOptions(_ context.Context, appID, schedule, path string, enabled bool, limits api.Limits, opts CronOptions) (Cron, error) {
+	if err := CheckCronFrequency(limits, schedule); err != nil {
+		return Cron{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	app, ok := m.apps[appID]
@@ -23550,6 +23573,9 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
+	if secretUpdateIsVersion(existing, ciphertext, existing.Kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.SecretVersion++
 	existing.DeliveryVersion++
@@ -23601,6 +23627,9 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23671,6 +23700,9 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, valueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23943,6 +23975,7 @@ func (m *MemStore) deleteAppSecretInScopeWithRevocationLocked(ctx context.Contex
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, true, revocation.CreatedAt); err != nil {
 		return AppSecretRevocation{}, err
 	}
+	m.recordSecretVersionLocked(row, "delete")
 	m.deleteRuntimeAppSecretLocked(k)
 	m.secretRevocations[revocation.ID] = cloneAppSecretRevocation(revocation)
 	return revocation, nil

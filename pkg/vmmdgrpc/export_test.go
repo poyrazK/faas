@@ -14,6 +14,9 @@ func SessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 	return argv, problem
 }
 
+// RecordOnArgs is the record-on command for a start's recording.
+var RecordOnArgs = recordOnArgs
+
 // WithSandboxUsageEvery shortens how often RunSandbox reports a session's
 // usage, for tests.
 func (s *Server) WithSandboxUsageEvery(d time.Duration) *Server {

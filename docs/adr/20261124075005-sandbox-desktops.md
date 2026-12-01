@@ -194,7 +194,7 @@ The desktop was built on a branch that predates ADR-20261128180407 amendment 2. 
 
 1. **Placement.** The platform desktop drive is a `base/` key, which is node-local (the default local storage prefixes), so it exists only on the agent-pool nodes whose imaged has `FAAS_SANDBOX_DESKTOP_IMAGE`. schedd places a desktop session, its resume and its warm capture only on `FAAS_SCHEDD_SANDBOX_BASE_NODES`, the nodes that stage the platform sandbox drives; with none listed it refuses a desktop as invalid, as it does a base session.
 2. **Staging retries.** imaged stages the desktop drive in the background; a failed stage is now retried with backoff (30 s doubling to 10 min) until it succeeds, instead of waiting for an imaged restart.
-3. **Migration.** `sandbox_sessions.desktop_resolution` and `desktop_image_key` land as `20261130145530000_sandbox_sessions_desktop.sql`, re-versioned after main's migrations.
+3. **Migration.** `sandbox_sessions.desktop_resolution` and `desktop_image_key` land as `20261201184036100_sandbox_sessions_desktop.sql`, re-versioned after main's migrations.
 4. **Not yet:** schedd's operator prewarm (`FAAS_SCHEDD_SANDBOX_PREWARM`) does not list the desktop: its drive key names the image digest, which schedd does not know. The first desktop on each node still cold-boots (5.3 s measured) and fills the shared slot. A later step can name the desktop drive to schedd and prewarm it.
 
 Rollout adds one step: list the desktop-staging nodes in `FAAS_SCHEDD_SANDBOX_BASE_NODES` before setting `FAAS_SANDBOX_DESKTOP_IMAGE` on apid.

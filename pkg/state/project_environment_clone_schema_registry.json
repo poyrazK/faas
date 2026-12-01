@@ -731,6 +731,7 @@
     "columns": [
       "account_id",
       "app_id",
+      "awake_reason",
       "cpu_limit_millicores",
       "cpu_ms",
       "cpu_peak_millicores",
@@ -2739,6 +2740,23 @@
       "id",
       "key",
       "scope"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "app_secret_versions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "ciphertext",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "scope",
+      "secret_class",
+      "value_hash"
     ],
     "kind": "operational"
   },
@@ -14072,12 +14090,20 @@
   },
   {
     "table": "object_lifecycle_multipart_releases",
-    "columns": ["released_part_bytes", "upload_id"],
+    "columns": [
+      "released_part_bytes",
+      "upload_id"
+    ],
     "kind": "operational"
   },
   {
     "table": "object_lifecycle_protection_deferrals",
-    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "columns": [
+      "deletion_id",
+      "observed_at",
+      "reason",
+      "retain_until"
+    ],
     "kind": "operational"
   },
   {
@@ -18410,6 +18436,22 @@
     }
   },
   {
+    "table": "project_environment_secret_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "environment_slug",
+      "id",
+      "key",
+      "kid",
+      "project_id",
+      "replaced_at",
+      "replaced_by",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_edge_policies",
     "columns": [
       "account_id",
@@ -19083,6 +19125,7 @@
       "created_at",
       "port",
       "sandbox_id",
+      "tcp_public_port",
       "visibility"
     ],
     "kind": "operational"
@@ -19166,6 +19209,7 @@
       "placed_node_id",
       "preset",
       "ram_mb",
+      "record",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19242,6 +19286,7 @@
     "columns": [
       "account_id",
       "browser_profile_bytes",
+      "browser_recording_bytes",
       "capture_bytes",
       "created_at",
       "hour",
@@ -20944,6 +20989,19 @@
       "granted_at",
       "granted_by_node_id",
       "node_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "secret_developer_open_audit",
+    "columns": [
+      "account_id",
+      "app_id",
+      "entries",
+      "id",
+      "opened_at",
+      "scope",
+      "user_id"
     ],
     "kind": "operational"
   },
@@ -24089,7 +24147,9 @@
       "account_id",
       "app_id",
       "cache_app_id",
-      "created_at"
+      "created_at",
+      "env_key",
+      "source"
     ],
     "kind": "operational"
   },
@@ -24101,6 +24161,29 @@
       "created_at",
       "eviction_policy",
       "memory_mb"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_valkey_cache_samples",
+    "columns": [
+      "app_id",
+      "connected_clients",
+      "deployment_id",
+      "evicted_delta",
+      "evicted_keys",
+      "expired_keys",
+      "instance_id",
+      "keys",
+      "keyspace_hits",
+      "keyspace_misses",
+      "maxmemory_bytes",
+      "reset",
+      "rss_bytes",
+      "run_id",
+      "sampled_at",
+      "uptime_seconds",
+      "used_memory_bytes"
     ],
     "kind": "operational"
   },
@@ -24362,6 +24445,44 @@
       "profile_id",
       "reserved_bytes",
       "sandbox_id",
+      "state",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recordings",
+    "columns": [
+      "account_id",
+      "bytes",
+      "delete_requested_at",
+      "duration_ms",
+      "ended_at",
+      "expires_at",
+      "frames",
+      "id",
+      "max_bytes",
+      "retention_days",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "truncated"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recording_segments",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "end_ms",
+      "frames",
+      "n",
+      "recording_id",
+      "reserved_bytes",
+      "sha256",
+      "start_ms",
       "state",
       "storage_key"
     ],

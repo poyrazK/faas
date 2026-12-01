@@ -57,7 +57,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		RAMMB: int(start.GetRamMb()), VCPU: int(start.GetVcpu()), CPUMillicores: int(start.GetCpuMillicores()),
 		Network: start.GetNetworkMode(), WorkspaceKey: start.GetWorkspaceKey(), ImageKey: start.GetImageKey(),
 		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
-		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()), Task: sandboxTaskFromProto(start.GetTask()),
+		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()),
+		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
@@ -115,9 +116,9 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Thawed: func(context.Context) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Thawed{Thawed: &scheddpb.SandboxRunThawed{}}})
 		},
-		PersistRequested: func(_ context.Context, requestID, kind string) error {
+		PersistRequested: func(_ context.Context, r sched.SandboxPersistRequest) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistRequested{
-				PersistRequested: &scheddpb.SandboxRunPersistRequested{RequestId: requestID, Kind: kind}}})
+				PersistRequested: persistRequestToProto(r)}})
 		},
 		PersistDone: func(_ context.Context, d sched.SandboxPersistDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistDone{PersistDone: &scheddpb.SandboxRunPersistDone{
@@ -285,6 +286,22 @@ func (s *Server) DeleteSandboxVolume(ctx context.Context, req *scheddpb.DeleteSa
 		return nil, agentRunStatus(err)
 	}
 	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: deleted}, nil
+}
+
+func browserRecordingFromProto(r *scheddpb.SandboxBrowserRecording) *sched.SandboxBrowserRecording {
+	if r == nil {
+		return nil
+	}
+	return &sched.SandboxBrowserRecording{MaxBytes: r.GetMaxBytes(), FirstSegment: int(r.GetFirstSegment()), OffsetMS: r.GetOffsetMs()}
+}
+
+func persistRequestToProto(r sched.SandboxPersistRequest) *scheddpb.SandboxRunPersistRequested {
+	out := &scheddpb.SandboxRunPersistRequested{RequestId: r.RequestID, Kind: r.Kind}
+	if g := r.Segment; g != nil {
+		out.Segment = &scheddpb.SandboxRecordingSegment{N: int32(g.N), StartMs: g.StartMS, EndMs: g.EndMS, Frames: int32(g.Frames),
+			Bytes: g.Bytes, Truncated: g.Truncated}
+	}
+	return out
 }
 
 func browserProfileFromProto(p *scheddpb.SandboxBrowserProfile) *sched.SandboxBrowserProfile {

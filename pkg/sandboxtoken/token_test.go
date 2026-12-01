@@ -129,3 +129,34 @@ func TestPreviewTokensAreTheirOwnKind(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261027090013 amendment "file links" — a file link token is its own
+// kind: it verifies only as a file link, carries its path and direction,
+// and expires.
+func TestFileLinkTokensAreTheirOwnKind(t *testing.T) {
+	issuer, _ := sandboxtoken.NewIssuer(bytes.Repeat([]byte{5}, 32))
+	verifier := sandboxtoken.NewVerifier(issuer.PublicKey())
+	now := time.Unix(1_800_000_000, 0).UTC()
+	link := sandboxtoken.FileClaims{SandboxID: "sb-1", AccountID: "acct-1", Path: strings.Repeat("d/", 255) + "f", Write: true,
+		IssuedAt: now, ExpiresAt: now.Add(time.Hour)}
+	token, err := issuer.SignFile(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := verifier.VerifyFile(token, now); err != nil || got != link {
+		t.Fatalf("verify file link = %+v, %v (token %d bytes)", got, err, len(token))
+	}
+	if _, err := verifier.Verify(token, now); !errors.Is(err, sandboxtoken.ErrToken) {
+		t.Fatalf("a file link passed as a data token: %v", err)
+	}
+	if _, err := verifier.VerifyPreview(token, now); !errors.Is(err, sandboxtoken.ErrToken) {
+		t.Fatalf("a file link passed as a preview token: %v", err)
+	}
+	if _, err := verifier.VerifyFile(token, now.Add(time.Hour)); !errors.Is(err, sandboxtoken.ErrToken) {
+		t.Fatalf("an expired file link passed: %v", err)
+	}
+	data, _ := issuer.Sign(sandboxtoken.Claims{SandboxID: "sb-1", AccountID: "acct-1", IssuedAt: now, ExpiresAt: now.Add(time.Hour)})
+	if _, err := verifier.VerifyFile(data, now); !errors.Is(err, sandboxtoken.ErrToken) {
+		t.Fatalf("a data token passed as a file link: %v", err)
+	}
+}

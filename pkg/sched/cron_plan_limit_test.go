@@ -105,7 +105,7 @@ func TestCronPlanGateRanksTheAppsBillingSubject(t *testing.T) {
 			"adopted":   {ID: "adopted", Plan: api.PlanHobby, ResourceOwnershipEnabled: true},
 			"unadopted": {ID: "unadopted", Plan: api.PlanScale},
 		},
-		eligible: map[string][]string{"adopted": {"co-1"}, "pro-member": {"own-1"}, "free-member": {"legacy-1"}},
+		eligible: map[string][]string{"adopted": {"co-1"}, "pro-member": {"own-1"}, "free-member": {"free-own-1"}},
 		asked:    asked,
 	})
 	for _, step := range []struct {
@@ -117,7 +117,8 @@ func TestCronPlanGateRanksTheAppsBillingSubject(t *testing.T) {
 		{"a Free member's cron on the Hobby company's app", state.App{ID: "a1", AccountID: "free-member", OrgID: "adopted"}, "co-1", true},
 		{"a Pro member's company cron past the company's allowance", state.App{ID: "a2", AccountID: "pro-member", OrgID: "adopted"}, "co-2", false},
 		{"the Pro member's own cron", state.App{ID: "a3", AccountID: "pro-member"}, "own-1", true},
-		// Until adoption a company app runs under its creator's plan.
+		// Until adoption a company app runs under its creator's plan: the
+		// Free creator's one cron is their own, so this one is over it.
 		{"a Free creator's unadopted company cron", state.App{ID: "a4", AccountID: "free-member", OrgID: "unadopted"}, "legacy-1", false},
 	} {
 		if got := admit(ctx, step.app, state.Cron{ID: step.cron, AppID: step.app.ID}); got != step.want {
@@ -127,7 +128,7 @@ func TestCronPlanGateRanksTheAppsBillingSubject(t *testing.T) {
 	want := map[string]int{
 		"adopted":     api.MustLimitsFor(api.PlanHobby).CronLimitPerAccount,
 		"pro-member":  api.MustLimitsFor(api.PlanPro).CronLimitPerAccount,
-		"free-member": 0,
+		"free-member": api.MustLimitsFor(api.PlanFree).CronLimitPerAccount,
 	}
 	if !maps.Equal(asked, want) {
 		t.Fatalf("ranked subjects (per-account cap) = %v, want %v", asked, want)

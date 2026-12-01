@@ -44,13 +44,15 @@ func (s *server) updateProjectEnvironmentConfig(w http.ResponseWriter, r *http.R
 	}
 	config, err := s.store.CreateProjectEnvironmentConfigVersion(r.Context(), state.ProjectEnvironmentConfig{
 		AccountID: acct.ID, ProjectID: project.ID, EnvironmentSlug: environment.Slug,
-		ConfigHash: hash, Values: values,
+		ConfigHash: hash, Values: values, ExpectedVersion: req.ExpectedVersion,
 	})
 	if err != nil {
 		if writeEnvironmentGitOpsOwnershipProblem(w, err) {
 			return
 		}
-		if errors.Is(err, state.ErrNotFound) {
+		if errors.Is(err, state.ErrProjectEnvironmentConfigChanged) {
+			api.WriteProblem(w, api.ErrProjectEnvironmentConfigChanged())
+		} else if errors.Is(err, state.ErrNotFound) {
 			api.WriteProblem(w, projectEnvironmentNotFound(project.Slug, environment.Slug))
 		} else {
 			api.WriteProblem(w, api.ErrCapacity("could not store environment configuration"))

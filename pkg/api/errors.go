@@ -47,6 +47,9 @@ import (
 // pkg/api for api.Plans, creating a cycle).
 const docsBase = "https://gregale.dev/docs"
 
+// PlansDocsURL is the plan limits page every limit problem links to.
+const PlansDocsURL = docsBase + "/plans"
+
 const CodeApplicationStandardVersionStale = "application_standard_version_stale"
 
 const CodeApplicationStandardsPending = "application_standards_pending"
@@ -1257,6 +1260,12 @@ const (
 	CodeSecretInvalidKey    = "secret_invalid_key"
 	CodeSecretValueTooLarge = "secret_value_too_large"
 	CodeSecretNotFound      = "secret_not_found"
+	// CodeSecretVersionNotRetained: `env rotate --undo` found no earlier
+	// value of the key in its 30-day history (ADR-20261128195037).
+	CodeSecretVersionNotRetained = "secret_version_not_retained"
+	// CodeEnvKeyKindConflict: the key already exists in the other kind
+	// (sealed vs plain) in this scope (ADR-20261128195037 §1.3).
+	CodeEnvKeyKindConflict = "env_key_kind_conflict"
 
 	// CodeRekeyDisabled — ADR-089 PR-C. Returned with 503 by
 	// GET /v1/admin/secrets/rekey-progress when FAAS_REKEY_ENABLED
@@ -2349,11 +2358,12 @@ const (
 )
 
 // SecretKeyPattern is the regex enforced by the app_secrets.key CHECK constraint
-// (migrations/00005_secrets.sql) AND the apid input validator. Uppercase ASCII,
-// digits, underscores; must start with a letter. Plain ASCII keeps the path
+// (migrations/00005_secrets.sql, widened to mixed case by ADR-20261128195037)
+// AND the apid input validator. ASCII letters, digits, underscores; must start
+// with a letter, the same shape as plain variables (EnvKeyPattern). Plain ASCII keeps the path
 // stable across runtimes (no Unicode normalization gotchas) and matches what
 // every shell / k8s / systemd treats as an env-var name.
-const SecretKeyPattern = `^[A-Z][A-Z0-9_]*$`
+const SecretKeyPattern = `^[A-Za-z][A-Za-z0-9_]*$`
 
 // MaxSecretKeyLen bounds the secret key name. Mirrors Unix env-var limits
 // (NAME_MAX is 255 on Linux) and keeps per-row index size reasonable.
@@ -2731,7 +2741,7 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodePlanFeatureGated:
 		return http.StatusPaymentRequired
-	case CodePlanCronsNotAllowed:
+	case CodePlanCronsNotAllowed, CodePlanCronTooFrequent:
 		return http.StatusPaymentRequired
 	case CodePlanCronQuota, CodePlanEventSubscriptionQuota:
 		return http.StatusForbidden
@@ -4149,6 +4159,10 @@ const CodePlanCronsNotAllowed = "plan_crons_not_allowed"
 // upsell-vs-delete copy without parsing the body.
 const CodePlanCronQuota = "plan_cron_quota"
 
+// CodePlanCronTooFrequent is the 402 for a cron schedule that fires more
+// often than the plan's CronMaxRunsPerHour (ADR-20261130160000).
+const CodePlanCronTooFrequent = "plan_cron_too_frequent"
+
 // CodePlanEventSubscriptionQuota is the 403 a deploy gets when its
 // event_triggers would leave more enabled event subscriptions than the plan's
 // per-app or per-account cap (ADR-20261031130000).
@@ -4951,11 +4965,30 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 // because the plan DOES unlock crons — the right copy is
 // "delete a cron to add another", not "upgrade to Hobby".
 func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
+	if scope == CronQuotaScopeFrequency {
+		return ErrPlanCronTooFrequent(plan, limit, observed)
+	}
 	scopeName := PlanQuotaScopeDisplayName(scope)
 	return NewProblem(http.StatusForbidden, CodePlanCronQuota,
 		"Cron limit reached",
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
+		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/crons")
+}
+
+// CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
+// that fires more often than the plan's CronMaxRunsPerHour.
+const CronQuotaScopeFrequency = "frequency"
+
+// ErrPlanCronTooFrequent refuses a cron schedule that may fire more often
+// in an hour than the plan allows (ADR-20261130160000: Free runs one cron at
+// most hourly). limit and observed are runs per hour.
+func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanCronTooFrequent,
+		"Cron runs too often for this plan",
+		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
+			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/crons")
 }
@@ -6023,7 +6056,7 @@ func ErrPlanLimitSecrets(l Limits, observed int) *Problem {
 }
 
 // ErrSecretInvalidKey is returned when a secret key fails the
-// ^[A-Z][A-Z0-9_]*$ pattern. Detail names the specific failure so the CLI can
+// ^[A-Za-z][A-Za-z0-9_]*$ pattern. Detail names the specific failure so the CLI can
 // render an actionable message.
 func ErrSecretInvalidKey(detail string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretInvalidKey,
@@ -6051,6 +6084,30 @@ func ErrSecretValueTooLarge(l Limits, observedBytes int) *Problem {
 		"Secret value too large",
 		secretValueTooLargeDetail(l, observedBytes)).
 		WithLimit(int64(l.SecretValueMaxBytes), int64(observedBytes)).
+		WithDocs(docsBase + "/secrets")
+}
+
+// ErrEnvKeyKindConflict refuses writing a key in one kind while it exists in
+// the other in the same scope, unless the caller passes replace_kind=true.
+func ErrEnvKeyKindConflict(key string, writingPlain bool) *Problem {
+	existing, wanted, flag := "sealed", "plain", " --plain"
+	if !writingPlain {
+		existing, wanted, flag = "plain", "sealed", ""
+	}
+	return NewProblem(http.StatusConflict, CodeEnvKeyKindConflict,
+		"Key exists as another kind",
+		fmt.Sprintf("%s is already a %s variable in this scope; a key holds one kind.", key, existing)).
+		WithHint(fmt.Sprintf("To make it %s, set it again with replace_kind=true; `gregale env set%s` does this and says so.", wanted, flag)).
+		WithDocs(docsBase + "/env")
+}
+
+// ErrSecretVersionNotRetained is returned by POST …/secrets/{key}/undo when
+// no earlier value of the key is retained.
+func ErrSecretVersionNotRetained(key string) *Problem {
+	return NewProblem(http.StatusNotFound, CodeSecretVersionNotRetained,
+		"No earlier value retained",
+		fmt.Sprintf("no earlier value of %q is retained; values are kept for 30 days, at most 10 per key.", key)).
+		WithHint("Set the value again with `gregale env set`.").
 		WithDocs(docsBase + "/secrets")
 }
 

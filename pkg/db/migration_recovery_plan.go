@@ -94,7 +94,7 @@ func migrationRecoveryVerifySchema(ctx context.Context, tx pgx.Tx, cfg *pgx.Conn
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(raw, []byte(faasschema.CanonicalSQL())) {
+	if !bytes.Equal(normalizeMonthlyPartitions(raw), normalizeMonthlyPartitions([]byte(faasschema.CanonicalSQL()))) {
 		return ErrMigrationRecoverySchema
 	}
 	plan.SchemaHash = migrationRecoveryHash(raw)

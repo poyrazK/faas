@@ -26,7 +26,7 @@ import (
 // implements it.
 type ActionStore interface {
 	CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args agentstore.SandboxActionArgs,
-		idempotencyKey string) (agentstore.SandboxAction, bool, error)
+		idempotencyKey string, maxActions int) (agentstore.SandboxAction, bool, error)
 	ListSandboxActions(ctx context.Context, accountID, sessionID string, before, limit int) ([]agentstore.SandboxActionSummary, error)
 	BrowserSessionThread(ctx context.Context, accountID, id string) (agentstore.SandboxThread, error)
 	SandboxActionResult(ctx context.Context, accountID, id string, seq int) (agentstore.SandboxActionResult, error)
@@ -71,24 +71,50 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, h.problem(acct, "sandbox.action.session", err))
 		return
 	}
+	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
+	args, p := apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
+	if p == nil {
+		var key string
+		if key, p = actionIdempotencyKey(r); p == nil {
+			limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
+			action, existing, err := store.CreateSandboxAPIAction(r.Context(), acct.ID, id, body.Kind, args, key, limit)
+			if err == nil {
+				httpkit.WriteJSON(w, http.StatusAccepted, api.SandboxActionAccepted{SandboxID: id, Seq: action.Seq, Kind: body.Kind,
+					State: agentstore.SandboxActionPending, ResultURL: "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(action.Seq),
+					Existing: existing})
+				return
+			}
+			p = h.createActionProblem(acct, limit, err)
+		}
+	}
+	api.WriteProblem(w, p)
+}
+
+// apiActionSessionRefusal refuses a session the API does not act on: one
+// that is not a browser session, or one gregale_browser drives for an agent
+// thread.
+func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore, acct state.Account, sb agentstore.Sandbox) *api.Problem {
 	if !sb.Browser {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a browser session",
-			"browser actions need a session created with browser: true"))
-		return
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a browser session",
+			"browser actions need a session created with browser: true")
 	}
-	limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
-	switch th, err := store.BrowserSessionThread(r.Context(), acct.ID, id); {
+	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
+	switch {
 	case err == nil && th.EndpointID != "":
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
-			"gregale_browser opened this session for an agent thread; only that thread acts on it"))
-		return
-	case err == nil && th.Actions >= limit:
-		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxBrowserActionsMax", limit, th.Actions+1))
-		return
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
+			"gregale_browser opened this session for an agent thread; only that thread acts on it")
 	case err != nil && !errors.Is(err, agentstore.ErrNotFound):
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.thread", err))
-		return
+		return h.problem(acct, "sandbox.action.thread", err)
 	}
+	return nil
+}
+
+// apiActionArgs is the action body as the store records it, or why it is
+// refused.
+func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
 		Paths: body.Paths, Tab: body.Tab}
@@ -99,34 +125,40 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		args.MaxChars = api.SandboxBrowserSnapshotDefaultChars
 	}
 	if body.Kind == "type" && body.Text == nil {
-		api.WriteProblem(w, api.ErrValidation("type needs a ref from the last snapshot and the text to enter"))
-		return
+		return args, api.ErrValidation("type needs a ref from the last snapshot and the text to enter")
 	}
-	timeout := api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()]
-	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, sb.NetworkMode, timeout); refusal != "" {
-		api.WriteProblem(w, api.ErrValidation(refusal))
-		return
+	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, networkMode, timeoutSec); refusal != "" {
+		return args, api.ErrValidation(refusal)
 	}
+	return args, nil
+}
+
+// actionIdempotencyKey is the request's Idempotency-Key, or a fresh one
+// when it has none.
+func actionIdempotencyKey(r *http.Request) (string, *api.Problem) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if len(key) > 255 {
-		api.WriteProblem(w, api.ErrValidation("Idempotency-Key must be at most 255 characters"))
-		return
+		return "", api.ErrValidation("Idempotency-Key must be at most 255 characters")
 	}
 	if key == "" {
 		key = randomActionKey()
 	}
-	action, existing, err := store.CreateSandboxAPIAction(r.Context(), acct.ID, id, body.Kind, args, key)
-	if errors.Is(err, agentstore.ErrIdempotencyKeyReused) {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Idempotency-Key reused",
-			"this Idempotency-Key already recorded another kind of action on the session"))
-		return
+	return key, nil
+}
+
+// createActionProblem is the problem for a store error recording an action.
+func (h *Handler) createActionProblem(acct state.Account, limit int, err error) *api.Problem {
+	switch {
+	case errors.Is(err, agentstore.ErrIdempotencyKeyReused):
+		return api.NewProblem(http.StatusConflict, api.CodeValidation, "Idempotency-Key reused",
+			"this Idempotency-Key already recorded another action on the session; send a new key for a new action")
+	case errors.Is(err, agentstore.ErrSandboxActionsFull):
+		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserActionsMax", limit, limit+1)
+	case errors.Is(err, agentstore.ErrSandboxActionBusy):
+		return api.ErrCapacity("the session is recording other actions at the same moment; retry this one").
+			WithHeader("Retry-After", "1")
 	}
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.create", err))
-		return
-	}
-	httpkit.WriteJSON(w, http.StatusAccepted, api.SandboxActionAccepted{SandboxID: id, Seq: action.Seq, Kind: body.Kind,
-		State: agentstore.SandboxActionPending, ResultURL: "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(action.Seq), Existing: existing})
+	return h.problem(acct, "sandbox.action.create", err)
 }
 
 func randomActionKey() string {
@@ -142,11 +174,11 @@ func (h *Handler) ListActions(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	q := r.URL.Query()
-	limit, before := 50, 0
+	limit, before := api.SandboxActionListDefault, 0
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 200 {
-			api.WriteProblem(w, api.ErrValidation("limit must be 1-200"))
+		if err != nil || n < 1 || n > api.SandboxActionListMax {
+			api.WriteProblem(w, api.ErrValidation("limit must be 1-"+strconv.Itoa(api.SandboxActionListMax)))
 			return
 		}
 		limit = n
