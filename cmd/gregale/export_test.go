@@ -1344,7 +1344,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -3352,3 +3352,6 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName

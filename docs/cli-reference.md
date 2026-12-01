@@ -231,7 +231,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--secrets-file <PATH>` | seal KEY=VALUE pairs before the first deployment |  |
 | `--secret-scan <on|off>` | scan .env files before packing (default: on) | one of `on` · `off` |
 | `--diff` | alias of --dry-run |  |
-| `--preview` | preview local app defaults; no login needed |  |
+| `--preview` | print the local deploy plan (framework, port, resources); deploys nothing, no login, not a preview environment |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
 | `--explain-files` | with --dry-run, inspect local payload files and exclusion rules without login or remote calls |  |
@@ -5296,6 +5296,8 @@ gregale postgres sql orders --write "update orders set status = 'void' where id 
 
 Uses the same tunnel as `postgres connect` (credentials never print) and needs no local psql.
 
+Needs interactive sessions; where they are off, run schema changes in release.command with a --access migration binding, or one-off SQL with `gregale app exec &lt;app&gt; -- psql &#34;$DATABASE_URL&#34; -c &#39;&lt;sql&gt;&#39;`.
+
 Read-only by default: one statement in a READ ONLY transaction that is always rolled back, on a read_only binding when there is one.
 
 --write runs the text as a script on a writable binding; it commits. To try a destructive change first, run it on a copy-on-write branch: `gregale postgres branch &lt;database&gt; &lt;name&gt; --ttl 2h`.
@@ -5531,6 +5533,26 @@ Replace the complete tag set
 Remove all object tags
 
 `gregale bucket tags clear <app> <bucket-id> <key> [version-id|null]`
+
+### bucket purge
+
+Delete every object in a bucket or under a prefix
+
+`gregale bucket purge [--prefix <PREFIX>] [--yes] <app> <bucket>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | only delete objects whose key starts with PREFIX |  |
+| `--yes` | delete; without it the command counts what would go |  |
+
+Examples:
+
+```sh
+gregale bucket purge my-api uploads --yes
+gregale bucket purge my-api uploads --prefix tmp/ --yes
+```
+
+Without --yes it counts the objects and deletes nothing.
 
 ### bucket notifications
 

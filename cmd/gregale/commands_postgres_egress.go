@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -13,33 +12,17 @@ import (
 // managedPostgresPort is the TCP port managed PostgreSQL bindings connect to.
 const managedPostgresPort = 5432
 
-type postgresEgressClient interface {
-	UpdateApp(context.Context, string, api.UpdateAppRequest) (api.AppResponse, error)
-}
-
-// ensurePostgresEgress lets a newly bound app reach its database. Tenant
-// egress allows only TCP 80/443 by default (ADR-361), so a ready binding
-// produced an app whose every connection timed out (production-us hunt #9,
-// H9-P110). `data-api create` already opened the port; this does the same
-// for ordinary bindings, merging with the app's existing extra ports and
-// staying subject to the plan gate. It never fails the attach: the binding
-// is already durable, so problems are reported as warnings with the fix.
-func ensurePostgresEgress(ctx context.Context, client postgresEgressClient, app api.AppResponse) {
+// announcePostgresEgress says how a newly bound app reaches its database.
+// Tenant egress allows only TCP 80/443 by default (ADR-361); the binding
+// itself opens the database port toward that database's own addresses on
+// every plan (ADR-20261026150000). Binding commands used to also add 5432 to
+// the app's extra egress ports, which opened it toward every host (prod hunt
+// r95); they no longer widen it (ADR-20261026150000 amendment 1).
+func announcePostgresEgress(app api.AppResponse) {
 	if slices.Contains(app.EgressPorts, managedPostgresPort) {
 		return
 	}
-	ports := append(append([]int(nil), app.EgressPorts...), managedPostgresPort)
-	if _, err := client.UpdateApp(ctx, app.Slug, api.UpdateAppRequest{EgressPorts: &ports}); err != nil {
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodePlanEgressPortsNotAllowed {
-			// ADR-20261026150000: the binding itself opens the database port.
-			PrintOK(osStderr, "App %s's plan has no extra egress ports; the binding opens outbound TCP %d to this database's own addresses instead.", app.Slug, managedPostgresPort)
-			return
-		}
-		PrintWarn(osStderr, "Could not open outbound TCP %d for app %s (%v); its connections will time out until you run: gregale app egress-ports add %s %d", managedPostgresPort, app.Slug, err, app.Slug, managedPostgresPort)
-		return
-	}
-	PrintOK(osStderr, "Opened outbound TCP %d for app %s so it can reach the database (undo: gregale app egress-ports remove %s %d).", managedPostgresPort, app.Slug, app.Slug, managedPostgresPort)
+	PrintOK(osStderr, "App %s reaches this database on outbound TCP %d through the binding; other hosts stay closed on that port.", app.Slug, managedPostgresPort)
 }
 
 type postgresBindingLister interface {

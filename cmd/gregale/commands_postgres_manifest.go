@@ -22,7 +22,6 @@ type managedPostgresCatalogClient interface {
 
 type manifestPostgresClient interface {
 	managedPostgresCatalogClient
-	postgresEgressClient
 	GetApp(context.Context, string) (api.AppResponse, error)
 	CreateManagedPostgresBinding(context.Context, string, api.CreateManagedPostgresBindingRequest) (api.ManagedPostgresBinding, error)
 }
@@ -213,7 +212,7 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 		declared[plan.scope+"\x00"+plan.dependency.EffectiveEnvironmentKey()] = struct{}{}
 	}
 	warnUndeclaredPostgresBindings(ctx, client, slug, declared)
-	ensurePostgresEgress(ctx, client, app)
+	announcePostgresEgress(app)
 	return nil
 }
 

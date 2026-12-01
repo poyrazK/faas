@@ -94,3 +94,15 @@ or `waking` and to name the same app and deployment on this node
 A serving row for the address still decides, a booting app task still has
 no service identity, and any mismatch answers none.
 Validation: `TestBootingServiceCallerRequiresMatchingBootingRow`.
+
+## Amendment 2026-12-01 (3): attach no longer widens the app's ports
+
+Item 4 kept `postgres attach` (and `databases:` in gregale.yaml) adding 5432
+to `apps.egress_ports` on plans that allow it. That opened the port toward
+every host, although the binding already opens it toward its own database on
+every plan (prod hunt r95). Attach and manifest bindings now leave
+`apps.egress_ports` alone and say the binding carries the port; an owner who
+wants 5432 toward other hosts adds it with `gregale app egress-ports add`.
+`data-api create` and `auth init` still set it on the single-purpose apps they
+create. Validation: `TestAnnouncePostgresEgressLeavesPortsAlone`,
+`TestDeployManifestPostgresBindingsLeavesEgressPortsAlone`.

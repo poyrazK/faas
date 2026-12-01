@@ -852,7 +852,7 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Read object tags", Positionals: []string{"<app>", "<bucket-id>", "<key>", "[version-id|null]"}},
 				{Name: "set", Short: "Replace the complete tag set", Positionals: []string{"<app>", "<bucket-id>", "<key>", "<URL-encoded-tags>", "[version-id|null]"}},
 				{Name: "clear", Short: "Remove all object tags", Positionals: []string{"<app>", "<bucket-id>", "<key>", "[version-id|null]"}},
-			}}, {Name: "deletions", Short: "Create or inspect durable object deletions", Subcommands: []cliSub{
+			}}, {Name: "purge", Short: "Delete every object in a bucket or under a prefix", Positionals: []string{"<app>", "<bucket>"}, Notes: []string{"Without --yes it counts the objects and deletes nothing."}, Examples: []string{"gregale bucket purge my-api uploads --yes", "gregale bucket purge my-api uploads --prefix tmp/ --yes"}, Flags: []cliFlag{{Name: "prefix", Short: "only delete objects whose key starts with PREFIX", Value: "PREFIX"}, {Name: "yes", Bool: true, Short: "delete; without it the command counts what would go"}}}, {Name: "deletions", Short: "Create or inspect durable object deletions", Subcommands: []cliSub{
 				{Name: "start", Short: "Delete current data or an owned version; retry with the same UUID", Positionals: []string{"<app>", "<bucket-id>", "<key>", "<request-uuid>", "[version-id|null]"}},
 				{Name: "status", Short: "Show a persisted deletion receipt", Positionals: []string{"<app>", "<bucket-id>", "<request-id>"}},
 			}}, {Name: "version-delete", Short: "Permanently delete an owned immutable version or marker", Positionals: []string{"<app>", "<bucket-id>", "<key>", "<version-id>"}},
@@ -3336,7 +3336,7 @@ var cliCommands = []cliCommand{
 			{Name: "secrets-file", Group: "Access and secrets", Short: "seal KEY=VALUE pairs before the first deployment", Value: "PATH"},
 			{Name: "secret-scan", Group: "Access and secrets", Short: "scan .env files before packing (default: on)", Value: "on|off", ClosedSet: []string{"on", "off"}},
 			{Name: "diff", Group: "Preview and checks", Short: "alias of --dry-run"},
-			{Name: "preview", Group: "Preview and checks", Common: true, Short: "preview local app defaults; no login needed"},
+			{Name: "preview", Group: "Preview and checks", Common: true, Short: "print the local deploy plan (framework, port, resources); deploys nothing, no login, not a preview environment"},
 			{Name: "plan", Group: "Preview and checks", Short: "alias of --preview"},
 			{Name: "dry-run", Group: "Preview and checks", Common: true, Short: "check against remote state without deploying"},
 			{Name: "explain-files", Group: "Preview and checks", Bool: true, Short: "with --dry-run, inspect local payload files and exclusion rules without login or remote calls"},
