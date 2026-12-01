@@ -62,8 +62,8 @@ END $$;
 -- and kept only for their restore copies: a restored database shares its
 -- source's organization while the source exists. One also bound to an app
 -- that stays behind is a blocker instead. A database of another organization
--- the apps are bound to stays where it is: that organization did not agree
--- to the move.
+-- is never taken (that organization did not agree); bindings keep a database
+-- in its app's organization, so one bound across organizations blocks.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.org_resource_move_databases(p_apps uuid[], p_from uuid)
     RETURNS uuid[]
@@ -188,6 +188,10 @@ CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to u
  SELECT 'gitops_queue', q.name FROM queue_bindings q
   WHERE q.app_id = ANY (p_apps) AND q.environment_id IS NOT NULL AND EXISTS (
    SELECT 1 FROM active_environment_git_sources s WHERE s.environment_id = q.environment_id AND s.mode = 'enforce')
+ UNION ALL
+ SELECT DISTINCT 'database_org', d.name FROM managed_postgres_bindings b
+  JOIN managed_postgres_databases d ON d.id = b.database_id
+  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted' AND d.org_id <> p_from
  UNION ALL
  SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
   JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL

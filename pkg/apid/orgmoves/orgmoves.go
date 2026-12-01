@@ -226,6 +226,7 @@ var blockerLabels = map[string]string{
 	"domain_redirect":   "custom domain redirecting between a moving and a staying app:",
 	"environment_clone": "project held for an environment clone:",
 	"gitops_queue":      "queue binding managed by an enforcing Git source:",
+	"database_org":      "managed PostgreSQL database held by another organization",
 	"shared_database":   "managed PostgreSQL database also bound to an app that is not moving",
 	"database_restore":  "managed PostgreSQL database restored from, or restored into, one that is not moving",
 	"restore_drill":     "running restore drill on database",

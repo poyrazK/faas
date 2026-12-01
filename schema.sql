@@ -25061,6 +25061,10 @@ CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_proj
   WHERE q.app_id = ANY (p_apps) AND q.environment_id IS NOT NULL AND EXISTS (
    SELECT 1 FROM active_environment_git_sources s WHERE s.environment_id = q.environment_id AND s.mode = 'enforce')
  UNION ALL
+ SELECT DISTINCT 'database_org', d.name FROM managed_postgres_bindings b
+  JOIN managed_postgres_databases d ON d.id = b.database_id
+  WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted' AND d.org_id <> p_from
+ UNION ALL
  SELECT DISTINCT 'shared_database', d.name FROM dbs JOIN managed_postgres_databases d ON d.id = dbs.id
   JOIN managed_postgres_bindings b ON b.database_id = d.id AND b.deleted_at IS NULL
   WHERE NOT b.app_id = ANY (p_apps)

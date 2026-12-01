@@ -413,30 +413,7 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 		t.Fatalf("err = %v", err)
 	}
 
-	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET deleted_at = now() WHERE app_id = $1`, solo.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	// A database another organization holds stays there: that organization
-	// did not agree to the move.
-	labs, err := store.CreateOrg(ctx, state.Org{Slug: "dbmoves-labs", Name: "Labs", Plan: api.PlanPro})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared := uuid.NewString()
-	if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_databases(id,account_id,org_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint)
-VALUES($1,$2,$3,'labs-shared','eu',17,'development','single_zone','test',$4)`, shared, f.alice.ID, labs.ID, strings.Repeat("a", 64)); err != nil {
-		t.Fatal(err)
-	}
-	bind(shared, app.ID, "LABS_URL")
-	move, err = store.MoveOrgResources(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if databaseOrg(shared) != labs.ID || databaseOrg(orders) != f.company.ID || slices.Contains(move.DatabaseIDs, shared) {
-		t.Fatalf("labs database org %s, orders org %s, moved %v", databaseOrg(shared), databaseOrg(orders), move.DatabaseIDs)
-	}
-	if _, err := store.MoveOrgResources(ctx, back); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET state = 'deleted', deleted_at = now() WHERE app_id = $1`, solo.ID); err != nil {
 		t.Fatal(err)
 	}
 

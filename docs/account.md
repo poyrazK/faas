@@ -323,9 +323,7 @@ personal account for a project.
 What moves with the apps: their crons, custom domains, alert rules, object
 buckets, queue bindings, managed PostgreSQL databases (with their backup
 schedules), caches, secrets and environment variables. A database restored
-from one that is being deleted takes that source along. A managed PostgreSQL
-database another organization holds stays there, still bound to the apps.
-Storage namespaces, bucket contents and secret values do not change, and
+from one that is being deleted takes that source along. Storage namespaces, bucket contents and secret values do not change, and
 running instances keep running. Usage up to the move stays with the old
 organization; usage after it bills the new one.
 

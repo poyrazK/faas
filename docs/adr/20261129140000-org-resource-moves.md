@@ -110,10 +110,11 @@ resources.
 - **Source must be in good standing.** Nothing moves out of an organization
   that is suspended, past due or being deleted, or out of a personal account
   whose owner's account is not active: a move must not get around a hold.
-- **Only the source's databases move.** A database bound to a moving app but
-  held by another organization stays there and stays bound; that
-  organization did not agree to the move. A source being deleted and kept
-  only for its restore copies moves with a copy that moves.
+- **Only the source's databases move.** A database held by another
+  organization is never taken; that organization did not agree. Bindings
+  already keep a database in its app's organization, so a binding across
+  organizations (only possible in old rows) blocks the move. A source being
+  deleted and kept only for its restore copies moves with a copy that moves.
 - **Databases count as creation counts them** (amends slice 2): against the
   target organization's plan once it has adopted resource ownership,
   otherwise against each database's namespace account and its plan, with the
