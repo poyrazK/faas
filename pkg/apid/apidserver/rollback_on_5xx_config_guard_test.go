@@ -28,7 +28,7 @@ func TestRollbackOn5xxLeavesAConfigChangeToItsGuard(t *testing.T) {
 	app, _ := (*e.Store()).AppBySlug(ctx, "r85-app")
 	release, err := (*e.Store()).CreateDeployment(ctx, state.Deployment{
 		AppID: app.ID, ImageDigest: "sha256:" + apidserver.Repeat("e", 64), Kind: state.DeploymentKindImage,
-		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Millisecond), RollbackOn5xx: true,
+		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Microsecond), RollbackOn5xx: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 	app, _ := (*e.Store()).AppBySlug(ctx, "r85-restored")
 	release, err := (*e.Store()).CreateDeployment(ctx, state.Deployment{
 		AppID: app.ID, ImageDigest: "sha256:" + apidserver.Repeat("f", 64), Kind: state.DeploymentKindImage,
-		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Millisecond), RollbackOn5xx: true,
+		Status: state.DeployBuilding, CreatedAt: previous.CreatedAt.Add(time.Microsecond), RollbackOn5xx: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +95,8 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 		t.Fatalf("guarded env write = %d %s", rec.Code, rec.Body)
 	}
 	guard, err := (*e.Store()).LatestConfigGuard(ctx, app.ID, "default")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !guard.LastChangeAt.After(release.CreatedAt) {
+		t.Fatalf("guard after the write = %+v, %v; want one changed after the release (%s)", guard, err, release.CreatedAt)
 	}
 	if closed, err := (*e.Store()).CloseConfigGuard(ctx, guard.ID, state.ConfigGuardRestored, []byte(`{}`), 0, time.Now().UTC()); err != nil || !closed {
 		t.Fatalf("close guard = %v, %v", closed, err)
