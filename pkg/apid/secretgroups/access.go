@@ -67,7 +67,7 @@ func personal(r *http.Request, store AccessStore, actor state.Account) *api.Prob
 		return lookupProblem(err)
 	}
 	if !org.Personal || org.PersonalOwnerAccountID == nil || *org.PersonalOwnerAccountID != actor.ID {
-		return api.NewProblem(http.StatusConflict, api.CodeOrgAPIKeyRequiresOrg, "Organization path required",
+		return api.NewProblem(http.StatusConflict, api.CodeOrgAPIKeyRequiresOrg, "Organization key required",
 			"an organization API key manages the organization's groups at /v1/orgs/{organization}/secret-groups")
 	}
 	return nil

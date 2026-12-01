@@ -1263,6 +1263,7 @@ from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
+from .create_secret_group_request import CreateSecretGroupRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
 from .create_slo_request_sli import CreateSLORequestSli
@@ -6858,6 +6859,11 @@ from .secret_entry_status_status import SecretEntryStatusStatus
 from .secret_file import SecretFile
 from .secret_finding import SecretFinding
 from .secret_finding_severity import SecretFindingSeverity
+from .secret_group import SecretGroup
+from .secret_group_response import SecretGroupResponse
+from .secret_group_value import SecretGroupValue
+from .secret_group_value_response import SecretGroupValueResponse
+from .secret_groups_response import SecretGroupsResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -7002,6 +7008,7 @@ from .set_route_removal_policy_request import SetRouteRemovalPolicyRequest
 from .set_route_removal_policy_request_mode import SetRouteRemovalPolicyRequestMode
 from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
+from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -9053,6 +9060,7 @@ __all__ = (
     "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
+    "CreateSecretGroupRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
     "CreateSLORequestSli",
@@ -14357,6 +14365,11 @@ __all__ = (
     "SecretFile",
     "SecretFinding",
     "SecretFindingSeverity",
+    "SecretGroup",
+    "SecretGroupResponse",
+    "SecretGroupsResponse",
+    "SecretGroupValue",
+    "SecretGroupValueResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
@@ -14495,6 +14508,7 @@ __all__ = (
     "SetRouteRemovalPolicyRequestMode",
     "SetRunAttributionBindingRequest",
     "SetRunBudgetRequest",
+    "SetSecretGroupValueRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

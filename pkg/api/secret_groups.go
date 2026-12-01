@@ -77,7 +77,7 @@ func ErrPlanLimitSecretGroups(l Limits, observed int) *Problem {
 		"Secret group limit reached",
 		fmt.Sprintf("%s plan allows %d secret group(s); this owner has %d.", l.Plan, l.SecretGroupCountMax, observed)).
 		WithLimit(int64(l.SecretGroupCountMax), int64(observed)).
-		WithDocs(docsBase + "/secrets#secret-groups")
+		WithDocs(docsBase + "/secrets")
 }
 
 // ErrPlanLimitSecretGroupKeys is the 403 for a new key past the plan's
@@ -87,7 +87,7 @@ func ErrPlanLimitSecretGroupKeys(l Limits, observed int) *Problem {
 		"Secret group key limit reached",
 		fmt.Sprintf("%s plan allows %d key(s) per secret group; this group has %d.", l.Plan, l.SecretGroupKeyCountMax, observed)).
 		WithLimit(int64(l.SecretGroupKeyCountMax), int64(observed)).
-		WithDocs(docsBase + "/secrets#secret-groups")
+		WithDocs(docsBase + "/secrets")
 }
 
 // SecretGroupsPath is the collection path of the caller's own groups, or of

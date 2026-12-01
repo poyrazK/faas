@@ -50,15 +50,20 @@ func (s *server) registerSecretGroupRoutes(mux *http.ServeMux) {
 	write := func(h accountHandler) http.HandlerFunc {
 		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.secretGroupAccess(h))))
 	}
-	for _, base := range []string{"/v1/secret-groups", "/v1/orgs/{organization}/secret-groups"} {
-		mux.HandleFunc("GET "+base, read(svc.List))
-		mux.HandleFunc("POST "+base, write(svc.Create))
-		mux.HandleFunc("GET "+base+"/{name}", read(svc.Get))
-		mux.HandleFunc("DELETE "+base+"/{name}", write(svc.Delete))
-		mux.HandleFunc("PUT "+base+"/{name}/values/{key}", write(svc.SetValue))
-		mux.HandleFunc("POST "+base+"/{name}/values/{key}/rotate", write(svc.RotateValue))
-		mux.HandleFunc("DELETE "+base+"/{name}/values/{key}", write(svc.DeleteValue))
-	}
+	mux.HandleFunc("GET /v1/secret-groups", read(svc.List))
+	mux.HandleFunc("POST /v1/secret-groups", write(svc.Create))
+	mux.HandleFunc("GET /v1/secret-groups/{name}", read(svc.Get))
+	mux.HandleFunc("DELETE /v1/secret-groups/{name}", write(svc.Delete))
+	mux.HandleFunc("PUT /v1/secret-groups/{name}/values/{key}", write(svc.SetValue))
+	mux.HandleFunc("POST /v1/secret-groups/{name}/values/{key}/rotate", write(svc.RotateValue))
+	mux.HandleFunc("DELETE /v1/secret-groups/{name}/values/{key}", write(svc.DeleteValue))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secret-groups", read(svc.List))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-groups", write(svc.Create))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secret-groups/{name}", read(svc.Get))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-groups/{name}", write(svc.Delete))
+	mux.HandleFunc("PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}", write(svc.SetValue))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate", write(svc.RotateValue))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}", write(svc.DeleteValue))
 }
 
 func (s *server) secretGroupAccess(next accountHandler) accountHandler {
