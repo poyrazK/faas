@@ -145,14 +145,14 @@ func TestDecorate_ZeroObservedUsesStatic(t *testing.T) {
 // TestCodes_SortedAndComplete asserts Codes returns a deterministic
 // sorted list of all customer-facing catalog rows (the 3 originally-enabled
 // + the 5 ADR-123 signals + the SLO burn signal + six edge security
-// signals). The tripwire in
+// signals + the two managed cache presets). The tripwire in
 // cmd/gregale/lint_tripwires_test.go uses Codes() for the inverse
 // membership check (every preset seed row → catalog row), so a
 // stable ordering keeps the diff readable when a row is added.
 func TestCodes_SortedAndComplete(t *testing.T) {
 	codes := Codes()
-	if len(codes) != 18 {
-		t.Errorf("Codes() returned %d entries; want 18 customer-facing presets", len(codes))
+	if len(codes) != 20 {
+		t.Errorf("Codes() returned %d entries; want 20 customer-facing presets", len(codes))
 	}
 	// Spot-check the first + last (sorted) entries.
 	if codes[0] != "api_down" {

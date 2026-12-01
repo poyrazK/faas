@@ -1205,6 +1205,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeFailureCount(ctx, rule)
 	case state.AlertMetricCronMissedRuns:
 		return e.observeCronMissedRuns(ctx, rule)
+	case state.AlertMetricCacheMemoryUsedPct, state.AlertMetricCacheEvictedKeys, state.AlertMetricCacheResets:
+		return e.observeCache(ctx, rule)
 	case state.AlertMetricFailedDeployments:
 		// Postgres-backed. Issue #1233 / ADR-123.
 		// Walks the deployments table per migration 00349.
@@ -1472,6 +1474,38 @@ func (e *Evaluator) observeOOMKills(ctx context.Context, rule state.AlertRule) (
 	n := 0.0
 	if len(rows) > 0 {
 		n = float64(rows[0].Total)
+	}
+	return n, compareFloat(n, rule.Comparison, rule.Threshold), ""
+}
+
+// observeCache reads a managed cache's usage samples in the rule window
+// (ADR-20261116192126 amendment 2). No samples means nobody used the cache,
+// which observes zero; a store without samples degrades the rule.
+func (e *Evaluator) observeCache(ctx context.Context, rule state.AlertRule) (float64, bool, string) {
+	stats, ok := e.store.(state.ManagedValkeyStatsStore)
+	if !ok || rule.AppID == "" {
+		return 0, false, skipDegraded
+	}
+	now := e.now()
+	window, err := stats.ManagedValkeyCacheWindowStats(ctx, rule.AppID, e.windowStart(rule.WindowSpec, now), now)
+	if err != nil {
+		e.log.Warn("alerts: read cache samples", "rule", rule.ID, "err", err)
+		return 0, false, skipDegraded
+	}
+	// No samples means no client used the cache in the window: nothing was
+	// evicted or reset, but nothing was measured either, so a below-threshold
+	// rule must not read that as zero.
+	if window.Samples == 0 && (rule.Comparison == state.AlertLt || rule.Comparison == state.AlertLte) {
+		return 0, false, skipInsufficient
+	}
+	var n float64
+	switch rule.Metric {
+	case state.AlertMetricCacheMemoryUsedPct:
+		n = window.MaxUsedPct
+	case state.AlertMetricCacheEvictedKeys:
+		n = float64(window.EvictedKeys)
+	default:
+		n = float64(window.Resets)
 	}
 	return n, compareFloat(n, rule.Comparison, rule.Threshold), ""
 }
