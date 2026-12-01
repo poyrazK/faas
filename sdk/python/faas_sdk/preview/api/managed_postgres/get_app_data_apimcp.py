@@ -56,7 +56,7 @@ def sync_detailed(
     """Read whether MCP data tools are on
 
      Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as (ADR-20261129150000). The key is never returned.
+    as. The key is never returned.
 
     Args:
         slug (str):
@@ -88,7 +88,7 @@ def sync(
     """Read whether MCP data tools are on
 
      Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as (ADR-20261129150000). The key is never returned.
+    as. The key is never returned.
 
     Args:
         slug (str):
@@ -115,7 +115,7 @@ async def asyncio_detailed(
     """Read whether MCP data tools are on
 
      Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as (ADR-20261129150000). The key is never returned.
+    as. The key is never returned.
 
     Args:
         slug (str):
@@ -145,7 +145,7 @@ async def asyncio(
     """Read whether MCP data tools are on
 
      Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as (ADR-20261129150000). The key is never returned.
+    as. The key is never returned.
 
     Args:
         slug (str):

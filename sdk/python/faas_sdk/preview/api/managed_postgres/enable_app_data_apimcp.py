@@ -65,8 +65,8 @@ def sync_detailed(
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Turn MCP data tools on
 
-     Hands apid the Data API server key stored in the app's slot m, which
-    apid seals and sends MCP data tool requests with. `gregale data-api
+     Hands Gregale the Data API server key stored in the app's slot m, which
+    Gregale seals and sends MCP data tool requests with. `gregale data-api
     configure NAME --mcp on` makes the key, stores its hash in the app's
     settings and calls this route. An agent key needs a person's approval
     (credentials).
@@ -104,8 +104,8 @@ def sync(
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Turn MCP data tools on
 
-     Hands apid the Data API server key stored in the app's slot m, which
-    apid seals and sends MCP data tool requests with. `gregale data-api
+     Hands Gregale the Data API server key stored in the app's slot m, which
+    Gregale seals and sends MCP data tool requests with. `gregale data-api
     configure NAME --mcp on` makes the key, stores its hash in the app's
     settings and calls this route. An agent key needs a person's approval
     (credentials).
@@ -138,8 +138,8 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Turn MCP data tools on
 
-     Hands apid the Data API server key stored in the app's slot m, which
-    apid seals and sends MCP data tool requests with. `gregale data-api
+     Hands Gregale the Data API server key stored in the app's slot m, which
+    Gregale seals and sends MCP data tool requests with. `gregale data-api
     configure NAME --mcp on` makes the key, stores its hash in the app's
     settings and calls this route. An agent key needs a person's approval
     (credentials).
@@ -175,8 +175,8 @@ async def asyncio(
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Turn MCP data tools on
 
-     Hands apid the Data API server key stored in the app's slot m, which
-    apid seals and sends MCP data tool requests with. `gregale data-api
+     Hands Gregale the Data API server key stored in the app's slot m, which
+    Gregale seals and sends MCP data tool requests with. `gregale data-api
     configure NAME --mcp on` makes the key, stores its hash in the app's
     settings and calls this route. An agent key needs a person's approval
     (credentials).

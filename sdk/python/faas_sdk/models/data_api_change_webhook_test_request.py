@@ -16,10 +16,7 @@ T = TypeVar("T", bound="DataAPIChangeWebhookTestRequest")
 
 @_attrs_define
 class DataAPIChangeWebhookTestRequest:
-    """Which rule a test delivery samples (ADR-20261130140000); both default to the webhook's first rule and its first
-    operation.
-
-    """
+    """Which rule a test delivery samples; both default to the webhook's first rule and its first operation."""
 
     table: str | Unset = UNSET
     """SCHEMA.TABLE of one of the webhook's rules."""

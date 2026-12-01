@@ -14,7 +14,7 @@ T = TypeVar("T", bound="DataAPIMCPSettingsResponse")
 
 @_attrs_define
 class DataAPIMCPSettingsResponse:
-    """MCP data tools settings of a Data API app (ADR-20261129150000)."""
+    """MCP data tools settings of a Data API app."""
 
     app: str
     enabled: bool

@@ -51,8 +51,8 @@ class CreateAppWebhookRequest:
     KEY, for deployment and rollout events only."""
     enabled: bool | Unset = True
     data_change: AppWebhookDataChange | Unset = UNSET
-    """Data API row changes a webhook receives (ADR-20261129210000). A change is delivered when any rule matches;
-    the delivery's payload is the change event (id, type, time, data)."""
+    """Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload
+    is the change event (id, type, time, data)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

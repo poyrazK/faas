@@ -97,7 +97,7 @@ def sync_detailed(
     r"""Send a sample Data API change to a webhook.
 
      Queues a data_api.change delivery describing a sample change that
-    one of the webhook's data_change rules matches (ADR-20261130140000).
+    one of the webhook's data_change rules matches.
     It is signed, retried and logged like a real delivery and its
     payload carries \"test\": true. Table and op default to the first
     rule and its first operation.
@@ -105,8 +105,8 @@ def sync_detailed(
     Args:
         slug (str):
         id (str):
-        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples
-            (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples; both
+            default to the webhook's first rule and its first operation.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -139,7 +139,7 @@ def sync(
     r"""Send a sample Data API change to a webhook.
 
      Queues a data_api.change delivery describing a sample change that
-    one of the webhook's data_change rules matches (ADR-20261130140000).
+    one of the webhook's data_change rules matches.
     It is signed, retried and logged like a real delivery and its
     payload carries \"test\": true. Table and op default to the first
     rule and its first operation.
@@ -147,8 +147,8 @@ def sync(
     Args:
         slug (str):
         id (str):
-        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples
-            (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples; both
+            default to the webhook's first rule and its first operation.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,7 +176,7 @@ async def asyncio_detailed(
     r"""Send a sample Data API change to a webhook.
 
      Queues a data_api.change delivery describing a sample change that
-    one of the webhook's data_change rules matches (ADR-20261130140000).
+    one of the webhook's data_change rules matches.
     It is signed, retried and logged like a real delivery and its
     payload carries \"test\": true. Table and op default to the first
     rule and its first operation.
@@ -184,8 +184,8 @@ async def asyncio_detailed(
     Args:
         slug (str):
         id (str):
-        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples
-            (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples; both
+            default to the webhook's first rule and its first operation.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -216,7 +216,7 @@ async def asyncio(
     r"""Send a sample Data API change to a webhook.
 
      Queues a data_api.change delivery describing a sample change that
-    one of the webhook's data_change rules matches (ADR-20261130140000).
+    one of the webhook's data_change rules matches.
     It is signed, retried and logged like a real delivery and its
     payload carries \"test\": true. Table and op default to the first
     rule and its first operation.
@@ -224,8 +224,8 @@ async def asyncio(
     Args:
         slug (str):
         id (str):
-        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples
-            (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+        body (DataAPIChangeWebhookTestRequest | Unset): Which rule a test delivery samples; both
+            default to the webhook's first rule and its first operation.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

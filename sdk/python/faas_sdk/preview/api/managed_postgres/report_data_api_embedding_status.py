@@ -76,13 +76,12 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Report Data API embedding progress
 
-     Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the
-    gregale:data-api:usage workload assertion from a live instance of an active app; account and app
-    come from it, never from the body. The report carries counts the runtime read from its embedding
-    queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was
-    queued, the latest failure code) and when it last stored an embedding; it never carries row data.
-    Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are
-    not accepted.
+     Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage
+    workload assertion from a live instance of an active app; account and app come from it, never from
+    the body. The report carries counts the runtime read from its embedding queue (per embedded table,
+    rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code)
+    and when it last stored an embedding; it never carries row data. Owners read the latest report in
+    the app's Data API status. Owner API keys and application JWTs are not accepted.
 
     Args:
         body (DataAPIEmbeddingReport): A runtime's embedding progress report, read from its
@@ -114,13 +113,12 @@ def sync(
 ) -> Any | Problem | None:
     """Report Data API embedding progress
 
-     Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the
-    gregale:data-api:usage workload assertion from a live instance of an active app; account and app
-    come from it, never from the body. The report carries counts the runtime read from its embedding
-    queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was
-    queued, the latest failure code) and when it last stored an embedding; it never carries row data.
-    Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are
-    not accepted.
+     Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage
+    workload assertion from a live instance of an active app; account and app come from it, never from
+    the body. The report carries counts the runtime read from its embedding queue (per embedded table,
+    rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code)
+    and when it last stored an embedding; it never carries row data. Owners read the latest report in
+    the app's Data API status. Owner API keys and application JWTs are not accepted.
 
     Args:
         body (DataAPIEmbeddingReport): A runtime's embedding progress report, read from its
@@ -147,13 +145,12 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Report Data API embedding progress
 
-     Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the
-    gregale:data-api:usage workload assertion from a live instance of an active app; account and app
-    come from it, never from the body. The report carries counts the runtime read from its embedding
-    queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was
-    queued, the latest failure code) and when it last stored an embedding; it never carries row data.
-    Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are
-    not accepted.
+     Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage
+    workload assertion from a live instance of an active app; account and app come from it, never from
+    the body. The report carries counts the runtime read from its embedding queue (per embedded table,
+    rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code)
+    and when it last stored an embedding; it never carries row data. Owners read the latest report in
+    the app's Data API status. Owner API keys and application JWTs are not accepted.
 
     Args:
         body (DataAPIEmbeddingReport): A runtime's embedding progress report, read from its
@@ -183,13 +180,12 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Report Data API embedding progress
 
-     Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the
-    gregale:data-api:usage workload assertion from a live instance of an active app; account and app
-    come from it, never from the body. The report carries counts the runtime read from its embedding
-    queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was
-    queued, the latest failure code) and when it last stored an embedding; it never carries row data.
-    Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are
-    not accepted.
+     Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage
+    workload assertion from a live instance of an active app; account and app come from it, never from
+    the body. The report carries counts the runtime read from its embedding queue (per embedded table,
+    rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code)
+    and when it last stored an embedding; it never carries row data. Owners read the latest report in
+    the app's Data API status. Owner API keys and application JWTs are not accepted.
 
     Args:
         body (DataAPIEmbeddingReport): A runtime's embedding progress report, read from its

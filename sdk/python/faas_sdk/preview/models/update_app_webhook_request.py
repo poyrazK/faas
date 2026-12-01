@@ -49,8 +49,8 @@ class UpdateAppWebhookRequest:
     new webhook_secret holding the Datadog API key."""
     enabled: bool | Unset = UNSET
     data_change: AppWebhookDataChange | Unset = UNSET
-    """Data API row changes a webhook receives (ADR-20261129210000). A change is delivered when any rule matches;
-    the delivery's payload is the change event (id, type, time, data)."""
+    """Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload
+    is the change event (id, type, time, data)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
