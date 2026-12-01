@@ -52,7 +52,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `commands.run(cmd, { background, cwd, envs, user, timeoutMs, onStdout, onStderr })` | The same. `user: 'root'` runs as root; with callbacks the output streams; a non-zero exit throws `CommandExitError` |
 | `commands.list()`, `commands.kill(pid)`, `commands.connect(pid)`, `handle.wait()` | The same. A pid is local to the client object; `commands.list()` names the running commands |
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same inside `/workspace`; relative paths are relative to `/workspace`. Reads and writes elsewhere go through a command and are capped at 256 KB, and `list`, `getInfo` and `rename` work inside `/workspace` only |
-| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser |
+| `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
+| `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
 | `createSnapshot()` | Persists the workspace on Gregale; create with `snapshotId` to start from it |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
 | `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
@@ -85,6 +86,18 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
 
+## Batch create
+
+`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
+
+In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## TCP ports
+
+E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id> 5432` forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
+
+A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
+
 ## Pause, resume and fork
 
 A persistent session keeps its memory and its `/workspace` volume when it pauses, for days, and picks up where it was when it resumes: a running dev server, a loaded model or a REPL's state is still there. Ephemeral sessions (the default) end with their lifetime. Persistent sessions are off until they are switched on.
@@ -97,7 +110,7 @@ POST /v1/sandboxes
 | Call | What it does |
 |---|---|
 | `POST /v1/sandboxes/{id}/pause` | Pauses the session. Its memory is captured on the node, then copied to object storage; the view shows `paused_at` and `durability` (`node`, then `remote`) |
-| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session does not resume it yet: call `resume` (or `Sandbox.connect`) first |
+| `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |

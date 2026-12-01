@@ -102,3 +102,25 @@ func TestPersistKeepsTheRefusal(t *testing.T) {
 		}
 	}
 }
+
+// A persist whose token names no VM waits for the session's VM, as a call
+// does, instead of dialing no node; without a resumer it is the retryable 409.
+func TestPersistWithAnUnplacedToken(t *testing.T) {
+	c := placed()
+	c.NodeID, c.InstanceID = "", ""
+	f := newFixture(t)
+	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, c), nil); rec.Code != http.StatusConflict ||
+		problemCode(t, rec) != api.CodeSandboxNotReady {
+		t.Fatalf("no resumer = %d %s", rec.Code, rec.Body)
+	}
+	res := &fakeResumer{pending: 1}
+	f = newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, c), nil)
+	if rec.Code != http.StatusCreated || rec.Header().Get(api.SandboxTokenHeader) != res.fresh {
+		t.Fatalf("resumed persist = %d %s", rec.Code, rec.Body)
+	}
+	if len(f.vmmd.persists) != 1 || f.vmmd.persists[0].GetInstance() != "vm-1" {
+		t.Fatalf("vmmd persists %+v", f.vmmd.persists)
+	}
+}

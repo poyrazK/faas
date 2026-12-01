@@ -1,4 +1,4 @@
--- filename: 20261201171938100_app_task_schema_kind.sql
+-- filename: 20261201182257100_app_task_schema_kind.sql
 -- migration-compat: expand
 -- ADR-20261201151132: an app task of kind 'schema' runs a migration script
 -- on demand with one managed PostgreSQL migration credential. The widened

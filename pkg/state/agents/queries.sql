@@ -1263,15 +1263,54 @@ SELECT state FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND
  AND state IN ('queued','starting','ready','frozen') AND close_requested_at IS NULL FOR UPDATE;
 
 -- name: UpsertSandboxPort :one
--- Exposing an exposed port again changes its visibility.
+-- Exposing an exposed port again changes its visibility; it keeps its
+-- public TCP port when keep_tcp, and gives it up otherwise
+-- (ADR-20261027090013 item 17).
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text)
-ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility
-RETURNING port, visibility, created_at;
+ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
+  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
 
 -- name: ListSandboxPorts :many
-SELECT p.port, p.visibility, p.created_at FROM sandbox_ports p
+SELECT p.port, p.visibility, p.created_at, coalesce(p.tcp_public_port, 0)::integer AS tcp_public_port FROM sandbox_ports p
  WHERE p.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid ORDER BY p.port;
+
+-- name: LockSandboxTCPPublicPorts :exec
+-- ADR-20261027090013 item 17: serializes public TCP port allocation.
+SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint);
+
+-- name: ReclaimSandboxTCPPublicPorts :execrows
+-- Ended sessions give up their public TCP ports.
+UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
+ WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL AND sb.state IN ('closed','expired','failed');
+
+-- name: CountAccountSandboxTCPPublicPorts :one
+-- An account's other public TCP ports, against SandboxTCPPublicPortsMax.
+SELECT count(*)::integer FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.tcp_public_port IS NOT NULL
+  AND sb.state NOT IN ('closed','expired','failed')
+  AND NOT (p.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND p.port=sqlc.arg(port)::integer);
+
+-- name: PickSandboxTCPPublicPort :one
+-- A free public TCP port, chosen at random so a port an ended session held
+-- is unlikely to be handed out again soon.
+SELECT g.port::integer FROM generate_series(50000, 59999) AS g(port)
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_ports s WHERE s.tcp_public_port=g.port)
+ ORDER BY random() LIMIT 1;
+
+-- name: SetSandboxTCPPublicPort :one
+UPDATE sandbox_ports SET tcp_public_port=sqlc.arg(tcp_public_port)::integer
+ WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND port=sqlc.arg(port)::integer
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
+
+-- name: ListSandboxTCPListeners :many
+-- What gatewayd-public's sandbox tcpd binds: every public TCP port of a
+-- session that has not ended.
+SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
+ ORDER BY p.tcp_public_port;
 
 -- name: DeleteSandboxPort :execrows
 DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
@@ -1280,9 +1319,13 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- name: GetSandboxPreviewRoute :one
 -- What gatewayd-internal caches to route a preview host: the session's
 -- placement, its plan, and its exposed ports as port:visibility pairs.
+-- tcp_ports pairs each port that holds a public TCP port with it, so
+-- gatewayd-public admits a connection only while the port still owns it.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
+  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: InsertSandboxTemplate :one
