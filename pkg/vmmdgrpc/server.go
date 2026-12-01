@@ -1726,6 +1726,11 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 			}
 		}
 		row.OpenConns = openConns[inst]
+		if _, measured := openConns[inst]; flowTelemetry.wired && !measured {
+			// conntrack could not be read for this instance: tell schedd the
+			// zero is not real rather than let it look idle.
+			row.OpenConnsUnavailable = true
+		}
 		if inbound, ok := flowTelemetry.inboundConns[inst]; ok {
 			row.OpenInboundConns = wrapperspb.Int64(inbound)
 		}
@@ -1751,6 +1756,10 @@ func (s *Server) openConns(ctx context.Context) map[string]int64 {
 }
 
 type flowTelemetrySnapshot struct {
+	// wired reports that this vmmd has a conntrack reader and host IPs, so
+	// an instance missing from openConns was not measured (the read or its
+	// lookup failed, or it has no host IP yet) rather than idle.
+	wired     bool
 	openConns map[string]int64
 	// inboundConns holds the flows a peer opened toward each instance. An
 	// instance is absent when the reader cannot split directions or its
@@ -1773,7 +1782,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	hosts := provider.SnapshotLiveHostIPs()
 	if len(hosts) == 0 {
-		return flowTelemetrySnapshot{openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
+		return flowTelemetrySnapshot{wired: true, openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
 	}
 	instances := make([]state.Instance, 0, len(hosts))
 	for id, hostIP := range hosts {
@@ -1781,9 +1790,9 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	if err := s.flowCounter.Warm(ctx, instances); err != nil {
 		if s.log != nil {
-			s.log.Warn("vmmd: conntrack snapshot failed; open connections omitted", "err", err)
+			s.log.Warn("vmmd: conntrack snapshot failed; open connections reported unavailable", "err", err)
 		}
-		return flowTelemetrySnapshot{}
+		return flowTelemetrySnapshot{wired: true}
 	}
 	counts := make(map[string]int64, len(hosts))
 	for id := range hosts {
@@ -1825,7 +1834,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			}
 		}
 	}
-	return flowTelemetrySnapshot{openConns: counts, inboundConns: inbound, summaries: summaries}
+	return flowTelemetrySnapshot{wired: true, openConns: counts, inboundConns: inbound, summaries: summaries}
 }
 
 // buildInstanceStatsRow assembles one wire row from the per-instance

@@ -233,7 +233,7 @@ func (m *MemStore) pendingPromotionMigrationLocked(projectID string) bool {
 }
 
 func (m *MemStore) promotionMigrationClaimAllowedLocked(task AppTask) bool {
-	if task.Kind != AppTaskKindRelease {
+	if !task.Kind.ChangesSchema() {
 		return true
 	}
 	if _, _, owned := m.promotionMigrationRuntimeLocked(task); owned {

@@ -39,8 +39,11 @@ type Supervisor struct {
 	// MaxConnectionsPerAccount bounds concurrent sessions for one account on
 	// this gateway. Zero disables the account-scoped cap.
 	MaxConnectionsPerAccount int
-	Metrics                  *tcpmetrics.Metrics
-	OnError                  func(error)
+	// Capacity, when set, is a budget shared with other supervisors and
+	// replaces MaxConnections and MaxConnectionsPerAccount.
+	Capacity *Capacity
+	Metrics  *tcpmetrics.Metrics
+	OnError  func(error)
 	// OnReady runs after the initial listener snapshot has been validated and
 	// every enabled public socket has been bound. Later reconciliation errors
 	// are reported through OnError without revoking initial readiness.
@@ -109,10 +112,12 @@ func (s *Supervisor) Serve(ctx context.Context) error {
 		}
 		s.lifecycleMu.Unlock()
 	}()
-	limiter := NewConnectionLimiter(s.MaxConnectionsPerAccount)
-	var connectionSlots chan struct{}
-	if s.MaxConnections > 0 {
-		connectionSlots = make(chan struct{}, s.MaxConnections)
+	capacity := s.Capacity
+	if capacity == nil {
+		var err error
+		if capacity, err = NewCapacity(s.MaxConnections, s.MaxConnectionsPerAccount); err != nil {
+			return err
+		}
 	}
 
 	listeners := make(map[int]supervisedListener)
@@ -229,10 +234,10 @@ func (s *Supervisor) Serve(ctx context.Context) error {
 				Targets:         s.Targets,
 				Forwarder:       s.Forwarder,
 				Certificates:    s.Certificates,
-				Limiter:         limiter,
+				Limiter:         capacity.limiter,
 				Metrics:         s.Metrics,
-				MaxConnections:  s.MaxConnections,
-				connectionSlots: connectionSlots,
+				MaxConnections:  capacity.maxConnections,
+				connectionSlots: capacity.slots,
 				OnError: func(err error) {
 					if s.OnError != nil && !isDraining() && !stopping.Load() {
 						s.OnError(fmt.Errorf("TCP port %d: %w", port, err))

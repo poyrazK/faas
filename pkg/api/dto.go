@@ -7931,7 +7931,13 @@ type PlanWorkload struct {
 	// the service's image from local Docker (ADR-20261130140000).
 	ImageSource      string              `json:"image_source,omitempty"`
 	ImageHealthcheck *ComposeHealthcheck `json:"image_healthcheck,omitempty"`
-	ImageProcess     *ComposeProcess     `json:"image_process,omitempty"`
+	// ReadinessCheck is the HTTP or gRPC check of the serving port the
+	// deployment runs as its startup and liveness probe: a Compose curl or
+	// wget healthcheck converted to a host check, or a Kubernetes probe.
+	// Feature hints read it where the plan is built; it is not part of the
+	// plan's wire contract.
+	ReadinessCheck *DeploymentHealthcheck `json:"-"`
+	ImageProcess   *ComposeProcess        `json:"image_process,omitempty"`
 	// BuildTarget and BuildArgs show a source-built service's Compose build
 	// options (ADR-20261019142544); argument values stay out of plans.
 	BuildTarget string   `json:"build_target,omitempty"`

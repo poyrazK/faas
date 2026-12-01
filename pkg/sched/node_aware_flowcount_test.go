@@ -182,6 +182,27 @@ func TestNodeAwareFlowCounterWarmOnlyForMissingRemoteTelemetry(t *testing.T) {
 	}
 }
 
+// A row whose node could not read conntrack does not cover its instance:
+// the local reader is warmed for it, and Open uses the local reader.
+func TestNodeAwareFlowCounterUnavailableRowFallsBack(t *testing.T) {
+	cache := sched.NewNodeTelemetryCache()
+	now := time.Unix(600, 0)
+	cache.Replace("node-a", now, now, []sched.NodeTelemetry{{InstanceID: "vm-1", OpenConnsUnavailable: true}})
+	fallback := &nodeAwareFlowFallback{count: 2}
+	counter := sched.NewNodeAwareFlowCounter(cache, fallback)
+	(*counter.Now()) = func() time.Time { return now }
+
+	if err := counter.Warm(context.Background(), []state.Instance{{ID: "vm-1"}}); err != nil {
+		t.Fatalf("Warm: %v", err)
+	}
+	if len(fallback.warmedIDs) != 1 || fallback.warmedIDs[0] != "vm-1" {
+		t.Fatalf("fallback warmed %v, want vm-1", fallback.warmedIDs)
+	}
+	if got, err := counter.Open(context.Background(), "vm-1"); err != nil || got != 2 {
+		t.Fatalf("Open = (%d, %v), want the local reader's (2, nil)", got, err)
+	}
+}
+
 func TestNodeAwareFlowCounterWarmEmptyFleetSkipsFallback(t *testing.T) {
 	fallback := &nodeAwareFlowFallback{}
 	counter := sched.NewNodeAwareFlowCounter(nil, fallback)

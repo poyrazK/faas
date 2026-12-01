@@ -8192,10 +8192,11 @@ type Querier interface {
 	// than the target did. A release that served and was rolled back to the
 	// target before then stopped serving earlier, so it is not it.
 	ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseRunReplacingParams) ([]ReleaseRunReplacingRow, error)
-	// ADR-1448: release tasks of other deployments in a rollback target's scope
-	// that started after the target last served (serving_ended_at), or after it
-	// was created if it never served. Any started task counts: a failed migration
-	// may still have committed changes.
+	// ADR-1448: release tasks and schema runs (ADR-20261201151132) of other
+	// deployments in a rollback target's scope that started after the target
+	// last served (serving_ended_at), or after it was created if it never
+	// served. Any started task counts: a failed migration may still have
+	// committed changes.
 	ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg ReleaseRunsCrossedByParams) ([]ReleaseRunsCrossedByRow, error)
 	ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
@@ -8347,8 +8348,10 @@ type Querier interface {
 	// The recorder collapses identical requests into bounded latency-bucket
 	// rows with `count`, so all request/error/cold-boot totals and percentiles
 	// must expand that weight rather than treating each stored row as one
-	// request. Latency representatives are conservative within the bucket
-	// width documented by requestTelemetryLatencyBucketUpperBound.
+	// request. A row's latency_ms is the upper bound of its latency bucket
+	// (api.RequestTelemetryLatencyBucketUpperBound); percentiles interpolate
+	// inside the bucket (bucket_floor_ms) rather than report that bound, which
+	// put a 10 ms floor under fast apps.
 	RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsSummaryParams) (RequestTelemetryAnalyticsSummaryRow, error)
 	// Zero-filled UTC time bucket request analytics for customer charts. The
 	// recorder collapses rows by count, so all totals and percentile ranks

@@ -63,7 +63,7 @@ func (f *fakeStore) ListSandboxActions(_ context.Context, _, sessionID string, b
 	for i := len(f.apiActions) - 1; i >= 0 && len(out) < limit; i-- {
 		a := f.apiActions[i]
 		if a.session == sessionID && (before == 0 || a.seq < before) {
-			out = append(out, agentstore.SandboxActionSummary{Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
+			out = append(out, agentstore.SandboxActionSummary{ID: fmt.Sprintf("act-%s-%d", a.session, a.seq), Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
 		}
 	}
 	return out, nil

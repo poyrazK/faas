@@ -2014,7 +2014,34 @@ func validateProjectManifestConfig(cwd string) error {
 		return errors.New("retry_policy is supported on single-app deploys; configure each workload separately after project apply")
 	}
 	printManifestWarnings(m)
+	for _, warning := range projectManifestDatabaseWarnings(m) {
+		_, _ = fmt.Fprintf(osStderr, "warning: gregale.yaml %s\n", warning)
+	}
 	return nil
+}
+
+// projectManifestDatabaseWarnings names the databases: entries a project
+// deploy leaves unattached. Only a single-app deploy attaches them
+// (deployManifestPostgresBindings); a project deploy used to drop them
+// without a word, so its apps started with no database credential.
+func projectManifestDatabaseWarnings(m *gregalemanifest.Manifest) []string {
+	var out []string
+	for _, dependency := range m.Databases {
+		app := dependency.App
+		if app == "" {
+			app = "<app>"
+		}
+		command := "gregale postgres attach " + dependency.Database + " " + app
+		if dependency.EnvironmentKey != "" {
+			command += " --env " + dependency.EnvironmentKey
+		}
+		if dependency.Access != "" {
+			command += " --access " + dependency.Access
+		}
+		out = append(out, fmt.Sprintf("databases: a project deploy does not attach %s; after it applies, run `%s` and redeploy that app",
+			dependency.Database, command))
+	}
+	return out
 }
 
 // deployManifestQueueBindings reconciles the optional queue_bindings block as

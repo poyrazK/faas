@@ -57015,7 +57015,7 @@ components:
         app_id: {type: string, pattern: '^[a-f0-9]{32}$'}
         deployment_id: {type: string, pattern: '^[a-f0-9]{32}$'}
         deployment_scope: {type: string}
-        kind: {type: string, enum: [manual, release, cron]}
+        kind: {type: string, enum: [manual, release, cron, schema]}
         command:
           type: array
           minItems: 1

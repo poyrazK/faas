@@ -27,6 +27,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
 /** The workspace every Gregale session has. */
@@ -176,6 +177,9 @@ type Process = { handle: string; stdoutOffset: number; stderrOffset: number; sta
 const PAUSED_STATES = new Set(['pausing', 'paused', 'resuming']);
 const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen', ...PAUSED_STATES]);
 const PLACED_STATES = new Set(['ready', 'frozen']);
+// A call's token works in these: a paused session's token names no VM, and
+// the data plane resumes the session on the call (ADR-20261122132055).
+const CALLABLE_STATES = new Set([...PLACED_STATES, ...PAUSED_STATES]);
 const DEFAULT_YIELD_MS = 10_000;
 const POLL_MS = 200;
 const TOKEN_MARGIN_MS = 60_000;
@@ -185,6 +189,17 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A shell word, single-quoted. */
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
+export interface GregaleFileLink {
+  /** Absolute URL; it carries the link's token. */
+  url: string;
+  /** The file, relative to /workspace. */
+  path: string;
+  op: 'read' | 'write';
+  /** RFC 3339. */
+  expiresAt: string;
 }
 
 /** The workspace-relative path of p, or undefined when p is outside it. */
@@ -286,6 +301,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   /** Waits until the session runs on a node, or fails if it ended. */
   async waitReady(): Promise<void> {
+    await this.#waitFor(PLACED_STATES);
+  }
+
+  /** Waits until a read mints a token in one of states, or fails if the session ended. */
+  async #waitFor(states: Set<string>): Promise<void> {
     const deadline = Date.now() + (this.#options.readyTimeoutMs ?? 120_000);
     let delay = 250;
     for (;;) {
@@ -296,7 +316,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           { sandboxId: this.sandboxId, state: view.state },
         );
       }
-      if (PLACED_STATES.has(view.state) && this.#token) return;
+      if (states.has(view.state) && this.#token) return;
       if (Date.now() >= deadline) {
         throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not start within ${this.#options.readyTimeoutMs ?? 120_000} ms`, {
           sandboxId: this.sandboxId,
@@ -392,25 +412,46 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} is closed`, { sandboxId: this.sandboxId });
     }
     if (!this.#token || this.#token.expires - TOKEN_MARGIN_MS <= Date.now()) {
-      await this.waitReady();
+      // Not waitReady: a paused session would never get there, while its
+      // fresh token makes the call resume it.
+      await this.#waitFor(CALLABLE_STATES);
     }
     return this.#token!.value;
   }
 
   /**
-   * A data-plane call. A token the data plane no longer takes (expired, or
-   * minted before the session was placed) is re-minted once.
+   * A data-plane call. A fresh token an answer carries (the call resumed the
+   * session, or found it moved; ADR-20261122132055 §1) is kept for the next
+   * calls. A token the data plane no longer takes (expired, or minted before
+   * the session was placed) is re-minted once, unless the refusal itself
+   * carried a fresh one (an upload that met the old VM), which the retry uses.
    */
   async #call(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<Response> {
     const url = `/v1/sandboxes/${this.sandboxId}${path}`;
     try {
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     } catch (err) {
-      const stale = err instanceof GregaleApiError && ((err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready');
+      if (!(err instanceof GregaleApiError)) throw err;
+      const fresh = this.#adoptHeaders(err.headers);
+      const stale = (err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready';
       if (!stale) throw err;
-      this.#token = undefined;
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      if (!fresh) this.#token = undefined;
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     }
+  }
+
+  #adopt(res: Response): Response {
+    this.#adoptHeaders(res.headers);
+    return res;
+  }
+
+  /** Keeps a fresh token from an answer's headers; reports whether there was one. */
+  #adoptHeaders(headers?: Headers): boolean {
+    const value = headers?.get('X-Gregale-Sandbox-Token');
+    const expires = Date.parse(headers?.get('X-Gregale-Sandbox-Token-Expires-At') ?? '');
+    if (!value || Number.isNaN(expires)) return false;
+    this.#token = { value, expires };
+    return true;
   }
 
   async #json<T>(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<T> {
@@ -778,6 +819,19 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
   }
 
+  /**
+   * This session's browser recording, for a session created with record:
+   * its segments and the replay page (playerUrl, relative to the API base).
+   */
+  async recording(): Promise<GregaleBrowserRecording> {
+    return browserRecording(await this.#api.control<BrowserRecordingView>('GET', `/v1/sandboxes/${this.sandboxId}/recording`));
+  }
+
+  /** The recording's events in order, each action joined to its result. */
+  async recordingTimeline(): Promise<{ events: GregaleRecordingEvent[] }> {
+    return await this.#api.control<{ events: GregaleRecordingEvent[] }>('GET', `/v1/sandboxes/${this.sandboxId}/recording/timeline`);
+  }
+
   // ---- ports -----------------------------------------------------------
 
   /**
@@ -803,6 +857,32 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       headers: view.preview_token ? { Authorization: `Bearer ${view.preview_token}` } : {},
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gregale only: a short-lived signed URL that reads (`op: 'read'`, the
+   * default) or writes (`op: 'write'`) one file inside /workspace with no API
+   * key or session token, for a browser, a CI job or an end user
+   * (ADR-20261027090013 item 15). GET a read link; PUT the bytes, or POST
+   * them raw or as a form's file, to a write link. `expiresInS` defaults to
+   * 900 and is at most 86,400. A link stops working when the session ends;
+   * a request on it resumes a paused persistent session. The URL carries
+   * its token, so it is never kept in the session's state.
+   */
+  async fileLink(path: string, options: { op?: 'read' | 'write'; expiresInS?: number } = {}): Promise<GregaleFileLink> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new SandboxError(`a file link reaches one file inside ${WORKSPACE_ROOT}; ${path} is not one`, 'workspace_read_not_found', { path });
+    }
+    const view = await this.#api.control<{ path: string; op: 'read' | 'write'; url: string; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/file-links`,
+      { json: { path: rel, op: options.op, expires_in_s: options.expiresInS } },
+    );
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    const url = view.url.startsWith('/') ? `${this.#api.apiBase.replace(/\/+$/, '')}${view.url}` : view.url;
+    return { url, path: view.path, op: view.op, expiresAt: view.expires_at };
   }
 
   /**
