@@ -2399,6 +2399,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/webhooks/{id}":                                                   "GetAppWebhook",
 	"PATCH /v1/apps/{slug}/webhooks/{id}":                                                 "UpdateAppWebhook",
 	"DELETE /v1/apps/{slug}/webhooks/{id}":                                                "DeleteAppWebhook",
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":                                 "TestAppWebhookDataChange", // ADR-20261130140000 sample data_api.change delivery
+	"GET /v1/apps/{slug}/data-api/mcp":                                                    "DataAPIMCPSettings",       // ADR-20261129150000 MCP data tools
+	"PUT /v1/apps/{slug}/data-api/mcp":                                                    "EnableDataAPIMCP",
+	"DELETE /v1/apps/{slug}/data-api/mcp":                                                 "DisableDataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
+	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
