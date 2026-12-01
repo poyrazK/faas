@@ -337,8 +337,8 @@ func TestProjectLocalImages_ThinUploadReusesTheServiceImageBase(t *testing.T) {
 			t.Fatalf("first apply %s: %s", service, b.Error)
 		}
 	}
-	apiBase := waitImageBase(t, e, "shop-api")
-	waitImageBase(t, e, "shop-web")
+	apiBase := waitImageBase(t, e, first["api"].Slug)
+	waitImageBase(t, e, first["web"].Slug)
 
 	apiV2, apiV2Digest := ociarchivetest.CanonicalLayers(t, "os", "runtime", "api v2")
 	// web's own base has no "os" layer, so a thin web archive built against
@@ -363,7 +363,7 @@ func TestProjectLocalImages_ThinUploadReusesTheServiceImageBase(t *testing.T) {
 	}
 	// The rebuilt api image becomes its next base.
 	deadline := time.Now().Add(10 * time.Second)
-	for waitImageBase(t, e, "shop-api").ManifestDigest != apiV2Digest {
+	for waitImageBase(t, e, first["api"].Slug).ManifestDigest != apiV2Digest {
 		if time.Now().After(deadline) {
 			t.Fatal("the rebuilt image did not replace the base")
 		}
