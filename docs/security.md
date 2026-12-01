@@ -317,7 +317,7 @@ the same places offer to switch it to block:
 
 ```
 gregale edge rule recipe apply inspect-attacks --app my-site
-gregale edge rule waf-review --app my-site
+gregale edge rule waf review --app my-site
 gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
 ```
 
