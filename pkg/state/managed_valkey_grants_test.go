@@ -46,9 +46,10 @@ func managedValkeyGrantsSuite(t *testing.T, store state.Store) {
 			t.Fatal(err)
 		}
 	}
-	grant("valkeygrants-web", "REDIS_URL", state.ManagedValkeyGrantSourceCLI)
-	grant("valkeygrants-web", "CACHE_URL", state.ManagedValkeyGrantSourceManifest) // the latest binding owns the row
-	grant("valkeygrants-worker", "QUEUE_URL", "")                                  // empty source is a hand binding
+	grant("valkeygrants-web", "REDIS_URL", state.ManagedValkeyGrantSourceManifest)
+	grant("valkeygrants-web", "CACHE_URL", state.ManagedValkeyGrantSourceManifest)    // a repeat records the new variable
+	grant("valkeygrants-worker", "QUEUE_URL", "")                                     // empty source is a hand binding
+	grant("valkeygrants-worker", "QUEUE_URL", state.ManagedValkeyGrantSourceManifest) // the manifest never takes a hand binding over
 
 	listed, err := grants.ListAccountManagedValkeyCacheGrants(ctx, f.accountID)
 	if err != nil {
@@ -70,10 +71,26 @@ func managedValkeyGrantsSuite(t *testing.T, store state.Store) {
 	if other, err := grants.ListAccountManagedValkeyCacheGrants(ctx, "00000000-0000-0000-0000-000000000001"); err != nil || len(other) != 0 {
 		t.Fatalf("another account's listing = %+v, %v", other, err)
 	}
+	perCache, err := grants.ListManagedValkeyCacheGrants(ctx, f.appID)
+	if err != nil || len(perCache) != 2 || perCache[0].AppSlug != "valkeygrants-web" || perCache[1].Source != state.ManagedValkeyGrantSourceCLI {
+		t.Fatalf("per-cache listing = %+v, %v", perCache, err)
+	}
+	if got, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); err != nil || got.EnvKey != "CACHE_URL" {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	// A hand binding takes a manifest one over.
+	grant("valkeygrants-web", "CACHE_URL", state.ManagedValkeyGrantSourceCLI)
+	if got, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); err != nil || got.Source != state.ManagedValkeyGrantSourceCLI {
+		t.Fatalf("after a hand rebind = %+v, %v", got, err)
+	}
+	grant("valkeygrants-web", "CACHE_URL", state.ManagedValkeyGrantSourceManifest)
 
 	revoked, err := grants.RevokeManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"])
-	if err != nil || revoked.EnvKey != "CACHE_URL" || revoked.Source != state.ManagedValkeyGrantSourceManifest {
-		t.Fatalf("revoke = %+v, %v; want CACHE_URL from the manifest", revoked, err)
+	if err != nil || revoked.EnvKey != "CACHE_URL" || revoked.Source != state.ManagedValkeyGrantSourceCLI {
+		t.Fatalf("revoke = %+v, %v; want the hand binding of CACHE_URL", revoked, err)
+	}
+	if _, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("get after revoke: %v, want ErrNotFound", err)
 	}
 	if _, err := grants.RevokeManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("second revoke: %v, want ErrNotFound", err)

@@ -97,13 +97,15 @@ func (s *server) getRedisCache(w http.ResponseWriter, r *http.Request, acct stat
 	response := redisCacheResponse(app, cache)
 	// `gregale redis cli` runs through a bound app; it picks the only one.
 	if grants, ok := s.store.(state.ManagedValkeyGrantStore); ok {
-		bound, err := grants.ListManagedValkeyCacheGrantees(r.Context(), app.ID)
+		rows, err := grants.ListManagedValkeyCacheGrants(r.Context(), app.ID)
 		if err != nil {
 			s.log.WarnContext(r.Context(), "apid: list managed cache bindings", "cache_app_id", app.ID, "err", err)
 		}
-		response.BoundApps = bound
+		for _, row := range rows {
+			response.BoundApps = append(response.BoundApps, row.AppSlug)
+			response.Bindings = append(response.Bindings, api.RedisCacheBindingInfo{App: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source})
+		}
 	}
-	response.Bindings = s.redisCacheBindings(r.Context(), acct)[app.ID]
 	response.Usage = s.redisCacheUsage(r.Context(), app.ID)
 	writeJSON(w, http.StatusOK, response)
 }
@@ -739,13 +741,15 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 		s.refuseRedisChange(w, r, cacheApp, problem, nil)
 		return
 	}
-	if problem := s.grantRedisCache(r.Context(), acct, cacheApp, target, req.EnvKey, req.Source); problem != nil {
-		s.refuseRedisChange(w, r, cacheApp, problem, nil)
-		return
-	}
+	// The variable first: a grant recorded for a bind that then failed
+	// would claim a variable and source the app never got.
 	limits := api.MustLimitsFor(acct.Plan)
 	if problem := s.sealAndPersist(r.Context(), acct, target, api.DefaultEnvScope, req.EnvKey,
 		api.ManagedValkeyURL(cacheApp.Slug), api.SecretClassPersistent, limits); problem != nil {
+		s.refuseRedisChange(w, r, cacheApp, problem, nil)
+		return
+	}
+	if problem := s.grantRedisCache(r.Context(), acct, cacheApp, target, req.EnvKey, req.Source); problem != nil {
 		s.refuseRedisChange(w, r, cacheApp, problem, nil)
 		return
 	}
@@ -871,17 +875,18 @@ func (s *server) unbindRedisCache(w http.ResponseWriter, r *http.Request, acct s
 	if !ok {
 		return
 	}
-	grant, err := grants.RevokeManagedValkeyCacheGrant(r.Context(), cacheApp.ID, target.ID)
+	grant, err := grants.GetManagedValkeyCacheGrant(r.Context(), cacheApp.ID, target.ID)
 	if errors.Is(err, state.ErrNotFound) {
-		s.refuseRedisChange(w, r, cacheApp, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found",
-			fmt.Sprintf("%s is not bound to Redis cache %s", target.Slug, cacheApp.Slug)), nil)
+		s.refuseRedisChange(w, r, cacheApp, errRedisNotBound(cacheApp, target), nil)
 		return
 	}
 	if err != nil {
-		s.refuseRedisChange(w, r, cacheApp, api.ErrCapacity("could not remove the cache binding"), err)
+		s.refuseRedisChange(w, r, cacheApp, api.ErrCapacity("could not read the cache binding"), err)
 		return
 	}
 	out := api.RedisCacheUnbinding{Cache: cacheApp.Slug, App: target.Slug}
+	// The variable goes first, while the binding is still listed: if this
+	// fails the grant stays, and a retry (or the next deploy) finds it.
 	if r.URL.Query().Get("unset_env") == "true" {
 		unset, problem := s.unsetRedisBindingVariable(r, acct, cacheApp, target, grant.EnvKey)
 		if problem != nil {
@@ -890,9 +895,18 @@ func (s *server) unbindRedisCache(w http.ResponseWriter, r *http.Request, acct s
 		}
 		out.EnvUnset = unset
 	}
+	if _, err := grants.RevokeManagedValkeyCacheGrant(r.Context(), cacheApp.ID, target.ID); err != nil && !errors.Is(err, state.ErrNotFound) {
+		s.refuseRedisChange(w, r, cacheApp, api.ErrCapacity("could not remove the cache binding"), err)
+		return
+	}
 	s.audit.Emit(r.Context(), "redis.unbound", &acct.ID, map[string]any{
 		"cache_app_id": cacheApp.ID, "app_id": target.ID, "source": grant.Source, "env_unset": out.EnvUnset})
 	writeJSON(w, http.StatusOK, out)
+}
+
+func errRedisNotBound(cacheApp, app state.App) *api.Problem {
+	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found",
+		fmt.Sprintf("%s is not bound to Redis cache %s", app.Slug, cacheApp.Slug))
 }
 
 // unsetRedisBindingVariable removes the sealed variable a binding set while
@@ -910,7 +924,7 @@ func (s *server) unsetRedisBindingVariable(r *http.Request, acct state.Account, 
 	}
 	if err != nil {
 		s.log.WarnContext(ctx, "apid: redis unbind: read variable", "app_id", app.ID, "err", err)
-		return "", api.ErrCapacity("unbound, but could not read the app's variable; remove it with gregale env unset " + key)
+		return "", api.ErrCapacity("could not read the app's variable; retry the unbind")
 	}
 	previewRemoval, removesPreviewCopy := s.pendingPRPreviewRemoval(ctx, app, api.DefaultEnvScope, key, true)
 	change := s.beginConfigChange(r, acct, app, api.DefaultEnvScope, "")
@@ -922,12 +936,12 @@ func (s *server) unsetRedisBindingVariable(r *http.Request, acct state.Account, 
 	if err != nil {
 		s.abandonConfigChange(ctx, change)
 		s.log.WarnContext(ctx, "apid: redis unbind: unset variable", "app_id", app.ID, "err", err)
-		return "", api.ErrCapacity("unbound, but could not remove the app's variable; remove it with gregale env unset " + key)
+		return "", api.ErrCapacity("could not remove the app's variable; retry the unbind")
 	}
 	s.finishConfigChange(ctx, change, state.ConfigSourceSecretDelete, key, true)
 	if err := s.afterSecretRevocation(ctx, acct, app, api.DefaultEnvScope, key, revocation.ID, previewRemoval, removesPreviewCopy); err != nil {
 		s.log.WarnContext(ctx, "apid: redis unbind: after unset", "app_id", app.ID, "err", err)
-		return "", api.ErrCapacity("unbound and variable removed, but its snapshots could not be invalidated; redeploy the app")
+		return "", api.ErrCapacity("variable removed, but the app's snapshots could not be invalidated; retry the unbind")
 	}
 	return key, nil
 }

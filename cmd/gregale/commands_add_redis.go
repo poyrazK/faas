@@ -114,8 +114,9 @@ func (o addRedisOptions) dependency(app string) gregalemanifest.CacheDependency 
 
 func addRedis(ctx context.Context, cwd string, opts addRedisOptions) (addRedisResult, error) {
 	result := addRedisResult{Cache: opts.cache, App: opts.app, EnvKey: opts.envKey, DryRun: opts.dryRun}
+	linked, _ := linkedAppSlug(cwd)
 	if !opts.noSave {
-		saved, err := saveManifestRedisEntry(cwd, opts)
+		saved, err := saveManifestRedisEntry(cwd, linked, opts)
 		if err != nil {
 			return result, err
 		}
@@ -135,11 +136,15 @@ func addRedis(ctx context.Context, cwd string, opts addRedisOptions) (addRedisRe
 	} else if err != nil {
 		return result, err
 	}
-	return bindAddRedis(ctx, client, opts, result)
+	// Only the checkout's own app deploys this gregale.yaml, so only its
+	// binding is the manifest's: a manifest binding on another app would be
+	// removed by that app's next deploy from its own checkout.
+	manifestOwned := !opts.noSave && linked != "" && linked == opts.app
+	return bindAddRedis(ctx, client, opts, manifestOwned, result)
 }
 
 // bindAddRedis creates the cache when missing and binds it to the app.
-func bindAddRedis(ctx context.Context, client *api.Client, opts addRedisOptions, result addRedisResult) (addRedisResult, error) {
+func bindAddRedis(ctx context.Context, client *api.Client, opts addRedisOptions, manifestOwned bool, result addRedisResult) (addRedisResult, error) {
 	if _, err := client.GetRedisCache(ctx, opts.cache); isNotFound(err) {
 		result.CacheCreated = true
 		if !opts.dryRun {
@@ -150,15 +155,15 @@ func bindAddRedis(ctx context.Context, client *api.Client, opts addRedisOptions,
 	} else if err != nil {
 		return result, err
 	}
-	source := api.RedisBindingSourceManifest
-	if opts.noSave {
-		source = api.RedisBindingSourceCLI
+	source := "" // a hand binding; sent only when it is the manifest's
+	if manifestOwned {
+		source = api.RedisBindingSourceManifest
 	}
 	result.Bound = true
 	if opts.dryRun {
 		return result, nil
 	}
-	if _, err := client.BindRedisCache(ctx, opts.cache, api.BindRedisCacheRequest{App: opts.app, EnvKey: opts.envKey, Source: source}); err != nil {
+	if err := bindRedisCacheCompat(ctx, client, opts.cache, api.BindRedisCacheRequest{App: opts.app, EnvKey: opts.envKey, Source: source}); err != nil {
 		return result, fmt.Errorf("bind Redis cache %s to %s: %w", opts.cache, opts.app, redisBindError(ctx, client, opts.cache, opts.app, err))
 	}
 	return result, nil
@@ -167,13 +172,13 @@ func bindAddRedis(ctx context.Context, client *api.Client, opts addRedisOptions,
 // saveManifestRedisEntry adds the caches: entry to the checkout's
 // gregale.yaml, creating the file when there is none. It returns the path,
 // or "" when the manifest already declares the cache for the app.
-func saveManifestRedisEntry(cwd string, opts addRedisOptions) (string, error) {
+func saveManifestRedisEntry(cwd, linked string, opts addRedisOptions) (string, error) {
 	edit, exists, err := manifestFileEdit(cwd, "gregale add redis edits gregale.yaml or gregale.yml; add the caches: entry to gregale.toml by hand, or rerun with --no-save")
 	if err != nil {
 		return "", err
 	}
 	entryApp := ""
-	if linked, linkErr := linkedAppSlug(cwd); linkErr == nil && linked != "" && opts.app != "" && linked != opts.app {
+	if linked != "" && opts.app != "" && linked != opts.app {
 		entryApp = opts.app
 	}
 	after, changed, err := mergeManifestRedisEntry(edit.before, opts.dependency(entryApp))
@@ -212,8 +217,16 @@ func mergeManifestRedisEntry(before []byte, entry gregalemanifest.CacheDependenc
 	}
 	if current, err := gregalemanifest.ParseBytes(before); err == nil && current != nil {
 		for _, existing := range current.Caches {
-			if strings.TrimSpace(existing.Cache) == entry.Cache && existing.App == entry.App {
+			if strings.TrimSpace(existing.Cache) != entry.Cache {
+				continue
+			}
+			// An entry without app: applies to every app deployed from here.
+			if existing.App == entry.App || existing.App == "" || entry.App == "" {
 				return before, false, nil
+			}
+			if existing.Create != nil {
+				// Another app's entry already creates it; create once.
+				entry.Create = nil
 			}
 		}
 	}

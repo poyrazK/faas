@@ -16,9 +16,13 @@ import (
 
 // fakeRedisManifestClient records what a deploy does to caches.
 type fakeRedisManifestClient struct {
-	caches []api.RedisCache
-	listed error
-	calls  []string
+	caches    []api.RedisCache
+	listed    error
+	createErr error
+	// oldAPID refuses `source` as an unknown field, like an apid from
+	// before binding sources.
+	oldAPID bool
+	calls   []string
 }
 
 func (f *fakeRedisManifestClient) ListRedisCaches(context.Context) (api.ListRedisCachesResponse, error) {
@@ -28,6 +32,9 @@ func (f *fakeRedisManifestClient) ListRedisCaches(context.Context) (api.ListRedi
 
 func (f *fakeRedisManifestClient) CreateRedisCache(_ context.Context, req api.CreateRedisCacheRequest) (api.RedisCache, error) {
 	f.calls = append(f.calls, "create "+req.Name)
+	if f.createErr != nil {
+		return api.RedisCache{}, f.createErr
+	}
 	memory := req.MemoryMB
 	if memory == 0 {
 		memory = api.ManagedValkeyDefaultMemoryMB
@@ -37,6 +44,9 @@ func (f *fakeRedisManifestClient) CreateRedisCache(_ context.Context, req api.Cr
 
 func (f *fakeRedisManifestClient) BindRedisCache(_ context.Context, name string, req api.BindRedisCacheRequest) (api.RedisCacheBinding, error) {
 	f.calls = append(f.calls, "bind "+name+" "+req.App+" "+req.EnvKey+" "+req.Source)
+	if f.oldAPID && req.Source != "" {
+		return api.RedisCacheBinding{}, &main.APIError{Problem: api.Problem{Status: 400, Code: "validation_failed", Detail: `json: unknown field "source"`}}
+	}
 	return api.RedisCacheBinding{Cache: name, App: req.App, EnvKey: req.EnvKey}, nil
 }
 
@@ -89,10 +99,16 @@ func TestDeployManifestRedisCaches(t *testing.T) {
 			wantCalls: []string{"list"},
 		},
 		{
-			name:      "a hand binding is taken over by the manifest",
+			name:      "a hand binding is left alone, never taken over",
 			manifest:  "caches:\n  - cache: sessions\n",
 			caches:    []api.RedisCache{{Name: "sessions", Bindings: []api.RedisCacheBindingInfo{manifestBinding("web", "REDIS_URL", "cli")}}},
-			wantCalls: []string{"list", "bind sessions web REDIS_URL manifest"},
+			wantCalls: []string{"list"},
+		},
+		{
+			name:      "a Compose binding under another variable is left alone",
+			manifest:  "caches:\n  - cache: sessions\n",
+			caches:    []api.RedisCache{{Name: "sessions", Bindings: []api.RedisCacheBindingInfo{manifestBinding("web", "CACHE_URL", "compose")}}},
+			wantCalls: []string{"list"},
 		},
 		{
 			name:     "a dropped manifest binding is removed, hand and other-app ones kept",
@@ -149,6 +165,32 @@ func TestDeployManifestRedisCaches(t *testing.T) {
 				t.Fatalf("calls = %q, want %q", client.calls, tt.wantCalls)
 			}
 		})
+	}
+}
+
+// A refused create fails the deploy before any binding is removed, so the
+// running app keeps its variables.
+func TestDeployManifestRedisCachesCreatesBeforePrune(t *testing.T) {
+	client := &fakeRedisManifestClient{
+		caches:    []api.RedisCache{{Name: "old", Bindings: []api.RedisCacheBindingInfo{manifestBinding("web", "REDIS_URL", "manifest")}}},
+		createErr: &main.APIError{Problem: api.Problem{Status: 409, Code: "managed_redis_limit", Title: "Cache limit"}},
+	}
+	err := main.DeployManifestRedisCaches(context.Background(), client, "web", writeManifest(t, "caches:\n  - cache: fresh\n    create: true\n"), "")
+	if err == nil || !slices.Equal(client.calls, []string{"list", "create fresh"}) {
+		t.Fatalf("err = %v calls = %q, want the create refused before any unbind", err, client.calls)
+	}
+}
+
+// Against an apid from before binding sources the bind is sent again
+// without `source`; it then counts as a hand binding.
+func TestDeployManifestRedisCachesOldAPID(t *testing.T) {
+	client := &fakeRedisManifestClient{oldAPID: true, caches: []api.RedisCache{{Name: "sessions"}}}
+	if err := main.DeployManifestRedisCaches(context.Background(), client, "web", writeManifest(t, "caches:\n  - cache: sessions\n"), ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"list", "bind sessions web REDIS_URL manifest", "bind sessions web REDIS_URL "}
+	if !slices.Equal(client.calls, want) {
+		t.Fatalf("calls = %q, want %q", client.calls, want)
 	}
 }
 
@@ -216,6 +258,16 @@ func TestMergeManifestRedisEntry(t *testing.T) {
 	fresh, changed, err := main.MergeManifestRedisEntry(nil, gregalemanifest.CacheDependency{Cache: "sessions", EnvironmentKey: "CACHE_URL", Create: &gregalemanifest.CacheCreate{MemoryMB: 64}})
 	if err != nil || !changed || string(fresh) != "caches:\n  - cache: sessions\n    env: CACHE_URL\n    create:\n      memory: 64\n" {
 		t.Fatalf("new gregale.yaml = %q, %v, %v", fresh, changed, err)
+	}
+	// An entry without app: already covers every app deployed from here.
+	if _, changed, err := main.MergeManifestRedisEntry([]byte("caches:\n  - cache: sessions\n"), gregalemanifest.CacheDependency{Cache: "sessions", App: "worker", Create: &gregalemanifest.CacheCreate{}}); err != nil || changed {
+		t.Fatalf("unscoped duplicate: changed = %v, %v", changed, err)
+	}
+	// Another app's entry creates the cache, so this one does not.
+	shared, changed, err := main.MergeManifestRedisEntry([]byte("caches:\n  - cache: shared\n    app: api\n    create: true\n"),
+		gregalemanifest.CacheDependency{Cache: "shared", App: "worker", Create: &gregalemanifest.CacheCreate{}})
+	if err != nil || !changed || !strings.HasSuffix(string(shared), "  - cache: shared\n    app: worker\n") {
+		t.Fatalf("shared cache: %q, %v, %v", shared, changed, err)
 	}
 	if _, _, err := main.MergeManifestRedisEntry([]byte("caches: sessions\n"), entry); err == nil {
 		t.Fatal("caches that is not a list was rewritten")

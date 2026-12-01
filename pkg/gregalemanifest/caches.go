@@ -96,8 +96,6 @@ func (m *Manifest) CachesFor(slug string) []CacheDependency {
 // validateCaches checks what the manifest can know; the API checks the
 // plan's cache count and memory ceiling at deploy time.
 func (m *Manifest) validateCaches() error {
-	targets := map[string]struct{}{}
-	bound := map[string]struct{}{}
 	created := map[string]struct{}{}
 	for i, dependency := range m.Caches {
 		name := strings.TrimSpace(dependency.Cache)
@@ -110,16 +108,19 @@ func (m *Manifest) validateCaches() error {
 		if problem := api.ValidateManagedValkeyBindingEnvKey(dependency.EffectiveEnvironmentKey()); problem != nil {
 			return fmt.Errorf("caches[%d]: env: %s", i, problem.Detail)
 		}
-		target := dependency.App + "\x00" + dependency.EffectiveEnvironmentKey()
-		if _, duplicate := targets[target]; duplicate {
-			return fmt.Errorf("caches[%d]: another cache already sets %s on this app", i, dependency.EffectiveEnvironmentKey())
+		// An entry without app: applies to every app, so it overlaps each
+		// named one.
+		for _, earlier := range m.Caches[:i] {
+			if earlier.App != "" && dependency.App != "" && earlier.App != dependency.App {
+				continue
+			}
+			if strings.TrimSpace(earlier.Cache) == name {
+				return fmt.Errorf("caches[%d]: cache %q is listed twice for one app; an app binds a cache under one variable", i, name)
+			}
+			if earlier.EffectiveEnvironmentKey() == dependency.EffectiveEnvironmentKey() {
+				return fmt.Errorf("caches[%d]: another cache already sets %s on this app", i, dependency.EffectiveEnvironmentKey())
+			}
 		}
-		targets[target] = struct{}{}
-		pair := dependency.App + "\x00" + name
-		if _, duplicate := bound[pair]; duplicate {
-			return fmt.Errorf("caches[%d]: cache %q is listed twice for this app; an app binds a cache under one variable", i, name)
-		}
-		bound[pair] = struct{}{}
 		if dependency.Create == nil {
 			continue
 		}

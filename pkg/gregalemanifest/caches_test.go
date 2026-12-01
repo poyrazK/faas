@@ -25,6 +25,8 @@ func TestCachesParseAndValidate(t *testing.T) {
 		{name: "system variable", yaml: "caches:\n  - cache: sessions\n    env: PATH\n", wantErr: "system or platform variable"},
 		{name: "same variable twice", yaml: "caches:\n  - cache: alpha\n  - cache: beta\n", wantErr: "already sets REDIS_URL"},
 		{name: "same cache twice", yaml: "caches:\n  - cache: alpha\n  - cache: alpha\n    env: OTHER_URL\n", wantErr: "listed twice"},
+		{name: "unscoped entry overlaps a named one", yaml: "caches:\n  - cache: alpha\n  - cache: alpha\n    app: web\n    env: OTHER_URL\n", wantErr: "listed twice"},
+		{name: "unscoped variable overlaps a named one", yaml: "caches:\n  - cache: alpha\n    app: web\n  - cache: beta\n", wantErr: "already sets REDIS_URL"},
 		{name: "create twice", yaml: "caches:\n  - cache: alpha\n    app: web\n    create: true\n  - cache: alpha\n    app: worker\n    create: true\n", wantErr: "declare create once"},
 	}
 	for _, tc := range cases {

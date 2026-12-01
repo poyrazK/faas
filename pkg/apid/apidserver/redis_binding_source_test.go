@@ -112,3 +112,23 @@ func TestRedisUnbindUnsetEnvKeepsAChangedVariable(t *testing.T) {
 		t.Fatalf("REDIS_URL (second's) after unbinding first: %v", err)
 	}
 }
+
+// gregale.yaml binding a cache the app already has by hand keeps it a hand
+// binding, so removing the entry later can never unbind it.
+func TestRedisManifestBindKeepsAHandBinding(t *testing.T) {
+	e := apidserver.SetupSecrets(t, api.PlanPro)
+	apidserver.MustSeedApp(t, e, "web")
+	if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: "sessions", MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, source := range []string{"", api.RedisBindingSourceManifest} {
+		if rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "web", Source: source}, nil); rec.Code != http.StatusOK {
+			t.Fatalf("bind (source %q): %d %s", source, rec.Code, rec.Body.String())
+		}
+	}
+	var got api.RedisCache
+	if rec := e.Do(t, "GET", "/v1/redis/sessions", nil, nil); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+		len(got.Bindings) != 1 || got.Bindings[0].Source != api.RedisBindingSourceCLI || !slices.Equal(got.BoundApps, []string{"web"}) {
+		t.Fatalf("get: %d %s, want one hand binding", rec.Code, rec.Body.String())
+	}
+}

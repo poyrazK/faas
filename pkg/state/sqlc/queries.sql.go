@@ -30504,6 +30504,28 @@ func (q *Queries) GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const getManagedValkeyCacheGrant = `-- name: GetManagedValkeyCacheGrant :one
+SELECT env_key, source FROM managed_valkey_cache_grants
+WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+`
+
+type GetManagedValkeyCacheGrantParams struct {
+	CacheAppID pgtype.UUID
+	AppID      pgtype.UUID
+}
+
+type GetManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, getManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i GetManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
+}
+
 const getNativeWorkflowRun = `-- name: GetNativeWorkflowRun :one
 SELECT id, app_id, workflow_name, status, current_step, input, output, definition_snapshot, scheduled_for, started_at, finished_at, last_error, created_at, updated_at, lease_until, operation_id, resume_count, cancelled_at, platform_tenant_id, create_idempotency_key, create_request_fingerprint, deployment_id FROM workflow_runs WHERE id=$1::uuid
 `
@@ -32251,7 +32273,8 @@ const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
 INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
 VALUES ($1::uuid, $2::uuid, $3::uuid,
         $4::text, $5::text)
-ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, source = EXCLUDED.source
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+    source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END
 `
 
 type GrantManagedValkeyCacheParams struct {
@@ -32262,8 +32285,10 @@ type GrantManagedValkeyCacheParams struct {
 	Source     string
 }
 
-// The latest binding owns the row: its variable and source replace the
-// earlier ones (ADR-20261116192126 amendment 3).
+// A repeat binding records its variable. A hand or Compose binding keeps
+// its source when gregale.yaml binds the same pair, so a deploy never takes
+// it over and never removes it later; a hand binding takes over a manifest
+// one (ADR-20261116192126 amendment 3).
 func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg GrantManagedValkeyCacheParams) error {
 	_, err := db.Exec(ctx, grantManagedValkeyCache,
 		arg.CacheAppID,
@@ -56058,6 +56083,42 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 			return nil, err
 		}
 		items = append(items, slug)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
+SELECT a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY a.slug
+`
+
+type ListManagedValkeyCacheGrantsRow struct {
+	AppSlug string
+	EnvKey  string
+	Source  string
+}
+
+// One cache's bindings to live apps.
+func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheGrants, cacheAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListManagedValkeyCacheGrantsRow
+		if err := rows.Scan(&i.AppSlug, &i.EnvKey, &i.Source); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
