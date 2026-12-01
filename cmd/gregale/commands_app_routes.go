@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -62,29 +63,30 @@ func cmdAppsRoutes(slug string, args []string) int {
 	return renderAppsRoutesText(osStdout, slug, resp)
 }
 
-// renderAppsRoutesText renders the AppRoutesResponse as a 2-column
-// SLUG/ROUTE table plus a `source:` chip + the cap_hit flag.
-//
-// Layout:
-//   - 1 header line ("Routes for <slug>")
-//   - N route rows (or a single "no routes" line if Routes is empty)
-//   - 1 footer line ("source: <source>" + " cap_hit: true|false")
-//
-// The cap_hit chip is rendered as a literal "true"/"false" string
-// rather than an emoji/symbol so the operator can pipe the output
-// through grep / awk without losing information. When source is
-// "unavailable" we suppress cap_hit (the gatewayd-internal dial
-// failed, so the cap state is unknown — see
-// cmd/apid/handlers_routes.go:147-152 for the unavailable path
-// shape and the comment at 181-184 explaining the omission).
+// renderAppsRoutesText prints the observed and retained routes with coverage.
 func renderAppsRoutesText(w io.Writer, slug string, resp api.AppRoutesResponse) int {
 	_, _ = fmt.Fprintf(w, "Routes for %s\n", slug)
 	if len(resp.Routes) == 0 {
-		_, _ = fmt.Fprintln(w, "  (no routes)")
+		if resp.Source == api.AppRoutesSourceUnavailable {
+			_, _ = fmt.Fprintln(w, "  (observations unavailable)")
+		} else {
+			_, _ = fmt.Fprintln(w, "  (no routes observed)")
+		}
 	} else {
+		retained := make(map[string]bool, len(resp.RetainedOnlyRoutes))
+		for _, route := range resp.RetainedOnlyRoutes {
+			retained[route] = true
+		}
 		for _, r := range resp.Routes {
+			if retained[r] {
+				_, _ = fmt.Fprintf(w, "  %s (retained)\n", r)
+				continue
+			}
 			_, _ = fmt.Fprintf(w, "  %s\n", r)
 		}
+	}
+	if resp.WindowStart != nil && resp.WindowEnd != nil {
+		_, _ = fmt.Fprintf(w, "observation window: %s to %s\n", resp.WindowStart.Format(time.RFC3339), resp.WindowEnd.Format(time.RFC3339))
 	}
 	if resp.Source == api.AppRoutesSourceUnavailable {
 		_, _ = fmt.Fprintf(w, "source: unavailable (collectors: %d/%d; cap_hit unknown)\n", resp.CollectorsHealthy, resp.CollectorsExpected)
@@ -92,9 +94,12 @@ func renderAppsRoutesText(w io.Writer, slug string, resp api.AppRoutesResponse) 
 		_, _ = fmt.Fprintf(w, "source: %s\n", resp.Source)
 		_, _ = fmt.Fprintf(w, "collectors: %d/%d\n", resp.CollectorsHealthy, resp.CollectorsExpected)
 		_, _ = fmt.Fprintf(w, "cap_hit: %t\n", resp.CapHit)
-		if resp.CapHit {
-			_, _ = fmt.Fprintln(w, "  (the app has hit the 50-route cap; additional routes are collapsing into __route_other__)")
-		}
+	}
+	if resp.ObservedCapHit || (resp.CapHit && !resp.RetainedCapHit) {
+		_, _ = fmt.Fprintln(w, "  (observed route inventory is truncated)")
+	}
+	if resp.RetainedCapHit {
+		_, _ = fmt.Fprintln(w, "  (retained route inventory is truncated)")
 	}
 	return 0
 }

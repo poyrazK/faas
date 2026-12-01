@@ -8,11 +8,28 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
+	"github.com/onebox-faas/faas/pkg/promql"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func TestAppRoutesCapRequiresActualTruncation(t *testing.T) {
+	for _, n := range []int{api.RouteMetricsPerAppCap - 1, api.RouteMetricsPerAppCap, api.RouteMetricsPerAppCap + 1} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			samples := []promql.VectorSample{{Labels: map[string]string{"node_id": "node", "route": observedRoutesOther}}}
+			for i := range n {
+				samples = append(samples, promql.VectorSample{Labels: map[string]string{"node_id": "node", "route": fmt.Sprintf("GET /route-%d", i)}})
+			}
+			routes, capHit := mergeObservedRouteSamples(samples, map[string]struct{}{"node": {}})
+			if capHit != (n > api.RouteMetricsPerAppCap) || len(routes) != min(n, api.RouteMetricsPerAppCap)+1 || routes[len(routes)-1] != observedRoutesOther {
+				t.Fatalf("%d input routes: got %v, cap_hit=%v", n, routes, capHit)
+			}
+		})
+	}
+}
 
 type vectorFixture struct {
 	Labels map[string]string
@@ -107,6 +124,9 @@ func TestAppRoutesFleetAggregateMoreThanTwoNodes(t *testing.T) {
 	}
 	if got.Source != api.AppRoutesSourceLive || got.CollectorsExpected != 3 || got.CollectorsHealthy != 3 {
 		t.Fatalf("fleet state=%+v", got)
+	}
+	if got.Coverage != "fleet_metrics" || got.WindowStart == nil || got.WindowEnd == nil || got.WindowEnd.Sub(*got.WindowStart) != 7*24*time.Hour {
+		t.Fatalf("fleet window=%+v", got)
 	}
 	wantRoutes := []string{"DELETE /from-node-c", "GET /from-node-a", "POST /from-node-b"}
 	if fmt.Sprint(got.Routes) != fmt.Sprint(wantRoutes) {

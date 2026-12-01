@@ -1,0 +1,202 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func cmdRoutesCompare(args []string) int {
+	flags, positional := splitArgsForFlags(args, "fail-on-regression")
+	fs := newFlagSet("routes compare", flag.ContinueOnError)
+	route := fs.String("route", "", "exact METHOD /path route label")
+	opts := api.RouteTrafficOptions{ComparePrevious: true}
+	fs.StringVar(&opts.Environment, "environment", "", "registered environment such as staging or production")
+	fs.StringVar(&opts.Scope, "scope", "", "default lane for a standalone app")
+	fs.StringVar(&opts.Since, "since", "24h", "lookback duration or RFC3339 start")
+	fs.StringVar(&opts.Until, "until", "", "RFC3339 window end")
+	baseline := fs.String("baseline", "", "baseline deployment UUID")
+	candidate := fs.String("candidate", "", "candidate deployment UUID")
+	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
+	opts.Method, opts.Path = strings.ToUpper(method), path
+	if len(positional) != 1 || !validCLISlug(positional[0]) || method == "" || !strings.HasPrefix(path, "/") {
+		PrintUsage(osStderr, "usage: gregale api route compare APP --route 'GET /path' [--environment ENV | --scope default] [--baseline ID --candidate ID [--fail-on-regression]] [--since 24h] [--until RFC3339]", "cli")
+		return 1
+	}
+	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
+		(opts.Environment != "" && !api.ValidProjectEnvironmentSlug(opts.Environment)) {
+		return printErr("Invalid route comparison scope", errors.New("use --environment with a registered environment slug or --scope default"))
+	}
+	releaseMode := *baseline != "" || *candidate != ""
+	if *failOnRegression && !releaseMode {
+		return printErr("Invalid route comparison", errors.New("--fail-on-regression requires --baseline and --candidate"))
+	}
+	if releaseMode && (!canonicalRouteHealthID(*baseline) || !canonicalRouteHealthID(*candidate) ||
+		*baseline == *candidate || (opts.Environment == "" && opts.Scope == "")) {
+		return printErr("Invalid release comparison", errors.New("provide two distinct deployment UUIDs and select --environment or --scope default"))
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), api.RouteCheckTimeout)
+	defer cancel()
+	if releaseMode {
+		return cmdRouteReleaseComparison(ctx, client, positional[0], api.RouteReleaseOptions{
+			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
+		}, *failOnRegression)
+	}
+	report, err := client.GetAppRouteTraffic(ctx, positional[0], opts)
+	if err != nil {
+		return printErr("Could not compare route traffic", err)
+	}
+	if err := validateRouteComparison(report, opts); err != nil {
+		return printErr("Invalid route comparison response", err)
+	}
+	if jsonOutput {
+		if report.TelemetryComplete == nil || !*report.TelemetryComplete {
+			report.Requests, report.ErrorRatePct, report.P95MS, report.LastObservedAt = nil, nil, nil, nil
+		}
+		previous := report.Previous
+		if previous.TelemetryComplete == nil || !*previous.TelemetryComplete {
+			previous.Requests, previous.ErrorRatePct, previous.P95MS = nil, nil, nil
+		}
+		return jsonOut(writeJSON(report))
+	}
+	renderRouteComparison(osStdout, positional[0], report)
+	return 0
+}
+
+func validateRouteComparison(report api.RouteTraffic, opts api.RouteTrafficOptions) error {
+	scope := opts.Environment
+	if scope == "" {
+		scope = opts.Scope
+	}
+	if report.AppID == "" || report.Scope != scope || report.Method != opts.Method || report.Path != opts.Path ||
+		(report.EnvironmentID != "") != (opts.Environment != "") {
+		return errors.New("response does not identify the requested route and scope")
+	}
+	previous := report.Previous
+	if previous == nil || report.From.IsZero() || !report.Until.After(report.From) || previous.From.IsZero() ||
+		!previous.Until.Equal(report.From) || previous.Until.Sub(previous.From) != report.Until.Sub(report.From) {
+		return errors.New("server did not return adjacent equal-length comparison windows")
+	}
+	return nil
+}
+
+func renderRouteComparison(w io.Writer, app string, report api.RouteTraffic) {
+	scope := report.Scope
+	if scope == "" {
+		scope = "all environments"
+	}
+	previous := report.Previous
+	_, _ = fmt.Fprintf(w, "%s %s on %s (%s)\n", report.Method, previewReportText(report.Path), app, scope)
+	_, _ = fmt.Fprintf(w, "Current   %s to %s\n", report.From.Format(time.RFC3339Nano), report.Until.Format(time.RFC3339Nano))
+	_, _ = fmt.Fprintf(w, "Previous  %s to %s\n\n", previous.From.Format(time.RFC3339Nano), previous.Until.Format(time.RFC3339Nano))
+	current := api.RouteTrafficWindow{TelemetryComplete: report.TelemetryComplete, Requests: report.Requests, ErrorRatePct: report.ErrorRatePct, P95MS: report.P95MS}
+	renderRouteComparisonTable(w, "Current", "Previous", current, *previous)
+}
+
+func renderRouteComparisonTable(w io.Writer, leftLabel, rightLabel string, left, right api.RouteTrafficWindow) {
+	table := tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
+	_, _ = fmt.Fprintf(table, "Metric\t%s\t%s\n", leftLabel, rightLabel)
+	leftKnown := left.TelemetryComplete != nil && *left.TelemetryComplete
+	rightKnown := right.TelemetryComplete != nil && *right.TelemetryComplete
+	_, _ = fmt.Fprintf(table, "Requests\t%s\t%s\n", comparisonMetric(leftKnown, left.Requests, "%d"), comparisonMetric(rightKnown, right.Requests, "%d"))
+	_, _ = fmt.Fprintf(table, "HTTP error rate\t%s\t%s\n", comparisonMetric(leftKnown, left.ErrorRatePct, "%.2f%%"), comparisonMetric(rightKnown, right.ErrorRatePct, "%.2f%%"))
+	_, _ = fmt.Fprintf(table, "p95 latency\t%s\t%s\n", comparisonMetric(leftKnown, left.P95MS, "%d ms"), comparisonMetric(rightKnown, right.P95MS, "%d ms"))
+	_ = table.Flush()
+	if !leftKnown || !rightKnown {
+		_, _ = fmt.Fprintln(w, "\nTelemetry coverage is unconfirmed for at least one window.")
+	}
+}
+
+func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, failOnRegression bool) int {
+	report, err := client.GetAppRouteReleases(ctx, slug, opts)
+	if err != nil {
+		return printErr("Could not compare releases", err)
+	}
+	scope := opts.Environment
+	if scope == "" {
+		scope = opts.Scope
+	}
+	pair := report.Comparison
+	if report.AppID == "" || report.Scope != scope || report.Method != opts.Method || report.Path != opts.Path ||
+		(report.EnvironmentID != "") != (opts.Environment != "") || pair == nil ||
+		pair.BaselineDeployment != opts.BaselineDeployment || pair.CandidateDeployment != opts.CandidateDeployment ||
+		report.From.IsZero() || !report.Until.After(report.From) ||
+		!pair.Baseline.From.Equal(report.From) || !pair.Baseline.Until.Equal(report.Until) ||
+		!pair.Candidate.From.Equal(report.From) || !pair.Candidate.Until.Equal(report.Until) {
+		return printErr("Invalid release comparison response", errors.New("response did not match the selected releases, route, scope and shared window"))
+	}
+	if jsonOutput {
+		if code := jsonOut(writeJSON(report)); code != 0 {
+			return code
+		}
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "%s %s on %s (%s)\n", report.Method, previewReportText(report.Path), slug, scope)
+		_, _ = fmt.Fprintf(osStdout, "Window    %s to %s\n", report.From.Format(time.RFC3339Nano), report.Until.Format(time.RFC3339Nano))
+		_, _ = fmt.Fprintf(osStdout, "Baseline  %s\nCandidate %s\n\n", pair.BaselineDeployment, pair.CandidateDeployment)
+		renderRouteComparisonTable(osStdout, "Baseline", "Candidate", pair.Baseline, pair.Candidate)
+		renderRouteReleaseVerdict(osStdout, pair.Verdict)
+	}
+	if failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
+		return 1
+	}
+	return 0
+}
+
+func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
+	if verdict == nil {
+		_, _ = fmt.Fprintln(w, "\nAdvisory verdict  Unknown (verdict unavailable)")
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nAdvisory verdict  %s (%s)\n", routeReleaseVerdictLabel(verdict.Status),
+		previewReportText(strings.ReplaceAll(verdict.Reason, "_", " ")))
+	if verdict.SharedMinutes > 0 {
+		_, _ = fmt.Fprintf(w, "%d shared settled minutes, %s baseline requests, %s candidate requests\n",
+			verdict.SharedMinutes, comparisonMetric(true, verdict.BaselineRequests, "%d"),
+			comparisonMetric(true, verdict.CandidateRequests, "%d"))
+	}
+	for _, signal := range verdict.Signals {
+		label, unit, deltaUnit := "p95 latency", " ms", " ms"
+		if signal.Metric == "server_error_rate_pct" {
+			label, unit, deltaUnit = "5xx error rate", "%", " pp"
+		}
+		format := "%.2f" + strings.ReplaceAll(unit, "%", "%%")
+		_, _ = fmt.Fprintf(w, "  %s  %s (budget %.2f%s, baseline %s, candidate %s, change %s, minimum %d per release)\n",
+			label, routeReleaseVerdictLabel(signal.Status), signal.Threshold, unit,
+			comparisonMetric(true, signal.Baseline, format),
+			comparisonMetric(true, signal.Candidate, format),
+			comparisonMetric(true, signal.Delta, "%+.2f"+deltaUnit), signal.MinimumRequests)
+	}
+}
+
+func routeReleaseVerdictLabel(status string) string {
+	switch status {
+	case "regressed":
+		return "Regressed"
+	case "within_policy":
+		return "Within policy"
+	default:
+		return "Unknown"
+	}
+}
+
+func comparisonMetric[T int64 | int32 | float64](known bool, value *T, format string) string {
+	if !known || value == nil {
+		return "Unknown"
+	}
+	return fmt.Sprintf(format, *value)
+}

@@ -5523,11 +5523,14 @@
         "/dashboard/apps/{}/discovered-routes",
         "/dashboard/apps/{}/routes",
         "/v1/apps/{}/discovered-routes",
-        "/v1/apps/{}/routes"
+        "/v1/apps/{}/routes",
+        "/v1/apps/{}/routes/traffic",
+        "/v1/apps/{}/routes/releases"
       ],
       "cli": [
         "app routes",
         "routes",
+        "routes compare",
         "routes insights"
       ]
     },

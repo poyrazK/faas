@@ -1,0 +1,104 @@
+package main_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestRoutesCompareCLIUsesScopedEndpoint(t *testing.T) {
+	known, missing := true, false
+	requests, partial := int64(0), int64(777)
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/demo/routes/traffic" ||
+			q.Get("compare") != "previous" || q.Get("environment") != "staging" || q.Get("scope") != "" ||
+			q.Get("method") != "GET" || q.Get("path") != "/orders/{id}" || q.Get("since") != "1h" {
+			t.Errorf("unexpected comparison request: %s %s", r.Method, r.URL)
+		}
+		main.WriteJSONTest(w, api.RouteTraffic{
+			AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging", Method: "GET", Path: "/orders/{id}",
+			From: from, Until: from.Add(time.Hour), TelemetryComplete: &known, Requests: &requests,
+			Previous: &api.RouteTrafficWindow{From: from.Add(-time.Hour), Until: from, TelemetryComplete: &missing, Requests: &partial},
+		})
+	}))
+	defer server.Close()
+	main.SetPreviewTestAuth(t)
+	t.Setenv("FAAS_API", server.URL)
+	var output bytes.Buffer
+	old := *main.OsStdout
+	*main.OsStdout = &output
+	t.Cleanup(func() { *main.OsStdout = old })
+	args := []string{"api", "route", "compare", "demo", "--route", "get /orders/{id}", "--environment", "staging", "--since", "1h"}
+	main.ResetJSONOut(t)
+	if code := main.Run(args); code != 0 {
+		t.Fatalf("exit %d: %s", code, &output)
+	}
+	text := output.String()
+	if !strings.Contains(text, "(staging)") || !strings.Contains(text, "Unknown") || strings.Contains(text, "777") ||
+		!strings.Contains(text, "2026-12-01T10:00:00Z") {
+		t.Fatalf("incomplete traffic was presented as measured: %s", text)
+	}
+	output.Reset()
+	if code := main.Run(append(args, "--json")); code != 0 {
+		t.Fatalf("JSON exit %d: %s", code, &output)
+	}
+	var report api.RouteTraffic
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil || report.Previous == nil || report.Previous.Requests != nil || report.Requests == nil || *report.Requests != 0 || report.Scope != "staging" {
+		t.Fatalf("missing comparison in JSON: %s", &output)
+	}
+}
+
+func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
+	const baseline = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	until := from.Add(time.Hour)
+	known := true
+	baseRequests, candidateRequests := int64(120), int64(10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/demo/routes/releases" ||
+			q.Get("baseline") != baseline || q.Get("candidate") != candidate || q.Get("environment") != "staging" ||
+			q.Get("method") != "GET" || q.Get("path") != "/orders" || q.Has("compare") {
+			t.Errorf("unexpected release request: %s %s", r.Method, r.URL)
+		}
+		main.WriteJSONTest(w, api.RouteReleaseTraffic{
+			AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging", Method: "GET", Path: "/orders", From: from, Until: until,
+			Comparison: &api.RouteReleaseComparison{BaselineDeployment: baseline, CandidateDeployment: candidate,
+				Baseline:  api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &baseRequests},
+				Candidate: api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &candidateRequests},
+				Verdict:   &api.RouteReleaseVerdict{Status: "regressed", Reason: "candidate_exceeds_budget_and_worsened", SharedMinutes: 2}},
+		})
+	}))
+	defer server.Close()
+	main.SetPreviewTestAuth(t)
+	t.Setenv("FAAS_API", server.URL)
+	var output bytes.Buffer
+	old := *main.OsStdout
+	*main.OsStdout = &output
+	t.Cleanup(func() { *main.OsStdout = old })
+	main.ResetJSONOut(t)
+	code := main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
+		"--baseline", baseline, "--candidate", candidate, "--json"})
+	var report api.RouteReleaseTraffic
+	if code != 0 || json.Unmarshal(output.Bytes(), &report) != nil || report.Comparison == nil ||
+		report.Comparison.Candidate.Requests == nil || *report.Comparison.Candidate.Requests != 10 || report.Scope != "staging" {
+		t.Fatalf("release comparison exit %d: %s", code, &output)
+	}
+	output.Reset()
+	code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
+		"--baseline", baseline, "--fail-on-regression", "--candidate", candidate, "--json"})
+	if code != 1 || json.Unmarshal(output.Bytes(), &report) != nil || report.Comparison == nil ||
+		report.Comparison.Verdict == nil || report.Comparison.Verdict.Status != "regressed" {
+		t.Fatalf("flag must preserve the payload and exit 1: %d %s", code, &output)
+	}
+}

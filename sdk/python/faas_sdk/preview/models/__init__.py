@@ -2660,6 +2660,9 @@ from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalytic
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
+from .get_app_route_releases_scope import GetAppRouteReleasesScope
+from .get_app_route_traffic_compare import GetAppRouteTrafficCompare
+from .get_app_route_traffic_scope import GetAppRouteTrafficScope
 from .get_app_routes_scope import GetAppRoutesScope
 from .get_app_slo_window import GetAppSLOWindow
 from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
@@ -6607,6 +6610,13 @@ from .route_regression_rollback_comparison import RouteRegressionRollbackCompari
 from .route_regression_rollback_reason import RouteRegressionRollbackReason
 from .route_regression_rollback_status import RouteRegressionRollbackStatus
 from .route_regression_snapshot import RouteRegressionSnapshot
+from .route_release_comparison import RouteReleaseComparison
+from .route_release_traffic import RouteReleaseTraffic
+from .route_release_verdict import RouteReleaseVerdict
+from .route_release_verdict_signal import RouteReleaseVerdictSignal
+from .route_release_verdict_signal_metric import RouteReleaseVerdictSignalMetric
+from .route_release_verdict_signal_status import RouteReleaseVerdictSignalStatus
+from .route_release_verdict_status import RouteReleaseVerdictStatus
 from .route_removal_approval import RouteRemovalApproval
 from .route_removal_approval_coverage import RouteRemovalApprovalCoverage
 from .route_removal_check import RouteRemovalCheck
@@ -6636,6 +6646,10 @@ from .route_splits_response import RouteSplitsResponse
 from .route_throttle_requirement import RouteThrottleRequirement
 from .route_throttle_requirement_key_by import RouteThrottleRequirementKeyBy
 from .route_throttle_requirement_missing_key_policy import RouteThrottleRequirementMissingKeyPolicy
+from .route_traffic import RouteTraffic
+from .route_traffic_release import RouteTrafficRelease
+from .route_traffic_release_marker_kind import RouteTrafficReleaseMarkerKind
+from .route_traffic_window import RouteTrafficWindow
 from .run_artifact_delivery import RunArtifactDelivery
 from .run_artifact_delivery_status import RunArtifactDeliveryStatus
 from .run_artifact_object import RunArtifactObject
@@ -10405,6 +10419,9 @@ __all__ = (
     "GetAppRequestAnalyticsTimeseriesMethod",
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
+    "GetAppRouteReleasesScope",
+    "GetAppRouteTrafficCompare",
+    "GetAppRouteTrafficScope",
     "GetAppRoutesScope",
     "GetAppSLOWindow",
     "GetAppsMetricsRange",
@@ -14108,6 +14125,13 @@ __all__ = (
     "RouteRegressionRollbackReason",
     "RouteRegressionRollbackStatus",
     "RouteRegressionSnapshot",
+    "RouteReleaseComparison",
+    "RouteReleaseTraffic",
+    "RouteReleaseVerdict",
+    "RouteReleaseVerdictSignal",
+    "RouteReleaseVerdictSignalMetric",
+    "RouteReleaseVerdictSignalStatus",
+    "RouteReleaseVerdictStatus",
     "RouteRemovalApproval",
     "RouteRemovalApprovalCoverage",
     "RouteRemovalCheck",
@@ -14137,6 +14161,10 @@ __all__ = (
     "RouteThrottleRequirement",
     "RouteThrottleRequirementKeyBy",
     "RouteThrottleRequirementMissingKeyPolicy",
+    "RouteTraffic",
+    "RouteTrafficRelease",
+    "RouteTrafficReleaseMarkerKind",
+    "RouteTrafficWindow",
     "RunArtifactDelivery",
     "RunArtifactDeliveryStatus",
     "RunArtifactObject",

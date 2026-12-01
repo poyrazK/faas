@@ -6,11 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routestatus"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // cmdRoutesStatus prints one row per route with every protection that applies
@@ -48,13 +50,21 @@ func cmdRoutesStatus(args []string) int {
 	return 0
 }
 
-// routeStatusDeployments picks the app's serving deployment (the live
-// default-scope deployment with the most traffic that is not mid-canary) and
-// any in-flight canary candidate.
+// routeStatusDeployments picks the stable deployment and canary from the
+// same production lane that the gateway uses.
 func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, candidate string) {
-	best := -1
+	var live []state.Deployment
 	for _, d := range deployments {
-		if d.Status != "live" || d.TrafficPercent <= 0 || d.Scope != "" && d.Scope != "default" {
+		if d.Status == string(state.DeployLive) {
+			live = append(live, state.Deployment{
+				ID: d.ID, Scope: d.Scope, TrafficPercent: d.TrafficPercent,
+				CanaryStep: d.CanaryStep, CanaryTotalSteps: d.CanaryTotalSteps,
+			})
+		}
+	}
+	best := -1
+	for _, d := range state.ProductionRoutingDeployments(live) {
+		if d.TrafficPercent <= 0 {
 			continue
 		}
 		if d.CanaryTotalSteps > 0 && d.CanaryStep < d.CanaryTotalSteps {
@@ -176,6 +186,17 @@ func renderRouteStatus(w io.Writer, s routestatus.Status) {
 	} else {
 		_, _ = fmt.Fprintf(w, "\nTraffic observed over %s (observed telemetry only)\n", s.Since)
 	}
+	if traffic := s.Traffic; traffic != nil {
+		if traffic.From != "" && traffic.Until != "" {
+			_, _ = fmt.Fprintf(w, "Observation window: %s to %s\n", traffic.From, traffic.Until)
+		}
+		if traffic.WindowClamped {
+			_, _ = fmt.Fprintln(w, "The requested traffic window was shortened by retention.")
+		}
+		if traffic.RoutesTruncated {
+			_, _ = fmt.Fprintf(w, "Traffic data is limited to %d routes. Missing counts are unknown.\n", traffic.RoutesLimit)
+		}
+	}
 	_, _ = fmt.Fprintf(w, "%d routes · %d protected · %d with automatic rollback · %d with traffic but no protection\n\n", s.Summary.Routes, s.Summary.Protected, s.Summary.Rollback, s.Summary.Unprotected)
 	if len(s.Routes) == 0 {
 		_, _ = fmt.Fprintln(w, "No routes observed, captured or configured yet.")
@@ -191,7 +212,11 @@ func renderRouteStatus(w io.Writer, s routestatus.Status) {
 			if gaps == "" {
 				gaps = "-"
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", r.Method, previewReportText(r.Path), r.Tenants, r.Requests, routeStatusCanary(r.Canary), routeStatusProduction(r.Production), contract, gaps)
+			tenants, requests := "unknown", "unknown"
+			if r.TrafficKnown {
+				tenants, requests = strconv.FormatInt(r.Tenants, 10), strconv.FormatInt(r.Requests, 10)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Method, previewReportText(r.Path), tenants, requests, routeStatusCanary(r.Canary), routeStatusProduction(r.Production), contract, gaps)
 		}
 		_ = tw.Flush()
 	}

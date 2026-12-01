@@ -1,11 +1,118 @@
 -- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (t.method || ' ' || t.route)::text AS route
+SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
+  THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
 FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
 JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
 WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
 AND d.scope=sqlc.arg(scope) AND t.received_at>=sqlc.arg(since) AND t.received_at<=sqlc.arg(until)
-AND t.route<>'' AND t.method<>''
+AND t.route NOT IN ('', '__route_other__', t.method || ' __route_other__') AND t.method<>''
 ORDER BY route LIMIT sqlc.arg(row_limit);
+
+-- name: ReadRouteTraffic :one
+-- Counts are weighted by collapsed telemetry rows, as in request analytics.
+WITH route_rows AS (
+  SELECT t.latency_ms, t.count, t.status, t.received_at,
+         CASE WHEN sqlc.arg(scope)::text='' THEN true
+              WHEN d.id IS NULL THEN NULL
+              WHEN d.scope<>sqlc.arg(scope)::text THEN false
+              WHEN d.scope='default' THEN true
+              WHEN EXISTS (
+                SELECT 1 FROM project_environment_workload_deployment_specs ds
+                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+                AND spec.environment_id=nullif(sqlc.arg(environment_id)::text,'')::uuid
+              ) THEN true
+              ELSE NULL END AS in_scope
+  FROM request_telemetry t
+  LEFT JOIN deployments d ON sqlc.arg(scope)::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
+  WHERE t.account_id=sqlc.arg(account_id) AND t.app_id=sqlc.arg(app_id)
+  AND (sqlc.narg(deployment_id)::uuid IS NULL OR t.deployment_id=sqlc.narg(deployment_id)::uuid OR t.deployment_id IS NULL)
+  AND t.method=sqlc.arg(method)::text
+  AND t.route IN (sqlc.arg(path)::text, t.method || ' ' || sqlc.arg(path)::text)
+  AND t.received_at>=sqlc.arg(window_from) AND t.received_at<sqlc.arg(window_until)
+), latencies AS (
+  SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope),0)::bigint AS requests,
+         sum(count) FILTER (WHERE in_scope AND status >= 400)::bigint AS errors,
+         max(received_at) FILTER (WHERE in_scope) AS last_received,
+         bool_or(in_scope IS NULL) AS ambiguous_scope
+  FROM route_rows GROUP BY latency_ms
+), ranked AS (
+  SELECT *, sum(requests) OVER (ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER () AS total
+  FROM latencies
+)
+SELECT coalesce(sum(requests),0)::bigint AS requests,
+       coalesce(sum(errors),0)::bigint AS error_requests,
+       coalesce(min(latency_ms) FILTER (WHERE requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
+       max(last_received)::timestamptz AS last_observed_at,
+       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope
+FROM ranked;
+
+-- name: ListRouteTrafficReleases :many
+WITH releases AS (
+  SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
+         d.created_at, coalesce(d.rollout_started_at, d.promoted_at, d.created_at)::timestamptz AS marker_at,
+         (CASE WHEN d.rollout_started_at IS NOT NULL THEN 'rollout_started'
+               WHEN d.promoted_at IS NOT NULL THEN 'promoted' ELSE 'created' END)::text AS marker_kind,
+         (d.id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid)) AS selected
+  FROM deployments d JOIN apps a ON a.id=d.app_id
+  WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid AND a.status<>'deleted'
+  AND d.deleted_at IS NULL
+  AND (d.status IN ('live', 'superseded') OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
+  AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
+  AND (d.scope='default' OR EXISTS (
+    SELECT 1 FROM project_environment_workload_deployment_specs ds
+    JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
+    WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
+    AND spec.environment_id=sqlc.arg(environment_id)::uuid
+  ))
+)
+SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
+FROM releases
+WHERE selected OR marker_at<sqlc.arg(window_until)::timestamptz OR (status='live' AND traffic_percent>0)
+ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+LIMIT 51;
+
+-- name: ReadRouteReleaseOverlap :many
+-- Build the verdict from complete UTC minutes in which both cohorts had
+-- attributed requests. The staged raw slice also detects unassigned traffic.
+WITH exact AS (
+  SELECT t.deployment_id, t.latency_ms, t.status, t.count,
+         date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
+  FROM request_telemetry t
+  WHERE t.account_id=sqlc.arg(account_id)::uuid AND t.app_id=sqlc.arg(app_id)::uuid
+    AND (t.deployment_id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid) OR t.deployment_id IS NULL)
+    AND t.method=sqlc.arg(method)::text
+    AND t.route IN (sqlc.arg(path)::text, t.method || ' ' || sqlc.arg(path)::text)
+    AND t.received_at>=sqlc.arg(window_from)::timestamptz
+    AND t.received_at<sqlc.arg(window_until)::timestamptz AND t.count>0
+), attributed AS (
+  SELECT e.* FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=sqlc.arg(app_id)::uuid
+  WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
+    AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
+), shared AS (
+  SELECT bucket FROM attributed GROUP BY bucket HAVING count(DISTINCT deployment_id)=2
+), latencies AS (
+  SELECT a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
+         coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
+  FROM attributed a JOIN shared USING (bucket)
+  GROUP BY a.deployment_id,a.latency_ms
+), ranked AS (
+  SELECT *, sum(requests) OVER (PARTITION BY deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER (PARTITION BY deployment_id) AS total
+  FROM latencies
+), coverage AS (
+  SELECT count(*)::bigint AS shared_minutes, min(bucket)::timestamptz AS shared_from,
+         (max(bucket) + interval '1 minute')::timestamptz AS shared_until,
+         EXISTS (SELECT 1 FROM exact JOIN shared USING (bucket) WHERE deployment_id IS NULL) AS unattributed
+  FROM shared
+)
+SELECT deployment_id::text AS deployment_id,
+       sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
+       min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
+       shared_minutes,shared_from,shared_until,unattributed
+FROM ranked CROSS JOIN coverage
+GROUP BY deployment_id,shared_minutes,shared_from,shared_until,unattributed;
 
 -- name: ListScopedPendingRollbacks :many
 SELECT r.receipt FROM deployment_rollback_operations r JOIN apps a ON a.id=r.app_id

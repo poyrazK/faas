@@ -29550,7 +29550,7 @@ paths:
       - name: environment
         in: query
         schema: { type: string }
-        description: Registered named environment; mutually exclusive with scope.
+        description: Registered named environment. Production follows the serving production lane, including the legacy default lane when it still serves. Mutually exclusive with scope.
       - name: scope
         in: query
         schema: { type: string, enum: [default] }
@@ -29562,15 +29562,12 @@ paths:
       summary: Per-route breakdown for opt-in apps.
       description: |
         Returns the `routes` array of the per-app metrics surface.
-        Production reads the fleet Prometheus aggregate; single-box
-        development may use the gateway loopback listener.
-        The array is empty when `route_metrics_enabled` is false
-        on the app (the gateway handler returns 200 + empty
-        rows rather than 404 — the customer-facing "feature off"
-        state is not a 404). Labels use declared templates when available,
-        otherwise common numeric/UUID/long-hex segments become `{id}`.
-        Unrecognized slug segments remain literal, and `__route_other__`
-        marks the per-app metrics cardinality overflow.
+        Without a selector, reads the app-wide fleet Prometheus aggregate
+        and merges retained discoveries. Single-box development may use
+        the gateway loopback snapshot. Explicit selectors read deployment-
+        attributed history for the selected scope. Labels use declared
+        templates when available. Common numeric, UUID and long hex
+        segments otherwise become `{id}`.
       responses:
         '200':
           description: The per-route rows for the app.
@@ -29588,6 +29585,118 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/routes/traffic:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteTraffic
+      summary: Read settled traffic for one HTTP method and route.
+      description: Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Exact gateway route label without its method prefix.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Select the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: compare
+          in: query
+          description: Include the immediately preceding window of the same effective duration for this route and scope.
+          schema: { type: string, enum: [previous] }
+      responses:
+        '200':
+          description: Traffic and coverage for the effective window.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteTraffic'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/routes/releases:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleases
+      summary: List scoped release markers and compare exact route traffic by deployment.
+      description: Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Exact gateway route label without its method prefix.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Select the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: baseline
+          in: query
+          description: Baseline deployment UUID. Requires candidate.
+          schema: { type: string, format: uuid }
+        - name: candidate
+          in: query
+          description: Candidate deployment UUID. Requires baseline.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Release markers and any requested deployment comparison.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseTraffic'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/apps/{slug}/audit/requests:
     parameters:
@@ -138827,27 +138936,134 @@ components:
           type: object
           additionalProperties: true
 
+    RouteTraffic:
+      type: object
+      required: [app_id, method, path, from, until]
+      properties:
+        app_id: { type: string }
+        scope: { type: string }
+        environment_id: { type: string }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        telemetry_complete: { type: boolean }
+        telemetry_gaps:
+          type: array
+          items: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+        last_observed_at: { type: string, format: date-time }
+        previous:
+          $ref: '#/components/schemas/RouteTrafficWindow'
+
+    RouteTrafficWindow:
+      type: object
+      required: [from, until]
+      description: Half-open comparison window with independent coverage. The request count, error rate and p95 are omitted if the full window is unavailable.
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        telemetry_complete: { type: boolean }
+        telemetry_gaps:
+          type: array
+          items: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+
+    RouteTrafficRelease:
+      type: object
+      required: [deployment_id, status, marker_at, marker_kind]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        revision: { type: integer }
+        commit_sha: { type: string }
+        status: { type: string }
+        traffic_percent: { type: integer, minimum: 0, maximum: 100, description: Current configured weight for a live release. }
+        marker_at: { type: string, format: date-time }
+        marker_kind: { type: string, enum: [rollout_started, promoted, created] }
+
+    RouteReleaseComparison:
+      type: object
+      required: [baseline_deployment_id, candidate_deployment_id, baseline, candidate]
+      properties:
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        baseline: { $ref: '#/components/schemas/RouteTrafficWindow' }
+        candidate: { $ref: '#/components/schemas/RouteTrafficWindow' }
+        verdict: { $ref: '#/components/schemas/RouteReleaseVerdict' }
+
+    RouteReleaseVerdict:
+      type: object
+      description: Advisory assessment using the current configured route budget and complete observed minutes shared by both releases.
+      required: [status, reason, shared_minutes, signals]
+      properties:
+        status: { type: string, enum: [regressed, within_policy, unknown] }
+        reason: { type: string }
+        budget_source: { type: string }
+        budget_revision: { type: integer, format: int64 }
+        shared_minutes: { type: integer, format: int64, minimum: 0 }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        baseline_requests: { type: integer, format: int64, minimum: 0 }
+        candidate_requests: { type: integer, format: int64, minimum: 0 }
+        signals:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseVerdictSignal' }
+
+    RouteReleaseVerdictSignal:
+      type: object
+      description: For server errors the threshold and measured rates are percentages and the delta is in percentage points. Latency values are milliseconds.
+      required: [metric, status, reason, threshold, minimum_requests]
+      properties:
+        metric: { type: string, enum: [server_error_rate_pct, p95_ms] }
+        status: { type: string, enum: [regressed, within_policy, unknown] }
+        reason: { type: string }
+        threshold: { type: number }
+        minimum_requests: { type: integer, format: int64 }
+        baseline: { type: number }
+        candidate: { type: number }
+        delta: { type: number }
+
+    RouteReleaseTraffic:
+      type: object
+      required: [app_id, scope, method, path, from, until, minimum_requests, minimum_latency_requests, releases]
+      properties:
+        app_id: { type: string }
+        scope: { type: string }
+        environment_id: { type: string }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        minimum_requests: { type: integer, format: int64 }
+        minimum_latency_requests: { type: integer, format: int64 }
+        releases:
+          type: array
+          items: { $ref: '#/components/schemas/RouteTrafficRelease' }
+        releases_truncated: { type: boolean }
+        comparison: { $ref: '#/components/schemas/RouteReleaseComparison' }
+
     AppRoutesResponse:
       description: |
-        Fleet-wide per-route label snapshot. The control-plane
-        Prometheus instance aggregates every active, scrape-ready compute
-        gateway; collector counts distinguish complete, partial, and
-        unavailable observations from a healthy no-traffic result.
-        Each item is `"<METHOD> <PATH>"` (pre-edge-rule-rewrite) for
-        an admitted route, or the reserved `"__route_other__"` overflow
-        bucket label. The fleet union is bounded again at 50 distinct real
-        routes plus the reserved overflow bucket.
-
-        `cap_hit` is true when a compute collector emitted the overflow
-        bucket or the fleet union reached the 50-route bound. It is false
-        on `source: unavailable`, where cap state is unknown.
+        Bounded route inventory. With no selector, the app-wide response
+        combines fleet observations and retained discoveries. Scoped reads
+        use deployment-attributed history. Each route label is `"<METHOD> <PATH>"`
+        from before edge rewrites, or the reserved `"__route_other__"` bucket
+        for unclassified requests and routes beyond the observation limit.
+        Collector counts describe the fleet observations. When observations
+        are unavailable, retained routes may still be present.
       type: object
       required: [slug, routes, source, collectors_expected, collectors_healthy, cap_hit]
       properties:
         scope: { type: string }
         project_id: { type: string }
         environment_id: { type: string }
-        coverage: { type: string, description: Explicit scopes use deployment_attributed_history over the supplied observation window. }
+        coverage:
+          type: string
+          description: Source of the observation window, such as fleet_metrics, gateway_snapshot, or deployment_attributed_history.
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time }
         slug: {type: string, x-since: "2026-08", x-issue: "273"}
@@ -138857,6 +139073,10 @@ components:
           items: {type: string}
           x-since: "2026-08"
           x-issue: "273"
+        retained_only_routes:
+          type: array
+          items: { type: string }
+          description: Subset of routes supplied only by the durable discovery catalog.
         source:
           type: string
           enum: ["live", "partial", "unavailable"]
@@ -138880,9 +139100,13 @@ components:
           x-since: "2026-08"
           x-issue: "273"
           description: |
-            True when the fleet route union reaches `RouteMetricsPerAppCap`
-            (50) or a collector reports `__route_other__`. False on
-            `source: unavailable`, where cap state is unknown.
+            True when a route source is known to have been truncated.
+        observed_cap_hit:
+          type: boolean
+          description: The observed route inventory was truncated.
+        retained_cap_hit:
+          type: boolean
+          description: The durable discovery catalog was truncated.
 
     RequestAuditRecord:
       type: object

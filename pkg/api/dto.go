@@ -7313,23 +7313,24 @@ type RouteRow struct {
 // total bridge failure. Single-box development retains the loopback gateway
 // control endpoint when Prometheus is not configured.
 type AppRoutesResponse struct {
-	Scope              string     `json:"scope,omitempty"`
-	ProjectID          string     `json:"project_id,omitempty"`
-	EnvironmentID      string     `json:"environment_id,omitempty"`
-	Coverage           string     `json:"coverage,omitempty"`
-	WindowStart        *time.Time `json:"window_start,omitempty"`
-	WindowEnd          *time.Time `json:"window_end,omitempty"`
-	Slug               string     `json:"slug"`
-	AppID              string     `json:"app_id,omitempty"`
-	Routes             []string   `json:"routes"`
-	Source             string     `json:"source"`
-	CollectorsExpected int        `json:"collectors_expected"`
-	CollectorsHealthy  int        `json:"collectors_healthy"`
-	// CapHit is true when the fleet union reaches RouteMetricsPerAppCap. A
-	// __route_other__ series alone does not set it: that bucket also counts
-	// requests that ended without a route label. It is encoded false when
-	// Source is unavailable, where cap state is unknown.
-	CapHit bool `json:"cap_hit"`
+	Scope         string     `json:"scope,omitempty"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	EnvironmentID string     `json:"environment_id,omitempty"`
+	Coverage      string     `json:"coverage,omitempty"`
+	WindowStart   *time.Time `json:"window_start,omitempty"`
+	WindowEnd     *time.Time `json:"window_end,omitempty"`
+	Slug          string     `json:"slug"`
+	AppID         string     `json:"app_id,omitempty"`
+	Routes        []string   `json:"routes"`
+	// RetainedOnlyRoutes is the subset contributed only by the durable discovery catalog.
+	RetainedOnlyRoutes []string `json:"retained_only_routes,omitempty"`
+	Source             string   `json:"source"`
+	CollectorsExpected int      `json:"collectors_expected"`
+	CollectorsHealthy  int      `json:"collectors_healthy"`
+	// CapHit reports a known truncation in either source.
+	CapHit         bool `json:"cap_hit"`
+	ObservedCapHit bool `json:"observed_cap_hit,omitempty"`
+	RetainedCapHit bool `json:"retained_cap_hit,omitempty"`
 }
 
 // RequestAuditRecord is one exact, opt-in gateway observation returned by

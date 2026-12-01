@@ -209,6 +209,7 @@ import type { RoutePolicyPlanRequest } from '../models/RoutePolicyPlanRequest.js
 import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
 import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
+import type { RouteReleaseTraffic } from '../models/RouteReleaseTraffic.js';
 import type { RouteRemovalApproval } from '../models/RouteRemovalApproval.js';
 import type { RouteRemovalCheck } from '../models/RouteRemovalCheck.js';
 import type { RouteRemovalPolicy } from '../models/RouteRemovalPolicy.js';
@@ -216,6 +217,7 @@ import type { RouteRequirementsCheck } from '../models/RouteRequirementsCheck.js
 import type { RouteResourcesResponse } from '../models/RouteResourcesResponse.js';
 import type { RouteSplit } from '../models/RouteSplit.js';
 import type { RouteSplitsResponse } from '../models/RouteSplitsResponse.js';
+import type { RouteTraffic } from '../models/RouteTraffic.js';
 import type { RuntimeConfigRestartStatusResponse } from '../models/RuntimeConfigRestartStatusResponse.js';
 import type { RuntimePolicyStatusResponse } from '../models/RuntimePolicyStatusResponse.js';
 import type { SavedRouteRequirements } from '../models/SavedRouteRequirements.js';
@@ -4672,15 +4674,12 @@ export class AppsService {
   /**
    * Per-route breakdown for opt-in apps.
    * Returns the `routes` array of the per-app metrics surface.
-   * Production reads the fleet Prometheus aggregate; single-box
-   * development may use the gateway loopback listener.
-   * The array is empty when `route_metrics_enabled` is false
-   * on the app (the gateway handler returns 200 + empty
-   * rows rather than 404 — the customer-facing "feature off"
-   * state is not a 404). Labels use declared templates when available,
-   * otherwise common numeric/UUID/long-hex segments become `{id}`.
-   * Unrecognized slug segments remain literal, and `__route_other__`
-   * marks the per-app metrics cardinality overflow.
+   * Without a selector, reads the app-wide fleet Prometheus aggregate
+   * and merges retained discoveries. Single-box development may use
+   * the gateway loopback snapshot. Explicit selectors read deployment-
+   * attributed history for the selected scope. Labels use declared
+   * templates when available. Common numeric, UUID and long hex
+   * segments otherwise become `{id}`.
    *
    * @returns AppRoutesResponse The per-route rows for the app.
    * @throws ApiError
@@ -4695,7 +4694,7 @@ export class AppsService {
      */
     slug: string,
     /**
-     * Registered named environment; mutually exclusive with scope.
+     * Registered named environment. Production follows the serving production lane, including the legacy default lane when it still serves. Mutually exclusive with scope.
      */
     environment?: string,
     /**
@@ -4723,6 +4722,176 @@ export class AppsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read settled traffic for one HTTP method and route.
+   * Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Metrics are omitted when delivery coverage is unconfirmed or incomplete.
+   * @returns RouteTraffic Traffic and coverage for the effective window.
+   * @throws ApiError
+   */
+  public static getAppRouteTraffic({
+    slug,
+    method,
+    path,
+    since,
+    until,
+    environment,
+    scope,
+    compare,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    method: string,
+    /**
+     * Exact gateway route label without its method prefix.
+     */
+    path: string,
+    /**
+     * Lookback duration (default 24h) or RFC3339 timestamp.
+     */
+    since?: string,
+    /**
+     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     */
+    until?: string,
+    /**
+     * Registered environment slug. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Select the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+    /**
+     * Include the immediately preceding window of the same effective duration for this route and scope.
+     */
+    compare?: 'previous',
+  }): CancelablePromise<RouteTraffic> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/routes/traffic',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'since': since,
+        'until': until,
+        'environment': environment,
+        'scope': scope,
+        'compare': compare,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List scoped release markers and compare exact route traffic by deployment.
+   * Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. Error rate and p95 are omitted when their sample is too small.
+   * @returns RouteReleaseTraffic Release markers and any requested deployment comparison.
+   * @throws ApiError
+   */
+  public static getAppRouteReleases({
+    slug,
+    method,
+    path,
+    since,
+    until,
+    environment,
+    scope,
+    baseline,
+    candidate,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    method: string,
+    /**
+     * Exact gateway route label without its method prefix.
+     */
+    path: string,
+    /**
+     * Lookback duration (default 24h) or RFC3339 timestamp.
+     */
+    since?: string,
+    /**
+     * Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+     */
+    until?: string,
+    /**
+     * Registered environment slug. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Select the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+    /**
+     * Baseline deployment UUID. Requires candidate.
+     */
+    baseline?: string,
+    /**
+     * Candidate deployment UUID. Requires baseline.
+     */
+    candidate?: string,
+  }): CancelablePromise<RouteReleaseTraffic> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/routes/releases',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'since': since,
+        'until': until,
+        'environment': environment,
+        'scope': scope,
+        'baseline': baseline,
+        'candidate': candidate,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

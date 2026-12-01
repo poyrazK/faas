@@ -290,6 +290,16 @@ func parseRequestAnalyticsWindow(r *http.Request, now time.Time, retention time.
 }
 
 func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, defaultSince)
+	if err != nil {
+		return window, err
+	}
+	window.From, window.Until = analyticsrollup.AlignWindow(window.From, window.Until, window.AsOf, retention)
+	window.Since = window.Until.Sub(window.From)
+	return window, nil
+}
+
+func parseRequestAnalyticsWindowInput(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
 	now = now.UTC()
 	until := now
 	if raw := r.URL.Query().Get("until"); raw != "" {
@@ -329,7 +339,6 @@ func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, rete
 			windowClamped = true
 		}
 	}
-	from, until = analyticsrollup.AlignWindow(from, until, now, retention)
 	return requestAnalyticsWindow{
 		From:           from,
 		Until:          until,

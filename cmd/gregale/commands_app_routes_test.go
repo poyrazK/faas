@@ -67,7 +67,7 @@ func TestCmdAppsRoutes_CapHitTrueRendersOverflowHint(t *testing.T) {
 	if !strings.Contains(out, "cap_hit: true") {
 		t.Errorf("stdout missing cap_hit:true; got:\n%s", out)
 	}
-	if !strings.Contains(out, "hit the 50-route cap") {
+	if !strings.Contains(out, "observed route inventory is truncated") {
 		t.Errorf("stdout missing overflow hint; got:\n%s", out)
 	}
 	if !strings.Contains(out, "__route_other__") {
@@ -125,7 +125,7 @@ func TestCmdAppsRoutes_JSONShape(t *testing.T) {
 
 func TestCmdAppsRoutes_SourceUnavailable(t *testing.T) {
 	main.ResetJSONOut(t)
-	body := `{"slug":"demo","routes":[],"source":"unavailable"}`
+	body := `{"slug":"demo","routes":["GET /old"],"retained_only_routes":["GET /old"],"source":"unavailable","cap_hit":true,"retained_cap_hit":true,"window_start":"2026-10-01T12:00:00Z","window_end":"2026-10-08T12:00:00Z"}`
 	main.AuthedFakeAPI(t, body, http.StatusOK)
 	var buf bytes.Buffer
 	prev := (*main.OsStdout)
@@ -140,6 +140,11 @@ func TestCmdAppsRoutes_SourceUnavailable(t *testing.T) {
 	}
 	if !strings.Contains(out, "cap_hit unknown") {
 		t.Errorf("stdout missing cap_hit-unknown hint; got:\n%s", out)
+	}
+	for _, want := range []string{"GET /old (retained)", "retained route inventory is truncated", "observation window: 2026-10-01T12:00:00Z to 2026-10-08T12:00:00Z"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout missing %q; got:\n%s", want, out)
+		}
 	}
 }
 
