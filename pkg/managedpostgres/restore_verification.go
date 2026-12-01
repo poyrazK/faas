@@ -40,6 +40,39 @@ func (s *Service) recordRestoreVerification(ctx context.Context, database Databa
 	return store.RecordRestoreVerification(writeCtx, database, verification)
 }
 
+// confirmNewRestoreVerification runs, under the same lease, the inspection the
+// next pass would make once a pass has recorded a new verification of a
+// still-pending restore: the provider confirms the record (ADR-1259 decision
+// 3) and reports the target's readiness. A restore proven when its target
+// was already settled becomes ready in the pass that proved it instead of
+// after a quick-poll wait and another claim (prod 2026-12-01: ~0.8 s of a
+// branch copy). Anything but a confirmed ready observation of the same
+// target keeps the pending one, and the next pass proceeds as before.
+func (s *Service) confirmNewRestoreVerification(ctx context.Context, backend Backend, database Database, observed ObservedDatabase) ObservedDatabase {
+	inspector, ok := backend.Provider.(RestoreInspector)
+	if !ok || observed.Status != ProviderStatusPending || observed.RestoreVerification == nil ||
+		database.RestoreSourceResourceID == "" || database.ProviderResourceID == "" {
+		return observed
+	}
+	if _, ok := s.store.(RestoreVerificationStore); !ok {
+		return observed
+	}
+	verification := *observed.RestoreVerification
+	confirmed, err := inspector.InspectRestore(ctx, database.ProviderResourceID, RestoreRequest{
+		ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
+		Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
+		Verification: &verification,
+	})
+	if err != nil || confirmed.Status != ProviderStatusReady || confirmed.ProviderResourceID != database.ProviderResourceID {
+		return observed
+	}
+	confirmed.Spec = SpecForObservation(database.Spec, confirmed.Spec)
+	if validateCloneRestoreObservation(database, confirmed) != nil {
+		return observed
+	}
+	return confirmed
+}
+
 func sameRestoreVerification(a, b RestoreVerification) bool {
 	return a.ProviderResourceID == b.ProviderResourceID && a.SourceResourceID == b.SourceResourceID &&
 		a.PointInTime.Equal(b.PointInTime) && a.Evidence == b.Evidence

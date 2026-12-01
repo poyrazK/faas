@@ -17,6 +17,9 @@ type verifyingRestoreProvider struct {
 	foreign       bool
 	inspections   int
 	confirmations int
+	// proofPending makes a proving inspection report pending whatever the
+	// target's state, as Neon's adapter does.
+	proofPending bool
 }
 
 func (p *verifyingRestoreProvider) InspectRestore(ctx context.Context, id string, request RestoreRequest) (ObservedDatabase, error) {
@@ -43,6 +46,9 @@ func (p *verifyingRestoreProvider) InspectRestore(ctx context.Context, id string
 		point = point.Add(-time.Second)
 	}
 	observed.RestoreVerification = &RestoreVerification{ProviderResourceID: id, SourceResourceID: request.SourceResourceID, PointInTime: point, Evidence: "branch|parent|0/2"}
+	if p.proofPending {
+		observed.Status = ProviderStatusPending
+	}
 	return observed, nil
 }
 
@@ -91,10 +97,15 @@ func TestRestoreVerificationIsRecordedOnceThenConfirmed(t *testing.T) {
 			if err != nil || getErr != nil || recorded.Evidence != "branch|parent|0/2" || recorded.ProviderResourceID != target.ProviderResourceID {
 				t.Fatalf("verification not recorded: %v, %+v %v", err, recorded, getErr)
 			}
+			// The recording pass confirmed its new record once, under its
+			// lease; the target was still pending, so it stays pending.
+			if held, _ := store.Get(t.Context(), target.AccountID, target.ID); held.State != StateProvisioning || p.confirmations != 1 || p.inspections != 3 {
+				t.Fatalf("after recording: state=%s confirmations=%d inspections=%d", held.State, p.confirmations, p.inspections)
+			}
 
 			p.inspectStatus = ProviderStatusReady
 			result, err := reconcile()
-			if err != nil || result.State != StateReady || p.confirmations != 1 || p.inspections != 3 {
+			if err != nil || result.State != StateReady || p.confirmations != 2 || p.inspections != 4 {
 				t.Fatalf("confirmed restore: %+v %v confirmations=%d inspections=%d", result, err, p.confirmations, p.inspections)
 			}
 		})
@@ -160,5 +171,33 @@ func TestLineageRetryPollsBeforeBackingOff(t *testing.T) {
 		if got := lineageRetryDelay(15*time.Second, tc.attempt); got != tc.want {
 			t.Errorf("attempt %d: delay %s, want %s", tc.attempt, got, tc.want)
 		}
+	}
+}
+
+// Prod 2026-12-01: a branch copy proven when its target had already settled
+// still waited a quick poll and a second claim before it was ready. The pass
+// that records a new verification now confirms it at once.
+func TestRestoreProvenOnASettledTargetIsReadyInTheSamePass(t *testing.T) {
+	p := &verifyingRestoreProvider{fakeProvider: fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, inspectStatus: ProviderStatusReady}, proofPending: true}
+	store := NewMemoryStore()
+	s := testService(t, testRegistry(t, p, nil), store)
+	source, err := s.Create(t.Context(), CreateRequest{AccountID: "account", Name: "source", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.provisionStatus = ProviderStatusPending
+	target, err := s.Restore(t.Context(), RestoreDatabaseRequest{AccountID: "account", SourceDatabaseID: source.ID, Name: "target", PointInTime: source.CreatedAt})
+	if err != nil || target.State != StateProvisioning || target.ProviderResourceID == "" {
+		t.Fatalf("restore: %+v %v", target, err)
+	}
+	held, _ := store.Get(t.Context(), target.AccountID, target.ID)
+	now := held.RetryAt.Add(time.Second)
+	s.now = func() time.Time { return now }
+	result, err := s.Reconcile(t.Context(), target.AccountID, target.ID)
+	if err != nil || result.State != StateReady || p.inspections != 2 || p.confirmations != 1 {
+		t.Fatalf("proving pass: %+v %v inspections=%d confirmations=%d", result, err, p.inspections, p.confirmations)
+	}
+	if recorded, err := store.GetRestoreVerification(t.Context(), target.AccountID, target.ID); err != nil || recorded.Evidence != "branch|parent|0/2" {
+		t.Fatalf("verification not recorded before readiness: %+v %v", recorded, err)
 	}
 }
