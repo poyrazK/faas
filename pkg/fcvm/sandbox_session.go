@@ -310,7 +310,42 @@ const (
 // prewarmSandboxDesktop runs gregale-desktop prewarm in a capture's VM as
 // the session's user.
 func prewarmSandboxDesktop(ctx context.Context, dialer SandboxDialer, instance string) error {
-	return prewarmSandbox(ctx, dialer, instance, "desktop", []string{sandboxDesktopCmd, "prewarm"}, sandboxDesktopPrewarmTimeout)
+	if err := prewarmSandbox(ctx, dialer, instance, "desktop", []string{sandboxDesktopCmd, "prewarm"}, sandboxDesktopPrewarmTimeout); err != nil {
+		return err
+	}
+	if !desktopPrewarmDropCaches {
+		return nil
+	}
+	return dropSandboxCaches(ctx, dialer, instance)
+}
+
+// desktopPrewarmDropCaches drops the guest's page cache after the desktop's
+// prewarm (ADR-20261124075005 amendment 5): the restored desktop then reads
+// its files from the shared base drive, which every desktop on the node
+// keeps in the host's page cache, instead of faulting the prewarm's cached
+// copies in from the snapshot's memory file. A variable only so the warm
+// restore benchmark can compare both captures.
+var desktopPrewarmDropCaches = true
+
+// dropSandboxCaches syncs and drops the guest's clean page cache as root.
+func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := dialer.DialSandbox(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("fcvm: sandbox %s drop caches: %w", instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches"},
+		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: 20_000, MaxOutputBytes: 4096}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s drop caches: %w", instance, err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("fcvm: sandbox %s drop caches exited %d", instance, res.ExitCode)
+	}
+	return nil
 }
 
 // prewarmSandbox runs one prewarm command in a capture's VM with a plain

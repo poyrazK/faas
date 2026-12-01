@@ -1,6 +1,6 @@
 # ADR-20261124075005 · Sandbox desktops: a computer-use API and a live view
 
-- **Status:** proposed (owner decisions, 2026-11-24: scope "Agent API + live view", desktop "Xfce", stream "noVNC over x11vnc", plans "Pro and Scale"; then RAM minimum 1536 MB, a platform desktop drive shared by every account, and warm desktop snapshots captured prewarmed and stopped; 2026-11-29: the desktop is a shared base like the Ubuntu computer, replacing the image drive, amendment 2)
+- **Status:** proposed (owner decisions, 2026-11-24: scope "Agent API + live view", desktop "Xfce", stream "noVNC over x11vnc", plans "Pro and Scale"; then RAM minimum 1536 MB, a platform desktop drive shared by every account, and warm desktop snapshots captured prewarmed and stopped; 2026-11-29: the desktop is a shared base like the Ubuntu computer, replacing the image drive, amendment 2; 2026-12-01: warm desktops drop the guest's page cache and turn on, amendment 5)
 - **Date:** 2026-11-24
 - **Amends:** ADR-20261027090013 §1 (a fourth platform preset, `desktop`), §7 (new limits), §12 (an E2B Desktop shim).
 - **Builds on:** ADR-20261027090013 step 14 (preset `code-interpreter` boots a platform image), ADR-20261027090013 templates (start and ready commands), ADR-20261116182615 (browser sessions, private DevTools port), ADR-20261122132055 (persistent sessions, pause, fork), ADR-003 (untrusted code runs only in microVMs).
@@ -138,7 +138,7 @@ On that disk the warm restore is slower than the 5.1 s cold boot: the host copie
 | Warm restore to a ready desktop | 10.4–10.7 s | 4.5 s |
 | VM resident memory after the warm restore | 412–421 MB | 1,183 MB |
 
-On `/srv/fc` the warm desktop is no faster than a cold boot. The host restore is fast; the remaining 4 s is the guest starting the desktop after it (0.5 s in Docker after a prewarm). The page cache the prewarm leaves in the snapshot does not save the reads, because a restored guest faults those pages in from the memory file at about the cost of reading them from the drive, and it then holds them, hence the higher resident memory. So warm desktop snapshots stay off (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS` is not set where desktops run) until something changes this. Prefetching the snapshot's memory or a read-only drive (see Not yet) are candidates; capturing the running desktop is not (§3b).
+On `/srv/fc` the warm desktop is no faster than a cold boot. The host restore is fast; the remaining 4 s is the guest starting the desktop after it (0.5 s in Docker after a prewarm). The page cache the prewarm leaves in the snapshot does not save the reads, because a restored guest faults those pages in from the memory file at about the cost of reading them from the drive, and it then holds them, hence the higher resident memory. So warm desktop snapshots stay off (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS` is not set where desktops run) until something changes this (amendment 5 does). Prefetching the snapshot's memory or a read-only drive (see Not yet) are candidates; capturing the running desktop is not (§3b).
 
 The image is 1.75 GB (1.2 GB unpacked root). In Docker on the same host the desktop is ready in 0.9–1.6 s.
 
@@ -227,3 +227,23 @@ Stateless agents (ADR-20261030125501) get the computer-use loop as a platform to
 Rollout: the migrations first, then the desktop image with `gregale-desktop act`, then vmmd, schedd and agentd, then apid, which lists the tool behind the same `FAAS_SANDBOX_DESKTOP_BASE` switch. An older vmmd answers a desktop kind with its "kind must be" refusal, and an older image's gregale-desktop refuses `act` with a usage error, so a partial rollout fails each action rather than misrunning it.
 
 Measured 2026-12-01 on the EC2 nested-KVM test host (Firecracker 1.10, `TestMetalSandboxDesktop`, which now runs actions as vmmd builds them): one `act` task, command plus 200 ms settle plus the JPEG, takes 280–470 ms; a 1280x800 desktop screenshot is 23–25 KB, written mode 0600 in the workspace; leakcheck clean.
+
+
+## Amendment 5 (2026-12-01): warm desktops drop the guest's page cache, and turn on
+
+§3b's measurements kept warm desktop snapshots off: a warm restore was no faster than a cold boot. `TestMetalSandboxDesktopWarmRestoreBench` found why, and what changes it. On the EC2 nested-KVM test host (Firecracker 1.10, 2 vCPU, 2048 MB, gp3 at 125 MB/s), restore to a ready desktop at 1280x800:
+
+| Warm capture | Snapshot in the host's page cache | Snapshot evicted, base drive cached | VM resident (evicted) |
+|---|---:|---:|---:|
+| As in §3b (the prewarm's page cache kept) | 1.55–1.7 s | 4.3–5.8 s | 760–835 MB |
+| The guest's page cache dropped after the prewarm | 2.3–2.45 s | 3.1 s | 640–650 MB |
+| Cold boot | | 6–7.7 s | |
+
+The host's restore is 150–670 ms in every row. The rest is the guest starting the desktop. With §3b's capture the files the desktop reads are in the guest's page cache, about 470 MB of it, so the start faults those pages in from the snapshot's memory file: fast while the file is in the host's page cache, slower than a cold boot once it is not. ADR-225's prefetch does not cover it, since it records the working set at the resume, before the start command runs (about 50 MB here). Recording up to readiness would mean reading about 700 MB on every restore.
+
+1. **The capture drops the guest's page cache.** After `gregale-desktop prewarm`, vmmd runs `sync && echo 1 > /proc/sys/vm/drop_caches` as root in the capture's VM, before the snapshot. A restored desktop then reads its files from the desktop base drive, which every desktop on the node shares and so stays in the host's page cache, instead of from the snapshot. The worst case falls from 4.3–5.8 s to 3.1 s, the best case rises from 1.6 s to 2.4 s, and a desktop holds about 150–200 MB less. Nothing about the restored guest's processes changes: the prewarm still leaves none running, so §3b's argument for invariant 5 stands.
+2. **Warm desktops turn on.** Where desktops run, the operator sets `FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1` and adds the desktop's common shape to `FAAS_SCHEDD_SANDBOX_PREWARM`: `desktop:2048:2:web` (the default RAM, Pro and Scale's two vCPUs, and the network `gregale_desktop` asks for). A session restores a warm snapshot only of its exact shape, so another RAM, vCPU count or network mode cold-boots until its own first clean cold boot on the node is captured. A warm desktop capture holds 2 GB of reservation for about 25 s, within `SandboxPrewarmMaxResidencyPct` like every prewarm.
+
+Nested virtualization inflates both numbers, so they belong to this host. The comparison is what the decision rests on: on a native NVMe host the evicted case should shrink for both captures, and the amendment's capture still avoids holding the desktop's files twice. The numbers on a native host go into this ADR when the desktop's metal check runs there.
+
+Rollout: vmmd with the capture change, then the two schedd settings on the agent-run schedd that prewarms. Warm snapshots captured by an older vmmd still restore correctly; they are replaced as their slots are recaptured.

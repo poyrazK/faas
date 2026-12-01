@@ -106,9 +106,9 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 	}
 }
 
-// adr: 20261124075005 §3b, amendment 2 — a capture of the desktop base runs
-// gregale-desktop prewarm as the session's user; other bases' captures run
-// no prewarm.
+// adr: 20261124075005 §3b, amendments 2 and 5 — a capture of the desktop
+// base runs gregale-desktop prewarm as the session's user, then drops the
+// guest's page cache as root; other bases' captures run no prewarm.
 func TestCapturePrewarmsTheDesktop(t *testing.T) {
 	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
 	m := newTestManager(&fakeInputRunner{}, vmm)
@@ -118,12 +118,17 @@ func TestCapturePrewarmsTheDesktop(t *testing.T) {
 		t.Fatalf("prewarm: %v", err)
 	}
 	ops := vmm.ops()
-	if len(ops) != 1 || ops[0].Op != sandboxproto.OpExec || !slices.Equal(ops[0].Argv, []string{"/usr/local/bin/gregale-desktop", "prewarm"}) ||
+	if len(ops) != 2 || ops[0].Op != sandboxproto.OpExec || !slices.Equal(ops[0].Argv, []string{"/usr/local/bin/gregale-desktop", "prewarm"}) ||
 		ops[0].RunAs == sandboxproto.RunAsRoot {
-		t.Fatalf("desktop prewarm ran %+v; want one exec of gregale-desktop prewarm as the user", ops)
+		t.Fatalf("desktop prewarm ran %+v; want an exec of gregale-desktop prewarm as the user first", ops)
+	}
+	// Amendment 5: then the guest's page cache is dropped as root.
+	if ops[1].Op != sandboxproto.OpExec || ops[1].RunAs != sandboxproto.RunAsRoot ||
+		!slices.Equal(ops[1].Argv, []string{"/bin/sh", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches"}) {
+		t.Fatalf("after the prewarm ran %+v; want the guest's page cache dropped as root", ops[1])
 	}
 	wake.BaseKey = storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
-	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 1 {
+	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 2 {
 		t.Fatalf("an Ubuntu base capture prewarmed: %v %+v", err, vmm.ops())
 	}
 	vmm.exitCode = 1
