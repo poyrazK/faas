@@ -418,3 +418,22 @@ func TestApplicationResponseHostedAppAgentNeedsNoCLIOrAccountInventory(t *testin
 		t.Fatal("hosted app-bound agent did not receive application evidence")
 	}
 }
+
+func TestApplicationResponseWrongJSONDoesNotVerify(t *testing.T) {
+	f := newApplicationResponseFixture(t)
+	f.result.Body, f.result.BodyTruncated, f.result.HTTPStatus = `{"release":"wrong"}`, false, 200
+	backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	t.Cleanup(backend.Close)
+	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, AllowWrites: true, Toolsets: []string{ToolsetCore}}, "2026-07-28")
+	args := applicationResponseArguments()
+	args["expect_json"] = `{"release":"right"}`
+	out := callTool(t, ctx, cs, "gregale_verify_application_response", args, false)
+	if string(out["verified"]) != "false" || string(out["http_2xx"]) != "true" || string(out["content_check"]) != `"failed"` || string(out["public_access_verified"]) != "false" {
+		t.Fatalf("incorrect JSON counted as verified: %v", out)
+	}
+	args["expect_json"] = `{"release":"wrong"}`
+	out = callTool(t, ctx, cs, "gregale_verify_application_response", args, false)
+	if string(out["verified"]) != "true" || string(out["content_check"]) != `"passed"` {
+		t.Fatalf("expected JSON did not verify: %v", out)
+	}
+}

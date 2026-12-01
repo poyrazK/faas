@@ -112,6 +112,19 @@ func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployAr
 // planDirDeploy plans deploying dir as one app: a local project, or the
 // hosted bridge's sanitized copy of an upload (ADR-20261026195952).
 func (m *management) planDirDeploy(ctx context.Context, dir string, args planLocalDeployArgs) (any, error) {
+	account, err := m.client.Whoami(ctx)
+	if err != nil {
+		return nil, err
+	}
+	app, lookupErr := m.client.GetApp(ctx, args.App)
+	if lookupErr != nil && !notFound(lookupErr) {
+		return nil, lookupErr
+	}
+	if notFound(lookupErr) && !args.CreateOnly {
+		if err := firstDeployCapacity(account); err != nil {
+			return nil, err
+		}
+	}
 	fingerprint, files, size, err := fingerprintTree(dir)
 	if err != nil {
 		return nil, err
@@ -124,13 +137,8 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 		return nil, invalid("invalid_response", "the CLI returned no app plan; run `gregale deploy --plan` in the directory")
 	}
 	source := &localSourcePlan{Uploaded: args.uploaded, Path: dir, Fingerprint: fingerprint, Files: files, Bytes: size, CreateOnly: args.CreateOnly, Shape: json.RawMessage(bytes.TrimSpace(shape))}
-	account, err := m.client.Whoami(ctx)
-	if err != nil {
-		return nil, err
-	}
-	app, err := m.client.GetApp(ctx, args.App)
 	switch {
-	case notFound(err):
+	case notFound(lookupErr):
 		source.NewApp = true
 		effect := "Create app " + args.App + " and serve its first release."
 		if args.CreateOnly {
@@ -141,8 +149,6 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 			p.AgentBudget = m.previewDeploySettings(ctx, dir, args.App, true)
 		}
 		return m.savePlan(p)
-	case err != nil:
-		return nil, err
 	case args.CreateOnly:
 		return nil, invalid("app_exists", "app already exists; plan a deploy without create_only")
 	}
@@ -169,6 +175,18 @@ func (m *management) planDirDeploy(ctx context.Context, dir string, args planLoc
 	p.LocalSource, p.TrafficEffect = source, "Upload the directory and stage a new revision at 0% traffic. Explicit promotion sends 100% to it only if the original serving release is unchanged."
 	p.AgentBudget = budget
 	return m.savePlan(p)
+}
+
+// firstDeployCapacity uses the control plane's observed personal account
+// count and advertised limits. Organization keys may have a different quota
+// subject. This is advisory; the create/deploy path still enforces capacity.
+func firstDeployCapacity(account api.AccountResponse) error {
+	if account.KeyOrg != nil || account.KeyApp != nil || len(account.KeyProjects) != 0 || account.Limits.DeployedApps <= 0 || account.AppCount < account.Limits.DeployedApps {
+		return nil
+	}
+	p := api.ErrPlanLimitApps(api.Limits{Plan: api.Plan(account.Plan), DeployedApps: account.Limits.DeployedApps}, account.AppCount)
+	p.Hint = "Choose an existing app only if that is your intended target, or have the owner make capacity available before planning this new app again."
+	return &api.APIError{Problem: *p}
 }
 
 func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any, error) {

@@ -289,3 +289,45 @@ func TestSavedPlanInFlightGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestSavedPlanFirstDeployBeforeAppExists(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected mutation %s", r.Method)
+		}
+		if r.URL.Path != "/v1/account" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account", Plan: "free", AppCount: 1, Limits: api.AccountLimits{DeployedApps: 1}})
+	}))
+	t.Cleanup(backend.Close)
+	m := &management{
+		opts:   Options{APIBase: backend.URL, AllowWrites: true},
+		client: api.NewClient(backend.URL, testToken),
+		plans:  make(map[string]*releasePlan),
+	}
+	id := strings.Repeat("a", 64)
+	p := &releasePlan{ID: id, Action: "local_deploy", AccountID: "account", App: "alpha", Scope: api.DefaultEnvScope, APIBase: backend.URL,
+		ExpiresAt:   time.Now().Add(time.Minute),
+		LocalSource: &localSourcePlan{NewApp: true, Uploaded: true, Path: "must-not-expose", Fingerprint: "reviewed"},
+	}
+	m.plans[id] = p
+	args := getActionArgs{App: "alpha", PlanID: id}
+	review := savedAppReview(t, m, args)
+	if bytes.Contains(review.Plan, []byte("must-not-expose")) || !bytes.Contains(review.Plan, []byte("reviewed")) {
+		t.Fatalf("bad projection: %s", review.Plan)
+	}
+	if _, err := m.getSavedPlan(t.Context(), getActionArgs{App: "beta", PlanID: id}); err == nil {
+		t.Fatal("accepted wrong slug")
+	}
+	raw, err := m.checkPlan(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := raw.(*guardedRead).value.(*planCheck)
+	bytesOut, err := json.Marshal(got)
+	if err != nil || !bytes.Contains(bytesOut, []byte("plan_limit_apps")) {
+		t.Fatalf("expected quota blocker: %s, %v", bytesOut, err)
+	}
+}
