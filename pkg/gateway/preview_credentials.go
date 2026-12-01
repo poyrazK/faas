@@ -14,8 +14,10 @@ import (
 // and handing it on let the pull request's code read it. The request stays
 // marked as credentialed, so shared caches still bypass it.
 //
-// A verified consumer key is withheld the same way: on a preview it is
-// usually a production consumer's key (ADR-20261105090226).
+// A verified production consumer's key is withheld the same way
+// (ADR-20261105090226). A key minted on the preview itself, such as a
+// scenario test run's consumers, is the preview's own and reaches it as a
+// production app's consumer key reaches production.
 //
 // A preview whose Authorization no platform gate reads (an app's own scheme)
 // keeps it.
@@ -34,7 +36,7 @@ func withholdPreviewGateCredential(r *http.Request, app App) {
 		if !platformGateReadsAPIKey(app) || !api.ValidAPIKeyFormat(bearerTokenFromHeader(r.Header.Get("Authorization"))) {
 			return
 		}
-	} else if !platformGateReadsAuthorization(app) && authenticatedFrom(r.Context()).ConsumerKeyID == "" {
+	} else if !platformGateReadsAuthorization(app) && !authenticatedFrom(r.Context()).ProductionConsumer {
 		return
 	}
 	r.Header.Del("Authorization")
