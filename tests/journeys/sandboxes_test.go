@@ -496,6 +496,18 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 
 // close: closing ends the session and its token stops working.
 func (j *sandboxJourney) close(t *testing.T) {
+	// A slow run can outlast the plan's SandboxMaxLifetimeSec (an hour on
+	// Hobby): a session that expired at its own expires_at ended as it
+	// should, and only its token is left to check.
+	if v := j.view(t, j.id); v.State == "expired" {
+		at, err := time.Parse(time.RFC3339, v.ExpireAt)
+		if err != nil || time.Now().Before(at) {
+			t.Fatalf("the main session expired before its expires_at %q", v.ExpireAt)
+		}
+		t.Logf("the main session reached its lifetime (expires_at %s) before close_session; checking its token only", v.ExpireAt)
+		j.tokenStopped(t)
+		return
+	}
 	res := j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+j.id, nil, j.key)
 	if res.err != nil || res.status/100 != 2 {
 		t.Fatalf("close sandbox: %s", j.tg.redact(res.String()))
@@ -509,8 +521,13 @@ func (j *sandboxJourney) close(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+	j.tokenStopped(t)
+}
+
+// tokenStopped checks an ended session's token no longer runs commands.
+func (j *sandboxJourney) tokenStopped(t *testing.T) {
 	after := j.data(http.MethodPost, j.id, j.token, "/exec", nil, map[string]any{"cmd": []string{"true"}})
 	if after.err == nil && after.status == http.StatusOK {
-		t.Errorf("a closed session's token still runs commands")
+		t.Errorf("an ended session's token still runs commands")
 	}
 }

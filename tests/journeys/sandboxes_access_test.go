@@ -115,6 +115,11 @@ func (j *sandboxJourney) fileLinks(t *testing.T) {
 	j.mustRun(t, "", "printf link-ok > /workspace/link.txt")
 	read := j.fileLink(t, "link.txt", "read")
 	status, body := j.linkRequest(t, http.MethodGet, read, nil)
+	if status == http.StatusNotFound && problemCode([]byte(body)) == "" {
+		// Units release independently: apid signs links before the gateway
+		// serves them (a bare 404 is the mux's, not a refused link).
+		t.Skipf("this installation's gateway does not serve file links yet: %s", tail(body, 200))
+	}
 	if status != http.StatusOK || body != "link-ok" {
 		t.Errorf("read link = %d %q, want 200 link-ok", status, tail(body, 200))
 	}
@@ -349,7 +354,7 @@ func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, in
 		t.Skip("exposed ports are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
 	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax"):
 		j.skipLimitHeld(t, res.body, "public TCP ports", j.holdsTCPPort)
-	case res.status == http.StatusBadRequest && strings.Contains(string(res.body), "tcp"):
+	case res.status == http.StatusBadRequest && strings.Contains(string(res.body), "unknown field") && strings.Contains(string(res.body), "tcp"):
 		// An apid from before public TCP ports refuses the unknown field.
 		t.Skipf("this installation's apid has no public TCP ports: %s", tail(string(res.body), 300))
 	case res.status/100 != 2:
@@ -422,6 +427,9 @@ func problemLimit(body []byte) int64 {
 // not resume it) and reaches the session again after. It runs on its own
 // persistent session, skipping where those are off.
 func (j *sandboxJourney) implicitResume(t *testing.T) {
+	// The persistent check's session counts against SandboxPersistentMax
+	// until its close completes.
+	j.waitOwnPersistentEnded(t)
 	id := j.createPersistent(t)
 	token := j.waitReady(t, id)
 	j.mustRunIn(t, id, token, "echo kept > /workspace/kept.txt")
@@ -437,6 +445,12 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 		// Checked while paused and after the resume only once it worked.
 		addr = exposed
 	})
+	// The token from before the pause, read just before it so its 15
+	// minutes cover a slow pause and resume; a fresh token from the resume
+	// expires no later than it.
+	if v := j.persistentView(t, id); v.Token != "" {
+		token = v.Token
+	}
 	if res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/pause", map[string]any{}, j.key); res.err != nil || res.status/100 != 2 {
 		t.Fatalf("pause: %s", j.tg.redact(res.String()))
 	}

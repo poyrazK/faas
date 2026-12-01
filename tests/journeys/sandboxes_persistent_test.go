@@ -177,6 +177,23 @@ const leftoverListPages = 20
 // fill pages too).
 func (j *sandboxJourney) leftovers(t *testing.T, holds func(leftoverSession) bool) []string {
 	t.Helper()
+	return j.listSessions(t, func(s leftoverSession) bool {
+		run := s.Labels["e2ej"]
+		if run == "" || run == j.label {
+			return false
+		}
+		switch s.State {
+		case "closed", "expired", "failed":
+			return false
+		}
+		return holds(s)
+	})
+}
+
+// listSessions lists the account's sessions that keep accepts, reading
+// every page of the list.
+func (j *sandboxJourney) listSessions(t *testing.T, keep func(leftoverSession) bool) []string {
+	t.Helper()
 	var out []string
 	before := ""
 	for page := 0; page < leftoverListPages; page++ {
@@ -198,15 +215,7 @@ func (j *sandboxJourney) leftovers(t *testing.T, holds func(leftoverSession) boo
 			return out
 		}
 		for _, s := range list.Items {
-			run := s.Labels["e2ej"]
-			if run == "" || run == j.label {
-				continue
-			}
-			switch s.State {
-			case "closed", "expired", "failed":
-				continue
-			}
-			if holds(s) {
+			if keep(s) {
 				out = append(out, s.ID+" ("+s.State+")")
 			}
 		}
@@ -217,6 +226,33 @@ func (j *sandboxJourney) leftovers(t *testing.T, holds func(leftoverSession) boo
 	}
 	t.Logf("warning: stopped listing sessions after %d pages", leftoverListPages)
 	return out
+}
+
+// waitOwnPersistentEnded waits up to two minutes for this run's persistent
+// sessions to end, so a closing one does not hold SandboxPersistentMax.
+func (j *sandboxJourney) waitOwnPersistentEnded(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		live := j.listSessions(t, func(s leftoverSession) bool {
+			if s.Labels["e2ej"] != j.label || s.Kind != "persistent" || s.ID == j.id {
+				return false
+			}
+			switch s.State {
+			case "closed", "expired", "failed":
+				return false
+			}
+			return true
+		})
+		if len(live) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Logf("warning: this run's persistent sessions still live: %s", strings.Join(live, ", "))
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
 }
 
 // holdsTCPPort reports whether a session holds a public TCP port.
