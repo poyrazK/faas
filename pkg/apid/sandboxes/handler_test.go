@@ -47,6 +47,9 @@ type fakeStore struct {
 	// resumeRace, when set, moves the session on (as a concurrent resume
 	// or agentd would) before ResumeSandbox finds it no longer paused.
 	resumeRace func(*agentstore.Sandbox)
+	// resumeRaceAnswers answers the moved session with no error, as the
+	// Postgres store does for one already resuming or running.
+	resumeRaceAnswers bool
 	// snapshots are persisted workspaces, newest first.
 	snapshots []agentstore.SandboxSnapshot
 	// ports are exposed ports by session.
@@ -257,6 +260,9 @@ func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agen
 			return agentstore.Sandbox{}, err
 		}
 		f.resumeRace(&f.sessions[i])
+		if f.resumeRaceAnswers {
+			return f.sessions[i], nil
+		}
 		return f.sessions[i], agentstore.ErrSandboxNotPausable
 	}
 	return f.pauseOrResume(accountID, id, false)

@@ -79,6 +79,11 @@ func TestPrivatePreviewResumesAPausedSession(t *testing.T) {
 	if res.asks() != 2 {
 		t.Fatalf("the next request asked apid again (%d asks)", res.asks())
 	}
+	// A public port's request reaches the running VM too, not "paused".
+	if rec := f.do(t, host(8080, sandboxID), "/pub"); rec.Code != http.StatusOK {
+		t.Fatalf("public after the resume = %d: %s", rec.Code, rec.Body.String())
+	}
+	<-f.seen
 }
 
 // moved fixes a cached route to a VM the node no longer runs, as when the

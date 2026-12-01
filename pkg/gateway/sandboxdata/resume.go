@@ -131,6 +131,13 @@ func (h *Handler) resume(ctx context.Context, st *callState, old sandboxtoken.Cl
 			if !errors.Is(err, ErrResumeUnavailable) && h.Log != nil {
 				h.Log.Warn("sandboxdata: resume for a call", "sandbox_id", old.SandboxID, "err", err)
 			}
+			if unplaced && st.link != "" {
+				// A link's holder has no session token to read again: the
+				// link itself is what to retry.
+				st.w.Header().Set("Retry-After", "1")
+				return sandboxtoken.Claims{}, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox not ready",
+					"the session is not running yet; retry the link shortly")
+			}
 			if unplaced {
 				st.w.Header().Set("Retry-After", "1")
 				return sandboxtoken.Claims{}, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",

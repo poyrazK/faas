@@ -467,6 +467,11 @@ var sandboxStates = map[string]bool{agentstore.SandboxQueued: true, agentstore.S
 // live session; it ends with the session at the latest. A placed session's
 // token names its node and instance, and carries the plan's command caps.
 func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool) api.Sandbox {
+	return h.viewUntil(acct, sb, withToken, time.Time{})
+}
+
+// viewUntil is view with the token expiring by notAfter when it is set.
+func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
@@ -491,6 +496,9 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 	expires := now.Add(api.SandboxTokenTTLSec * time.Second)
 	if sb.ExpiresAt.Before(expires) {
 		expires = sb.ExpiresAt
+	}
+	if !notAfter.IsZero() && notAfter.Before(expires) {
+		expires = notAfter.UTC()
 	}
 	idx := acct.Plan.PlanIndex()
 	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,

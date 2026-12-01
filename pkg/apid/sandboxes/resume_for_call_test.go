@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,16 +34,19 @@ func persistentSession(t *testing.T, f *fixture) (api.Sandbox, *agentstore.Sandb
 	return sb, nil
 }
 
+// farExpiry is a presented token's expiry past any fresh token's.
+func farExpiry(f *fixture) time.Time { return f.now.Add(30 * 24 * time.Hour) }
+
 func TestResumeForCallResumesAPausedSession(t *testing.T) {
 	f := newFixture(t)
 	sb, s := persistentSession(t, f)
 	now := f.now
 	s.State, s.PausedAt = agentstore.SandboxPaused, &now
-	got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+	got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
 	if err != nil || got.State != agentstore.SandboxPaused || got.Token != "" || s.ResumeRequestedAt == nil {
 		t.Fatalf("ResumeForCall = %+v, %v; resume requested %v", got, err, s.ResumeRequestedAt)
 	}
-	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil {
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil {
 		t.Fatal(err)
 	}
 	resumes := 0
@@ -57,7 +61,7 @@ func TestResumeForCallResumesAPausedSession(t *testing.T) {
 
 	// Once it runs again the answer carries a token naming its new VM.
 	s.State, s.ResumeRequestedAt, s.NodeID, s.InstanceID = agentstore.SandboxReady, nil, "node-b", "vm-2"
-	got, err = f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+	got, err = f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
 	if err != nil || got.Token == "" || got.TokenExpiresAt.IsZero() || got.NodeID != "node-b" || got.InstanceID != "vm-2" {
 		t.Fatalf("ResumeForCall = %+v, %v", got, err)
 	}
@@ -76,20 +80,20 @@ func TestResumeForCallDoesNotLoopOnARefusedResume(t *testing.T) {
 	sb, s := persistentSession(t, f)
 	now := f.now
 	s.State, s.PausedAt = agentstore.SandboxPaused, &now
-	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
 		t.Fatalf("first ask: %v, requested %v", err, s.ResumeRequestedAt)
 	}
 	// agentd refuses without retry.
 	s.ResumeRequestedAt = nil
 	for range 5 {
 		f.now = f.now.Add(500 * time.Millisecond)
-		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
 		if err != nil || got.State != agentstore.SandboxPaused || s.ResumeRequestedAt != nil {
 			t.Fatalf("poll = %+v, %v; requested again %v", got, err, s.ResumeRequestedAt)
 		}
 	}
 	f.now = f.now.Add(time.Duration(api.SandboxResumeWaitSec) * time.Second)
-	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
 		t.Fatalf("after the window: %v, requested %v", err, s.ResumeRequestedAt)
 	}
 	resumes := 0
@@ -112,12 +116,12 @@ func TestResumeForCallRetriesAFailedWriteAndRefusesEveryAskOnFree(t *testing.T) 
 	now := f.now
 	s.State, s.PausedAt = agentstore.SandboxPaused, &now
 	f.store.resumeErr = errors.New("postgres blip")
-	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err == nil {
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err == nil {
 		t.Fatal("the failed write answered no error")
 	}
 	f.store.resumeErr = nil
 	f.now = f.now.Add(500 * time.Millisecond)
-	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
 		t.Fatalf("next poll: %v, requested %v", err, s.ResumeRequestedAt)
 	}
 
@@ -127,7 +131,7 @@ func TestResumeForCallRetriesAFailedWriteAndRefusesEveryAskOnFree(t *testing.T) 
 	free := state.Account{ID: account, Plan: api.PlanFree}
 	for i := range 3 {
 		g.now = g.now.Add(500 * time.Millisecond)
-		if _, err := g.h.ResumeForCall(context.Background(), free, gsb.ID); !errors.Is(err, sandboxes.ErrResumePlan) {
+		if _, err := g.h.ResumeForCall(context.Background(), free, gsb.ID, farExpiry(g)); !errors.Is(err, sandboxes.ErrResumePlan) {
 			t.Fatalf("ask %d on Free = %v, want ErrResumePlan", i, err)
 		}
 	}
@@ -162,7 +166,7 @@ func TestResumeForCallRefusals(t *testing.T) {
 			if tc.acct.ID != "" {
 				acct = tc.acct
 			}
-			if _, err := f.h.ResumeForCall(context.Background(), acct, sb.ID); !errors.Is(err, tc.want) {
+			if _, err := f.h.ResumeForCall(context.Background(), acct, sb.ID, farExpiry(f)); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 			if s.ResumeRequestedAt != nil {
@@ -175,7 +179,7 @@ func TestResumeForCallRefusals(t *testing.T) {
 func TestResumeForCallOfAStartingSessionAnswersItsState(t *testing.T) {
 	f := newFixture(t)
 	sb, _ := persistentSession(t, f)
-	got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+	got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
 	if err != nil || got.State != agentstore.SandboxQueued || got.Token != "" {
 		t.Fatalf("ResumeForCall = %+v, %v", got, err)
 	}
@@ -198,21 +202,76 @@ func TestResumeForCallRaceAnswersTheStateNow(t *testing.T) {
 		}, agentstore.SandboxReady, true, false},
 		{"closed", func(s *agentstore.Sandbox) { s.State = agentstore.SandboxClosed }, "", false, true},
 	} {
-		f := newFixture(t)
-		sb, s := persistentSession(t, f)
-		now := f.now
-		s.State, s.PausedAt = agentstore.SandboxPaused, &now
-		f.store.resumeRace = tc.moved
-		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
-		if tc.gone {
-			if !errors.Is(err, sandboxes.ErrCallGone) {
-				t.Errorf("%s: %+v, %v; want gone", tc.name, got, err)
+		// The store either refuses the write or, as the Postgres store does
+		// for a session already resuming or running, answers it unchanged.
+		for _, answered := range []bool{false, true} {
+			f := newFixture(t)
+			sb, s := persistentSession(t, f)
+			now := f.now
+			s.State, s.PausedAt = agentstore.SandboxPaused, &now
+			f.store.resumeRace, f.store.resumeRaceAnswers = tc.moved, answered
+			got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
+			if tc.gone {
+				if !errors.Is(err, sandboxes.ErrCallGone) {
+					t.Errorf("%s (answered %v): %+v, %v; want gone", tc.name, answered, got, err)
+				}
+				continue
 			}
-			continue
+			if err != nil || got.State != tc.state || (got.Token != "") != tc.token {
+				t.Errorf("%s (answered %v): %+v, %v", tc.name, answered, got, err)
+			}
+			// No request was written: nothing is audited, and nothing
+			// throttles the next ask once the session is paused again.
+			if slices.Contains(f.audits, "sandbox.resume_requested") {
+				t.Errorf("%s (answered %v): audits %v", tc.name, answered, f.audits)
+			}
+			f.store.resumeRace = nil
+			s.State, s.ResumeRequestedAt = agentstore.SandboxPaused, nil
+			if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
+				t.Errorf("%s (answered %v): next ask %v, requested %v", tc.name, answered, err, s.ResumeRequestedAt)
+			}
 		}
-		if err != nil || got.State != tc.state || (got.Token != "") != tc.token {
-			t.Errorf("%s: %+v, %v", tc.name, got, err)
-		}
+	}
+}
+
+// A session that resumed and idle-paused again within the window is asked
+// at once: only one still paused from before the last ask was refused.
+func TestResumeForCallAsksAgainAfterAResumeThatWorked(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	now := f.now
+	s.State, s.PausedAt = agentstore.SandboxPaused, &now
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
+		t.Fatalf("first ask: %v, requested %v", err, s.ResumeRequestedAt)
+	}
+	// agentd resumes it, it runs, and it pauses again ten seconds later.
+	f.now = f.now.Add(10 * time.Second)
+	repaused := f.now
+	s.ResumeRequestedAt, s.PausedAt = nil, &repaused
+	f.now = f.now.Add(500 * time.Millisecond)
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt == nil {
+		t.Fatalf("ask after the re-pause: %v, requested %v", err, s.ResumeRequestedAt)
+	}
+}
+
+// Implicit resume moves a token to the session's new VM but never extends
+// it: the fresh token expires no later than the one the call presented, so
+// a leaked token cannot be renewed without the API key.
+func TestResumeForCallNeverExtendsTheCallersToken(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	s.State, s.NodeID, s.InstanceID = agentstore.SandboxReady, "node-b", "vm-2"
+	presented := f.now.Add(time.Minute).UTC()
+	got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, presented)
+	if err != nil || got.Token == "" || !got.TokenExpiresAt.Equal(presented) {
+		t.Fatalf("ResumeForCall = %+v, %v; want expiry %v", got, err, presented)
+	}
+	c, err := f.signer.Verify(got.Token, f.now)
+	if err != nil || !c.ExpiresAt.Equal(presented) {
+		t.Fatalf("token claims %+v, %v; want expiry %v", c, err, presented)
+	}
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, time.Time{}); err == nil {
+		t.Fatal("a call with no token expiry signed a token")
 	}
 }
 

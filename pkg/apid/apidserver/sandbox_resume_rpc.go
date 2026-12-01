@@ -40,7 +40,8 @@ func (r sandboxResumerForGateways) ResumeForCall(ctx context.Context, token stri
 	if err != nil {
 		return receivers.SandboxCallState{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID, true)
+	// The fresh token expires no later than the one presented.
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, c.ExpiresAt)
 	if err != nil {
 		return receivers.SandboxCallState{}, err
 	}
@@ -55,7 +56,7 @@ func (r sandboxResumerForGateways) ResumeForPreview(ctx context.Context, preview
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID, false)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, time.Time{})
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, err
 	}
@@ -69,17 +70,18 @@ func (r sandboxResumerForGateways) ResumeForFileLink(ctx context.Context, fileTo
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, receivers.ErrSandboxCallGone
 	}
-	st, err := r.resume(ctx, c.AccountID, c.SandboxID, false)
+	st, err := r.resume(ctx, c.AccountID, c.SandboxID, time.Time{})
 	if err != nil {
 		return receivers.SandboxResumePlacement{}, err
 	}
 	return receivers.SandboxResumePlacement{State: st.State, NodeID: st.NodeID, InstanceID: st.InstanceID}, nil
 }
 
-// resume resumes an account's session, answering a fresh token when sign
-// (a call) and the placement alone otherwise (a preview or file link). A
-// suspended or deleting account's session is not resumed.
-func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string, sign bool) (sandboxes.CallState, error) {
+// resume resumes an account's session, answering a fresh token expiring by
+// tokenNotAfter for a call (non-zero) and the placement alone otherwise (a
+// preview or file link). A suspended or deleting account's session is not
+// resumed.
+func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string, tokenNotAfter time.Time) (sandboxes.CallState, error) {
 	acct, err := r.store.AccountByID(ctx, accountID)
 	if errors.Is(err, state.ErrNotFound) {
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
@@ -90,11 +92,12 @@ func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandbo
 	if acct.Status == state.AccountSuspended || acct.Status == state.AccountDeletedPending {
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
 	}
-	resumeFor := r.h.ResumeForPlacement
-	if sign {
-		resumeFor = r.h.ResumeForCall
+	var st sandboxes.CallState
+	if tokenNotAfter.IsZero() {
+		st, err = r.h.ResumeForPlacement(ctx, acct, sandboxID)
+	} else {
+		st, err = r.h.ResumeForCall(ctx, acct, sandboxID, tokenNotAfter)
 	}
-	st, err := resumeFor(ctx, acct, sandboxID)
 	switch {
 	case errors.Is(err, sandboxes.ErrCallGone):
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone

@@ -97,3 +97,15 @@ func TestFileLinkRefusals(t *testing.T) {
 		t.Fatalf("without apid = %d", rec.Code)
 	}
 }
+
+// A link whose session apid cannot place (restarting, or an older apid
+// mid-deploy) answers a retryable 503 that names the link, not the 409 that
+// tells a token holder to read the session again: a link holder has none.
+func TestFileLinkWhenApidFailsIsRetryable(t *testing.T) {
+	f := newFixture(t, withResumer(&fakeResumer{err: sandboxdata.ErrResumeUnavailable}))
+	rec := f.do(t, http.MethodGet, "/v1/sandboxes/sbx-1/files:download?gregale_file_token="+f.link(t, "out/report.txt", false), "", nil)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(rec.Body.String(), "retry the link") || strings.Contains(rec.Body.String(), "token") {
+		t.Fatalf("link = %d Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+}

@@ -82,7 +82,9 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, id, token strin
 			return route, false
 		}
 		if p := v.(Placement); p.NodeID != "" && p.InstanceID != "" {
-			route.NodeID, route.InstanceID = p.NodeID, p.InstanceID
+			// It runs again: the cached route must not keep answering the
+			// session's public ports "paused".
+			route.NodeID, route.InstanceID, route.Paused = p.NodeID, p.InstanceID, false
 			h.placed(id, route)
 			return route, true
 		}

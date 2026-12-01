@@ -41,18 +41,28 @@ type CallState struct {
 // ResumeForCall asks a paused (or pausing) session to resume for a
 // data-plane call, and answers a fresh token once the session runs. A
 // session still resuming or starting answers its state without one.
-func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
-	return h.resumeFor(ctx, acct, sandboxID, true)
+//
+// notAfter is the expiry of the token the call presented: the fresh token
+// expires no later, so implicit resume moves a token to the session's new
+// VM but never extends it. A caller whose token runs out reads the session
+// again with its API key; a leaked token is not renewed forever.
+func (h *Handler) ResumeForCall(ctx context.Context, acct state.Account, sandboxID string, notAfter time.Time) (CallState, error) {
+	if notAfter.IsZero() {
+		return CallState{}, errors.New("sandboxes: a call's token expiry is required")
+	}
+	return h.resumeFor(ctx, acct, sandboxID, notAfter)
 }
 
 // ResumeForPlacement resumes as ResumeForCall does but answers the
 // session's placement alone, signing no token: what a private preview or a
 // file link needs.
 func (h *Handler) ResumeForPlacement(ctx context.Context, acct state.Account, sandboxID string) (CallState, error) {
-	return h.resumeFor(ctx, acct, sandboxID, false)
+	return h.resumeFor(ctx, acct, sandboxID, time.Time{})
 }
 
-func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID string, sign bool) (CallState, error) {
+// resumeFor resumes for a call; a non-zero notAfter signs a token that
+// expires by then, a zero one answers the placement alone.
+func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID string, notAfter time.Time) (CallState, error) {
 	if h.Store == nil || h.Tokens == nil {
 		return CallState{}, errors.New("sandboxes: sandbox sessions are not configured")
 	}
@@ -78,18 +88,19 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		}
 		// The gateway asks every 500 ms while a call waits. A request
 		// already pending is left to agentd, and a session asked for within
-		// implicitResumeEvery and back to paused without one had its resume
-		// refused: neither is asked again, so a refusal is not retried in a
-		// loop nor audited per poll. Only a request written counts as asked,
-		// so a failed write is tried again on the next poll.
-		if sb.ResumeRequestedAt != nil || h.implicitResumes.recent(sb.ID, h.now()) {
+		// implicitResumeEvery and still paused from before that ask had its
+		// resume refused: neither is asked again, so a refusal is not
+		// retried in a loop nor audited per poll. One that resumed and
+		// paused again since is asked at once. Only a request written counts
+		// as asked, so a failed write is tried again on the next poll.
+		if sb.ResumeRequestedAt != nil || h.implicitResumes.refused(sb.ID, sb.PausedAt, h.now()) {
 			return CallState{State: sb.State}, nil
 		}
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
 		if errors.Is(err, agentstore.ErrSandboxNotPausable) {
 			// Another call's resume, or agentd, moved the session on
 			// since it was read: answer where it stands now.
-			return h.callStateAfterRace(ctx, acct, sandboxID, sign)
+			return h.callStateAfterRace(ctx, acct, sandboxID, notAfter)
 		}
 		if errors.Is(err, agentstore.ErrNotFound) {
 			return CallState{}, ErrCallGone
@@ -100,21 +111,35 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if err != nil {
 			return CallState{}, err
 		}
-		h.implicitResumes.record(sb.ID, h.now())
+		if resumed.State != agentstore.SandboxPaused && resumed.State != agentstore.SandboxPausing {
+			// The session moved on between the read and the write (another
+			// call resumed it): no request was written, so nothing is
+			// audited or throttled, and it answers where it stands.
+			if agentstore.SandboxTerminal(resumed.State) || resumed.CloseRequestedAt != nil {
+				return CallState{}, ErrCallGone
+			}
+			return h.runningCallState(acct, resumed, notAfter)
+		}
+		askedAt := h.now()
+		if resumed.ResumeRequestedAt != nil {
+			// The database's clock, which also stamps paused_at.
+			askedAt = *resumed.ResumeRequestedAt
+		}
+		h.implicitResumes.record(sb.ID, askedAt)
 		if sb.ResumeRequestedAt == nil && h.Audit != nil {
 			h.Audit(ctx, "sandbox.resume_requested", sb.AccountID, map[string]any{"sandbox_id": sb.ID, "tenant_id": sb.TenantID,
 				"preset": sb.Preset, "implicit": true})
 		}
 		return CallState{State: resumed.State}, nil
 	}
-	return h.runningCallState(acct, sb, sign)
+	return h.runningCallState(acct, sb, notAfter)
 }
 
 // callStateAfterRace reads a session whose resume found it no longer
 // paused. Only an ended, closing or vanished one takes no calls; one
 // resuming or running again answers its state, so the gateway keeps waiting
 // instead of telling its caller the session is gone.
-func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sandboxID string, sign bool) (CallState, error) {
+func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sandboxID string, notAfter time.Time) (CallState, error) {
 	sb, err := h.Store.Sandbox(ctx, acct.ID, sandboxID)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		return CallState{}, ErrCallGone
@@ -125,19 +150,20 @@ func (h *Handler) callStateAfterRace(ctx context.Context, acct state.Account, sa
 	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
 		return CallState{}, ErrCallGone
 	}
-	return h.runningCallState(acct, sb, sign)
+	return h.runningCallState(acct, sb, notAfter)
 }
 
-// runningCallState answers a session on a VM's placement and, when sign, a
-// fresh token; its state alone otherwise.
-func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox, sign bool) (CallState, error) {
+// runningCallState answers a session on a VM's placement and, for a
+// non-zero notAfter, a fresh token expiring by then; its state alone
+// otherwise.
+func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox, notAfter time.Time) (CallState, error) {
 	if (sb.State != agentstore.SandboxReady && sb.State != agentstore.SandboxFrozen) || sb.NodeID == "" || sb.InstanceID == "" {
 		return CallState{State: sb.State}, nil
 	}
-	if !sign {
+	if notAfter.IsZero() {
 		return CallState{State: sb.State, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
 	}
-	v := h.view(acct, sb, true)
+	v := h.viewUntil(acct, sb, true, notAfter)
 	if v.Token == "" || v.TokenExpiresAt == nil {
 		return CallState{}, errors.New("sandboxes: sign a session token")
 	}
@@ -158,15 +184,21 @@ type resumeThrottle struct {
 // throttlePruneAt bounds the map; past it, entries older than the window go.
 const throttlePruneAt = 4096
 
-// recent reports whether id's resume was requested within the window.
-func (t *resumeThrottle) recent(id string, now time.Time) bool {
+// refused reports whether id's resume was requested within the window and
+// the session has stayed paused since before that request (pausedAt is
+// when it last paused): its resume was refused. A session that paused again
+// after the request resumed in between, and may be asked again.
+func (t *resumeThrottle) refused(id string, pausedAt *time.Time, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	at, ok := t.asked[id]
-	return ok && now.Sub(at) < implicitResumeEvery
+	if !ok || now.Sub(at) >= implicitResumeEvery {
+		return false
+	}
+	return pausedAt != nil && !pausedAt.After(at)
 }
 
-// record notes a resume request written for id now.
+// record notes a resume request written for id at now.
 func (t *resumeThrottle) record(id string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
