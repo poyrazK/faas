@@ -293,7 +293,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		}
 		return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, target, request)
 	}
+	findStarted := time.Now()
 	existing, err := p.findBranch(ctx, source.projectID, branchName)
+	managedpostgres.TimeStage(ctx, "neon_find_branch", findStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -315,7 +317,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		// The same deadline as every mapping after a fork: a historical host
 		// that is slow to wake fails this pass as unavailable, to be retried.
 		mapContext, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
+		mapStarted := time.Now()
 		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
 		cancel()
 		if err != nil {
 			if mapContext.Err() != nil && ctx.Err() == nil {
@@ -337,7 +341,10 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: p.endpointSettingsForSpec(request.Spec)}}
 	var created createdBranchResponse
 	path := "/projects/" + url.PathEscape(source.projectID) + "/branches"
-	if err := p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated); err != nil {
+	createStarted := time.Now()
+	err = p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated)
+	managedpostgres.TimeStage(ctx, "neon_create_branch", createStarted)
+	if err != nil {
 		if errors.Is(err, managedpostgres.ErrUnavailable) && ctx.Err() == nil {
 			recovered, recoveryErr := p.findBranch(ctx, source.projectID, branchName)
 			if recoveryErr != nil {
@@ -372,7 +379,9 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
+	metadataStarted := time.Now()
 	metadata, err := p.readDatabaseMetadata(ctx, ref, true)
+	managedpostgres.TimeStage(ctx, "neon_inspect_metadata", metadataStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -413,7 +422,10 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 			return managedpostgres.ObservedDatabase{}, err
 		}
 		role := p.credentialRole(managedpostgres.CredentialRequest{ProviderResourceID: providerResourceID, Access: managedpostgres.CredentialReadWrite})
-		if err := p.roles.RestrictInherited(ctx, owner, role.scope); err != nil {
+		restrictStarted := time.Now()
+		err = p.roles.RestrictInherited(ctx, owner, role.scope)
+		managedpostgres.TimeStage(ctx, "neon_restrict_inherited", restrictStarted)
+		if err != nil {
 			return managedpostgres.ObservedDatabase{}, credentialSQLError(err)
 		}
 		observedComputeState = managedpostgres.ComputeStateActive
