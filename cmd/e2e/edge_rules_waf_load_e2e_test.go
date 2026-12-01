@@ -164,7 +164,10 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 	if err := db.MigrateUp(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	h := e2etest.StartWithEnv(t, pool, e2etest.APID|e2etest.Gatewayd, nil)
+	// The seeded custom domains have no DNS. With apid's domain doctor on
+	// (its default), two probes 30 s apart revoke them as drifted and every
+	// request from then on is a 404, a third of a 90 s rate step.
+	h := e2etest.StartWithEnv(t, pool, e2etest.APID|e2etest.Gatewayd, []string{"FAAS_DOMAIN_DOCTOR_ENABLED=false"})
 	releaseEdgeFeatures(t, pool)
 	bodies := os.Getenv("FAAS_E2E_WAF_LOAD_BODY") == "1"
 	strict := os.Getenv("FAAS_E2E_WAF_LOAD_STRICT") == "1" || bodies
