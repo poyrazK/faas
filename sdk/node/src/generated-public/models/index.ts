@@ -1250,6 +1250,9 @@ export type { ProjectEnvironmentConfigResponse } from './ProjectEnvironmentConfi
 export type { ProjectEnvironmentSharedSecret } from './ProjectEnvironmentSharedSecret.js';
 export type { ProjectEnvironmentSharedSecretResponse } from './ProjectEnvironmentSharedSecretResponse.js';
 export type { ProjectEnvironmentSharedSecretsResponse } from './ProjectEnvironmentSharedSecretsResponse.js';
+export type { ProjectImageUploadID } from './ProjectImageUploadID.js';
+export type { ProjectImageUploadOffset } from './ProjectImageUploadOffset.js';
+export type { ProjectImageUploadRequest } from './ProjectImageUploadRequest.js';
 export type { ProjectInitialSecrets } from './ProjectInitialSecrets.js';
 export type { ProjectMigrationBaselineVerification } from './ProjectMigrationBaselineVerification.js';
 export type { ProjectMigrationContract } from './ProjectMigrationContract.js';

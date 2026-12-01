@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Payload of a data_api.change webhook delivery (ADR-20261129210000), the change event the Data API published. Delivery is at least once; deduplicate by id.
+ * Payload of a data_api.change webhook delivery, the change event the Data API published. Delivery is at least once; deduplicate by id.
  */
 export type DataAPIChangeWebhookPayload = {
   /**

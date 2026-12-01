@@ -2276,7 +2276,7 @@ export class ManagedPostgresService {
   }
   /**
    * Read whether MCP data tools are on
-   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as (ADR-20261129150000). The key is never returned.
+   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
    * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
    * @returns Problem App lookup or settings storage failure
    * @throws ApiError
@@ -2299,8 +2299,8 @@ export class ManagedPostgresService {
   }
   /**
    * Turn MCP data tools on
-   * Hands apid the Data API server key stored in the app's slot m, which
-   * apid seals and sends MCP data tool requests with. `gregale data-api
+   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
    * configure NAME --mcp on` makes the key, stores its hash in the app's
    * settings and calls this route. An agent key needs a person's approval
    * (credentials).
@@ -2353,7 +2353,7 @@ export class ManagedPostgresService {
   }
   /**
    * Read data through MCP data tools
-   * Sends a schema, select or read-only RPC operation to the app's Data API with the key apid holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
    * @returns DataAPIMCPResponse The Data API's answer
    * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
    * @throws ApiError
@@ -3218,7 +3218,7 @@ export class ManagedPostgresService {
   }
   /**
    * Report Data API embedding progress
-   * Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+   * Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
    * @returns void
    * @throws ApiError
    */

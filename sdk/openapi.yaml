@@ -18791,7 +18791,7 @@ paths:
       summary: Send a sample Data API change to a webhook.
       description: |
         Queues a data_api.change delivery describing a sample change that
-        one of the webhook's data_change rules matches (ADR-20261130140000).
+        one of the webhook's data_change rules matches.
         It is signed, retried and logged like a real delivery and its
         payload carries "test": true. Table and op default to the first
         rule and its first operation.
@@ -58821,7 +58821,7 @@ components:
         accepted_at: {type: string, format: date-time}
     AppWebhookDataChange:
       type: object
-      description: Data API row changes a webhook receives (ADR-20261129210000). A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
+      description: Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
       required: [rules]
       additionalProperties: false
       properties:
@@ -58860,14 +58860,14 @@ components:
             type: [string, number, boolean, 'null']
     DataAPIChangeWebhookTestRequest:
       type: object
-      description: Which rule a test delivery samples (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+      description: Which rule a test delivery samples; both default to the webhook's first rule and its first operation.
       additionalProperties: false
       properties:
         table: {type: string, description: 'SCHEMA.TABLE of one of the webhook''s rules.'}
         op: {type: string, enum: [insert, update, delete]}
     DataAPIChangeWebhookPayload:
       type: object
-      description: Payload of a data_api.change webhook delivery (ADR-20261129210000), the change event the Data API published. Delivery is at least once; deduplicate by id.
+      description: Payload of a data_api.change webhook delivery, the change event the Data API published. Delivery is at least once; deduplicate by id.
       required: [id, type, data]
       properties:
         id: {type: string, format: uuid, description: Stable change event ID.}

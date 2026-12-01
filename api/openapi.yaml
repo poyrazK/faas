@@ -12391,7 +12391,7 @@ paths:
     get:
       operationId: getAppDataAPIMCP
       summary: Read whether MCP data tools are on
-      description: Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as (ADR-20261129150000). The key is never returned.
+      description: Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
       tags: [managed_postgres]
       responses:
         '200':
@@ -12408,8 +12408,8 @@ paths:
       operationId: enableAppDataAPIMCP
       summary: Turn MCP data tools on
       description: |
-        Hands apid the Data API server key stored in the app's slot m, which
-        apid seals and sends MCP data tool requests with. `gregale data-api
+        Hands Gregale the Data API server key stored in the app's slot m, which
+        Gregale seals and sends MCP data tool requests with. `gregale data-api
         configure NAME --mcp on` makes the key, stores its hash in the app's
         settings and calls this route. An agent key needs a person's approval
         (credentials).
@@ -12449,7 +12449,7 @@ paths:
     post:
       operationId: readAppDataAPIMCP
       summary: Read data through MCP data tools
-      description: Sends a schema, select or read-only RPC operation to the app's Data API with the key apid holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      description: Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -22847,7 +22847,7 @@ paths:
       tags: [managed_postgres]
       operationId: reportDataAPIEmbeddingStatus
       summary: Report Data API embedding progress
-      description: Private runtime surface for embeddings done by the Data API (ADR-20261129170000). Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      description: Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
       x-internal: true
       security:
         - dataAPIUsageWorkloadIdentity: []
@@ -51548,7 +51548,7 @@ paths:
       summary: Send a sample Data API change to a webhook.
       description: |
         Queues a data_api.change delivery describing a sample change that
-        one of the webhook's data_change rules matches (ADR-20261130140000).
+        one of the webhook's data_change rules matches.
         It is signed, retried and logged like a real delivery and its
         payload carries "test": true. Table and op default to the first
         rule and its first operation.
@@ -104438,7 +104438,7 @@ components:
           enum: [types, validators, schema]
           description: '`types` (TypeScript contract), `validators` (input validators) or `schema` (JSON contract snapshot).'
     DataAPIMCPSettingsResponse:
-      description: MCP data tools settings of a Data API app (ADR-20261129150000).
+      description: MCP data tools settings of a Data API app.
       type: object
       required: [app, enabled]
       properties:
@@ -148226,7 +148226,7 @@ components:
 
     AppWebhookDataChange:
       type: object
-      description: Data API row changes a webhook receives (ADR-20261129210000). A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
+      description: Data API row changes a webhook receives. A change is delivered when any rule matches; the delivery's payload is the change event (id, type, time, data).
       required: [rules]
       additionalProperties: false
       properties:
@@ -148265,14 +148265,14 @@ components:
             type: [string, number, boolean, 'null']
     DataAPIChangeWebhookTestRequest:
       type: object
-      description: Which rule a test delivery samples (ADR-20261130140000); both default to the webhook's first rule and its first operation.
+      description: Which rule a test delivery samples; both default to the webhook's first rule and its first operation.
       additionalProperties: false
       properties:
         table: { type: string, description: 'SCHEMA.TABLE of one of the webhook''s rules.' }
         op: { type: string, enum: [insert, update, delete] }
     DataAPIChangeWebhookPayload:
       type: object
-      description: Payload of a data_api.change webhook delivery (ADR-20261129210000), the change event the Data API published. Delivery is at least once; deduplicate by id.
+      description: Payload of a data_api.change webhook delivery, the change event the Data API published. Delivery is at least once; deduplicate by id.
       required: [id, type, data]
       properties:
         id: { type: string, format: uuid, description: Stable change event ID. }

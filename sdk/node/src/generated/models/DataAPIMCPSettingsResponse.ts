@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * MCP data tools settings of a Data API app (ADR-20261129150000).
+ * MCP data tools settings of a Data API app.
  */
 export type DataAPIMCPSettingsResponse = {
   app: string;

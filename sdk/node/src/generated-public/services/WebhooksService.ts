@@ -377,7 +377,7 @@ export class WebhooksService {
   /**
    * Send a sample Data API change to a webhook.
    * Queues a data_api.change delivery describing a sample change that
-   * one of the webhook's data_change rules matches (ADR-20261130140000).
+   * one of the webhook's data_change rules matches.
    * It is signed, retried and logged like a real delivery and its
    * payload carries "test": true. Table and op default to the first
    * rule and its first operation.
