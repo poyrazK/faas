@@ -247,3 +247,16 @@ The host's restore is 150–670 ms in every row. The rest is the guest starting 
 Nested virtualization inflates both numbers, so they belong to this host. The comparison is what the decision rests on: on a native NVMe host the evicted case should shrink for both captures, and the amendment's capture still avoids holding the desktop's files twice. The numbers on a native host go into this ADR when the desktop's metal check runs there.
 
 Rollout: vmmd with the capture change, then the two schedd settings on the agent-run schedd that prewarms. Warm snapshots captured by an older vmmd still restore correctly; they are replaced as their slots are recaptured.
+
+### Desktop captures with diff captures (2026-12-01)
+
+`TestMetalSandboxDesktopCaptureBench` on the EC2 nested-KVM test host with production's Firecracker 1.17, kernel 6.18.54 and free page reporting: a cold-booted 2048 MB desktop with Chromium open is forked, the fork is restored, used (a click, typing, a scroll) and forked again, twice, then paused. ADR-20261122132055's diff captures (`FAAS_SANDBOX_DIFF_SNAPSHOTS`, built dark) off and on:
+
+| Capture | Diff captures off | Diff captures on (pages written) |
+|---|---:|---:|
+| Fork of the cold-booted desktop (always Full) | 16.2 s | 16.4 s |
+| Fork of the restored fork | 27.9 s | 4.5 s (79 MB) |
+| Fork of that fork's restore | 29.0 s | 2.7 s (47 MB) |
+| Pause of the third fork | 30.5 s | 3.6 s (34 MB) |
+
+A Full capture of a restored desktop takes longer than the first one; a Diff capture writes only what the session changed since its restore, so a desktop that is paused, resumed and forked again pays the first capture once. Firecracker's part of a Diff capture is 0.5–1.5 s; the other 2–3 s are vmmd publishing the merged image. Restores to a working desktop took 2.0–4.4 s either way. The first capture of a desktop that was cold-booted or restored from a warm snapshot stays Full: only a session restored from its own capture loads with dirty tracking.
