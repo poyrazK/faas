@@ -152,12 +152,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	token := ""
+	// A public port's requests are view: nobody proved they may control
+	// what it serves (ADR-20261128180713 §1).
+	token, mode := "", sandboxtoken.PreviewModeView
 	if visibility != api.SandboxPortPublic {
-		var ok bool
-		if token, ok = h.authorize(w, r, id, port, route); !ok {
+		var claims sandboxtoken.PreviewClaims
+		if token, claims, ok = h.authorize(w, r, id, port, route); !ok {
 			return
 		}
+		mode = claims.EffectiveMode()
 	}
 	// The rate limit comes before any wait for a resume, so a flood of
 	// requests to a paused session is throttled like one to a running one.
@@ -169,6 +172,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stripPlatform(r)
+	r.Header.Set(sandboxtoken.PreviewModeHeader, mode)
 	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -272,8 +276,8 @@ func (h *Handler) waitPlaced(w http.ResponseWriter, r *http.Request, id, token s
 // preview cookie, or the query parameter a browser opens the URL with once,
 // which is swapped for the cookie by a redirect. A token for another
 // session, port or account answers like an absent route. It returns the
-// valid token.
-func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) (string, bool) {
+// valid token and its claims.
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) (string, sandboxtoken.PreviewClaims, bool) {
 	valid := func(token string) (sandboxtoken.PreviewClaims, bool) {
 		if h.Tokens == nil || token == "" {
 			return sandboxtoken.PreviewClaims{}, false
@@ -285,7 +289,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		c, ok := valid(token)
 		if !ok {
 			http.NotFound(w, r)
-			return "", false
+			return "", sandboxtoken.PreviewClaims{}, false
 		}
 		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
 			SameSite: http.SameSiteLaxMode, Expires: c.ExpiresAt, MaxAge: max(1, int(c.ExpiresAt.Sub(h.now()).Seconds()))})
@@ -298,26 +302,27 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, next.RequestURI(), http.StatusSeeOther)
-		return "", false
+		return "", sandboxtoken.PreviewClaims{}, false
 	}
 	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		if _, ok := valid(bearer); ok {
+		if c, ok := valid(bearer); ok {
 			r.Header.Del("Authorization")
-			return bearer, true
+			return bearer, c, true
 		}
 	}
 	if cookie, err := r.Cookie(CookieName); err == nil {
-		if _, ok := valid(cookie.Value); ok {
-			return cookie.Value, true
+		if c, ok := valid(cookie.Value); ok {
+			return cookie.Value, c, true
 		}
 	}
 	http.NotFound(w, r)
-	return "", false
+	return "", sandboxtoken.PreviewClaims{}, false
 }
 
 // stripPlatform removes what is the platform's from a request before the
 // guest sees it: the preview cookie, the token parameter, and the
-// platform's own headers.
+// platform's own headers, Gregale-Preview-Mode among them, which the
+// gateway then sets itself.
 func stripPlatform(r *http.Request) {
 	if cookies := r.Cookies(); len(cookies) > 0 {
 		r.Header.Del("Cookie")
@@ -329,7 +334,8 @@ func stripPlatform(r *http.Request) {
 	}
 	for name := range r.Header {
 		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, "x-faas-") || strings.HasPrefix(lower, "x-gregale-") || strings.HasPrefix(lower, "faas-") {
+		if strings.HasPrefix(lower, "x-faas-") || strings.HasPrefix(lower, "x-gregale-") || strings.HasPrefix(lower, "faas-") ||
+			strings.HasPrefix(lower, "gregale-") {
 			r.Header.Del(name)
 		}
 	}

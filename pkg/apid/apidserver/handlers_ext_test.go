@@ -3347,17 +3347,30 @@ func TestCreateCron_InvalidSchedule(t *testing.T) {
 	assertProblem(t, rec, 400, api.CodeCronInvalid)
 }
 
-// TestCreateCron_FreeReturns402 confirms the plan-tier gate (spec §4.4
-// paid-only event-shaped primitives). A Free customer hitting POST
-// /v1/crons must see 402 + CodePlanCronsNotAllowed — the body names
-// the plan and the upgrade target, not a "no such app" 404 (the
-// 402 fires BEFORE AppByID for this exact reason).
+// TestCreateCron_FreeHourlyAllowed pins ADR-20261130160000: Free has one
+// cron that fires at most once an hour.
+func TestCreateCron_FreeHourlyAllowed(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	appID := mustSeedApp(t, e, "cron-free-hourly")
+	rec := e.do(t, "POST", "/v1/crons",
+		api.CreateCronRequest{AppID: appID, Schedule: "17 * * * *", Path: "/x"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("hourly cron on Free: status = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+	rec = e.do(t, "POST", "/v1/crons",
+		api.CreateCronRequest{AppID: appID, Schedule: "0 3 * * *", Path: "/y"}, nil)
+	assertProblem(t, rec, 403, api.CodePlanCronQuota)
+}
+
+// TestCreateCron_FreeReturns402 confirms Free's frequency cap
+// (ADR-20261130160000): a schedule that fires more than once an hour is
+// refused with 402 + CodePlanCronTooFrequent, which names the limit.
 func TestCreateCron_FreeReturns402(t *testing.T) {
 	e := setup(t, api.PlanFree)
 	appID := mustSeedApp(t, e, "cron-free")
 	rec := e.do(t, "POST", "/v1/crons",
 		api.CreateCronRequest{AppID: appID, Schedule: "*/5 * * * *", Path: "/x"}, nil)
-	assertProblem(t, rec, 402, api.CodePlanCronsNotAllowed)
+	assertProblem(t, rec, 402, api.CodePlanCronTooFrequent)
 }
 
 // TestCreateCron_AtPerAppLimitReturns403 seeds CronLimitPerApp crons
@@ -3420,8 +3433,7 @@ func TestCreateCron_AtPerAccountLimitReturns403(t *testing.T) {
 
 // TestCreateCron_UnknownPlanReturns402 confirms the handler doesn't
 // panic when acct.Plan is not in pkg/api/limits.go::planLimits —
-// must surface the same 402 + CodePlanCronsNotAllowed a Free customer
-// sees, not a 500. Fail-closed contract: an unconfigured plan is
+// must surface 402 + CodePlanCronsNotAllowed, not a 500. Fail-closed contract: an unconfigured plan is
 // treated as if crons weren't unlocked. Mirrors the LimitsFor()
 // unknown-plan branch in pkg/api/limits_test.go::TestPlanValidity.
 func TestCreateCron_UnknownPlanReturns402(t *testing.T) {
@@ -4555,7 +4567,7 @@ func TestAsyncInvoke_FreeRejected(t *testing.T) {
 
 // TestQueueSend_RejectsAtLimit confirms the plan's MaxQueueDepth cap is
 // enforced on the way in: the send that fills the queue is accepted and the
-// next is a 403 with the plan_queue_depth code. The cap comes from
+// next is a 429 with the plan_queue_depth code and a Retry-After. The cap comes from
 // pkg/api/limits.go (ADR-20261022105723 raised Hobby to 10,000), so all but
 // the last slot are queued through the store.
 func TestQueueSend_RejectsAtLimit(t *testing.T) {
@@ -4574,8 +4586,8 @@ func TestQueueSend_RejectsAtLimit(t *testing.T) {
 	}
 	// The next send is rejected.
 	rec = e.do(t, "POST", "/v1/apps/myapp/queues/send", api.QueueSendRequest{}, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("status = %d Retry-After %q, want 429 with Retry-After; body=%s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
 	}
 	var prob api.Problem
 	if err := json.Unmarshal(rec.Body.Bytes(), &prob); err != nil {

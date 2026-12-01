@@ -43,6 +43,10 @@ type fakeVmmd struct {
 	persistErr error
 	// noWorkspace makes the guest's image lack the workspace directory.
 	noWorkspace bool
+	// profileSaves are the browser profile saves seen; profileErr fails
+	// them.
+	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
+	profileErr   error
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {

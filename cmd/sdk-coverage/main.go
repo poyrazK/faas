@@ -382,6 +382,11 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
 	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
 	"GET /v1/sandboxes/{id}/task":                               true,
+	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                            true,
+	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                        true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
@@ -1670,6 +1675,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
+	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
+	"POST /v1/apps/{slug}/env/exec":                                      "OpenAppEnvForExec",
 	"GET /v1/apps/{slug}/secret-references":                              "ListAppSecretReferences",
 	"PUT /v1/apps/{slug}/secret-references/{key}":                        "SetAppSecretReference",
 	"DELETE /v1/apps/{slug}/secret-references/{key}":                     "DeleteAppSecretReference",

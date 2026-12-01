@@ -53,6 +53,10 @@ func (m *MemStore) CreateProjectEnvironmentConfigVersion(_ context.Context, conf
 	}
 	key := projectEnvironmentConfigKey(config.ProjectID, config.EnvironmentSlug)
 	versions := m.projectEnvironmentConfigs[key]
+	if config.ExpectedVersion != nil && *config.ExpectedVersion != int64(len(versions)) {
+		return ProjectEnvironmentConfig{}, ErrProjectEnvironmentConfigChanged
+	}
+	config.ExpectedVersion = nil
 	config.Version = int64(len(versions) + 1)
 	if config.ID == "" {
 		config.ID = newID()

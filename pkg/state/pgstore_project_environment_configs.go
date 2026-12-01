@@ -79,6 +79,11 @@ func (s *PgStore) CreateProjectEnvironmentConfigVersion(ctx context.Context, con
 	`, projectID, config.EnvironmentSlug).Scan(&version); err != nil {
 		return ProjectEnvironmentConfig{}, mapErr(err)
 	}
+	// The project row lock above serializes writers, so this check and the
+	// insert below see the same latest version.
+	if config.ExpectedVersion != nil && *config.ExpectedVersion != version-1 {
+		return ProjectEnvironmentConfig{}, ErrProjectEnvironmentConfigChanged
+	}
 	row := tx.QueryRow(ctx, `
 		insert into project_environment_config_versions
 			(account_id, project_id, environment_slug, version, config_hash, config_json)

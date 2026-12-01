@@ -117,6 +117,26 @@ type PreviewClaims struct {
 	Port      int       `json:"p"`
 	IssuedAt  time.Time `json:"i"`
 	ExpiresAt time.Time `json:"x"`
+	// Mode is PreviewModeView or PreviewModeControl (ADR-20261128180713
+	// §1); empty, from a token minted before modes, is control. The gateway
+	// tells the guest with the PreviewModeHeader.
+	Mode string `json:"m,omitempty"`
+}
+
+// Preview token modes, and the header the gateway names a request's mode
+// in for the guest.
+const (
+	PreviewModeView    = "view"
+	PreviewModeControl = "control"
+	PreviewModeHeader  = "Gregale-Preview-Mode"
+)
+
+// EffectiveMode is c's mode: view only when the token says so.
+func (c PreviewClaims) EffectiveMode() string {
+	if c.Mode == PreviewModeView {
+		return PreviewModeView
+	}
+	return PreviewModeControl
 }
 
 // SignPreview returns the preview token for c.

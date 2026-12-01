@@ -32,9 +32,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -54,6 +54,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -1075,15 +1076,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	rec := httptest.NewRecorder()
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
+	resultLimit := invocationResultLimit(inv)
+	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
@@ -1115,6 +1121,14 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	} else {
 		inv.Result = nil
+	}
+	if rec.truncated() || len(inv.Result) > resultLimit {
+		observed := max(rec.total, int64(len(inv.Result)))
+		if publish && strictInvocationResult(inv) {
+			inv.Result = nil
+			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
+		}
+		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
 	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
 		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
@@ -3727,6 +3741,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				}
 				if row.Count < 1 {
 					req.Count = 1
+				}
+				if sum, most, ok := row.ExactLatency(); ok {
+					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
 				}
 				if err := stream.Send(req); err != nil {
 					_ = stream.CloseSend()

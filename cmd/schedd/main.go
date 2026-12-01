@@ -868,6 +868,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	ladderSwitches := idleLadderSwitches{
 		idleOut:       runtimeconfig.NewBoolFlag(cfg.IdleLadderIdleOut),
 		cronWake:      runtimeconfig.NewBoolFlag(cfg.CronPrewake),
+		inboundOnly:   runtimeconfig.NewBoolFlag(cfg.IdleInboundFlowsOnly),
 		quietPause:    engine,
 		idleOutWired:  cfg.QuietPauseLedger,
 		cronWakeWired: prewarmEnabled(os.Getenv("FAAS_PREWARM_ENABLED")),
@@ -2284,6 +2285,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithTriggerRecordRateLimiter(sched.NewTriggerRecordRateLimiter()).
 		WithJobsDispatched(jobsDispatched).
 		WithFlowCounter(sched.NewNodeAwareFlowCounter(engine.NodeTelemetryCache(), flowcount.NewReader(wire.ExecRunner{}))).
+		// ADR-20261107122928 amendment 10: hot, follows runtime config.
+		WithInboundFlowsOnly(ladderSwitches.inboundOnly.Load).
 		WithWatchdog(sched.NewWatchdog(store, engine, log)).
 		// §17 / issue #2415 retention sweep — DELETEs STOPPED/FAILED rows
 		// from terminal_at and obsolete PARKED history from parked_at after

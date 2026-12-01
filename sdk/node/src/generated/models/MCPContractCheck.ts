@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { MCPBehaviorRun } from './MCPBehaviorRun.js';
 import type { MCPContractChange } from './MCPContractChange.js';
 import type { MCPToolScan } from './MCPToolScan.js';
 /**
@@ -28,5 +29,10 @@ export type MCPContractCheck = {
    */
   tool_scan_new_high?: number;
   tool_scan_overridden?: boolean;
+  behavior?: MCPBehaviorRun;
+  /**
+   * A behavior override admitted the failed checks.
+   */
+  behavior_overridden?: boolean;
 };
 

@@ -21,10 +21,13 @@ type SandboxStorageHour struct {
 	PausedSessions int
 	CaptureBytes   int64
 	VolumeBytes    int64
+	// BrowserProfileBytes: the account's saved browser profiles
+	// (ADR-20261128180713 §2).
+	BrowserProfileBytes int64
 }
 
 // RecordSandboxStorageHour records this UTC hour's stored bytes of every
-// account with paused sessions, unless an earlier sweep of the hour did. It
+// account with paused sessions or saved browser profiles, unless an earlier sweep of the hour did. It
 // returns the accounts recorded.
 func (s *Store) RecordSandboxStorageHour(ctx context.Context) (int, error) {
 	n, err := s.q.RecordSandboxStorageHour(ctx, s.pool)
@@ -45,7 +48,7 @@ func (s *Store) SandboxStorageHours(ctx context.Context, accountID string, from,
 	out := make([]SandboxStorageHour, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxStorageHour{Hour: r.Hour.Time.UTC(), PausedSessions: int(r.PausedSessions),
-			CaptureBytes: r.CaptureBytes, VolumeBytes: r.VolumeBytes})
+			CaptureBytes: r.CaptureBytes, VolumeBytes: r.VolumeBytes, BrowserProfileBytes: r.BrowserProfileBytes})
 	}
 	return out, nil
 }

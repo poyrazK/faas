@@ -107,6 +107,7 @@ func (i *Inspector) inlineWAF(strict bool) (coraza.WAF, error) {
 // down; the caller lets the request through and counts the skip. Seconds is
 // the latency the check added, including any wait for a slot.
 func (i *Inspector) CheckInline(s gateway.WAFSample) gateway.WAFInlineResult {
+	s = graphqlValues(s)
 	if s.Strict {
 		// The gateway already cut the body; bound it again so no caller can
 		// make one check cost more than the prefix.

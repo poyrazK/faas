@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
-const postgresCapacityUsage = "usage: gregale postgres capacity plan DATABASE --extra-instances N --pool-max N [--app SLUG] [--scope SCOPE] [--json]"
+const postgresCapacityUsage = "usage: gregale postgres capacity plan DATABASE --extra-instances N --pool-max N [--app SLUG] [--env SCOPE] [--json]"
 
 func cmdPostgresCapacity(args []string) int {
 	if len(args) == 0 || args[0] != "plan" {

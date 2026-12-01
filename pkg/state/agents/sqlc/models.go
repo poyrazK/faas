@@ -306,6 +306,33 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 }
 
+type SandboxBrowserProfile struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Name              string
+	Generation        int32
+	StorageKey        pgtype.Text
+	SealedKey         []byte
+	Bytes             int64
+	Sha256            pgtype.Text
+	WriterSessionID   pgtype.UUID
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+}
+
+type SandboxBrowserProfileSafe struct {
+	ID            pgtype.UUID
+	ProfileID     pgtype.UUID
+	AccountID     pgtype.UUID
+	SandboxID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	CreatedAt     pgtype.Timestamptz
+}
+
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
 	AllowRules []string
@@ -349,6 +376,8 @@ type SandboxSession struct {
 	ClosedAt            pgtype.Timestamptz
 	WorkspaceSnapshotID pgtype.UUID
 	TemplateID          pgtype.UUID
+	BrowserProfileID    pgtype.UUID
+	BrowserProfileMode  pgtype.Text
 	ImageRef            pgtype.Text
 	ImageJobID          pgtype.UUID
 	EgressAllow         []string
@@ -429,12 +458,13 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID      pgtype.UUID
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
-	CreatedAt      pgtype.Timestamptz
+	AccountID           pgtype.UUID
+	Hour                pgtype.Timestamptz
+	PausedSessions      int32
+	CaptureBytes        int64
+	VolumeBytes         int64
+	CreatedAt           pgtype.Timestamptz
+	BrowserProfileBytes int64
 }
 
 type SandboxTemplate struct {

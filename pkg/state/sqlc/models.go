@@ -2311,6 +2311,20 @@ type AppSecretRuntimeReloadObservation struct {
 	ApplicationAckGeneration string
 }
 
+type AppSecretVersion struct {
+	ID          int64
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	Scope       string
+	Key         string
+	Ciphertext  []byte
+	Kid         pgtype.Text
+	ValueHash   pgtype.Text
+	SecretClass string
+	ReplacedBy  string
+	ReplacedAt  pgtype.Timestamptz
+}
+
 type AppServiceAddressCursor struct {
 	AccountID pgtype.UUID
 	LastIndex int32
@@ -8067,6 +8081,7 @@ type InstanceResourceMinute struct {
 	CpuMs              int64
 	CpuPeakMillicores  int32
 	CpuLimitMillicores int32
+	AwakeReason        string
 }
 
 // Per-instance route activity per minute; written by apid from gateways, swept by meterd (ADR-20261121170000).
@@ -9430,7 +9445,7 @@ type LogEvent struct {
 	Fields        []byte
 }
 
-type LogEvents202611 struct {
+type LogEvents202612 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -9453,7 +9468,7 @@ type LogEvents202611 struct {
 	Fields        []byte
 }
 
-type LogEvents202612 struct {
+type LogEvents202701 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -10914,6 +10929,26 @@ type ManagedValkeyCacheGrant struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type ManagedValkeyCacheSample struct {
+	AppID            pgtype.UUID
+	SampledAt        pgtype.Timestamptz
+	DeploymentID     string
+	InstanceID       string
+	RunID            string
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+	EvictedDelta     int64
+	Reset            bool
+}
+
 type McpBridgeLease struct {
 	Bridge    string
 	Holder    string
@@ -10953,6 +10988,9 @@ type McpContractCheck struct {
 	ToolScanNewHigh    int32
 	ToolScanOverrideID pgtype.UUID
 	ToolScanReviewed   bool
+	Behavior           []byte
+	BehaviorFailed     int32
+	BehaviorOverrideID pgtype.UUID
 }
 
 type McpContractOverride struct {
@@ -10970,25 +11008,27 @@ type McpContractOverride struct {
 }
 
 type McpListing struct {
-	AppID              pgtype.UUID
-	AccountID          pgtype.UUID
-	Title              string
-	Summary            string
-	Endpoint           string
-	Tools              []byte
-	RegistryName       string
-	ShowUsage          bool
-	Version            int32
-	PublishedAt        pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	Contract           []byte
-	ContractSha256     pgtype.Text
-	ProbeSecret        string
-	ToolScan           []byte
-	ToolScanAt         pgtype.Timestamptz
-	ToolScanHigh       int32
-	ToolScanReview     string
-	ToolScanReviewedBy string
+	AppID                pgtype.UUID
+	AccountID            pgtype.UUID
+	Title                string
+	Summary              string
+	Endpoint             string
+	Tools                []byte
+	RegistryName         string
+	ShowUsage            bool
+	Version              int32
+	PublishedAt          pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	Contract             []byte
+	ContractSha256       pgtype.Text
+	ProbeSecret          string
+	ToolScan             []byte
+	ToolScanAt           pgtype.Timestamptz
+	ToolScanHigh         int32
+	ToolScanReview       string
+	ToolScanReviewedBy   string
+	BehaviorChecks       []byte
+	BehaviorChecksSha256 string
 }
 
 type McpOauthRetirement struct {
@@ -15600,6 +15640,19 @@ type ProjectEnvironmentSecret struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type ProjectEnvironmentSecretVersion struct {
+	ID              int64
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	Key             string
+	Ciphertext      []byte
+	Kid             string
+	ValueHash       string
+	ReplacedBy      string
+	ReplacedAt      pgtype.Timestamptz
+}
+
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
 	DeploymentID pgtype.UUID
 	SpecID       pgtype.UUID
@@ -16319,51 +16372,6 @@ type RequestTelemetry struct {
 	WakeWaitMs                  int32
 }
 
-type RequestTelemetry202611 struct {
-	ID                          pgtype.UUID
-	AccountID                   pgtype.UUID
-	AppID                       pgtype.UUID
-	DeploymentID                pgtype.UUID
-	Route                       string
-	Method                      string
-	Status                      int32
-	LatencyMs                   int32
-	ColdBoot                    bool
-	TraceID                     pgtype.Text
-	SpansSummary                []byte
-	ReceivedAt                  pgtype.Timestamptz
-	Count                       int32
-	UaFamily                    string
-	ReferrerHost                string
-	Country                     string
-	WakeID                      pgtype.Text
-	InstanceID                  pgtype.Text
-	GuestDurationMs             int32
-	GuestRuntime                string
-	GuestOutcome                string
-	GuestErrorClass             string
-	ConsumerID                  pgtype.UUID
-	NodeID                      string
-	Region                      string
-	CommitSha                   string
-	DeploymentTag               string
-	DeploymentCreatedAt         string
-	ImageDigest                 string
-	PlatformTenantID            pgtype.UUID
-	GuestCpuTimeMs              int32
-	GuestPeakRssMb              int32
-	GuestResourceUsageAvailable bool
-	FlagEvidence                []byte
-	ContentOutcome              string
-	TraceInferred               bool
-	PlatformRefusal             bool
-	DeploymentPinned            bool
-	LongLived                   bool
-	ExecutionPath               string
-	ExecutionWakeID             string
-	WakeWaitMs                  int32
-}
-
 type RequestTelemetry202612 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -16410,6 +16418,51 @@ type RequestTelemetry202612 struct {
 }
 
 type RequestTelemetry202701 struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AppID                       pgtype.UUID
+	DeploymentID                pgtype.UUID
+	Route                       string
+	Method                      string
+	Status                      int32
+	LatencyMs                   int32
+	ColdBoot                    bool
+	TraceID                     pgtype.Text
+	SpansSummary                []byte
+	ReceivedAt                  pgtype.Timestamptz
+	Count                       int32
+	UaFamily                    string
+	ReferrerHost                string
+	Country                     string
+	WakeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	GuestDurationMs             int32
+	GuestRuntime                string
+	GuestOutcome                string
+	GuestErrorClass             string
+	ConsumerID                  pgtype.UUID
+	NodeID                      string
+	Region                      string
+	CommitSha                   string
+	DeploymentTag               string
+	DeploymentCreatedAt         string
+	ImageDigest                 string
+	PlatformTenantID            pgtype.UUID
+	GuestCpuTimeMs              int32
+	GuestPeakRssMb              int32
+	GuestResourceUsageAvailable bool
+	FlagEvidence                []byte
+	ContentOutcome              string
+	TraceInferred               bool
+	PlatformRefusal             bool
+	DeploymentPinned            bool
+	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+}
+
+type RequestTelemetry202702 struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
 	AppID                       pgtype.UUID
@@ -17445,8 +17498,8 @@ type SandboxAction struct {
 	Kind            string
 	Args            []byte
 	EndpointID      pgtype.UUID
-	ThreadID        string
-	ToolCallID      string
+	ThreadID        pgtype.Text
+	ToolCallID      pgtype.Text
 	IssuedAt        pgtype.Timestamptz
 	State           string
 	ExitCode        pgtype.Int4
@@ -17457,6 +17510,37 @@ type SandboxAction struct {
 	DeliveredAt     pgtype.Timestamptz
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
+	IdempotencyKey pgtype.Text
+}
+
+// ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
+type SandboxBrowserProfile struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Name              string
+	Generation        int32
+	StorageKey        pgtype.Text
+	SealedKey         []byte
+	Bytes             int64
+	Sha256            pgtype.Text
+	WriterSessionID   pgtype.UUID
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+}
+
+// ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
+type SandboxBrowserProfileSafe struct {
+	ID            pgtype.UUID
+	ProfileID     pgtype.UUID
+	AccountID     pgtype.UUID
+	SandboxID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	CreatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -17533,6 +17617,8 @@ type SandboxSession struct {
 	ForkCaptureID      pgtype.UUID
 	ForkRequestedAt    pgtype.Timestamptz
 	ForkLocalRefusedAt pgtype.Timestamptz
+	BrowserProfileID   pgtype.UUID
+	BrowserProfileMode pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -17593,12 +17679,13 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID      pgtype.UUID
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
-	CreatedAt      pgtype.Timestamptz
+	AccountID           pgtype.UUID
+	Hour                pgtype.Timestamptz
+	PausedSessions      int32
+	CaptureBytes        int64
+	VolumeBytes         int64
+	CreatedAt           pgtype.Timestamptz
+	BrowserProfileBytes int64
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
@@ -17964,6 +18051,16 @@ type SealDomainProbe struct {
 	Recipient  string
 	SealedBlob []byte
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
 }
 
 type SecretGrant struct {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -87,7 +88,8 @@ func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, por
 		if err := s.lockLiveSandbox(ctx, tx, accountID, sandboxID); err != nil {
 			return err
 		}
-		others, err := s.q.CountSandboxPorts(ctx, tx, sqlc.CountSandboxPortsParams{SandboxID: sandboxID, Port: int32(port)})
+		others, err := s.q.CountSandboxPorts(ctx, tx, sqlc.CountSandboxPortsParams{SandboxID: sandboxID, Port: int32(port),
+			LivePort: api.SandboxBrowserLivePort})
 		if err != nil {
 			return fmt.Errorf("count sandbox ports: %w", err)
 		}

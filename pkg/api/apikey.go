@@ -397,6 +397,11 @@ const (
 	// deployment authority. Existing deploy:write keys remain valid.
 	ScopeEventsPublish = "events:publish"
 	ScopeQueuesSend    = "queues:send"
+	// ScopeAppsInvoke calls an app's functions through the API (sync and
+	// async invoke) without deployment authority, for a service that only
+	// triggers work. Existing deploy:write keys remain valid (2026-11-29
+	// async review).
+	ScopeAppsInvoke = "apps:invoke"
 	// Consumer keys can lease, ack, nack and extend pull-queue messages
 	// (ADR-1140) without deployment authority.
 	ScopeQueuesConsume = "queues:consume"
@@ -471,6 +476,7 @@ var validScopes = map[string]struct{}{
 	ScopeDelayedTasksWrite:         {},
 	ScopeEventsPublish:             {},
 	ScopeQueuesSend:                {},
+	ScopeAppsInvoke:                {},
 	ScopeQueuesConsume:             {},
 	ScopeStorageManage:             {},
 	ScopeStorageRead:               {},
@@ -653,7 +659,10 @@ var (
 	ScopesDelayedTasksWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeDelayedTasksWrite}
 	ScopesEventsPublishSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeEventsPublish}
 	ScopesQueuesSendSurface        = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesSend}
-	ScopesQueuesConsumeSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
+	// ScopesAppsInvokeSurface: POST /v1/apps/{slug}/invoke and
+	// /invoke/async. Polling an async result stays on the read surface.
+	ScopesAppsInvokeSurface    = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	ScopesQueuesConsumeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
 
 	// ScopesRegistryCredentialsReadSurface: GET on
 	// /v1/apps/{slug}/registry-credentials (issue #461 / ADR-062).

@@ -53,6 +53,7 @@ func secretsRotate(args []string) int {
 	restart := fs.Bool("restart", false, "restart app with the rotated secret")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait until every active authorized runtime confirms it applied the rotated secret")
 	timeout := fs.Duration("timeout", 2*time.Minute, "maximum time to wait for application acknowledgements")
+	undo := fs.Bool("undo", false, "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one")
 	orderedArgs, err := reorderSecretsSetArgs(args)
 	if err != nil {
 		_, _ = fmt.Fprintln(osStderr, "env rotate:", err)
@@ -88,6 +89,9 @@ func secretsRotate(args []string) int {
 	}
 	scopeSource := targetValueSource(*scope, resolvedScope)
 	*scope = resolvedScope
+	if *undo {
+		return secretsRotateUndo(fs.Args(), *app, *scope, appSource, scopeSource, *fromStdin || *dryRun || *waitForAck)
+	}
 
 	var pair secretsPair
 	if *fromStdin {

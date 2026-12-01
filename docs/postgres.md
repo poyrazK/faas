@@ -252,8 +252,8 @@ usual CLI error format and exit codes.
 ## Triage a PostgreSQL incident
 
 ```sh
-gregale postgres incident orders --app checkout --since 30m
-gregale postgres incident orders --app checkout --env staging --since 2h --json
+gregale postgres incident get orders --app checkout --since 30m
+gregale postgres incident get orders --app checkout --env staging --since 2h --json
 ```
 
 The report combines serving deployment IDs for the selected scope, cached
@@ -468,7 +468,7 @@ To check application data in the copy, run a separate SQL check.
 ### Plan a restore drill
 
 ```sh
-gregale postgres restore-drill-plan orders --expect-table public.orders --json
+gregale postgres drill plan orders --expect-table public.orders --json
 ```
 
 The plan reports current short-lived branch capacity and any restore
@@ -497,10 +497,10 @@ branch usage billing and a two-hour expiry.
 ### Run a restore drill
 
 ```sh
-gregale postgres restore-drill-run orders --point-in-time "$RECOVERY_POINT" \
+gregale postgres drill run orders --point-in-time "$RECOVERY_POINT" \
   --expect-table public.orders --wait --json
-gregale postgres restore-drill-status orders "$RUN_ID" --json
-gregale postgres restore-drill-list orders --json
+gregale postgres drill status orders "$RUN_ID" --json
+gregale postgres drill list orders --json
 ```
 
 A drill restores a temporary copy and runs a read-only SQL check on it.
@@ -535,7 +535,7 @@ database idle.
 ### Check restore drill freshness in CI
 
 ```sh
-gregale postgres restore-drill-check orders --max-age 7d --json
+gregale postgres drill check orders --max-age 7d --json
 ```
 
 Choose a positive age limit such as `24h` or `7d`. The command exits 0
@@ -805,6 +805,12 @@ sweep, so the latest can lag by up to an hour, and kept 30 days. Reading
 `activity` never wakes the database. It is also in the API
 (`GET /v1/postgres/databases/{id}/activity`) and the MCP tool
 `gregale_get_postgres_activity`.
+
+Gregale also emails you once a week about a database that was awake 6 hours
+a day or more over the last week (Monday to Monday, UTC) when one cause
+other than requests started at least half of its starts. The email names
+the cause and the fix. Requests are your app's real traffic, so they never
+trigger it.
 
 ## Delete, recover and purge
 

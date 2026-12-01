@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"time"
 )
 
@@ -454,6 +455,21 @@ func DeriveProjectEnvironmentApprovalStatus(consumedAt *time.Time, expiresAt, no
 // canonicalizes it and returns the resulting version and hash.
 type UpdateProjectEnvironmentConfigRequest struct {
 	Values json.RawMessage `json:"values"`
+	// ExpectedVersion, when set, is the version the caller read; the write
+	// answers 409 project_environment_config_changed if another version was
+	// stored since. 0 means the environment had no configuration.
+	ExpectedVersion *int64 `json:"expected_version,omitempty"`
+}
+
+// CodeProjectEnvironmentConfigChanged: the configuration changed after the
+// caller read it (UpdateProjectEnvironmentConfigRequest.ExpectedVersion).
+const CodeProjectEnvironmentConfigChanged = "project_environment_config_changed"
+
+// ErrProjectEnvironmentConfigChanged answers a stale ExpectedVersion.
+func ErrProjectEnvironmentConfigChanged() *Problem {
+	return NewProblem(http.StatusConflict, CodeProjectEnvironmentConfigChanged, "Environment configuration changed",
+		"Someone changed this environment's configuration after you read it; nothing was written.").
+		WithHint("Retry the command; it reads the latest configuration first.")
 }
 
 // ProjectEnvironmentConfigResponse is the latest immutable configuration

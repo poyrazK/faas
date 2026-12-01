@@ -136,7 +136,7 @@ func (r *SnapshotRefresher) cleanRecapture(ctx context.Context, req cleanRecaptu
 		return CleanRecaptureDropped
 	}
 	var reason string
-	if t.dep, reason = r.refreshableDeployment(ctx, t.app, req.deploymentID); reason != "" {
+	if t.dep, reason = r.recapturableDeployment(ctx, t, req.deploymentID); reason != "" {
 		r.log.Info("snapshot clean recapture: not eligible", "app_id", req.appID, "deployment_id", req.deploymentID, "reason", reason)
 		return CleanRecaptureDropped
 	}
@@ -152,6 +152,30 @@ func (r *SnapshotRefresher) cleanRecapture(ctx context.Context, req cleanRecaptu
 	default:
 		return CleanRecaptureFailed
 	}
+}
+
+// recapturableDeployment is refreshableDeployment for a clean recapture,
+// which also runs for an app its customer parked (evicted_cold). That park is
+// what queues the recapture when the node holds no init snapshot: it stops
+// the cold-booted instance instead of capturing it. Dropping the recapture
+// because the app was parked left every later wake cold-booting until the
+// next deploy (2026-11-30: 7 queued, 7 dropped, wakes of 3–13 s). A preview
+// keeps the drop, as its park may be preparing a deliberate cold start, and
+// so does a park that stops the app's traffic for another reason: the
+// deployment's liveness, lifecycle, admin or security park, or an account
+// that is suspended, held, capped or over its plan.
+func (r *SnapshotRefresher) recapturableDeployment(ctx context.Context, t refreshTarget, deploymentID string) (state.Deployment, string) {
+	app := t.app
+	customerParked := app.Status == state.AppEvictedCold && app.DeletedAt == nil &&
+		app.PreviewOfSlug == "" && r.e.parkSparesPrimeBoots(ctx, app, t.acct)
+	if customerParked {
+		app.Status = state.AppActive
+	}
+	dep, reason := r.refreshableDeployment(ctx, app, deploymentID)
+	if reason == "" && customerParked && dep.ParkedReason != "" {
+		return state.Deployment{}, "deployment_parked"
+	}
+	return dep, reason
 }
 
 func (m *snapshotRefreshMetrics) recapture(o string) { m.recaptures.WithLabelValues(o).Inc() }

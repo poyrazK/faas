@@ -101,6 +101,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", withCallState(h.workspaceHydrate))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", withCallState(h.workspacePersist))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/tcp/{port}", withCallState(h.tcpTunnel))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/browser-profile:save", withCallState(h.browserProfileSave))
 }
 
 // claims verifies the call's session token for the session in its path.

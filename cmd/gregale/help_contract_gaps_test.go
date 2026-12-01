@@ -47,7 +47,7 @@ func TestHelpDocumentsAuditCommandContracts(t *testing.T) {
 		{"debug requests inspect", []string{"<slug> [<request-id-or-row-id>]", "--latest"}},
 		{"debug requests replay", []string{"<slug> <request-id-or-row-id>", "--wait", "--deployment-id <UUID>"}},
 		{"debug dependencies", []string{"<slug>", "--since <DURATION>"}},
-		{"app example network", []string{"gregale app <slug> network <show|doctor|attach|detach>"}},
+		{"app example network", []string{"gregale app <slug> network <show|doctor|blocked|attach|detach>"}},
 		{"app example network attach", []string{"gregale app <slug> network attach --region <REGION> --cidrs <CIDRS> <network-id>"}},
 		{"app example egress-allowlist add", []string{"gregale app <slug> egress-allowlist add <cidr>"}},
 		{"app example egress-ports remove", []string{"gregale app <slug> egress-ports remove <port>"}},
