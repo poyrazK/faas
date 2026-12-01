@@ -55,10 +55,10 @@ func validateAppTaskInteractive(params CreateAppTaskParams) error {
 	if params.Interactive == nil {
 		return nil
 	}
-	if params.Kind != AppTaskKindManual || params.RequireLiveDeployment || params.CronID != "" || params.ScheduledFor != nil ||
+	if params.Kind != AppTaskKindManual && params.Kind != AppTaskKindSchema || params.RequireLiveDeployment || params.CronID != "" || params.ScheduledFor != nil ||
 		params.ExclusiveOperationID != "" || params.BindingVerification != nil || params.FailureRules != nil ||
 		params.OccurrenceID != "" || params.StartDeadlineAt != nil || params.RetryMax != 0 {
-		return fmt.Errorf("%w: interactive sessions are plain manual tasks", ErrAppTaskInvalid)
+		return fmt.Errorf("%w: interactive sessions are plain manual or schema tasks", ErrAppTaskInvalid)
 	}
 	if len(params.Interactive.TokenSHA256) != sha256.Size {
 		return fmt.Errorf("%w: attach token digest must be SHA-256", ErrAppTaskInvalid)
