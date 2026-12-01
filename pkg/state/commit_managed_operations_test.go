@@ -79,6 +79,60 @@ func TestPgCommitMigrationReplayPreservesManagedIdentity(t *testing.T) {
 	}
 }
 
+func TestPgCommitRecoverPurgedAppSource(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	store, pool, source, inv := commitManagedFixture(t)
+	ctx := t.Context()
+	event := uuid.NewString()
+	original, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteApp(ctx, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE apps SET delete_grace_until=now(),purge_claimed_at=now() WHERE id=$1::uuid`, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteAppPermanently(ctx, source.AppID); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := store.CommitOperationByID(ctx, source.AccountID, original.OperationID)
+	if err != nil || prior.ReceiptID != original.ID {
+		t.Fatalf("operation history was lost: %+v, %v", prior, err)
+	}
+	replacement, err := store.CreateApp(ctx, state.App{AccountID: source.AccountID, Slug: "replace-commit-" + uuid.NewString()[:8], Type: state.AppTypeApp, Runtime: "node22", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.UpsertExclusiveWorkPolicy(ctx, source.AccountID, exclusivework.Policy{
+		Name: source.OperationPolicy, Scope: "account", Contention: "queue", MemberAppIDs: []string{replacement.ID},
+		LeaseSeconds: 15, MaxAttemptSeconds: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.AppID = replacement.ID
+	restored, err := store.CreateCommitSource(ctx, source)
+	if err != nil || restored.ID != source.ID || restored.Enabled {
+		t.Fatalf("re-registering changed the identity or resumed it: %+v, %v", restored, err)
+	}
+	replay, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
+		t.Fatalf("restored source lost its receipt: %+v, %v", replay, err)
+	}
+	var count int64
+	if err := pool.QueryRow(ctx, `SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid`, source.AccountID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("purge or replay changed ordinary receipt usage: %d, %v", count, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM commit_sources WHERE id=$1::uuid`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid`, source.AccountID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("source cascade did not free receipt quota: %d, %v", count, err)
+	}
+}
+
 func TestPgCommitManagedOperationReceiptLimitsPreserveReplay(t *testing.T) {
 	t.Setenv(pgtest.UseTemplateDatabase, "1")
 	store, pool, source, inv := commitManagedFixture(t)

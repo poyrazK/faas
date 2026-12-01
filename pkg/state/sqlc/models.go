@@ -3617,6 +3617,12 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
+	CountsTowardCommitLimit bool
+}
+
+type CommitReceiptAccountUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
 }
 
 type CommitReceiptLimitOverride struct {

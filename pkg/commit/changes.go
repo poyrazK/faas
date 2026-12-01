@@ -151,6 +151,9 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 	if !in.PreserveRelayPassword && len(in.RelayPassword) < 32 {
 		return ChangesInstallResult{}, errors.New("commit: relay password must be at least 32 characters")
 	}
+	if err := lockChangesInstall(ctx, tx); err != nil {
+		return ChangesInstallResult{}, err
+	}
 	if err := ensureRelayRole(ctx, tx, role, in.RelayPassword, in.PreserveRelayPassword); err != nil {
 		return ChangesInstallResult{}, err
 	}
@@ -270,6 +273,14 @@ func assumeSchemaOwner(ctx context.Context, tx pgx.Tx, owner string) error {
 	return nil
 }
 
+func lockChangesInstall(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(
+ pg_catalog.hashtextextended('gregale/postgres-changes/install',0))`); err != nil {
+		return fmt.Errorf("commit: lock Postgres Changes installation: %w", err)
+	}
+	return nil
+}
+
 // RemoveChanges drops every capture trigger and the relay login of a source.
 // The outbox and any changes still in it are kept; the source's relay stops
 // when the source is paused.
@@ -278,8 +289,26 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	if err != nil {
 		return nil, err
 	}
+	if err := lockChangesInstall(ctx, tx); err != nil {
+		return nil, err
+	}
 	if err := assumeSchemaOwner(ctx, tx, schemaOwner); err != nil {
 		return nil, err
+	}
+	var bindingExists bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.gregale_commit_binding') IS NOT NULL`).Scan(&bindingExists); err != nil || !bindingExists {
+		return nil, err
+	}
+	var matches bool
+	err = tx.QueryRow(ctx, `SELECT source_id=$1::uuid FROM public.gregale_commit_binding WHERE singleton FOR SHARE`, sourceID).Scan(&matches)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		return nil, ErrDatabaseBound
 	}
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT to_regprocedure('public.gregale_changes_capture()') IS NOT NULL`).Scan(&installed); err != nil {

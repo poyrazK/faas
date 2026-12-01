@@ -404,6 +404,9 @@ func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := RemoveChanges(ctx, tx, uuid.NewString(), ""); !errors.Is(err, ErrDatabaseBound) {
+		t.Fatalf("remove with a different source: %v", err)
+	}
 	removed, err := RemoveChanges(ctx, tx, source, "")
 	if err != nil {
 		t.Fatal(err)

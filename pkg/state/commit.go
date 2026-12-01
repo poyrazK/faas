@@ -27,7 +27,7 @@ type CommitSource struct {
 	Destination          string     `json:"destination"`
 	ID                   string     `json:"id"`
 	AccountID            string     `json:"-"`
-	AppID                string     `json:"app_id"`
+	AppID                string     `json:"app_id,omitempty"`
 	Name                 string     `json:"name"`
 	Enabled              bool       `json:"enabled"`
 	OperationPolicy      string     `json:"operation_policy,omitempty"`
@@ -87,17 +87,14 @@ type CommitRelaySource struct {
 const commitReceiptAccountLimit = 10_000
 
 // checkCommitReceiptCapacity runs under the Commit admission account lock,
-// after receipt replay. The account-leading history index bounds the scan,
-// and retained receipts remain available at capacity. Row changes use their
-// separate Postgres Changes contract and are excluded from this pilot budget.
+// after receipt replay. The counter tracks retained receipts, excluding the
+// separate Postgres Changes contract.
 func checkCommitReceiptCapacity(ctx context.Context, tx pgx.Tx, account string, data json.RawMessage) error {
 	var payloadTooLarge, atCapacity bool
-	err := tx.QueryRow(ctx, `SELECT octet_length(convert_to($2::jsonb::text,'UTF8')) > $3, EXISTS (
- SELECT 1 FROM commit_receipts r JOIN commit_sources s
- ON s.account_id=r.account_id AND s.id=r.source_id
- WHERE r.account_id=$1::uuid AND s.queue_name IS NULL
- OFFSET COALESCE((SELECT receipt_limit FROM commit_receipt_limit_overrides WHERE account_id=$1::uuid),$4)-1 LIMIT 1
- )`, account, []byte(data), commitwork.ReceiptPayloadLimit, commitReceiptAccountLimit).Scan(&payloadTooLarge, &atCapacity)
+	err := tx.QueryRow(ctx, `SELECT octet_length(convert_to($2::jsonb::text,'UTF8')) > $3,
+ COALESCE((SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid),0) >=
+ COALESCE((SELECT receipt_limit FROM commit_receipt_limit_overrides WHERE account_id=$1::uuid),$4)`,
+		account, []byte(data), commitwork.ReceiptPayloadLimit, commitReceiptAccountLimit).Scan(&payloadTooLarge, &atCapacity)
 	switch {
 	case err != nil:
 		return err
@@ -465,12 +462,13 @@ func (s *PgStore) CreateCommitSource(ctx context.Context, src CommitSource) (Com
 	}
 	err := s.pool.QueryRow(ctx, `INSERT INTO commit_sources(account_id,app_id,name)
  SELECT $1::uuid,id,$3 FROM apps WHERE id=$2::uuid AND account_id=$1::uuid
- ON CONFLICT(account_id,name) DO UPDATE SET name=commit_sources.name
- WHERE commit_sources.app_id=excluded.app_id AND commit_sources.operation_policy IS NULL AND commit_sources.destination='operation'
+ ON CONFLICT(account_id,name) DO UPDATE SET app_id=excluded.app_id
+ WHERE (commit_sources.app_id=excluded.app_id OR commit_sources.app_id IS NULL)
+ AND commit_sources.operation_policy IS NULL AND commit_sources.destination='operation' AND commit_sources.queue_name IS NULL AND commit_sources.contract_version=1
  RETURNING id::text,enabled`, src.AccountID, src.AppID, src.Name).Scan(&src.ID, &src.Enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var conflict bool
-		lookupErr := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM commit_sources WHERE account_id=$1::uuid AND name=$2 AND (app_id<>$3::uuid OR operation_policy IS NOT NULL))`, src.AccountID, src.Name, src.AppID).Scan(&conflict)
+		lookupErr := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM commit_sources WHERE account_id=$1::uuid AND name=$2 AND (app_id IS DISTINCT FROM $3::uuid OR operation_policy IS NOT NULL OR destination<>'operation' OR queue_name IS NOT NULL OR contract_version<>1))`, src.AccountID, src.Name, src.AppID).Scan(&conflict)
 		if lookupErr != nil {
 			return src, lookupErr
 		}

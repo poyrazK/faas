@@ -7491,6 +7491,48 @@ $$;
 
 
 --
+-- Name: commit_account_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_account_receipt_capacity() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP = 'INSERT' THEN
+  INSERT INTO public.commit_receipt_account_usage AS usage(account_id,receipt_count)
+   SELECT account_id,count(*) FROM inserted WHERE counts_toward_commit_limit GROUP BY account_id ORDER BY account_id
+   ON CONFLICT(account_id) DO UPDATE SET receipt_count=usage.receipt_count+excluded.receipt_count;
+ ELSE
+  UPDATE public.commit_receipt_account_usage usage SET receipt_count=usage.receipt_count-deleted.count
+  FROM (SELECT account_id,count(*) FROM removed WHERE counts_toward_commit_limit GROUP BY account_id) deleted
+  WHERE usage.account_id=deleted.account_id;
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: commit_classify_receipt_capacity(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_classify_receipt_capacity() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF TG_OP = 'INSERT' THEN
+  NEW.counts_toward_commit_limit := COALESCE((SELECT queue_name IS NULL FROM public.commit_sources
+   WHERE account_id=NEW.account_id AND id=NEW.source_id), true);
+ ELSIF (NEW.account_id,NEW.source_id,NEW.counts_toward_commit_limit)
+    IS DISTINCT FROM (OLD.account_id,OLD.source_id,OLD.counts_toward_commit_limit) THEN
+  RAISE EXCEPTION 'Commit receipt quota scope is immutable';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: commit_migration_source_retirement(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7506,6 +7548,30 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: commit_pause_detached_source(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.commit_pause_detached_source() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ NEW.enabled := false;
+ NEW.sealed_connection := NULL;
+ NEW.credential_revision := OLD.credential_revision + 1;
+ NEW.relay_poll_token := NULL;
+ NEW.relay_status := 'unconfigured';
+ NEW.last_checked_at := NULL;
+ NEW.pending_events := NULL;
+ NEW.blocked_events := NULL;
+ NEW.oldest_pending_at := NULL;
+ NEW.cleanup_eligible_events := NULL;
+ NEW.cleanup_observed_at := NULL;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -38622,6 +38688,17 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_receipt_account_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_receipt_account_usage (
+    account_id uuid NOT NULL,
+    receipt_count bigint NOT NULL,
+    CONSTRAINT commit_receipt_account_usage_receipt_count_check CHECK ((receipt_count >= 0))
+);
+
+
+--
 -- Name: commit_receipt_limit_overrides; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38673,6 +38750,7 @@ CREATE TABLE public.commit_receipts (
     publication_source text,
     publication_event_id text,
     schema_version text DEFAULT ''::text NOT NULL,
+    counts_toward_commit_limit boolean DEFAULT true NOT NULL,
     CONSTRAINT commit_receipt_one_operation CHECK ((((((invocation_id IS NOT NULL))::integer + ((operation_id IS NOT NULL))::integer) + ((publication_acceptance_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT commit_receipt_publication_identity CHECK ((((publication_acceptance_id IS NULL) AND (publication_source IS NULL) AND (publication_event_id IS NULL)) OR ((publication_acceptance_id IS NOT NULL) AND (publication_source IS NOT NULL) AND (publication_event_id IS NOT NULL) AND (routing IS NULL) AND (length(publication_source) > 0) AND (length(publication_event_id) > 0)))),
     CONSTRAINT commit_receipts_operation_state_check CHECK ((operation_state = ANY (ARRAY['accepted'::text, 'running'::text, 'completed'::text, 'cancelled'::text, 'failed'::text, 'unknown'::text]))),
@@ -38704,7 +38782,7 @@ CREATE TABLE public.commit_replay_requests (
 CREATE TABLE public.commit_sources (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
-    app_id uuid NOT NULL,
+    app_id uuid,
     name text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     sealed_connection bytea,
@@ -38734,6 +38812,7 @@ CREATE TABLE public.commit_sources (
     CONSTRAINT commit_source_operation_policy_name CHECK (((operation_policy IS NULL) OR (operation_policy ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
+    CONSTRAINT commit_sources_detached_paused CHECK (((app_id IS NOT NULL) OR ((NOT enabled) AND (sealed_connection IS NULL) AND (relay_poll_token IS NULL)))),
     CONSTRAINT commit_sources_name_check CHECK (((length(name) >= 1) AND (length(name) <= 128))),
     CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text, 'receipt_capacity'::text])))
 );
@@ -71162,6 +71241,14 @@ ALTER TABLE ONLY public.commit_blocked_events
 
 
 --
+-- Name: commit_receipt_account_usage commit_receipt_account_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_account_usage
+    ADD CONSTRAINT commit_receipt_account_usage_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99552,6 +99639,27 @@ CREATE TRIGGER cluster_signing_keys_changed_trg AFTER INSERT OR DELETE OR UPDATE
 
 
 --
+-- Name: commit_receipts commit_account_receipt_capacity_add; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_account_receipt_capacity_add AFTER INSERT ON public.commit_receipts REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.commit_account_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_account_receipt_capacity_remove; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_account_receipt_capacity_remove AFTER DELETE ON public.commit_receipts REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION public.commit_account_receipt_capacity();
+
+
+--
+-- Name: commit_receipts commit_classify_receipt_capacity; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_classify_receipt_capacity BEFORE INSERT OR UPDATE OF account_id, source_id, counts_toward_commit_limit ON public.commit_receipts FOR EACH ROW EXECUTE FUNCTION public.commit_classify_receipt_capacity();
+
+
+--
 -- Name: exclusive_work_operations commit_managed_operation_state; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -99563,6 +99671,13 @@ CREATE TRIGGER commit_managed_operation_state AFTER UPDATE OF state, completed_a
 --
 
 CREATE TRIGGER commit_operation_state AFTER UPDATE OF state, completed_at ON public.invocations FOR EACH ROW EXECUTE FUNCTION public.record_commit_operation_state();
+
+
+--
+-- Name: commit_sources commit_pause_detached_source; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER commit_pause_detached_source BEFORE UPDATE OF app_id ON public.commit_sources FOR EACH ROW WHEN (((old.app_id IS NOT NULL) AND (new.app_id IS NULL))) EXECUTE FUNCTION public.commit_pause_detached_source();
 
 
 --
@@ -108883,6 +108998,14 @@ ALTER TABLE ONLY public.commit_blocked_events
 
 
 --
+-- Name: commit_receipt_account_usage commit_receipt_account_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_account_usage
+    ADD CONSTRAINT commit_receipt_account_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108927,7 +109050,7 @@ ALTER TABLE ONLY public.commit_sources
 --
 
 ALTER TABLE ONLY public.commit_sources
-    ADD CONSTRAINT commit_sources_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+    ADD CONSTRAINT commit_sources_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
 
 
 --

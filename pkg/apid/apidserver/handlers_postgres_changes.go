@@ -97,15 +97,21 @@ func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitCha
 	}
 	err = store.ConfigureCommitChangesSource(ctx, acct.ID, app.ID, postgresChangesSourceName(app), state.CommitChangesConfig{
 		QueueName: req.QueueName, Feeds: feeds, ManagedDatabaseID: database.ID,
-		PollIntervalMS: int(req.PollInterval().Milliseconds()),
+		PollIntervalMS: int(req.PollInterval().Milliseconds()), RestoreSourceID: req.RestoreSourceID,
 	}, install)
 	var problem *api.Problem
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case errors.Is(err, state.ErrCommitChangesDatabaseReplacement):
+		return api.NewProblem(http.StatusConflict, "postgres_changes_database_replacement", "Postgres Changes database is fixed",
+			"create a source on another app for the new database and drain the original database first")
+	case errors.Is(err, state.ErrConflict) && req.RestoreSourceID != "":
+		return api.NewProblem(http.StatusConflict, "postgres_changes_restore_conflict", "Cannot restore Postgres Changes source",
+			"use a source from a purged app in this account with the same database and an app without a Postgres Changes source")
 	case errors.Is(err, state.ErrConflict):
 		return api.NewProblem(http.StatusConflict, "postgres_changes_conflict", "Postgres changes conflict",
-			"this app already has a different Commit source; remove it first")
+			"this app or source name already has a conflicting Commit source")
 	case err != nil:
 		return api.ErrCapacity("save postgres changes")
 	}
@@ -364,41 +370,43 @@ func (s *server) deletePostgresChanges(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	src, cfg, err := store.CommitChangesSourceForApp(r.Context(), acct.ID, app.ID)
-	if errors.Is(err, state.ErrNotFound) {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("read postgres changes"))
-		return
-	}
-	if _, err := store.SetCommitSourceEnabled(r.Context(), acct.ID, src.ID, false); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("pause postgres changes"))
-		return
-	}
-	if cfg.ManagedDatabaseID != "" && s.managedPostgres != nil {
-		ctx := r.Context()
+	err := store.UninstallCommitChangesSource(r.Context(), acct.ID, app.ID, func(ctx context.Context, source, database string) error {
+		if s.managedPostgres == nil {
+			return api.ErrCapacity("paused, but managed Postgres is unavailable; retry uninstall")
+		}
 		if managedpostgres.Organization(ctx) == "" {
 			if org, err := s.store.OrgByPersonalAccount(ctx, acct.ID); err == nil {
 				ctx = managedpostgres.WithOwnership(ctx, org.ID, acct.ID)
 			}
 		}
-		err := s.managedPostgres.WithPipelineSQL(ctx, acct.ID, cfg.ManagedDatabaseID, func(conn *pgx.Conn, owner string) error {
+		err := s.managedPostgres.WithPipelineSQL(ctx, acct.ID, database, func(conn *pgx.Conn, owner string) error {
 			tx, err := conn.Begin(ctx)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
-			if _, err := commitwork.RemoveChanges(ctx, tx, src.ID, owner); err != nil {
+			if _, err := commitwork.RemoveChanges(ctx, tx, source, owner); err != nil {
+				if errors.Is(err, commitwork.ErrDatabaseBound) {
+					// An install reservation can exist even if the database
+					// rejected it because another source owns capture.
+					return nil
+				}
 				return err
 			}
 			return tx.Commit(ctx)
 		})
 		if err != nil && !errors.Is(err, managedpostgres.ErrNotFound) {
-			api.WriteProblem(w, managedPostgresManifestProblem(err, "paused, but could not remove capture from the database; retry"))
-			return
+			return managedPostgresManifestProblem(err, "paused, but could not remove capture from the database; retry")
 		}
+		return nil
+	})
+	var problem *api.Problem
+	switch {
+	case errors.As(err, &problem):
+		api.WriteProblem(w, problem)
+	case err != nil:
+		api.WriteProblem(w, api.ErrCapacity("uninstall postgres changes"))
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }

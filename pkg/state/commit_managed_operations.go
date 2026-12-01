@@ -68,8 +68,9 @@ func (s *PgStore) setCommitSourceEnabled(ctx context.Context, account, id string
 	return s.CommitSourceByID(ctx, account, id)
 }
 
-// CreateManagedCommitSource binds one immutable application/policy destination.
-// The account lock serializes this validation with policy changes and retirement.
+// CreateManagedCommitSource binds an application and policy or restores the
+// same policy and contract for a source detached by app purge. The account
+// lock serializes validation with policy changes and retirement.
 func (s *PgStore) CreateManagedCommitSource(ctx context.Context, src CommitSource) (CommitSource, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

@@ -4550,6 +4550,14 @@
     "kind": "operational"
   },
   {
+    "table": "commit_receipt_account_usage",
+    "columns": [
+      "account_id",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_limit_overrides",
     "columns": [
       "account_id",
@@ -4580,6 +4588,7 @@
       "accepted_at",
       "account_id",
       "completed_at",
+      "counts_toward_commit_limit",
       "event_id",
       "event_type",
       "id",

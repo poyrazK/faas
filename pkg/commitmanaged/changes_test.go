@@ -167,6 +167,22 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	t.Setenv(pgtest.UseTemplateDatabase, "1")
 	e := newChangesEnv(t, true)
 	ctx := t.Context()
+	database := uuid.NewString()
+	_, previous, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous.ManagedDatabaseID = database
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, previous,
+		func(context.Context, string, bool) ([]byte, error) {
+			t.Fatal("replacing an existing external database reached the installer")
+			return nil, nil
+		}); !errors.Is(err, state.ErrCommitChangesDatabaseReplacement) {
+		t.Fatalf("replacing an external database: %v", err)
+	}
+	if _, err := e.control.Exec(ctx, `UPDATE commit_sources SET managed_database_id=$2::uuid WHERE id=$1::uuid`, e.source.ID, database); err != nil {
+		t.Fatal(err)
+	}
 	e.makeDue(t)
 	leased, err := e.store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
 	if err != nil || len(leased) != 1 {
@@ -174,11 +190,23 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	}
 	cfg := leased[0].Changes
 	cfg.QueueName = "new-queue"
-	cfg.ManagedDatabaseID = uuid.NewString()
+	switchDatabase := cfg
+	switchDatabase.ManagedDatabaseID = uuid.NewString()
+	shouldNotInstall := func(context.Context, string, bool) ([]byte, error) {
+		t.Fatal("replacement database reached installer")
+		return nil, nil
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, switchDatabase,
+		shouldNotInstall); !errors.Is(err, state.ErrCommitChangesDatabaseReplacement) {
+		t.Fatalf("replacing a bound managed database: %v", err)
+	}
+	if err := e.store.SetCommitSourceConnection(ctx, e.account.ID, e.source.ID, []byte("replacement")); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("manual credential changed a managed source: %v", err)
+	}
 	driverErr := errors.New("fixture installation failed")
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
 		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
-			if source != e.source.ID || preserveLogin {
+			if source != e.source.ID || !preserveLogin {
 				t.Fatalf("install received source %s, preserveLogin=%t", source, preserveLogin)
 			}
 			return nil, driverErr
@@ -186,7 +214,7 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 		t.Fatalf("configure with failed installation: %v", err)
 	}
 	_, unchanged, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
-	if err != nil || unchanged.QueueName != leased[0].Changes.QueueName || unchanged.ManagedDatabaseID != "" || !unchanged.Connected {
+	if err != nil || unchanged.QueueName != leased[0].Changes.QueueName || unchanged.ManagedDatabaseID != database || !unchanged.Connected {
 		t.Fatalf("failed installation changed active config: %+v (%v)", unchanged, err)
 	}
 	if current, err := e.store.CommitRelaySourceCurrent(ctx, leased[0]); err != nil || !current {
@@ -234,6 +262,10 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 	if err != nil || reserved.ID != firstID || reserved.Enabled || configured.Connected {
 		t.Fatalf("failed first activation did not keep an inactive source ID: %+v (%v)", reserved, err)
 	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, switchDatabase,
+		shouldNotInstall); !errors.Is(err, state.ErrCommitChangesDatabaseReplacement) {
+		t.Fatalf("replacing a reservation before successful activation: %v", err)
+	}
 	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, freshApp.ID, freshApp.Slug, cfg,
 		func(_ context.Context, source string, preserveLogin bool) ([]byte, error) {
 			if source != firstID || preserveLogin {
@@ -242,6 +274,167 @@ func TestChangesConfigurationActivatesOnlyAfterInstallation(t *testing.T) {
 			return replacement, nil
 		}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChangesUninstallFencesConcurrentInstall(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	database := uuid.NewString()
+	if _, err := e.control.Exec(ctx, `UPDATE commit_sources SET managed_database_id=$2::uuid WHERE id=$1::uuid`, e.source.ID, database); err != nil {
+		t.Fatal(err)
+	}
+	_, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerErr := errors.New("database unavailable during uninstall")
+	if err := e.store.UninstallCommitChangesSource(ctx, e.account.ID, e.app.ID,
+		func(context.Context, string, string) error { return providerErr }); !errors.Is(err, providerErr) {
+		t.Fatalf("uninstall failure: %v", err)
+	}
+	if source, err := e.store.CommitSourceByID(ctx, e.account.ID, e.source.ID); err != nil || source.Enabled {
+		t.Fatalf("provider failure lost the pause: %+v, %v", source, err)
+	}
+
+	cleanupStarted := make(chan struct{})
+	releaseCleanup := make(chan struct{})
+	uninstalled := make(chan error, 1)
+	go func() {
+		uninstalled <- e.store.UninstallCommitChangesSource(ctx, e.account.ID, e.app.ID,
+			func(ctx context.Context, source, db string) error {
+				if source != e.source.ID || db != database {
+					return errors.New("unexpected uninstall target")
+				}
+				close(cleanupStarted)
+				select {
+				case <-releaseCleanup:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+	}()
+	select {
+	case <-cleanupStarted:
+	case err := <-uninstalled:
+		t.Fatalf("uninstall returned before cleanup: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	waitCtx, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	installerCalled := false
+	err = e.store.ConfigureCommitChangesSource(waitCtx, e.account.ID, e.app.ID, e.source.Name, cfg,
+		func(context.Context, string, bool) ([]byte, error) {
+			installerCalled = true
+			return []byte("new sealed connection"), nil
+		})
+	stop()
+	close(releaseCleanup)
+	if err == nil || installerCalled {
+		t.Fatalf("install bypassed in-progress removal: callback=%t err=%v", installerCalled, err)
+	}
+	if err := <-uninstalled; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg,
+		func(context.Context, string, bool) ([]byte, error) { return []byte("new sealed connection"), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if source, err := e.store.CommitSourceByID(ctx, e.account.ID, e.source.ID); err != nil || !source.Enabled {
+		t.Fatalf("reinstall did not activate the source: %+v, %v", source, err)
+	}
+}
+
+func TestChangesRecoverPurgedAppSource(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.orders(id,status) VALUES(1,'first')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var acceptedEvent string
+	if err := e.customer.QueryRow(ctx, `SELECT event_id::text FROM public.gregale_outbox WHERE accepted_at IS NOT NULL`).Scan(&acceptedEvent); err != nil {
+		t.Fatal(err)
+	}
+	original, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, e.source.ID, acceptedEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave one accepted event without its database checkpoint, plus one
+	// pending event that still needs admission after the replacement.
+	if _, err := e.customer.Exec(ctx, `UPDATE public.gregale_outbox SET accepted_at=NULL,receipt_id=NULL,invocation_id=NULL;
+ INSERT INTO public.orders(id,status) VALUES(2,'pending')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DeleteApp(ctx, e.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.control.Exec(ctx, `UPDATE apps SET delete_grace_until=now(),purge_claimed_at=now() WHERE id=$1::uuid`, e.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DeleteAppPermanently(ctx, e.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	source, err := e.store.CommitSourceByID(ctx, e.account.ID, e.source.ID)
+	if err != nil || source.Enabled || source.AppID != "" {
+		t.Fatalf("purge did not detach and pause source: %+v err=%v", source, err)
+	}
+	receipt, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, e.source.ID, acceptedEvent)
+	if err != nil || receipt.ID != original.ID {
+		t.Fatalf("purge changed receipt: %+v err=%v", receipt, err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.account.ID, Slug: e.app.Slug, RAMMB: 512, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.CreateQueueBinding(ctx, state.QueueBinding{AccountID: e.account.ID, AppID: app.ID,
+		Name: cfg.QueueName, QueueName: cfg.QueueName, Mode: "pull", WorkloadClass: state.WorkloadClassWorker, Enabled: true, MaxConcurrency: 1}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.RestoreSourceID = e.source.ID
+	name := "postgres-changes-" + app.ID
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, app.ID, name, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	restored, config, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
+	if err != nil || restored.ID != e.source.ID || config.Connected {
+		t.Fatalf("restore lost the identity or retained the old credential: %+v %+v err=%v", restored, config, err)
+	}
+	sealed, err := commitwork.SealConnection(e.manager.Identities[0].Recipient(), restored.ID, "postgres://relay:pw@db.example.com/shop?sslmode=verify-full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetCommitSourceConnection(ctx, e.account.ID, restored.ID, sealed); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint string
+	if err := e.customer.QueryRow(ctx, `SELECT receipt_id::text FROM public.gregale_outbox WHERE event_id=$1::uuid`, acceptedEvent).Scan(&checkpoint); err != nil || checkpoint != original.ID {
+		t.Fatalf("accepted row did not recover its checkpoint: %s, %v", checkpoint, err)
+	}
+	if got := e.pending(t); got != 0 {
+		t.Fatalf("%d rows still pending after restoring the source", got)
+	}
+	var paidReceipts int
+	if err := e.control.QueryRow(ctx, `SELECT COALESCE((SELECT receipt_count FROM commit_receipt_account_usage WHERE account_id=$1::uuid),0)`, e.account.ID).Scan(&paidReceipts); err != nil || paidReceipts != 0 {
+		t.Fatalf("Postgres Changes consumed ordinary receipt quota: %d, %v", paidReceipts, err)
+	}
+	var count int
+	if err := e.control.QueryRow(ctx, `SELECT count(*) FROM invocations WHERE app_id=$1::uuid`, app.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("replacement app got %d invocations, want one: %v", count, err)
 	}
 }
 

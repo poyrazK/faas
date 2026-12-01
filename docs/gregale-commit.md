@@ -85,8 +85,9 @@ managed effect delivery and a dedicated operation timeline are subsequent work.
 Install `pkg/commit/schema.sql` explicitly in the customer database. For an
 existing outbox, run
 [`pkg/commit/schema_polling_upgrade.sql`](../pkg/commit/schema_polling_upgrade.sql)
-as the database owner in psql with autocommit enabled. It adds indexes for
-unaccepted rows, blocked events, and accepted-row cleanup. Insert the
+as the database owner in a dedicated `psql -f` session with autocommit enabled. It adds indexes for
+unaccepted rows, blocked events, and accepted-row cleanup. If an index build
+is interrupted, rerun the script to replace the invalid index. Insert the
 business write and `commit.Insert(ctx, tx, event)` using the same PostgreSQL
 transaction. The application owns commit/rollback. `created_at` records insertion
 time, not commit time. The platform relay observes only committed events.
@@ -952,8 +953,27 @@ binding and cannot change the destination. Missing or mismatched bindings show
 `source_binding_unqualified` in source health; those sources do not claim,
 replay, or clean up events. The managed first release supports one fixed source
 per database outbox, including when the same database has multiple credentials
-or DNS aliases. Do not rebind a live outbox: pause delivery and use a separately
-provisioned outbox/database for a new source.
+or DNS aliases. Keep that binding for the life of the outbox. For a managed
+Postgres Changes database cutover, declare a
+source on another app for the new database, stop writes to the original feeds,
+and drain that outbox before uninstalling its capture.
+
+### Recover a source after app purge
+
+App purge pauses and disconnects Commit sources and keeps their receipt and
+source IDs. For an operation or event-publication source, register its original
+name and contract on a replacement app in the same account, reconnect the
+original database, then resume the source. If the source uses an operation
+policy, add the replacement app to that policy first.
+
+For Postgres Changes, send `restore_source_id` with the original source UUID in
+`PUT /v1/apps/{slug}/postgres-changes`. The replacement app must be in the same
+account and have no existing Changes source. For managed capture, specify the
+original database in the request. For self-managed capture, reconnect the same
+outbox after restoring the source. The replacement app must declare the queue
+that will receive the pending rows. Reuse the customer-side binding and event
+IDs so the relay can recover existing receipts without delivering those rows
+again.
 
 ## Deliver operation effects
 
@@ -976,7 +996,7 @@ gregale commit add invoices --name invoice-publications \
 
 The API accepts `destination: "event"`, `contract_version: 3`, and a source name.
 Omit `operation_policy` and `allow_tenant_selection`. The source is immutable;
-reusing a name with a different destination or app conflicts. The bound app does
+reusing a name with a different destination or with another active app conflicts. The bound app does
 not need a request-serving deployment because it publishes rather than receives
 an invocation. Tenant-required publisher applications and per-row routing are
 unsupported. Existing version 1/2 sources continue invoking managed Operations.
