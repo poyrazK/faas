@@ -280,10 +280,13 @@ func (r *Reader) OpenInbound(_ context.Context, instanceID string) (int64, error
 	if r.failed {
 		return 0, fmt.Errorf("flowcount: cache poisoned by prior Warm failure (fail-open)")
 	}
-	if r.inbound == nil {
-		return 0, nil
+	value, ok := r.inbound[instanceID]
+	if !ok {
+		// Not in the last read (never warmed, or warmed out): unknown, so
+		// the caller keeps the total rather than trusting a zero.
+		return 0, fmt.Errorf("flowcount: instance %s not in the last conntrack read", instanceID)
 	}
-	return r.inbound[instanceID], nil
+	return value, nil
 }
 
 // Snapshot returns the bounded endpoint summary for instanceID. It shares
@@ -371,7 +374,12 @@ func parseConntrack(data []byte, hostIndex map[string]string) map[string]int64 {
 // once and ignores flows the guest opened, so an instance whose only open
 // flows are its own outbound connections counts zero.
 func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int64 {
+	// Every warmed instance gets an entry, so OpenInbound can tell a real
+	// zero from an instance this read never saw.
 	counts := make(map[string]int64, len(hostIndex))
+	for _, id := range hostIndex {
+		counts[id] = 0
+	}
 	if len(hostIndex) == 0 || len(data) == 0 {
 		return counts
 	}

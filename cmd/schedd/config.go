@@ -247,7 +247,8 @@ type Config struct {
 	// IdleInboundFlowsOnly (ADR-20261107122928 amendment 10) makes the
 	// reaper's open-connection rule (G7) count only the flows a peer opened
 	// toward an instance, so connections the guest holds open itself no
-	// longer keep it from parking. Nodes that do not report the split keep
+	// longer count as activity anywhere G7 is read (idle parking, early
+	// freeze, scale-in, pressure park, eviction order, running reason). Nodes that do not report the split keep
 	// counting every flow. Off by default; FAAS_IDLE_INBOUND_FLOWS_ONLY
 	// overrides it and runtime config idle_inbound_flows_only_enabled
 	// overrides both while schedd runs.
