@@ -67,6 +67,15 @@ func (l IdleLevel) String() string {
 // IdleLevelFor is the level an instance reaches after idle with nothing in
 // flight (pkg/api limits).
 func IdleLevelFor(idle time.Duration) IdleLevel {
+	return idleLevelForL1(idle, api.IdleLadderQuietPauseAfterMillis*time.Millisecond)
+}
+
+// idleLevelForL1 is IdleLevelFor with L1 at l1, an instance's own quiet pause
+// delay (ADR-20261107122928 amendment 7); l1 <= 0 keeps the ladder's L1.
+func idleLevelForL1(idle, l1 time.Duration) IdleLevel {
+	if l1 <= 0 {
+		l1 = api.IdleLadderQuietPauseAfterMillis * time.Millisecond
+	}
 	switch {
 	case idle >= api.IdleLadderSnapshotAfterSeconds*time.Second:
 		return IdleSnapshot
@@ -76,7 +85,7 @@ func IdleLevelFor(idle time.Duration) IdleLevel {
 		return IdleCold1
 	case idle >= api.IdleLadderFreezeAfterSeconds*time.Second:
 		return IdleFreeze
-	case idle >= api.IdleLadderQuietPauseAfterMillis*time.Millisecond:
+	case idle >= l1:
 		return IdleQuietPause
 	}
 	return IdleRunning
@@ -148,6 +157,11 @@ type idleLadderState struct {
 	// last pass; idleFrom is zero while something is in flight.
 	idleFrom time.Time
 	idle     time.Duration
+	// l1 is where L1 starts for this instance: the quiet pause delay it
+	// woke with while idle_ladder is on, so the level gauges, gap counts
+	// and unbilled estimate follow a schedd quiet_pause_after_ms below the
+	// ladder's 1000 ms (ADR-20261107122928 amendment 7).
+	l1 time.Duration
 	// guard is the activity guard's view of an app quiet pause does not
 	// pause (idle_ladder_guard.go).
 	guard idleGuardState
@@ -239,7 +253,7 @@ func (m *Manager) idleLadderPass(now time.Time) (resume []idleAppResume) {
 		current[c.id] = true
 		st := m.idleStates[c.id]
 		if st == nil || st.inst != c.inst {
-			st = &idleLadderState{inst: c.inst, seenAt: now}
+			st = &idleLadderState{inst: c.inst, seenAt: now, l1: m.idleL1(c.inst)}
 			m.idleStates[c.id] = st
 		}
 		m.idleLadderSample(st, c, now, step)
@@ -267,7 +281,7 @@ func (m *Manager) idleLadderSample(st *idleLadderState, c idleLadderCandidate, n
 	}
 	busy := inflight > 0 || c.tail
 	if !st.idleFrom.IsZero() && (busy || from.After(st.idleFrom)) {
-		m.idleMetrics.observeGap(st.idle)
+		m.idleMetrics.observeGap(st.idle, st.l1)
 		m.idleGuardEnd(st, idleGuardEndRequest, now)
 		st.idleFrom, st.idle = time.Time{}, 0
 	}
@@ -285,8 +299,20 @@ func (m *Manager) idleLadderSample(st *idleLadderState, c idleLadderCandidate, n
 	if c.frozen || step <= 0 {
 		return
 	}
-	past := st.idle - api.IdleLadderQuietPauseAfterMillis*time.Millisecond
+	past := st.idle - st.l1
 	m.idleMetrics.observeUnbilled(c.lease, min(step, max(past, 0)))
+}
+
+// idleL1 is where L1 starts for inst: the delay quiet pause waits before
+// pausing it while idle_ladder is on, otherwise (observe mode, or an
+// instance nothing pauses) the ladder's L1, which is what observe measures.
+func (m *Manager) idleL1(inst *Instance) time.Duration {
+	if m.idleLadderOn {
+		if after := m.quietPauseAfter(inst); after > 0 {
+			return after
+		}
+	}
+	return api.IdleLadderQuietPauseAfterMillis * time.Millisecond
 }
 
 // quietPauseAfter is how long quiet pause waits before pausing inst: its own
@@ -348,7 +374,7 @@ func (m *Manager) IdleLadderLevels() (counts [idleLevelCount]int, resident [idle
 	m.idleMu.Lock()
 	snaps := make([]idleLadderSnapshot, 0, len(m.idleStates))
 	for _, st := range m.idleStates {
-		snaps = append(snaps, idleLadderSnapshot{lease: st.inst.Lease, level: IdleLevelFor(st.idle)})
+		snaps = append(snaps, idleLadderSnapshot{lease: st.inst.Lease, level: idleLevelForL1(st.idle, st.l1)})
 	}
 	m.idleMu.Unlock()
 	reader, _ := m.vmm.(vmResidentReader)
@@ -480,9 +506,9 @@ func (q *IdleLadderMetrics) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// observeGap records an idle gap a request ended, if it reached L1.
-func (q *IdleLadderMetrics) observeGap(idle time.Duration) {
-	level := IdleLevelFor(idle)
+// observeGap records an idle gap a request ended, if it reached L1 (at l1).
+func (q *IdleLadderMetrics) observeGap(idle, l1 time.Duration) {
+	level := idleLevelForL1(idle, l1)
 	if q == nil || level == IdleRunning {
 		return
 	}

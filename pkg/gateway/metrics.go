@@ -168,7 +168,7 @@ type Metrics struct {
 	// platformWakeExcluded counts admitted wakes kept out of
 	// platformWakeLatency because the app or the deploy pipeline, not the
 	// platform's wake path, set their latency.
-	// reason ∈ {startup_oom, deployment_smoke}.
+	// reason ∈ {startup_oom, deployment_smoke, snapshot_grace}.
 	platformWakeExcluded *prometheus.CounterVec
 	// drainWaitSeconds (issue #587 / PR-A) is the per-daemon
 	// graceful-shutdown drain histogram (see ObserveDrainWait).
@@ -1399,11 +1399,11 @@ func NewMetrics() *Metrics {
 		}),
 		platformWakeExcluded: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_platform_wake_excluded_total",
-			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. The app's own wake latency still records the wake.",
+			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. reason=snapshot_grace: a cold boot within the first minute after its deployment's snapshot on that node stopped being usable, while the platform makes it again (schedd WakeResponse.snapshot_grace). The app's own wake latency still records the wake.",
 		}, []string{"reason"}),
 		platformWakeLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "gateway_platform_wake_latency_seconds",
-			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, and deployment smoke verifications (both counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
+			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, deployment smoke verifications, and cold boots in the first minute after a snapshot stopped being usable (all counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
 			Buckets: platformWakeLatencyBuckets(),
 		}),
 		// PR #4 / ADR-092 §3.5. Same bucket layout as wakeLatency
@@ -2132,6 +2132,7 @@ func NewMetrics() *Metrics {
 	// Pre-instantiated so a zero exclusion count is visible from boot.
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedStartupOOM)
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedDeploymentSmoke)
+	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedSnapshotGrace)
 	// ADR-098 C7: pre-instantiate the closed (reason) set on the
 	// leader-bootstrap-aborts counter so the §12 dashboard chip
 	// "leader bootstrap aborts" surfaces every reason from boot.
@@ -3419,6 +3420,13 @@ const platformWakeExcludedStartupOOM = "startup_oom"
 // verification admitted: it restores a candidate whose first-boot snapshot
 // is still being captured, so its wait belongs to the deploy pipeline.
 const platformWakeExcludedDeploymentSmoke = "deployment_smoke"
+
+// platformWakeExcludedSnapshotGrace is the
+// gateway_platform_wake_excluded_total reason for a wake schedd reported
+// inside the snapshot grace: it cold-booted within api.PlatformWakeSnapshotGrace
+// after its deployment's snapshot on that node stopped being usable, while
+// the platform makes the snapshot again.
+const platformWakeExcludedSnapshotGrace = "snapshot_grace"
 
 // ObservePlatformWakeExcluded counts one admitted wake kept out of the
 // platform wake histogram. Nil-safe.

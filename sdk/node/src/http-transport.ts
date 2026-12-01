@@ -3,6 +3,7 @@ import timers from 'node:timers/promises';
 import { isFaasError, problemToError, type FaasError, type Problem } from './errors.js';
 import { isMutating, mintIdempotencyKey } from './idempotency.js';
 import type { RequestOptions, ResponseInfo, ResponseObserver } from './request-options.js';
+import { currentGregaleAsyncHop, GREGALE_ASYNC_HOP_HEADER } from './release-context.js';
 
 // Capture the platform transport before a legacy FaaSClient can install its wrapper.
 const platformFetch = globalThis.fetch;
@@ -161,6 +162,10 @@ export function createHttpTransport(
       const defaultKey = defaultIdempotencyKey?.();
       headers.set('Idempotency-Key', defaultKey ?? mintIdempotencyKey());
     }
+    // Work enqueued while handling an async delivery carries that delivery's
+    // hop, so Gregale can stop a loop between functions. An explicit header wins.
+    const hop = currentGregaleAsyncHop();
+    if (hop && isMutating(method) && !headers.has(GREGALE_ASYNC_HOP_HEADER)) headers.set(GREGALE_ASYNC_HOP_HEADER, hop);
     reqInit.headers = headers;
     const budgetMs = timeoutMs ?? (headers.get('Accept')?.includes('text/event-stream') ? 0 : 30_000);
     if (budgetMs > 0) {

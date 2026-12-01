@@ -74,6 +74,92 @@ func TestTailAnalyticsAndMetrics(t *testing.T) {
 	})
 }
 
+// TestRequestAnalyticsCountsExactly sends a known number of requests that
+// answer a status nothing else sends (203) after a known delay, then reads
+// request analytics for that status: the count must be exact (a lost or
+// doubled telemetry row fails it) and the latency percentiles must fall
+// between the app's delay and what the client measured end to end (a
+// quantization floor or an overcounted time fails it). Row 121.
+func TestRequestAnalyticsCountsExactly(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	t.Parallel()
+	slug, base := tg.deployProbe(t, "counts")
+	const (
+		n       = 30
+		delayMS = 200
+		status  = "203"
+	)
+	s := newStory(t)
+
+	var slowestMS int
+	s.step("traffic", func(t *testing.T) {
+		// Wake the app first so a cold start is not inside the counted
+		// requests' latency; the warm-up answers 200, not 203.
+		if r := get(base + "/"); r.status != http.StatusOK {
+			t.Fatalf("warm-up GET /: %s", r)
+		}
+		for i := range n {
+			start := time.Now()
+			r := get(fmt.Sprintf("%s/slow?ms=%d&code=%s", base, delayMS, status))
+			if r.status != http.StatusNonAuthoritativeInfo {
+				t.Fatalf("request %d: GET /slow: %s", i+1, r)
+			}
+			slowestMS = max(slowestMS, int(time.Since(start).Milliseconds()))
+		}
+	})
+	s.check("exact_count", func(t *testing.T) {
+		var group map[string]any
+		eventually(t, "analytics counts the 203 requests", 4*time.Minute, 10*time.Second, func() (bool, string) {
+			var out string
+			if group, out = statusAnalytics(t, tg, slug, status); group == nil {
+				return false, "no status " + status + " group yet: " + out
+			}
+			got := int(num(group, "requests"))
+			if got > n {
+				t.Fatalf("analytics counts %d requests answering %s; the journey sent %d: %s", got, status, n, compact(group))
+			}
+			return got == n, fmt.Sprintf("requests=%d of %d", got, n)
+		})
+		// A request over a later minute could still arrive late; read once
+		// more after a delivery interval so a doubled row is caught.
+		time.Sleep(30 * time.Second)
+		group, out := statusAnalytics(t, tg, slug, status)
+		if got := int(num(group, "requests")); group == nil || got != n {
+			t.Fatalf("analytics counted %d requests answering %s after settling; the journey sent %d: %s", got, status, n, out)
+		}
+		if errs := num(group, "error_requests"); errs != 0 {
+			t.Fatalf("a %s is not an error, but analytics counts %v error requests: %s", status, errs, compact(group))
+		}
+		// The gateway measures from the request's arrival to the app's
+		// answer: never less than the app's delay, never more than the
+		// client saw end to end (plus one 10 ms latency bucket).
+		for _, p := range []string{"p50_ms", "p95_ms", "p99_ms"} {
+			if v := int(num(group, p)); v < delayMS || v > slowestMS+10 {
+				t.Fatalf("analytics %s = %d ms; the app waited %d ms and the slowest request took %d ms at the client: %s",
+					p, v, delayMS, slowestMS, compact(group))
+			}
+		}
+		t.Logf("analytics: %s (slowest at the client %d ms)", compact(group), slowestMS)
+	})
+}
+
+// statusAnalytics reads an app's request analytics for the last hour
+// grouped by status and returns the group for one status (nil when there
+// is none yet) with the tail of the output for a failure message.
+func statusAnalytics(t *testing.T, tg *target, slug, status string) (map[string]any, string) {
+	t.Helper()
+	res := tg.ok(t, time.Minute, "metric", "requests", slug, "--since", "1h", "--by", "status")
+	for _, doc := range objects(t, res.stdout) {
+		groups, _ := field(doc, "groups").([]any)
+		for _, g := range groups {
+			if m, ok := g.(map[string]any); ok && str(m, "value") == status {
+				return m, compact(m)
+			}
+		}
+	}
+	return nil, tail(string(res.stdout), 400)
+}
+
 // TestLogArchive writes a log line, parks the app and reads the line back
 // from the parked instance's retained logs: first through the parked-app
 // fallback of `gregale logs`, then from the durable archive (row 118).

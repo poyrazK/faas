@@ -720,6 +720,9 @@ type Engine struct {
 	// the app lock (deploy-path review P12), so a customer park leaves them
 	// to finish and park themselves.
 	primeBoots sync.Map
+	// snapshotGrace tracks, per deployment and node, when wakes started
+	// cold-booting for want of a usable snapshot (wake_snapshot_grace.go).
+	snapshotGrace snapshotGraceTracker
 	// frozenTier (ADR-1151, schedd `frozen_tier`) freezes idle eligible
 	// instances in place instead of parking them. Thaw and frozen parks run
 	// either way.
@@ -1948,6 +1951,11 @@ type WakeResult struct {
 	// (vmmd WakeResponse.startup_oom). Gateways keep such a wake out of the
 	// platform wake SLO. False on the already-running fast path.
 	StartupOOM bool
+	// SnapshotGrace: the wake cold-booted inside the first
+	// api.PlatformWakeSnapshotGrace after its deployment's snapshot on the
+	// node stopped being usable. Gateways keep it out of the platform wake
+	// SLO while the platform makes the snapshot again.
+	SnapshotGrace bool
 	// WakeID is the per-wake-attempt correlation handle (gaps analysis
 	// 2026-07-23). UUIDv7 minted at Phase 2 before CreateInstance;
 	// gatewayd-internal propagates it back to the client as x-faas-wake-id and
@@ -4936,7 +4944,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 
 	bootInput.identity.InstanceID = fresh.ID
 	bootInput.identity.NodeID = fresh.NodeID
-	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
+	// A request wake's place in the snapshot grace (api.PlatformWakeSnapshotGrace):
+	// the gateway keeps a cold boot inside it out of the platform wake SLO.
+	snapshotGrace := mode == string(state.InstanceModeNormal) &&
+		e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, coldBootAwaitsSnapshot(bootInput.coldReason, out),
+			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now())
+	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, SnapshotGrace: snapshotGrace, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
 }
 
 // recordBootCharacterization persists the workload class a cold boot's

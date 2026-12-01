@@ -21,11 +21,14 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly problem: Problem;
-  constructor(status: number, problem: Problem) {
+  /** The refusal's headers, which may carry a fresh session token. */
+  readonly headers?: Headers;
+  constructor(status: number, problem: Problem, headers?: Headers) {
     super(problem.detail ?? problem.title ?? `Gregale API error ${status}`);
     this.status = status;
     this.code = problem.code ?? '';
     this.problem = problem;
+    this.headers = headers;
   }
 }
 
@@ -123,7 +126,7 @@ export class Api {
       } catch {
         // Not a problem document.
       }
-      throw new ApiError(res.status, problem);
+      throw new ApiError(res.status, problem, res.headers);
     }
     return res;
   }

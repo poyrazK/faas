@@ -936,6 +936,8 @@ from .env_diff_kind import EnvDiffKind
 from .env_diff_response import EnvDiffResponse
 from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
+from .env_exec_response import EnvExecResponse
+from .env_exec_response_variables import EnvExecResponseVariables
 from .environment_git_ops_change import EnvironmentGitOpsChange
 from .environment_git_ops_changed_webhook_payload import EnvironmentGitOpsChangedWebhookPayload
 from .environment_git_ops_changed_webhook_payload_axis import EnvironmentGitOpsChangedWebhookPayloadAxis
@@ -1169,6 +1171,8 @@ from .hosting_route_check_result_status import HostingRouteCheckResultStatus
 from .hosting_route_check_set import HostingRouteCheckSet
 from .hosting_route_check_set_source import HostingRouteCheckSetSource
 from .hosting_route_check_set_status import HostingRouteCheckSetStatus
+from .image_base import ImageBase
+from .image_base_layers_item import ImageBaseLayersItem
 from .inbound_webhook_endpoint_response import InboundWebhookEndpointResponse
 from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointResponseProvider
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
@@ -4349,6 +4353,8 @@ __all__ = (
     "EnvDiffResponse",
     "EnvDiffRow",
     "EnvDiffRowCells",
+    "EnvExecResponse",
+    "EnvExecResponseVariables",
     "EnvironmentGitOpsChange",
     "EnvironmentGitOpsChangedWebhookPayload",
     "EnvironmentGitOpsChangedWebhookPayloadAxis",
@@ -4568,6 +4574,8 @@ __all__ = (
     "HostingRouteCheckSet",
     "HostingRouteCheckSetSource",
     "HostingRouteCheckSetStatus",
+    "ImageBase",
+    "ImageBaseLayersItem",
     "InboundWebhookEndpointResponse",
     "InboundWebhookEndpointResponseProvider",
     "InboundWebhookEndpointResponseSigningSecretMasked",

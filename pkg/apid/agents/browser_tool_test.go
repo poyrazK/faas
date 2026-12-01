@@ -10,10 +10,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -73,7 +75,11 @@ func newBrowserFixture(t *testing.T) (*callbackFixture, *fakeBrowse, *fakeBrowse
 		"sbx-ended": {State: "expired", EndpointID: "ep-1", ThreadID: "t-1", Actions: 3},
 		"sbx-full":  {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: api.SandboxBrowserActionsMax[api.PlanPro.PlanIndex()]},
 	}}
-	f.h.BrowserOpen, f.h.BrowserSessions = open.admit, sessions
+	f.h.BrowserOpen = func(ctx context.Context, acct state.Account, url string, maxChars int, _ bool,
+		call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
+		return open.admit(ctx, acct, url, maxChars, call)
+	}
+	f.h.BrowserSessions = sessions
 	f.h.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	f.h.Audit = func(context.Context, string, string, map[string]any) {}
 	return f, open, sessions
@@ -106,7 +112,7 @@ func TestBrowserOpensAndActsForItsThread(t *testing.T) {
 		t.Fatalf("type = %d", code)
 	}
 	if len(sessions.actions) != 1 || sessions.actions[0].SessionID != "sbx-1" || sessions.actions[0].Kind != "type" ||
-		sessions.actions[0].Args != (agentstore.SandboxActionArgs{Ref: 3, Text: "x", Submit: true, MaxChars: 900}) ||
+		!reflect.DeepEqual(sessions.actions[0].Args, agentstore.SandboxActionArgs{Ref: 3, Text: "x", Submit: true, MaxChars: 900}) ||
 		sessions.calls[0].ToolCallID != "call_2" || len(f.inbox.messages) != 0 {
 		t.Fatalf("actions %+v, calls %+v", sessions.actions, sessions.calls)
 	}
@@ -142,6 +148,14 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a full session", map[string]any{"action": "snapshot", "session_id": "sbx-full"}, "gregale_browser: the session ran its"},
 		{"too much text", map[string]any{"action": "type", "session_id": "sbx-1", "ref": 1,
 			"text": strings.Repeat("y", api.SandboxBrowserTypeMaxChars+1)}, "gregale_browser: text is longer"},
+		// ADR-20261128180713 §3.
+		{"a select without values", map[string]any{"action": "select", "session_id": "sbx-1", "ref": 2}, "gregale_browser: select takes"},
+		{"an upload", map[string]any{"action": "upload", "session_id": "sbx-1", "ref": 2}, "gregale_browser: action must be"},
+		{"a wait for script", map[string]any{"action": "wait", "session_id": "sbx-1", "wait_for": "eval"}, "gregale_browser: wait_for must be"},
+		{"a wait past the timeout", map[string]any{"action": "wait", "session_id": "sbx-1", "wait_for": "ms", "wait_ms": 31_000},
+			"gregale_browser: wait_ms must be"},
+		{"a tab out of range", map[string]any{"action": "tab_switch", "session_id": "sbx-1", "tab": 11}, "gregale_browser: tab_switch needs a tab"},
+		{"a private tab", map[string]any{"action": "tab_open", "session_id": "sbx-1", "url": "http://10.0.0.1/"}, "gregale_browser: url must be"},
 	} {
 		code := f.invokeAs(t, browserInvocation(token, "t-1", fmt.Sprintf("c%d", i), tc.args), &caller)
 		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {

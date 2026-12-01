@@ -79,7 +79,14 @@ type ServiceTCPProxyConfig struct {
 	Metrics            *tcpmetrics.Metrics
 	Log                *slog.Logger
 	ResolveChaos       ServiceTCPChaosResolver
+	// RedisStats records managed Redis cache usage samples; nil disables
+	// sampling (ADR-20261116192126 amendment 2).
+	RedisStats *RedisStatsRecorder
 }
+
+// serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
+// calls with the replica it picked.
+type serviceEndpointObserverKey struct{}
 
 // ServiceTCPProxy accepts DNATed guest connections and forwards them to the
 // declared TCP listener of an authorized same-account service.
@@ -352,6 +359,9 @@ func (p *ServiceTCPProxy) forward(ctx context.Context, conn net.Conn, caller Ser
 		services.recordEndpointPick(ctx, ok, eligible, len(endpoints))
 		if !ok {
 			return "", "no_replica", woke, nil
+		}
+		if observe, ok := ctx.Value(serviceEndpointObserverKey{}).(func(ServiceEndpoint)); ok {
+			observe(endpoint)
 		}
 		if !observed {
 			// ADR-1134: the wake-ahead learner sees the session as it starts,

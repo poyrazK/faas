@@ -468,7 +468,8 @@ func WAFExclusionsUpdate(row state.EdgeRule, req api.EdgeWAFExclusionsRequest) (
 	if prob := req.Validate(); prob != nil {
 		return api.UpdateEdgeRuleRequest{}, prob
 	}
-	a := api.EdgeRuleWAFAction{Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes}
+	a := api.EdgeRuleWAFAction{Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes,
+		GraphQLPaths: slices.Clone(cur.GraphQLPaths)}
 	for _, id := range slices.Concat(cur.ExcludeRuleIDs, req.Add) {
 		if !slices.Contains(req.Remove, id) {
 			a.ExcludeRuleIDs = append(a.ExcludeRuleIDs, id)

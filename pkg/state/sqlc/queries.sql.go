@@ -16644,6 +16644,27 @@ func (q *Queries) DeleteLogArchiveErasure(ctx context.Context, db DBTX, accountI
 	return err
 }
 
+const deleteManagedValkeyCacheSamplesBefore = `-- name: DeleteManagedValkeyCacheSamplesBefore :execrows
+DELETE FROM managed_valkey_cache_samples
+WHERE ctid IN (
+    SELECT ctid FROM managed_valkey_cache_samples
+    WHERE sampled_at < $1::timestamptz
+    LIMIT $2::integer)
+`
+
+type DeleteManagedValkeyCacheSamplesBeforeParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+func (q *Queries) DeleteManagedValkeyCacheSamplesBefore(ctx context.Context, db DBTX, arg DeleteManagedValkeyCacheSamplesBeforeParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteManagedValkeyCacheSamplesBefore, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNotificationChannel = `-- name: DeleteNotificationChannel :execrows
 DELETE FROM notification_channels WHERE account_id = $1::uuid AND id = $2::uuid
 `
@@ -30483,6 +30504,28 @@ func (q *Queries) GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const getManagedValkeyCacheGrant = `-- name: GetManagedValkeyCacheGrant :one
+SELECT env_key, source FROM managed_valkey_cache_grants
+WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+`
+
+type GetManagedValkeyCacheGrantParams struct {
+	CacheAppID pgtype.UUID
+	AppID      pgtype.UUID
+}
+
+type GetManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, getManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i GetManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
+}
+
 const getNativeWorkflowRun = `-- name: GetNativeWorkflowRun :one
 SELECT id, app_id, workflow_name, status, current_step, input, output, definition_snapshot, scheduled_for, started_at, finished_at, last_error, created_at, updated_at, lease_until, operation_id, resume_count, cancelled_at, platform_tenant_id, create_idempotency_key, create_request_fingerprint, deployment_id FROM workflow_runs WHERE id=$1::uuid
 `
@@ -32227,19 +32270,33 @@ func (q *Queries) GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX
 }
 
 const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id)
-VALUES ($1::uuid, $2::uuid, $3::uuid)
-ON CONFLICT (cache_app_id, app_id) DO NOTHING
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+VALUES ($1::uuid, $2::uuid, $3::uuid,
+        $4::text, $5::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+    source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END
 `
 
 type GrantManagedValkeyCacheParams struct {
 	CacheAppID pgtype.UUID
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
+	EnvKey     string
+	Source     string
 }
 
+// A repeat binding records its variable. A hand or Compose binding keeps
+// its source when gregale.yaml binds the same pair, so a deploy never takes
+// it over and never removes it later; a hand binding takes over a manifest
+// one (ADR-20261116192126 amendment 3).
 func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg GrantManagedValkeyCacheParams) error {
-	_, err := db.Exec(ctx, grantManagedValkeyCache, arg.CacheAppID, arg.AppID, arg.AccountID)
+	_, err := db.Exec(ctx, grantManagedValkeyCache,
+		arg.CacheAppID,
+		arg.AppID,
+		arg.AccountID,
+		arg.EnvKey,
+		arg.Source,
+	)
 	return err
 }
 
@@ -37828,6 +37885,95 @@ func (q *Queries) InsertManagedPostgresUsageImport(ctx context.Context, db DBTX,
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const insertManagedValkeyCacheSample = `-- name: InsertManagedValkeyCacheSample :execrows
+WITH rebase AS (
+    UPDATE managed_valkey_cache_samples n
+    SET evicted_delta = GREATEST(n.evicted_keys - $10::bigint, 0)
+    WHERE n.app_id = $1::uuid AND n.run_id = $5::text
+      AND n.sampled_at = (
+        SELECT MIN(l.sampled_at) FROM managed_valkey_cache_samples l
+        WHERE l.app_id = $1::uuid AND l.run_id = $5::text
+          AND l.sampled_at > $2::timestamptz)
+    RETURNING n.app_id
+)
+INSERT INTO managed_valkey_cache_samples (
+    app_id, sampled_at, deployment_id, instance_id, run_id,
+    used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds, evicted_delta, reset)
+SELECT $1::uuid, $2::timestamptz,
+    $3::text, $4::text, $5::text,
+    $6::bigint, $7::bigint,
+    $8::bigint, $9::bigint,
+    $10::bigint, $11::bigint,
+    $12::bigint, $13::bigint,
+    $14::integer, $15::bigint,
+    COALESCE(GREATEST($10::bigint - (
+        SELECT p.evicted_keys FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid AND p.run_id = $5::text
+          AND p.sampled_at < $2::timestamptz
+        ORDER BY p.sampled_at DESC LIMIT 1), 0), 0),
+    NOT EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid AND p.run_id = $5::text)
+    AND $3::text <> ''
+    AND EXISTS (
+        SELECT 1 FROM managed_valkey_cache_samples p
+        WHERE p.app_id = $1::uuid
+          AND p.deployment_id = $3::text
+          AND p.run_id <> $5::text)
+ON CONFLICT (app_id, sampled_at) DO NOTHING
+`
+
+type InsertManagedValkeyCacheSampleParams struct {
+	AppID            pgtype.UUID
+	SampledAt        pgtype.Timestamptz
+	DeploymentID     string
+	InstanceID       string
+	RunID            string
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+}
+
+// One INFO sample of a cache (ADR-20261116192126 amendment 2).
+// evicted_delta counts evictions since the previous sample of the same
+// Valkey run; the first sample of a run has no baseline and counts none, so
+// a run's lifetime counter is never reported as fresh evictions. Gateway
+// nodes can write out of order, so the run's next later sample is re-based
+// on this one. reset marks the first sample of a run on a deployment that
+// already had another run: Valkey restarted empty without a resize or update.
+func (q *Queries) InsertManagedValkeyCacheSample(ctx context.Context, db DBTX, arg InsertManagedValkeyCacheSampleParams) (int64, error) {
+	result, err := db.Exec(ctx, insertManagedValkeyCacheSample,
+		arg.AppID,
+		arg.SampledAt,
+		arg.DeploymentID,
+		arg.InstanceID,
+		arg.RunID,
+		arg.UsedMemoryBytes,
+		arg.RssBytes,
+		arg.MaxmemoryBytes,
+		arg.Keys,
+		arg.EvictedKeys,
+		arg.ExpiredKeys,
+		arg.KeyspaceHits,
+		arg.KeyspaceMisses,
+		arg.ConnectedClients,
+		arg.UptimeSeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertMigrationRecovery = `-- name: InsertMigrationRecovery :exec
@@ -45104,6 +45250,48 @@ func (q *Queries) LatestInstanceReadinessForTargets(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const latestManagedValkeyCacheSample = `-- name: LatestManagedValkeyCacheSample :one
+SELECT sampled_at, used_memory_bytes, rss_bytes, maxmemory_bytes, keys,
+    evicted_keys, expired_keys, keyspace_hits, keyspace_misses,
+    connected_clients, uptime_seconds
+FROM managed_valkey_cache_samples
+WHERE app_id = $1::uuid
+ORDER BY sampled_at DESC LIMIT 1
+`
+
+type LatestManagedValkeyCacheSampleRow struct {
+	SampledAt        pgtype.Timestamptz
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+}
+
+func (q *Queries) LatestManagedValkeyCacheSample(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestManagedValkeyCacheSampleRow, error) {
+	row := db.QueryRow(ctx, latestManagedValkeyCacheSample, appID)
+	var i LatestManagedValkeyCacheSampleRow
+	err := row.Scan(
+		&i.SampledAt,
+		&i.UsedMemoryBytes,
+		&i.RssBytes,
+		&i.MaxmemoryBytes,
+		&i.Keys,
+		&i.EvictedKeys,
+		&i.ExpiredKeys,
+		&i.KeyspaceHits,
+		&i.KeyspaceMisses,
+		&i.ConnectedClients,
+		&i.UptimeSeconds,
+	)
+	return i, err
+}
+
 const latestRetainedRollbackDeployment = `-- name: LatestRetainedRollbackDeployment :one
 SELECT d.id FROM deployments d WHERE d.app_id=$1::uuid
 AND d.deleted_at IS NULL
@@ -46085,6 +46273,49 @@ func (q *Queries) ListAccountDeletedApps(ctx context.Context, db DBTX, arg ListA
 			&i.DeleteGraceUntil,
 			&i.SortAt,
 			&i.PurgeStarted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountManagedValkeyCacheGrants = `-- name: ListAccountManagedValkeyCacheGrants :many
+SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.account_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY g.cache_app_id, a.slug
+`
+
+type ListAccountManagedValkeyCacheGrantsRow struct {
+	CacheAppID pgtype.UUID
+	AppSlug    string
+	EnvKey     string
+	Source     string
+}
+
+// Every binding of an account's caches to its live apps, so a deploy can
+// find the bindings its gregale.yaml no longer declares.
+func (q *Queries) ListAccountManagedValkeyCacheGrants(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listAccountManagedValkeyCacheGrants, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListAccountManagedValkeyCacheGrantsRow
+		if err := rows.Scan(
+			&i.CacheAppID,
+			&i.AppSlug,
+			&i.EnvKey,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}
@@ -55852,6 +56083,42 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 			return nil, err
 		}
 		items = append(items, slug)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
+SELECT a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY a.slug
+`
+
+type ListManagedValkeyCacheGrantsRow struct {
+	AppSlug string
+	EnvKey  string
+	Source  string
+}
+
+// One cache's bindings to live apps.
+func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheGrants, cacheAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListManagedValkeyCacheGrantsRow
+		if err := rows.Scan(&i.AppSlug, &i.EnvKey, &i.Source); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -68620,6 +68887,54 @@ func (q *Queries) ManagedPostgresUsageForSubject(ctx context.Context, db DBTX, a
 		&i.SnapshotByteSeconds,
 		&i.EgressBytes,
 		&i.CostMillicents,
+	)
+	return i, err
+}
+
+const managedValkeyCacheWindowStats = `-- name: ManagedValkeyCacheWindowStats :one
+WITH w AS (
+    SELECT deployment_id, sampled_at, used_memory_bytes, maxmemory_bytes, evicted_delta, reset
+    FROM managed_valkey_cache_samples
+    WHERE app_id = $1::uuid
+      AND sampled_at >= $2::timestamptz
+      AND sampled_at <= $3::timestamptz
+), newest AS (
+    SELECT deployment_id FROM w ORDER BY sampled_at DESC LIMIT 1
+)
+SELECT
+    COALESCE(MAX(CASE WHEN w.maxmemory_bytes > 0 AND w.deployment_id = (SELECT deployment_id FROM newest)
+        THEN w.used_memory_bytes::double precision * 100 / w.maxmemory_bytes END), 0)::double precision AS max_used_pct,
+    COALESCE(SUM(w.evicted_delta), 0)::bigint AS evicted_keys,
+    COUNT(*) FILTER (WHERE w.reset)::bigint AS resets,
+    COUNT(*)::bigint AS samples
+FROM w
+`
+
+type ManagedValkeyCacheWindowStatsParams struct {
+	AppID pgtype.UUID
+	Since pgtype.Timestamptz
+	Until pgtype.Timestamptz
+}
+
+type ManagedValkeyCacheWindowStatsRow struct {
+	MaxUsedPct  float64
+	EvictedKeys int64
+	Resets      int64
+	Samples     int64
+}
+
+// The cache alert metrics over [since, until]: the highest memory use, the
+// evictions and the resets. Memory counts only the newest deployment's
+// samples, so a resize clears a memory alert at once instead of after the
+// window.
+func (q *Queries) ManagedValkeyCacheWindowStats(ctx context.Context, db DBTX, arg ManagedValkeyCacheWindowStatsParams) (ManagedValkeyCacheWindowStatsRow, error) {
+	row := db.QueryRow(ctx, managedValkeyCacheWindowStats, arg.AppID, arg.Since, arg.Until)
+	var i ManagedValkeyCacheWindowStatsRow
+	err := row.Scan(
+		&i.MaxUsedPct,
+		&i.EvictedKeys,
+		&i.Resets,
+		&i.Samples,
 	)
 	return i, err
 }
@@ -106349,7 +106664,21 @@ WITH filtered AS (
 ), ranked AS (
     SELECT dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), cold_latency_values AS (
     SELECT dimension,
@@ -106472,9 +106801,9 @@ WITH filtered AS (
 ), percentiles AS (
     SELECT dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY dimension, method
 ), totals AS (
@@ -106621,14 +106950,28 @@ WITH filtered AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY route, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY route, method) AS total
+           SUM(sample_count) OVER (PARTITION BY route, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT route,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY route, method
 )
@@ -106854,7 +107197,21 @@ WITH filtered AS (
     SELECT latency_ms,
            sample_count,
            SUM(sample_count) OVER (ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER () AS total
+           SUM(sample_count) OVER () AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), totals AS (
     SELECT COALESCE(SUM(request_count), 0)::bigint AS requests,
@@ -106865,9 +107222,9 @@ WITH filtered AS (
 SELECT requests,
        error_requests,
        cold_boots,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
 FROM totals
 `
 
@@ -106891,8 +107248,10 @@ type RequestTelemetryAnalyticsSummaryRow struct {
 // The recorder collapses identical requests into bounded latency-bucket
 // rows with `count`, so all request/error/cold-boot totals and percentiles
 // must expand that weight rather than treating each stored row as one
-// request. Latency representatives are conservative within the bucket
-// width documented by requestTelemetryLatencyBucketUpperBound.
+// request. A row's latency_ms is the upper bound of its latency bucket
+// (api.RequestTelemetryLatencyBucketUpperBound); percentiles interpolate
+// inside the bucket (bucket_floor_ms) rather than report that bound, which
+// put a 10 ms floor under fast apps.
 func (q *Queries) RequestTelemetryAnalyticsSummary(ctx context.Context, db DBTX, arg RequestTelemetryAnalyticsSummaryParams) (RequestTelemetryAnalyticsSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryAnalyticsSummary,
 		arg.AppID,
@@ -106948,13 +107307,27 @@ WITH buckets AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start
 ), totals AS (
@@ -107123,15 +107496,29 @@ WITH buckets AS (
 ), ranked AS (
     SELECT bucket_start, dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
            dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start, dimension, method
 ), totals AS (
@@ -110627,9 +111014,10 @@ func (q *Queries) RevokeManagedPostgresCutoverCredential(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
-const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :execrows
+const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+RETURNING env_key, source
 `
 
 type RevokeManagedValkeyCacheGrantParams struct {
@@ -110637,12 +111025,16 @@ type RevokeManagedValkeyCacheGrantParams struct {
 	AppID      pgtype.UUID
 }
 
-func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (int64, error) {
-	result, err := db.Exec(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+type RevokeManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i RevokeManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
 }
 
 const revokeRuntimeReleaseQualification = `-- name: RevokeRuntimeReleaseQualification :one

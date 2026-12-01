@@ -150,6 +150,9 @@ const (
 	// EdgeWAFSampledPenalty releases ADR-831 amendment 24: a block rule's
 	// off-path detections count toward its penalty box like its refusals.
 	EdgeWAFSampledPenalty = "edge_waf_sampled_penalty"
+	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
+	// GraphQL request's values, not its query text.
+	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
 	// OrgResourceMoves releases moving a project or a standalone app into
 	// another organization (ADR-20261129140000).
 	OrgResourceMoves = "org_resource_moves"
@@ -584,6 +587,17 @@ var catalog = []Spec{
 		Description: "Release ADR-831 amendment 24 to accounts that also have edge_waf_blocking, edge_penalty_box, edge_waf_strict_inspection and edge_waf_inline_body: when a block-mode waf rule with a penalty lets a request through " +
 			"(an attack past the in-path body bound, in a compressed body, or a skipped check) and the off-path check then detects it, the detection counts toward the rule's penalty box " +
 			"like a refusal, so the client's next requests are refused. Cookie-only and oversized detections never count. Off by default because existing penalties start boxing clients they did not box before.",
+		ADR:        "ADR-831",
+		Consumers:  []string{"gatewayd-internal"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-03-31",
+	},
+	{
+		Key:   EdgeWAFGraphQLValues,
+		Label: "Edge WAF GraphQL value scoring",
+		Description: "Release ADR-831 amendment 26: on a GraphQL endpoint path (/graphql, /api/graphql, or a waf rule's graphql_paths) " +
+			"WAF checks score the request's values (string literals in the query, variables) instead of the query text, which CRS reads as SQL (942190, 932235, 942290). " +
+			"Off by default because it changes what existing rules score on those paths; text that is not GraphQL is still scored as sent.",
 		ADR:        "ADR-831",
 		Consumers:  []string{"gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},

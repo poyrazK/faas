@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"io"
 	"maps"
 	"net/http"
@@ -1647,7 +1648,8 @@ func configureExistingApp(ctx context.Context, client *Client, existing api.AppR
 		return &api.APIError{Problem: *problem}
 	}
 	if requireAuthnPtr == nil && req.PlatformTenantRequired == nil && appProtocolPtr == nil && publicAuthPtr == nil && req.ResourceProfile == "" &&
-		req.ExecutionMode == "" && req.RestartPolicy == "" && req.StartupDeadlineS == 0 && req.MaxRetries == 0 && req.ServiceReplicas == nil {
+		req.ExecutionMode == "" && req.RestartPolicy == "" && req.StartupDeadlineS == 0 && req.MaxRetries == 0 && req.ServiceReplicas == nil &&
+		!existingHealthPathDiffers(existing, req.HealthPath) {
 		return nil
 	}
 	if requireAuthnPtr != nil && !*requireAuthnPtr && publicAuthPtr != nil && publicAuthPtr.Mode == api.AppPublicAuthModeOpen {
@@ -1677,8 +1679,37 @@ func configureExistingApp(ctx context.Context, client *Client, existing api.AppR
 		profile := req.ResourceProfile
 		upd.ResourceProfile = &profile
 	}
+	if existingHealthPathDiffers(existing, req.HealthPath) {
+		health := req.HealthPath
+		upd.HealthPath = &health
+	}
 	_, err := client.UpdateApp(ctx, req.Slug, upd)
 	return err
+}
+
+// declaredHealthPath is the health path gregale.yaml's hosting.health names,
+// or "" when the source has none or only an inferred one.
+func declaredHealthPath(sourceDir string) string {
+	profile, err := frameworkprofile.AnalyzeDir(sourceDir)
+	if err != nil || !profile.HealthFromConfig {
+		return ""
+	}
+	return profile.HealthPath
+}
+
+// existingHealthPathDiffers reports whether a redeploy declares a health path
+// (gregale.yaml hosting.health) that the app does not have yet. The edge answers the app's health_path, so a stale value kept
+// shadowing a route the new release serves itself. An unnamed path never
+// resets it: that stays `gregale app update --health-path`.
+func existingHealthPathDiffers(existing api.AppResponse, health string) bool {
+	if health == "" {
+		return false
+	}
+	current := existing.Manifest.HealthPath
+	if current == "" {
+		current = "/healthz"
+	}
+	return current != health
 }
 
 // manifestCronClient is the narrow surface deployManifestTriggers
@@ -1983,7 +2014,34 @@ func validateProjectManifestConfig(cwd string) error {
 		return errors.New("retry_policy is supported on single-app deploys; configure each workload separately after project apply")
 	}
 	printManifestWarnings(m)
+	for _, warning := range projectManifestDatabaseWarnings(m) {
+		_, _ = fmt.Fprintf(osStderr, "warning: gregale.yaml %s\n", warning)
+	}
 	return nil
+}
+
+// projectManifestDatabaseWarnings names the databases: entries a project
+// deploy leaves unattached. Only a single-app deploy attaches them
+// (deployManifestPostgresBindings); a project deploy used to drop them
+// without a word, so its apps started with no database credential.
+func projectManifestDatabaseWarnings(m *gregalemanifest.Manifest) []string {
+	var out []string
+	for _, dependency := range m.Databases {
+		app := dependency.App
+		if app == "" {
+			app = "<app>"
+		}
+		command := "gregale postgres attach " + dependency.Database + " " + app
+		if dependency.EnvironmentKey != "" {
+			command += " --env " + dependency.EnvironmentKey
+		}
+		if dependency.Access != "" {
+			command += " --access " + dependency.Access
+		}
+		out = append(out, fmt.Sprintf("databases: a project deploy does not attach %s; after it applies, run `%s` and redeploy that app",
+			dependency.Database, command))
+	}
+	return out
 }
 
 // deployManifestQueueBindings reconciles the optional queue_bindings block as
@@ -4089,7 +4147,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			Release: deployPreflightScheduled(releaseAt, deployPreflightRelease(
 				*safeDeploy, *canaryPreset, *trafficPercent, rollbackOn5xxPtr,
 			)),
-			Image: *image != "",
+			Image:  *image != "",
+			Caches: manifestRedisPlanLines(sourceDir, slug, *environment),
 		})
 	}
 
@@ -4518,6 +4577,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			existingReq := createReq
 			if resolvedSimplePlan != nil {
 				existingReq.ExecutionMode = ""
+				// Only gregale.yaml's hosting.health moves an existing app's
+				// health_path; a path inferred from the source must not
+				// overwrite one set with `gregale app update --health-path`.
+				existingReq.HealthPath = declaredHealthPath(sourceDir)
 			}
 			if !*createOnly {
 				if code := guardUnlinkedExistingApp(ctx, client, slug, contextDir, *yes); code != 0 {
@@ -4572,6 +4635,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
 				return printErr("Manifest object-storage bindings failed", err)
 			}
+			if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
+				return printErr("Manifest Redis caches failed", err)
+			}
 			if jsonOutput {
 				return jsonOut(writeJSON(map[string]any{
 					"slug":   slug,
@@ -4601,6 +4667,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if err := deployManifestObjectStorageBindings(ctx, client, slug, sourceDir, *environment); err != nil {
 		return printErr("Manifest object-storage bindings failed", err)
+	}
+	if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
+		return printErr("Manifest Redis caches failed", err)
 	}
 	// ADR-20261122220000: gregale.verify.yaml gates this deployment, so it
 	// is stored before the deployment is created. The contract is app-wide,

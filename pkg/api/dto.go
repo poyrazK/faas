@@ -2894,7 +2894,7 @@ type CanaryPresetSpec struct {
 //
 // Env values are persisted plaintext into override_env jsonb. Env
 // secret values are NOT plaintext — they are refs of the shape
-// "secret:NAME" where NAME matches ^[A-Z][A-Z0-9_]*$ and resolves at
+// "secret:NAME" where NAME matches ^[A-Za-z][A-Za-z0-9_]*$ and resolves at
 // wake time against the existing app_secrets table. The refs are
 // stored verbatim in override_env_secrets jsonb; runtime resolution
 // is a follow-up PR (imaged layer injection).
@@ -2907,7 +2907,7 @@ type CreateDeploymentOverrides struct {
 	// contract: argv = entrypoint + cmd). nil = no override.
 	Cmd []string `json:"cmd,omitempty"`
 	// Env is the plaintext env map applied at boot. Key per
-	// ValidateEnvKey (^[A-Z][A-Z0-9_]*$); per-value byte cap per
+	// ValidateEnvKey (^[A-Za-z][A-Za-z0-9_]*$); per-value byte cap per
 	// limits.EnvValueMaxBytes. nil/empty = no override.
 	Env map[string]string `json:"env,omitempty"`
 	// EnvSecrets is the sealed-secret-ref env map applied at boot.
@@ -3093,7 +3093,7 @@ const SecretRefPrefix = "secret:"
 // identifier grammar as env keys / secret keys (ADR-045 §Decision 1 mirror).
 // Exported so pkg/sched/engine.go::loadSealedEnvFor (PR-B) reuses it at
 // wake time — one regex, no drift between apid and schedd rejection logic.
-var SecretRefNameRe = lazyregexp.New(`^[A-Z][A-Z0-9_]*$`)
+var SecretRefNameRe = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 // Validate enforces every override field's constraint from
 // ADR-053 §Decision 1. Returns nil on success or a *Problem with
@@ -8724,7 +8724,7 @@ type Sidecar struct {
 	// Cmd overrides the CMD). Every element non-empty if present.
 	Cmd []string `json:"cmd,omitempty"`
 	// Env is the env map. Key per `ValidateEnvKey`
-	// (^[A-Z][A-Z0-9_]*$); per-value byte cap per
+	// (^[A-Za-z][A-Za-z0-9_]*$); per-value byte cap per
 	// `Limits.EnvValueMaxBytes`. Values are sealed at rest via
 	// secretbox. Plaintext on the wire; sealed on the column.
 	Env map[string]string `json:"env,omitempty"`
@@ -11172,6 +11172,10 @@ type EdgeRuleResponse struct {
 	UnreleasedFeatures []string  `json:"unreleased_features,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// SetETag is the app's rule-set version the response came with (the
+	// ETag header, ADR-961), for If-Match on a later update. Not in the
+	// JSON body; empty from an apid that does not send it.
+	SetETag string `json:"-"`
 }
 
 // Edge-rule metadata bounds; the edge_rules CHECK constraints mirror them.

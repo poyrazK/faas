@@ -64,6 +64,11 @@ type SandboxAdmission struct {
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
+	// BrowserProfile is the browser session's profile (ADR-20261128180713
+	// §2): vmmd loads it before booted and saves it when read_write.
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -222,6 +227,13 @@ type SandboxAction struct {
 	MaxOutputBytes int64
 	// Screenshot has vmmd also store the viewport (ADR-20261117065818 §5).
 	Screenshot bool
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of the kinds
+	// ADR-20261128180713 §3 adds: select, wait, upload and the tab kinds.
+	Values  []string
+	WaitFor string
+	WaitMS  int64
+	Paths   []string
+	Tab     int
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -273,6 +285,10 @@ type SandboxSpec struct {
 	// Browser has vmmd start the sandbox browser as the session's commands,
 	// and makes the warm snapshot the browser shape's (ADR-20261116182615).
 	Browser bool
+	// BrowserProfile is the browser's profile (ADR-20261128180713 §2).
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -329,6 +345,54 @@ var (
 	SandboxClose  = SandboxControl{Op: SandboxOpClose}
 )
 
+// SandboxBrowserProfile is a browser session's profile (ADR-20261128180713
+// §2): where its current archive is and the sealed key that opens it (none
+// for a profile never saved), how the session holds it, and at most how
+// much is unpacked.
+type SandboxBrowserProfile struct {
+	ProfileID  string
+	Mode       string
+	StorageKey string
+	SealedKey  []byte
+	MaxBytes   int64
+}
+
+// SandboxBrowserRecording is a browser session's recording
+// (ADR-20261201081510 §1): MaxBytes is what it may still store; a new VM
+// continues it at FirstSegment and OffsetMS.
+type SandboxBrowserRecording struct {
+	MaxBytes     int64
+	FirstSegment int
+	OffsetMS     int64
+}
+
+// Persist kinds: what a persist writes.
+const (
+	SandboxPersistWorkspace        = ""
+	SandboxPersistBrowserProfile   = "browser_profile"
+	SandboxPersistBrowserRecording = "browser_recording"
+)
+
+// SandboxPersistRequest is vmmd's request for room for one persist: a
+// workspace, a browser profile save or a recording segment (kind).
+type SandboxPersistRequest struct {
+	RequestID string
+	Kind      string
+	// Segment is a browser_recording persist's segment.
+	Segment *SandboxRecordingSegment
+}
+
+// SandboxRecordingSegment is one closed recording segment
+// (ADR-20261201081510 §4).
+type SandboxRecordingSegment struct {
+	N         int
+	StartMS   int64
+	EndMS     int64
+	Frames    int
+	Bytes     int64
+	Truncated bool
+}
+
 // SandboxPersistGrant is agentd's answer to a persist request: a reserved
 // snapshot, or Refusal, a problem as JSON.
 type SandboxPersistGrant struct {
@@ -347,6 +411,8 @@ type SandboxPersistDone struct {
 	Bytes      int64
 	SHA256     string
 	Failed     bool
+	// SealedKey is a browser profile save's sealed crashcrypt key.
+	SealedKey []byte
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -369,8 +435,9 @@ type SandboxHooks struct {
 	Frozen        func(ctx context.Context) error
 	FreezeRefused func(ctx context.Context, reason string) error
 	Thawed        func(ctx context.Context) error
-	// PersistRequested and PersistDone relay a workspace persist's events.
-	PersistRequested func(ctx context.Context, requestID string) error
+	// PersistRequested and PersistDone relay a persist's events: a
+	// workspace's, a browser profile save's or a recording segment's.
+	PersistRequested func(ctx context.Context, r SandboxPersistRequest) error
 	PersistDone      func(ctx context.Context, d SandboxPersistDone) error
 	// Usage relays vmmd's cumulative usage of the session VM
 	// (ADR-20261027090013 step 11).
@@ -539,7 +606,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
-		Browser: a.Browser, Task: a.Task,
+		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
 		Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
@@ -731,8 +798,10 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		CpuMillicores: int32(spec.CPUMillicores), QuietPauseAfterMs: spec.QuietPauseAfter.Milliseconds(), NetworkMode: spec.Network,
 		WorkspaceKey: spec.WorkspaceKey, ImageKey: spec.ImageKey, StartCmd: spec.StartCmd, ReadyCmd: spec.ReadyCmd,
 		ReadyTimeoutMs: spec.ReadyTimeout.Milliseconds(), Snapshot: snapshotToProto(spec.Snapshot), Browser: spec.Browser,
-		Task:        sandboxTaskToProto(spec.Task),
-		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
+		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
+		Task:           sandboxTaskToProto(spec.Task),
+		EgressAllow:    spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -743,6 +812,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}
 	closed := make(chan struct{})
 	go func() {
+		closing := false
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -750,6 +820,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 			case req, ok := <-control:
 				if !ok {
 					return
+				}
+				// After close only a persist's answers go on: vmmd saves a
+				// browser profile before it ends the stream
+				// (ADR-20261128180713 §2).
+				if closing && req.Op != SandboxOpPersistGrant && req.Op != SandboxOpPersistRecorded {
+					continue
 				}
 				msg := sandboxControlFrame(req)
 				if msg == nil {
@@ -759,8 +835,8 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 					return
 				}
 				if req == SandboxClose {
+					closing = true
 					close(closed)
-					return
 				}
 			}
 		}
@@ -826,13 +902,13 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			err = call(hooks.Thawed)
 		case event.GetPersistRequested() != nil:
 			if hooks.PersistRequested != nil {
-				err = hooks.PersistRequested(ctx, event.GetPersistRequested().GetRequestId())
+				err = hooks.PersistRequested(ctx, persistRequestFromVMMProto(event.GetPersistRequested()))
 			}
 		case event.GetPersistDone() != nil:
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey()})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -932,7 +1008,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
-				Screenshot: a.Screenshot}}}
+				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab)}}}
 		}
 	}
 	return nil
@@ -990,4 +1066,28 @@ func (r *AgentRunner) poolNodeState(ctx context.Context, nodeID string) (known, 
 func errCaptureNodeUnavailable(nodeID string) error {
 	return api.NewProblem(503, api.CodeCapacity, "Capture node busy",
 		"the paused session's capture is only on node "+nodeID+", which cannot take it now")
+}
+
+func browserRecordingToVMMProto(r *SandboxBrowserRecording) *vmmdpb.RunSandboxRecording {
+	if r == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxRecording{MaxBytes: r.MaxBytes, FirstSegment: int32(r.FirstSegment), OffsetMs: r.OffsetMS} //nolint:gosec // G115: at most 999999.
+}
+
+func persistRequestFromVMMProto(p *vmmdpb.RunSandboxPersistRequested) SandboxPersistRequest {
+	r := SandboxPersistRequest{RequestID: p.GetRequestId(), Kind: p.GetKind()}
+	if g := p.GetSegment(); g != nil {
+		r.Segment = &SandboxRecordingSegment{N: int(g.GetN()), StartMS: g.GetStartMs(), EndMS: g.GetEndMs(), Frames: int(g.GetFrames()),
+			Bytes: g.GetBytes(), Truncated: g.GetTruncated()}
+	}
+	return r
+}
+
+func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowserProfile {
+	if p == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
+		MaxBytes: p.MaxBytes}
 }

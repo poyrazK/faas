@@ -508,6 +508,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/pause":                             true, // ADR-20261122132055, dark behind FAAS_SANDBOX_PERSISTENT
 	"POST /v1/sandboxes/{id}/resume":                            true,
 	"POST /v1/sandboxes/{id}/fork":                              true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandbox-storage":                                   true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,
@@ -516,11 +517,23 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true, // ADR-20261027090013 amendment "file links"
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
 	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
 	"GET /v1/sandboxes/{id}/task":                               true,
+	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                            true,
+	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                          true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
+	"GET /v1/sandboxes/{id}/recording/player":                   true,
+	"DELETE /v1/sandboxes/{id}/recording":                       true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
@@ -874,6 +887,7 @@ func init() {
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
 	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
+	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
@@ -1871,9 +1885,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),        // ADR-20261031095954 runtime served by apid.
 		filepath.Join(root, "pkg", "api", "data_api_status.go"),         // ADR-20261022121642 amd 1: Data API status and change hook reports.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
-		filepath.Join(root, "pkg", "api", "compose_process.go"),   // ADR-1337 Compose process overrides for prebuilt images.
-		filepath.Join(root, "pkg", "api", "compose_resources.go"), // ADR-20261023120000 Compose deploy resources and replicas.
-		filepath.Join(root, "pkg", "api", "secret_files.go"),      // ADR-20261023090000 Compose secrets written to /run/secrets.
+		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
+		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.
+		filepath.Join(root, "pkg", "api", "compose_resources.go"),    // ADR-20261023120000 Compose deploy resources and replicas.
+		filepath.Join(root, "pkg", "api", "secret_files.go"),         // ADR-20261023090000 Compose secrets written to /run/secrets.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2395,6 +2410,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
+		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {

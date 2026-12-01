@@ -58,6 +58,13 @@ type Row struct {
 	UAFamily      string
 	// ConsumerID is empty for an anonymous request.
 	ConsumerID string
+	// LatencySumMS and LatencyMaxMS are the exact latency of the Count
+	// requests when LatencyExact. A collapsed gateway row's LatencyMS is its
+	// bucket's upper bound, which still places it in the histogram but would
+	// put request time and max latency up to one bucket high per request.
+	LatencySumMS int64
+	LatencyMaxMS int
+	LatencyExact bool
 }
 
 // Outcome is what Add did with a row.
@@ -165,8 +172,12 @@ func (a *Aggregator) Add(row Row) Outcome {
 			r.ColdBoots += n
 		}
 		latency := int64(max(row.LatencyMS, 0))
-		r.RequestTimeMS += latency * n
-		r.LatencyMaxMS = max(r.LatencyMaxMS, int32(latency))
+		requestTime, most := latency*n, latency
+		if row.LatencyExact {
+			requestTime, most = row.LatencySumMS, int64(row.LatencyMaxMS)
+		}
+		r.RequestTimeMS += requestTime
+		r.LatencyMaxMS = max(r.LatencyMaxMS, int32(most))
 		r.LatencyHist[bucket] += n
 	}
 	return Added

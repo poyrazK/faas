@@ -32,9 +32,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -54,6 +54,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -1075,15 +1076,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
 
-	rec := httptest.NewRecorder()
+	req, span := startInvocationSpan(req, inv, publish)
+	defer span.End()
+	resultLimit := invocationResultLimit(inv)
+	rec := newCappedRecorder(resultLimit)
 	started := time.Now()
 	if err := serveSyntheticForward(ctx, a.forward(target), rec, req); err != nil {
 		inv.Result = nil
+		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
 	}
+	endInvocationSpan(span, rec.Code, nil)
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, started, rec.Code)
@@ -1115,6 +1121,14 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	} else {
 		inv.Result = nil
+	}
+	if rec.truncated() || len(inv.Result) > resultLimit {
+		observed := max(rec.total, int64(len(inv.Result)))
+		if publish && strictInvocationResult(inv) {
+			inv.Result = nil
+			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
+		}
+		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
 	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
 		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
@@ -1381,6 +1395,9 @@ type runDeps struct {
 	// sandboxTokens verifies sandbox session tokens with apid's public keys
 	// (ADR-20261027090013); nil keeps the sandbox data plane off.
 	sandboxTokens *sandboxtoken.Verifier
+	// sandboxResumes asks apid to resume a data-plane call's paused session
+	// (ADR-20261122132055 §1); nil keeps such calls failing.
+	sandboxResumes sandboxResumeClient
 	// sandboxPreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN (ADR-20261027090013
 	// §11); "" keeps sandbox previews off.
 	sandboxPreviewDomain string
@@ -1712,6 +1729,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// key, fetched over the same channel; the gateway can mint none.
 	deps.sandboxTokens = sandboxtoken.NewVerifier()
 	go apidgrpc.RefreshSandboxKeys(ctx, credentialAuth, deps.sandboxTokens, log)
+	deps.sandboxResumes = credentialAuth
 	if deps.sandboxPreviewDomain, err = api.NormalizeSandboxPreviewDomain(osGetenv("FAAS_SANDBOX_PREVIEW_DOMAIN")); err != nil {
 		return fmt.Errorf("gatewayd-internal: %w", err)
 	}
@@ -3724,6 +3742,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				if row.Count < 1 {
 					req.Count = 1
 				}
+				if sum, most, ok := row.ExactLatency(); ok {
+					req.LatencySumMs, req.LatencyMaxMs = proto.Int64(sum), proto.Int32(int32(min(most, math.MaxInt32)))
+				}
 				if err := stream.Send(req); err != nil {
 					_ = stream.CloseSend()
 					_ = rtCli.Close()
@@ -4898,7 +4919,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					if strings.TrimSpace(cfg.ServiceTCPListen) == "" || deps.pgStore == nil {
 						return errors.New("gatewayd: service_tcp_dns requires service_tcp_listen and the state store")
 					}
-					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, log))
+					var booting bootingServiceAddressCallerLookup
+					if deps.nodeCache != nil && cfg.NodeName != "" {
+						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
+					}
+					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the

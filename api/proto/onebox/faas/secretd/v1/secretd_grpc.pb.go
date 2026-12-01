@@ -22,19 +22,20 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Secretd_VerifyPostgresCutover_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
-	Secretd_OpenAppSecrets_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
-	Secretd_GrantPeer_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
-	Secretd_OpenCaptureKey_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
-	Secretd_OpenSidecarEnv_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
-	Secretd_OpenLogDrainHeader_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
-	Secretd_OpenTriggerConfig_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
-	Secretd_OpenEdgeHeaderSecret_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
-	Secretd_RegistryFetch_FullMethodName            = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
-	Secretd_MintInternalServiceToken_FullMethodName = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
-	Secretd_MintWorkflowIdentity_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
-	Secretd_GrantStorageObjects_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
-	Secretd_OpenVerificationSecrets_FullMethodName  = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_VerifyPostgresCutover_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
+	Secretd_OpenAppSecrets_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
+	Secretd_GrantPeer_FullMethodName                  = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
+	Secretd_OpenCaptureKey_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
+	Secretd_OpenSidecarEnv_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
+	Secretd_OpenLogDrainHeader_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
+	Secretd_OpenTriggerConfig_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
+	Secretd_OpenEdgeHeaderSecret_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
+	Secretd_RegistryFetch_FullMethodName              = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
+	Secretd_MintInternalServiceToken_FullMethodName   = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
+	Secretd_MintWorkflowIdentity_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
+	Secretd_GrantStorageObjects_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
+	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -111,6 +112,13 @@ type SecretdClient interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(ctx context.Context, in *OpenVerificationSecretsRequest, opts ...grpc.CallOption) (*OpenVerificationSecretsResponse, error)
+	// OpenAppSecretsForDeveloper opens every sealed value of app_id in scope
+	// for `gregale env exec` (ADR-20261128195037 §3). Only apid's dedicated
+	// developer-exec leaf may call it, after checking the person (MFA, the
+	// secrets:read_values permission). secretd refuses production scopes
+	// (default, production) and protected project environments itself, reads
+	// app_secrets itself, and records the open with the person's id.
+	OpenAppSecretsForDeveloper(ctx context.Context, in *OpenAppSecretsForDeveloperRequest, opts ...grpc.CallOption) (*OpenAppSecretsForDeveloperResponse, error)
 }
 
 type secretdClient struct {
@@ -260,6 +268,16 @@ func (c *secretdClient) OpenVerificationSecrets(ctx context.Context, in *OpenVer
 	return out, nil
 }
 
+func (c *secretdClient) OpenAppSecretsForDeveloper(ctx context.Context, in *OpenAppSecretsForDeveloperRequest, opts ...grpc.CallOption) (*OpenAppSecretsForDeveloperResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenAppSecretsForDeveloperResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenAppSecretsForDeveloper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -334,6 +352,13 @@ type SecretdServer interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error)
+	// OpenAppSecretsForDeveloper opens every sealed value of app_id in scope
+	// for `gregale env exec` (ADR-20261128195037 §3). Only apid's dedicated
+	// developer-exec leaf may call it, after checking the person (MFA, the
+	// secrets:read_values permission). secretd refuses production scopes
+	// (default, production) and protected project environments itself, reads
+	// app_secrets itself, and records the open with the person's id.
+	OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -382,6 +407,9 @@ func (UnimplementedSecretdServer) GrantStorageObjects(context.Context, *GrantSto
 }
 func (UnimplementedSecretdServer) OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenVerificationSecrets not implemented")
+}
+func (UnimplementedSecretdServer) OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenAppSecretsForDeveloper not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -631,6 +659,24 @@ func _Secretd_OpenVerificationSecrets_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenAppSecretsForDeveloper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenAppSecretsForDeveloperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenAppSecretsForDeveloper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenAppSecretsForDeveloper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenAppSecretsForDeveloper(ctx, req.(*OpenAppSecretsForDeveloperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -685,6 +731,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenVerificationSecrets",
 			Handler:    _Secretd_OpenVerificationSecrets_Handler,
+		},
+		{
+			MethodName: "OpenAppSecretsForDeveloper",
+			Handler:    _Secretd_OpenAppSecretsForDeveloper_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

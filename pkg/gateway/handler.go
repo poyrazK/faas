@@ -7712,10 +7712,12 @@ haveApp:
 		wakeMethod        WakeMethod
 		platformWakeStart time.Time
 		platformWakeTrace *wakePhaseTrace
-		// startupOOM collects the instances whose wake reported that the
-		// app ran out of memory while booting; set only on wake paths.
-		startupOOM *sched.StartupOOMRecorder
-		err        error
+		// wakeExclusions collects the instances whose wake schedd reported
+		// as not the platform's latency (the app ran out of memory while
+		// booting, or the wake cold-booted inside the snapshot grace); set
+		// only on wake paths.
+		wakeExclusions *sched.WakeExclusionRecorder
+		err            error
 	)
 
 	var wakeExecution requestExecution
@@ -7831,7 +7833,7 @@ haveApp:
 				platformWakeStart = time.Now()
 				platformWakeTrace = newWakePhaseTrace(platformWakeStart)
 				wakeCtx := withWakePhaseTrace(r.Context(), platformWakeTrace)
-				wakeCtx = withStartupOOMRecorder(wakeCtx, &startupOOM)
+				wakeCtx = withWakeExclusionRecorder(wakeCtx, &wakeExclusions)
 				if acceptsWakePage(r) {
 					var cancel context.CancelFunc
 					wakeCtx, cancel = context.WithTimeout(wakeCtx, time.Duration(api.WakePageAfterMs)*time.Millisecond)
@@ -7856,7 +7858,7 @@ haveApp:
 					return
 				}
 			} else {
-				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withStartupOOMRecorder(r.Context(), &startupOOM), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
+				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withWakeExclusionRecorder(r.Context(), &wakeExclusions), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
 				if admitErr == nil && !atCapacity {
 					wakeExecution.addWake(admittedWakeID, method, time.Since(platformWakeStart))
 				}
@@ -7942,7 +7944,7 @@ haveApp:
 		// booting. API clients retain the plan-derived wait budget.
 		wakeCtx := r.Context()
 		wakeCtx = withWakePhaseTrace(wakeCtx, platformWakeTrace)
-		wakeCtx = withStartupOOMRecorder(wakeCtx, &startupOOM)
+		wakeCtx = withWakeExclusionRecorder(wakeCtx, &wakeExclusions)
 		// A thaw prefers the frozen instance this session is pinned to
 		// (ADR-1151): its in-memory state is why the app keeps affinity.
 		wakeCtx = sched.WithPreferredInstance(wakeCtx, preferredInstanceID)
@@ -8055,7 +8057,7 @@ haveApp:
 	routing, hasPublicRouting := publicRoutingSnapshot(r.Context())
 	if !exactDeployment || hasPublicRouting {
 		//nolint:contextcheck // request ctx at handler boundary.
-		burstWaitCtx, cancelBurstWait := context.WithTimeout(withStartupOOMRecorder(r.Context(), &startupOOM), burstCapacityWait(app))
+		burstWaitCtx, cancelBurstWait := context.WithTimeout(withWakeExclusionRecorder(r.Context(), &wakeExclusions), burstCapacityWait(app))
 		defer cancelBurstWait()
 		var burstErr error
 		if hasPublicRouting {
@@ -8096,7 +8098,7 @@ haveApp:
 		if platformWakeStart.IsZero() {
 			platformWakeStart = time.Now()
 		}
-		fanoutCtx, fanoutSpan := pkgtrace.StartSpan(withStartupOOMRecorder(r.Context(), &startupOOM), "gateway.wake_fanout",
+		fanoutCtx, fanoutSpan := pkgtrace.StartSpan(withWakeExclusionRecorder(r.Context(), &wakeExclusions), "gateway.wake_fanout",
 			attribute.String("app_id", app.ID),
 			attribute.String("deployment_id", pick.ColdBucket),
 		)
@@ -8881,7 +8883,7 @@ haveApp:
 			h.metrics.environmentRequests.observeColdBoot(r.Context(), app.ID)
 			if !platformWakeStart.IsZero() {
 				switch {
-				case startupOOM.Any():
+				case wakeExclusions.AnyStartupOOM():
 					// The app ran out of memory while a wake this request
 					// admitted booted it: the kernel's OOM kill, not the
 					// platform, set the latency this request waited out,
@@ -8901,6 +8903,16 @@ haveApp:
 					// smokes; customer restores held p95 157 ms). The app's
 					// own wake latency (above) keeps it.
 					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedDeploymentSmoke)
+				case wakeExclusions.AnySnapshotGrace():
+					// The wake cold-booted inside the first minute after its
+					// deployment's snapshot on that node stopped being usable
+					// (a release, a failed restore, a park that queued a clean
+					// recapture), while the platform makes it again
+					// (api.PlatformWakeSnapshotGrace). 2026-11-30: one parked
+					// app's cold boots set the public p95 at 4.9 s. A cold
+					// boot after the grace counts. Checked after the startup
+					// OOM and smoke cases so their own rates stay whole.
+					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedSnapshotGrace)
 				default:
 					h.metrics.ObservePlatformWakeWithTrace(firstByteAt.Sub(platformWakeStart), traceID)
 					platformWakeTrace.observe(h.metrics, firstByteAt)

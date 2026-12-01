@@ -164,13 +164,19 @@ func secretsList(args []string) int {
 	}
 	filterAppSecretListByDelivery(&resp, *deliveryStatus)
 	filterAppSecretListByKeys(&resp, keys)
+	withPlain := *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0
 	if jsonOutput {
+		if withPlain {
+			// ADR-20261128195037 §1.5: one listing; plain variables ride
+			// beside every existing field.
+			return jsonOut(writeJSON(secretListWithPlain{AppSecretListResponse: resp, PlainVariables: plainVariableRows(client, *app, *scope, keys)}))
+		}
 		return jsonOut(writeJSON(resp))
 	}
 	code := renderSecretListHuman(*app, *scope, *secretClass, *olderThan, *deliveryStatus, &resp, keys...)
 	printRecentConfigGuardVerdict(context.Background(), client, *app, *scope)
 	printSecretKeyHints(*app, *scope, secretKeyHints(keys, availableKeys, secretMetadataKeys(&resp)))
-	if *scope != api.EnvScopeAllSentinel && *secretClass == "" && *deliveryStatus == "" && age == 0 {
+	if withPlain {
 		printPlainVariables(osStdout, client, *app, *scope, keys)
 	}
 	return code
@@ -1170,7 +1176,9 @@ func secretsUnset(args []string) int {
 	waitForAck := fs.Bool("wait-for-ack", false, "wait until every active authorized runtime confirms it removed the secret")
 	timeout := fs.Duration("timeout", 2*time.Minute, "maximum time to wait for runtime acknowledgements")
 	restart := fs.Bool("restart", false, "restart the app so running instances drop the removed secret now")
+	purgeHistory := fs.Bool("purge-history", false, "also delete the key's retained earlier values (kept 30 days for rollback), e.g. after a leak")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for this change (ADR-1451)")
+	plain := fs.Bool("plain", false, "remove plain (readable) variables instead of sealed secrets")
 	// Unset names its keys and does not prompt; --yes, which scripts and
 	// agents pass to every removal, used to fail as an unknown flag (prod
 	// hunt r54/r55).
@@ -1185,10 +1193,12 @@ func secretsUnset(args []string) int {
 	}
 	// A leading app slug names the app, as `secrets set <slug> KEY=VALUE`
 	// does; `secrets rm h14-py H14_SWEEP` answered only "no linked Gregale
-	// project context" on production-us rc.297 (Hunt 14 H14-86). Secret keys
-	// are upper-case, so a valid key is never taken for the app.
+	// project context" on production-us rc.297 (Hunt 14 H14-86). Keys may be
+	// lower-case since ADR-20261128195037, so a leading all-lower-case slug
+	// followed by more words is the app, unless --app or a linked checkout
+	// already names a different one (then it is a key).
 	positionals := fs.Args()
-	if len(positionals) > 1 && api.ValidAppSlug(positionals[0]) && api.ValidateSecretKey(positionals[0]) != nil {
+	if len(positionals) > 1 && leadingWordNamesApp(fs, *app, positionals[0]) {
 		if err := mergeLeadingSlug(app, positionals[0]); err != nil {
 			return printErr("Invalid arguments", err)
 		}
@@ -1203,6 +1213,9 @@ func secretsUnset(args []string) int {
 	if (!*interactive && len(positionals) < 1) || (*interactive && len(positionals) != 0) {
 		PrintUsage(os.Stderr, "usage: gregale env unset [--app <slug>] (KEY...|--interactive) [--scope <name>] [--restart] [--dry-run] [--wait-for-ack [--timeout 2m]]", "secrets")
 		return 1
+	}
+	if *plain {
+		return unsetPlainVariables(fs, *app, *scope, positionals)
 	}
 	if *interactive {
 		invalid := false
@@ -1261,6 +1274,9 @@ func secretsUnset(args []string) int {
 		client = client.WithoutConfigGuard()
 	}
 	printMutationTarget(*app, *scope, appSource, scopeSource)
+	if *purgeHistory {
+		client = client.WithPurgeHistory()
+	}
 	if len(keys) > 1 {
 		return executeSecretsUnsetBatch(client, *app, keys, *scope, *restart, *waitForAck, *timeout)
 	}
@@ -1324,7 +1340,7 @@ func orUnknown(s string) string {
 }
 
 func executeSecretsUnset(ctx context.Context, client *Client, app, key, scope string, restart, waitForAck bool, timeout time.Duration) int {
-	revocation, err := client.UnsetSecretWithScopeAndStatus(ctx, app, key, scope)
+	revocation, err := unsetSecretWithStatus(ctx, client, app, key, scope)
 	if err != nil {
 		return printErr("Unset failed", err)
 	}

@@ -540,6 +540,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 		WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 		WAFExcludeRules:                   *wafFlags.excludeRules,
+		WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 		WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 		ChallengeDifficulty:               *challengeFlags.difficulty,
 		ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1120,6 +1121,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			WAFParanoiaLevel:                  *wafFlags.paranoiaLevel,
 			WAFAnomalyThreshold:               *wafFlags.anomalyThreshold,
 			WAFExcludeRules:                   *wafFlags.excludeRules,
+			WAFGraphQLPaths:                   *wafFlags.graphqlPaths,
 			WAFInspectBodyBytes:               *wafFlags.inspectBodyBytes,
 			ChallengeDifficulty:               *challengeFlags.difficulty,
 			ChallengePassTTLSeconds:           *challengeFlags.passTTLSeconds,
@@ -1153,20 +1155,90 @@ func cmdEdgeRulesUpdate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	var rule *api.EdgeRuleResponse
 	if *ruleApp != "" {
-		if err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp); err != nil {
+		r, err := checkEdgeRuleApp(context.Background(), client, id, *ruleApp)
+		if err != nil {
 			return printErr("Could not update edge rule", err)
 		}
+		rule = &r
 	}
-	out, err := client.UpdateEdgeRule(context.Background(), id, req)
-	if err != nil {
-		return printErr("Could not update edge rule", err)
+	var out api.EdgeRuleResponse
+	if req.Action != nil && *kind == "waf" {
+		// The other WAF settings are kept: merge the flags given into the
+		// stored action rather than rebuild it from defaults.
+		wafInputs := edgeRuleActionInputs{
+			WAFMode:             *wafFlags.mode,
+			WAFParanoiaLevel:    *wafFlags.paranoiaLevel,
+			WAFAnomalyThreshold: *wafFlags.anomalyThreshold,
+			WAFExcludeRules:     *wafFlags.excludeRules,
+			WAFGraphQLPaths:     *wafFlags.graphqlPaths,
+			WAFInspectBodyBytes: *wafFlags.inspectBodyBytes,
+		}
+		var code int
+		out, code = updateEdgeRuleWAFMerged(client, id, req, rule, wafInputs, visited)
+		if code != 0 {
+			return code
+		}
+	} else {
+		var err error
+		out, err = client.UpdateEdgeRule(context.Background(), id, req)
+		if err != nil {
+			return printErr("Could not update edge rule", err)
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
 	PrintOK(osStdout, "Edge rule %s updated.", out.ID)
 	return 0
+}
+
+// edgeRuleWAFMergeAttempts bounds the re-reads when another change lands
+// between reading a WAF rule and writing the merged action.
+const edgeRuleWAFMergeAttempts = 3
+
+// updateEdgeRuleWAFMerged merges the WAF flags into the stored action and
+// PATCHes it with If-Match (ADR-961) on the rule-set version it read. A
+// change made in between (a dashboard Exclude, another update of the app's
+// rules) refuses the write; the rule is then re-read and merged again, so
+// that change is kept rather than overwritten. rule is the rule already
+// read for --app, or nil. It returns the updated rule, or a non-zero exit
+// code after printing the error.
+func updateEdgeRuleWAFMerged(client *Client, id string, req api.UpdateEdgeRuleRequest, rule *api.EdgeRuleResponse, in edgeRuleActionInputs, visited map[string]bool) (api.EdgeRuleResponse, int) {
+	ctx := context.Background()
+	for attempt := 1; ; attempt++ {
+		if rule == nil {
+			r, err := client.GetEdgeRule(ctx, id)
+			if err != nil {
+				return r, printErr("Could not update edge rule", err)
+			}
+			rule = &r
+		}
+		if rule.Kind != "waf" {
+			return *rule, printErr("Invalid --kind", fmt.Errorf("edge rule %s is kind=%s; --kind waf cannot change a rule's kind", id, rule.Kind))
+		}
+		merged, err := mergeEdgeRuleWAFAction(rule.Action, in, visited)
+		if err != nil {
+			return *rule, printErr("Invalid flags for --kind=waf", err)
+		}
+		req.Action = &merged
+		out, err := client.UpdateEdgeRuleIfMatch(ctx, id, req, rule.SetETag)
+		if err == nil {
+			return out, 0
+		}
+		if !edgeRulesChanged(err) || attempt == edgeRuleWAFMergeAttempts {
+			return out, printErr("Could not update edge rule", err)
+		}
+		rule = nil
+	}
+}
+
+// edgeRulesChanged reports an If-Match refusal: the app's edge rules
+// changed after they were read.
+func edgeRulesChanged(err error) bool {
+	var apiErr *api.APIError
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeEdgeRulesVersionMismatch
 }
 
 // cmdEdgeRulesRm deletes an edge rule by ID. Requires interactive
@@ -1254,6 +1326,7 @@ type edgeRuleActionInputs struct {
 	WAFParanoiaLevel    int
 	WAFAnomalyThreshold int
 	WAFExcludeRules     string
+	WAFGraphQLPaths     string
 	WAFInspectBodyBytes int
 	// challenge (ADR-831 amendments 7 and 8). All optional; zero applies
 	// the default (a fixed difficulty for ChallengeMaxDifficulty).
@@ -1987,7 +2060,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		"on-success-webhook", "on-failure-webhook",
 		"async-max-attempts", "async-retry-base-seconds", "async-retry-max-seconds",
 		"async-retry-jitter-seconds", "async-max-age-seconds",
-		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes",
+		"waf-mode", "waf-paranoia-level", "waf-anomaly-threshold", "waf-exclude-rules", "waf-inspect-body-bytes", "waf-graphql-paths",
 		"challenge-difficulty", "challenge-pass-ttl", "challenge-max-difficulty",
 		"rewrite-from", "rewrite-to",
 		"redirect-status", "redirect-to", "redirect-header", "template",
@@ -2072,17 +2145,17 @@ func edgeRulePenaltyFromFlags(forDur time.Duration, after int, within time.Durat
 
 // checkEdgeRuleApp refuses an update whose --app is not the app that owns
 // rule id.
-func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) error {
+func checkEdgeRuleApp(ctx context.Context, client *Client, id, slug string) (api.EdgeRuleResponse, error) {
 	rule, err := client.GetEdgeRule(ctx, id)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	app, err := client.GetApp(ctx, slug)
 	if err != nil {
-		return err
+		return rule, err
 	}
 	if rule.AppID != app.ID {
-		return fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
+		return rule, fmt.Errorf("edge rule %s does not belong to app %s", id, slug)
 	}
-	return nil
+	return rule, nil
 }
