@@ -27,7 +27,7 @@ func (f *fakePostgresChangesClient) GetPostgresChanges(context.Context, string) 
 	return f.response, nil
 }
 func (f *fakePostgresChangesClient) DeletePostgresChanges(context.Context, string) error { return nil }
-func (f *fakePostgresChangesClient) PutPostgresChangesConnection(_ context.Context, _ string, raw string) error {
+func (f *fakePostgresChangesClient) CompletePostgresChangesInstall(_ context.Context, _, _ string, raw string) error {
 	f.connected = append(f.connected, raw)
 	return nil
 }

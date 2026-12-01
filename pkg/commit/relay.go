@@ -45,12 +45,15 @@ func (e *PermanentError) Error() string { return e.Code }
 type Relay struct {
 	ContractVersion int
 	SourceID        string
-	Pool            *pgxpool.Pool
-	Acceptor        Acceptor
-	Batch           int
-	PayloadLimit    int // PostgreSQL JSON text bytes per new event; zero uses the acceptor's own limit
-	Lease           time.Duration
-	RetryDelay      time.Duration
+	// CaptureID fences self-managed activation. An empty pointed-to string
+	// means a legacy installation. Nil means capture markers are unused.
+	CaptureID    *string
+	Pool         *pgxpool.Pool
+	Acceptor     Acceptor
+	Batch        int
+	PayloadLimit int // PostgreSQL JSON text bytes per new event; zero uses the acceptor's own limit
+	Lease        time.Duration
+	RetryDelay   time.Duration
 }
 
 // Tick leases committed rows in a short transaction, then performs remote work
@@ -86,7 +89,7 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 	}
 	var source any
 	if r.SourceID != "" {
-		if err := QualifySource(ctx, r.Pool, r.SourceID); err != nil {
+		if err := QualifySource(ctx, r.Pool, r.SourceID, r.CaptureID); err != nil {
 			return 0, err
 		}
 		source = r.SourceID
@@ -141,7 +144,8 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	rows, err := r.Pool.Query(ctx, `WITH candidates AS (
  SELECT event_id FROM public.gregale_outbox
  WHERE accepted_at IS NULL AND blocked_code IS NULL
- AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$4::uuid))
+ AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$4::uuid
+  AND ($6::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$6)))
  AND next_attempt_at <= statement_timestamp()
  AND (lease_until IS NULL OR lease_until <= statement_timestamp())`+headOnly+`
  ORDER BY next_attempt_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT $1
@@ -155,7 +159,7 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
  )
  SELECT event_id::text,event_type,payload,routing,schema_version,group_key
  FROM claimed
- ORDER BY claimed.next_attempt_at,claimed.created_at,claimed.event_id`, batch, token, lease.Milliseconds(), source, r.PayloadLimit)
+ ORDER BY claimed.next_attempt_at,claimed.created_at,claimed.event_id`, batch, token, lease.Milliseconds(), source, r.PayloadLimit, r.CaptureID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("commit: claim events: %w", err)
 	}
@@ -324,10 +328,28 @@ func (r *Relay) Cleanup(ctx context.Context, before time.Time, limit int) (int64
 	if r.Pool == nil || limit < 1 || limit > 128 {
 		return 0, errors.New("commit: invalid cleanup configuration")
 	}
-	tag, err := r.Pool.Exec(ctx, `DELETE FROM public.gregale_outbox WHERE event_id IN (
-  SELECT event_id FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1
-  ORDER BY accepted_at,event_id FOR UPDATE SKIP LOCKED LIMIT $2)`, before, limit)
-	return tag.RowsAffected(), err
+	if r.SourceID == "" {
+		// Standalone relays may operate without a managed source binding.
+		tag, err := r.Pool.Exec(ctx, `DELETE FROM public.gregale_outbox WHERE event_id IN (
+ SELECT event_id FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1
+ ORDER BY accepted_at,event_id FOR UPDATE SKIP LOCKED LIMIT $2)`, before, limit)
+		return tag.RowsAffected(), err
+	}
+	var count int64
+	var bound bool
+	err := r.Pool.QueryRow(ctx, `WITH binding AS MATERIALIZED (
+ SELECT EXISTS (SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$3::uuid
+  AND ($4::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$4)) AS ok
+ ), removed AS (
+ DELETE FROM public.gregale_outbox WHERE event_id IN (
+ SELECT event_id FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1
+ AND (SELECT ok FROM binding) ORDER BY accepted_at,event_id FOR UPDATE SKIP LOCKED LIMIT $2
+ ) RETURNING event_id
+ ) SELECT (SELECT count(*) FROM removed), ok FROM binding`, before, limit, r.SourceID, r.CaptureID).Scan(&count, &bound)
+	if err == nil && !bound {
+		return 0, ErrSourceBindingChanged
+	}
+	return count, err
 }
 
 // A publication checkpoint must identify this source's exact outbox event, not

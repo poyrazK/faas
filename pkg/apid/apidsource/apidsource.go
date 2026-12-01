@@ -234,7 +234,7 @@ type EnqueueParams struct {
 	Activity *state.OrgActivity
 	// PrepareBuild applies required source configuration after the deployment
 	// is recorded and before its build becomes claimable.
-	PrepareBuild func(context.Context) error
+	PrepareBuild func(context.Context, state.Deployment) error
 	// BuildNotBefore, when set, queues the build so no claim takes it before
 	// then (ADR-20261021221906): the convergence build of a developer sync that
 	// already reached the running instance as a live patch. A store without
@@ -812,7 +812,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 
 	if p.PrepareBuild != nil {
-		if err := p.PrepareBuild(ctx); err != nil {
+		if err := p.PrepareBuild(ctx, d); err != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if cleanupErr := store.FailSourceDeployment(cleanupCtx, d.ID, err.Error()); cleanupErr != nil {

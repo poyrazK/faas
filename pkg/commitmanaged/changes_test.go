@@ -421,6 +421,79 @@ func TestManagedChangesRestoreReplacesUnboundReservation(t *testing.T) {
 	}
 }
 
+func TestSelfManagedChangesStageKeepsLiveQueueUntilActivation(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	_, orig, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newConfig := orig
+	newConfig.QueueName = "replacement-queue"
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, newConfig, nil); err != nil {
+		t.Fatal(err)
+	}
+	source, current, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || !source.Enabled || !current.Connected || current.QueueName != orig.QueueName ||
+		current.PendingInstall == nil || current.PendingInstall.QueueName != newConfig.QueueName {
+		t.Fatalf("staging changed the live configuration: %+v, %v", current, err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, uuid.NewString(), nil); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("unrecognized activation: %v", err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, current.PendingInstall.CaptureID, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, activated, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || activated.QueueName != newConfig.QueueName || activated.PendingInstall != nil || !activated.Connected {
+		t.Fatalf("activation did not move the live queue: %+v, %v", activated, err)
+	}
+	if err := e.store.UninstallCommitChangesSource(ctx, e.account.ID, e.app.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetCommitSourceConnection(ctx, e.account.ID, e.source.ID, []byte("legacy-fixture")); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("legacy connection undid uninstall: %v", err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, e.source.ID, activated.CaptureID, []byte("fixture")); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("stale installer undid pause: %v", err)
+	}
+}
+
+func TestChangesRejectsStaleProductionDeployment(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	_, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: state.DefaultEnvScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: e.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending, Scope: "production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DeploymentID, cfg.QueueName = older.ID, "stale-queue"
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); !errors.Is(err, state.ErrCommitChangesDeploymentStale) {
+		t.Fatalf("older production deployment: %v", err)
+	}
+	_, active, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || active.PendingInstall != nil || active.QueueName == cfg.QueueName {
+		t.Fatalf("stale deployment changed capture: %+v %v", active, err)
+	}
+	cfg.DeploymentID, cfg.QueueName = newer.ID, "current-queue"
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, e.app.ID, e.source.Name, cfg, nil); err != nil {
+		t.Fatalf("current deployment: %v", err)
+	}
+	_, staged, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil || staged.PendingInstall == nil || staged.PendingInstall.QueueName != cfg.QueueName {
+		t.Fatalf("current deployment did not stage capture: %+v %v", staged, err)
+	}
+}
+
 func TestChangesRecoverPurgedAppSource(t *testing.T) {
 	t.Setenv(pgtest.UseTemplateDatabase, "1")
 	e := newChangesEnv(t, true)
@@ -480,14 +553,18 @@ func TestChangesRecoverPurgedAppSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored, config, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
-	if err != nil || restored.ID != e.source.ID || config.Connected {
+	if err != nil || restored.ID != e.source.ID || config.Connected || config.PendingInstall == nil {
 		t.Fatalf("restore lost the identity or retained the old credential: %+v %+v err=%v", restored, config, err)
 	}
 	sealed, err := commitwork.SealConnection(e.manager.Identities[0].Recipient(), restored.ID, "postgres://relay:pw@db.example.com/shop?sslmode=verify-full")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.SetCommitSourceConnection(ctx, e.account.ID, restored.ID, sealed); err != nil {
+	captureID := config.PendingInstall.CaptureID
+	if _, err := e.customer.Exec(ctx, `UPDATE public.gregale_commit_binding SET changes_capture_id=$1::uuid WHERE singleton`, captureID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CompleteCommitChangesInstall(ctx, e.account.ID, restored.ID, captureID, sealed); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.manager.Tick(ctx); err != nil {

@@ -7,12 +7,17 @@ import (
 )
 
 type Backlog struct {
-	Pending         int64      `json:"pending"`
-	Blocked         int64      `json:"blocked"`
-	Accepted        int64      `json:"accepted"`
-	OldestPending   *time.Time `json:"oldest_pending,omitempty"`
-	CleanupEligible *int64     `json:"cleanup_eligible,omitempty"`
+	Pending          int64      `json:"pending"`
+	Blocked          int64      `json:"blocked"`
+	Accepted         int64      `json:"accepted"`
+	OldestPending    *time.Time `json:"oldest_pending,omitempty"`
+	CleanupEligible  *int64     `json:"cleanup_eligible,omitempty"`
+	PendingTruncated bool       `json:"pending_truncated,omitempty"`
+	BlockedTruncated bool       `json:"blocked_truncated,omitempty"`
 }
+
+// ErrSourceBindingChanged means the relay no longer owns the customer outbox.
+var ErrSourceBindingChanged = errors.New("commit: database source binding changed")
 
 var ErrReplayLeaseBusy = errors.New("commit: blocked event still has a live lease")
 
@@ -37,8 +42,12 @@ func (r *Relay) Backlog(ctx context.Context, cleanupBefore ...time.Time) (Backlo
 	return b, err
 }
 
-// ObserveBacklog reports the live queue and eligible cleanup without counting
-// all retained acceptances. It reads both observations in one SQL snapshot.
+// The scheduler bounds each count independently. The explicit Backlog
+// diagnostic remains available when an operator needs exact counts.
+const backlogObservationLimit = 1024
+
+// ObserveBacklog reads bounded samples and the oldest row in one SQL snapshot.
+// Truncated counts are lower bounds. A nil cleanup count means it was capped.
 func (r *Relay) ObserveBacklog(ctx context.Context, cutoff time.Time) (Backlog, error) {
 	var b Backlog
 	if r.Pool == nil {
@@ -46,13 +55,20 @@ func (r *Relay) ObserveBacklog(ctx context.Context, cutoff time.Time) (Backlog, 
 	}
 	var cleanupCount int64
 	err := r.Pool.QueryRow(ctx, `SELECT
- count(*) FILTER(WHERE blocked_code IS NULL),count(*) FILTER(WHERE blocked_code IS NOT NULL),min(created_at),
- (SELECT count(*) FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1)
- FROM public.gregale_outbox WHERE accepted_at IS NULL`, cutoff).Scan(&b.Pending, &b.Blocked, &b.OldestPending, &cleanupCount)
-	if err == nil {
+ (SELECT count(*) FROM (SELECT 1 FROM public.gregale_outbox WHERE accepted_at IS NULL AND blocked_code IS NULL ORDER BY next_attempt_at,created_at,event_id LIMIT $2) pending),
+ (SELECT count(*) FROM (SELECT 1 FROM public.gregale_outbox WHERE accepted_at IS NULL AND blocked_code IS NOT NULL ORDER BY created_at,event_id LIMIT $2) blocked),
+ (SELECT created_at FROM public.gregale_outbox WHERE accepted_at IS NULL ORDER BY created_at,event_id LIMIT 1),
+ (SELECT count(*) FROM (SELECT 1 FROM public.gregale_outbox WHERE accepted_at IS NOT NULL AND accepted_at<$1 ORDER BY accepted_at,event_id LIMIT $2) cleanup)`,
+		cutoff, backlogObservationLimit+1).Scan(&b.Pending, &b.Blocked, &b.OldestPending, &cleanupCount)
+	if err != nil {
+		return b, err
+	}
+	b.PendingTruncated = b.Pending > backlogObservationLimit
+	b.BlockedTruncated = b.Blocked > backlogObservationLimit
+	if cleanupCount <= backlogObservationLimit {
 		b.CleanupEligible = &cleanupCount
 	}
-	return b, err
+	return b, nil
 }
 
 // ReplayBlocked preserves the event ID and payload. A changed accepted event
@@ -65,8 +81,9 @@ func (r *Relay) ReplayBlocked(ctx context.Context, eventID string) (bool, error)
 	binding := "SELECT true"
 	args := []any{eventID}
 	if r.SourceID != "" {
-		binding = `SELECT EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$2::uuid)`
-		args = append(args, r.SourceID)
+		binding = `SELECT EXISTS(SELECT 1 FROM public.gregale_commit_binding b WHERE singleton AND source_id=$2::uuid
+ AND ($3::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$3))`
+		args = append(args, r.SourceID, r.CaptureID)
 	}
 	err := r.Pool.QueryRow(ctx, `WITH binding(ok) AS (`+binding+`), released AS (
  UPDATE public.gregale_outbox SET blocked_code=NULL,next_attempt_at=clock_timestamp(),lease_token=NULL,lease_until=NULL

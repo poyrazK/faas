@@ -2882,6 +2882,7 @@ export type { PlatformTenantUsageResponse } from './PlatformTenantUsageResponse.
 export type { PlatformTenantWebhookListResponse } from './PlatformTenantWebhookListResponse.js';
 export type { PlatformTenantWebhookResponse } from './PlatformTenantWebhookResponse.js';
 export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
+export type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './PostgresChangesResponse.js';
 export type { PostgresMigrationPullRequest } from './PostgresMigrationPullRequest.js';
 export type { PostgresMigrationRehearsal } from './PostgresMigrationRehearsal.js';

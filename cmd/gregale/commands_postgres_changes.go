@@ -29,7 +29,7 @@ type postgresChangesClient interface {
 	PutPostgresChanges(context.Context, string, api.PutPostgresChangesRequest) (api.PostgresChangesResponse, error)
 	GetPostgresChanges(context.Context, string) (api.PostgresChangesResponse, error)
 	DeletePostgresChanges(context.Context, string) error
-	PutPostgresChangesConnection(context.Context, string, string) error
+	CompletePostgresChangesInstall(context.Context, string, string, string) error
 }
 
 func cmdPostgresChanges(args []string) int {
@@ -90,7 +90,7 @@ func cmdPostgresChanges(args []string) int {
 			return printErr("Owner URL unknown", errors.New("pass --connection-url-env or set postgres_changes.connection_url_env in gregale.yaml"))
 		}
 		if verb == "install" {
-			err = installPostgresChanges(ctx, client, slug, env)
+			err = installPostgresChanges(ctx, client, slug, env, "")
 		} else {
 			err = uninstallPostgresChanges(ctx, client, slug, env)
 		}
@@ -143,20 +143,33 @@ func applyPostgresChanges(ctx context.Context, client postgresChangesClient, slu
 		urlEnv = spec.ConnectionURLEnv
 	}
 	if os.Getenv(urlEnv) == "" {
-		if !out.Connected {
-			PrintWarn(os.Stderr, "postgres_changes declared; set %s to the database owner URL and run `gregale postgres-changes install --app %s` to start capture", urlEnv, slug)
+		if out.PendingInstall != nil || !out.Connected {
+			PrintWarn(os.Stderr, "postgres_changes pending; set %s to the database owner URL and run `gregale postgres-changes install --app %s` to activate capture", urlEnv, slug)
 		}
 		return nil
 	}
-	return installPostgresChanges(ctx, client, slug, urlEnv)
+	if out.PendingInstall == nil {
+		return errors.New("Postgres Changes declaration returned no pending installation")
+	}
+	return installPostgresChanges(ctx, client, slug, urlEnv, out.PendingInstall.CaptureID)
 }
 
 // installPostgresChanges installs capture with the owner URL in the local
 // environment variable env and uploads only the relay login it creates.
-func installPostgresChanges(ctx context.Context, client postgresChangesClient, slug, env string) error {
+func installPostgresChanges(ctx context.Context, client postgresChangesClient, slug, env, expected string) error {
 	raw := os.Getenv(env)
 	if raw == "" {
 		return fmt.Errorf("%s is not set", env)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, raw)
+	if err != nil {
+		return fmt.Errorf("connect with %s: %w", env, redactPostgresError(err, raw))
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	if err := commitwork.LockChangesConnection(ctx, conn); err != nil {
+		return redactPostgresError(err, raw)
 	}
 	status, err := client.GetPostgresChanges(ctx, slug)
 	if err != nil {
@@ -164,6 +177,23 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 	}
 	if status.Managed {
 		return errors.New("this app captures a managed database; Gregale installs it on deploy")
+	}
+	if status.PendingInstall == nil && status.CaptureID == "" {
+		// Upgrade a legacy or previously removed local capture by staging the
+		// current declaration before editing its customer database.
+		status, err = client.PutPostgresChanges(ctx, slug, api.PutPostgresChangesRequest{
+			QueueName: status.QueueName, Feeds: status.Feeds, PollIntervalSeconds: status.PollIntervalSeconds,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	captureID, queue, feeds := status.CaptureID, status.QueueName, status.Feeds
+	if pending := status.PendingInstall; pending != nil {
+		captureID, queue, feeds = pending.CaptureID, pending.QueueName, pending.Feeds
+	}
+	if captureID == "" || (expected != "" && expected != captureID) {
+		return errors.New("Postgres Changes installation changed; reapply the current configuration")
 	}
 	preserveLogin := status.Connected && status.RelayStatus != "credential_unavailable"
 	var password string
@@ -173,20 +203,14 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, raw)
-	if err != nil {
-		return fmt.Errorf("connect with %s: %w", env, redactPostgresError(err, raw))
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
-		SourceID: status.SourceID, Feeds: status.Feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin,
+		SourceID: status.SourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin,
+		RequireBoundSource: status.Connected, CaptureID: captureID,
 	})
 	if err != nil {
 		return redactPostgresError(err, raw)
@@ -202,15 +226,13 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if !preserveLogin {
-		if err := client.PutPostgresChangesConnection(ctx, slug, relayURL); err != nil {
-			return fmt.Errorf("capture installed but relay credential upload failed; retry install: %w", err)
-		}
+	if err := client.CompletePostgresChangesInstall(ctx, slug, captureID, relayURL); err != nil {
+		return fmt.Errorf("capture installed but activation failed; retry install: %w", err)
 	}
 	for _, removed := range res.Removed {
 		PrintOK(osStdout, "Removed capture %s (no longer declared).", removed)
 	}
-	PrintOK(osStdout, "Postgres changes installed; relay login %s connected. Changes go to queue %s.", res.RelayRole, status.QueueName)
+	PrintOK(osStdout, "Postgres changes installed; relay login %s connected. Changes go to queue %s.", res.RelayRole, queue)
 	return nil
 }
 
@@ -223,10 +245,10 @@ func uninstallPostgresChanges(ctx context.Context, client postgresChangesClient,
 	if err != nil {
 		return err
 	}
-	if err := client.DeletePostgresChanges(ctx, slug); err != nil {
-		return err
-	}
 	if status.Managed {
+		if err := client.DeletePostgresChanges(ctx, slug); err != nil {
+			return err
+		}
 		PrintOK(osStdout, "Postgres changes stopped; Gregale removed capture from %s.", status.Database)
 		return nil
 	}
@@ -237,6 +259,24 @@ func uninstallPostgresChanges(ctx context.Context, client postgresChangesClient,
 		return fmt.Errorf("connect with %s: %w", env, redactPostgresError(err, raw))
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	if err := commitwork.LockChangesConnection(ctx, conn); err != nil {
+		return redactPostgresError(err, raw)
+	}
+	current, err := client.GetPostgresChanges(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if current.SourceID != status.SourceID || current.CaptureID != status.CaptureID || current.Managed {
+		return errors.New("Postgres Changes source changed; retry uninstall")
+	}
+	if current.Connected {
+		if err := commitwork.QualifySource(ctx, conn, current.SourceID); err != nil {
+			return redactPostgresError(err, raw)
+		}
+	}
+	if err := client.DeletePostgresChanges(ctx, slug); err != nil {
+		return err
+	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err

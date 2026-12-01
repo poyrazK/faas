@@ -56,10 +56,12 @@ postgres_changes:
 
 Postgres Changes is app-wide. A production deploy applies the block after its
 queue bindings. Environment and workload-only deploys leave live capture
-settings in place. A source-ref deploy must apply capture successfully before
-its build enters the queue. Removing a feed from the production manifest and
-deploying again removes its trigger. Reapplying capture also normalizes numeric
-ordering keys on pending outbox rows while preserving their event IDs and payloads.
+settings in place. A source-ref deploy must still be current when it applies
+capture, before its build enters the queue. Removing a feed from the production
+manifest and deploying again removes its trigger. Capture uses UTC for
+timestamps with a time zone. Reapplying capture normalizes numeric and
+timestamp primary-key ordering keys on pending outbox rows while preserving
+their event IDs and payloads.
 
 ### Managed databases
 
@@ -86,9 +88,14 @@ to Gregale; the owner URL never leaves your machine. The login can read the
 outbox, update its delivery columns and delete delivered rows, and nothing
 else. Gregale connects with verified TLS to your database's host name, which
 must resolve to public addresses and present a publicly trusted certificate.
-The installer commits capture before registering a new relay credential.
-Reinstalling a connected feed keeps its working login. Retry the install if
-credential registration fails after PostgreSQL commits.
+A declaration stages changes as `pending_install`. The existing capture and
+queue keep running while PostgreSQL has the previous configuration. The CLI
+serializes installs and uninstalls on the database, commits the new capture
+and its marker together, and then activates the matching queue and relay login
+in Gregale. Delivery waits during any gap between the database commit and
+activation. A connected feed keeps its working relay login on reinstall. If
+activation fails after PostgreSQL commits, rerun `gregale postgres-changes
+install` with the current CLI.
 
 ## Consume the changes
 

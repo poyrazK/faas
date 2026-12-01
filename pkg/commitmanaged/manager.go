@@ -160,7 +160,13 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 	var oldest *time.Time
 	var cleanupEligible *int64
 	if result.backlog != nil {
-		pending, blocked, oldest = &result.backlog.Pending, &result.backlog.Blocked, result.backlog.OldestPending
+		oldest = result.backlog.OldestPending
+		if !result.backlog.PendingTruncated {
+			pending = &result.backlog.Pending
+		}
+		if !result.backlog.BlockedTruncated {
+			blocked = &result.backlog.Blocked
+		}
 		cleanupEligible = result.backlog.CleanupEligible
 	}
 	observation := state.CommitRelayPollObservation{CleanupEligible: cleanupEligible}
@@ -300,14 +306,18 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if err := commitwork.QualifySchemaVersion(ctx, pool, src.ContractVersion); err != nil {
 		return qualificationPollFailure(err, "schema_unqualified")
 	}
-	if err := commitwork.QualifySource(ctx, pool, src.ID); err != nil {
+	var captureID *string
+	if src.Changes.IsChanges() && src.Changes.ManagedDatabaseID == "" {
+		captureID = &src.Changes.CaptureID
+	}
+	if err := commitwork.QualifySource(ctx, pool, src.ID, captureID); err != nil {
 		return qualificationPollFailure(err, "source_binding_unqualified")
 	}
 	payloadLimit := commitwork.ReceiptPayloadLimit
 	if src.Changes.IsChanges() {
 		payloadLimit = api.MustLimitsFor(api.PlanScale).MaxSourceBytesPerInvocation
 	}
-	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, Pool: pool,
+	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, CaptureID: captureID, Pool: pool,
 		Acceptor: &acceptor{store: m.Store, source: src}, PayloadLimit: payloadLimit}
 	replayPending := m.processReplays(ctx, &relay, src, allowed)
 	count, err := relay.Tick(ctx)
@@ -351,6 +361,9 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	cancelCleanup()
 	if m.ReportCleanup != nil {
 		m.ReportCleanup(totalRemoved, time.Since(cleanupStarted), cleanupResult)
+	}
+	if errors.Is(cleanupErr, commitwork.ErrSourceBindingChanged) {
+		return relayPollResult{accepted: count, status: "source_binding_unqualified"}
 	}
 	var realtimeBacklog *commitwork.Backlog
 	if m.RealtimeEnabled {

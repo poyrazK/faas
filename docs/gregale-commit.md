@@ -319,9 +319,10 @@ its credentials or paused state. Receipt recovery reports durable acceptance;
 use the referenced managed Operation to inspect execution status.
 
 Source info includes the latest relay health, observation timestamp, pending and
-blocked counts, and oldest pending insertion time. Unavailable database scans
-report unknown counts rather than zero. Credential revision fences stale status
-writes. These are observations, not a claim that every source row is accepted.
+blocked counts, and oldest pending insertion time. The scheduler samples up to
+1,025 rows per count and leaves a total unknown when it exceeds 1,024 rows
+or the database scan is unavailable. Credential revision fences stale status
+writes.
 
 `doctor` combines the latest scheduler observation with optional local read-only
 TLS, schema, binding and relay-role permission checks. The credential file is
@@ -1235,9 +1236,11 @@ for large reports.
 
 Resume authenticates the source with the current account, validates publication
 source/event bindings and rejects duplicate saved publication/subscriber
-identities. It copies the saved report, skips completed coverage (`available`)
-and terminal unavailable/replaced evidence, and continues `partial`, `not_read`
-or `read_error` items from their saved recipient cursor. A partial receipt with
+identities. If the app was detached or replaced, it verifies the saved publisher
+and acceptance against the retained Commit receipt. It copies the saved report,
+skips completed coverage (`available`) and terminal unavailable or replaced
+evidence, and continues `partial`, `not_read` or `read_error` items from their
+saved recipient cursor. A partial receipt with
 no cursor is reread from the first page because its snapshot was incomplete.
 Previously read complete coverage is not refreshed.
 

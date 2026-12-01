@@ -57245,8 +57245,8 @@ paths:
     put:
       tags: [queues]
       operationId: putPostgresChangesConnection
-      summary: Store the relay login for a database you run; credentials are never returned.
-      description: The URL must log in as the relay role the install created and verify TLS. Owner credentials are refused.
+      summary: Activate installed Postgres change capture for a database you run.
+      description: Supply the capture marker committed by the installer. Include a relay URL when there is no stored login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing legacy install can rotate its login with a URL alone.
       parameters:
         - $ref: '#/components/parameters/Slug'
       requestBody:
@@ -57255,12 +57255,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [connection_url]
               properties:
                 connection_url: { type: string, maxLength: 8192, writeOnly: true }
+                capture_id: { type: string, format: uuid, description: Marker committed in the customer database. }
       responses:
         '204':
-          description: Relay login sealed without returning credential material.
+          description: Capture activated or legacy relay login updated.
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -100385,6 +100385,17 @@ components:
           minItems: 1
           maxItems: 20
           items: { $ref: '#/components/schemas/PostgresChangeFeed' }
+    PostgresChangesPendingInstall:
+      description: Self-managed capture staged for installation in the customer database.
+      type: object
+      required: [capture_id, queue_name, poll_interval_seconds, feeds]
+      properties:
+        capture_id: { type: string, format: uuid }
+        queue_name: { type: string }
+        poll_interval_seconds: { type: integer }
+        feeds:
+          type: array
+          items: { $ref: '#/components/schemas/PostgresChangeFeed' }
     PostgresChangesResponse:
       description: The app's Postgres change capture and its relay health.
       type: object
@@ -100406,6 +100417,8 @@ components:
         pending_events: { type: integer, format: int64 }
         blocked_events: { type: integer, format: int64 }
         oldest_pending_at: { type: string, format: date-time }
+        capture_id: { type: string, format: uuid, description: Marker of the active self-managed capture. }
+        pending_install: { $ref: '#/components/schemas/PostgresChangesPendingInstall' }
     CreateCommitSourceRequest:
       description: Register an immutable database source bound to managed Operations or application-event publication. Event destinations require version 3, no operation policy and no customer selection.
       type: object

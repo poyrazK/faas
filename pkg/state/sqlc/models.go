@@ -3684,6 +3684,8 @@ type CommitSource struct {
 	RelayReservedDeferredCheckAt pgtype.Timestamptz
 	RelayConnectMs               pgtype.Int4
 	RelayConnectObservedAt       pgtype.Timestamptz
+	ChangesPendingInstall        []byte
+	ChangesCaptureID             pgtype.UUID
 }
 
 // Accounts given a paid plan without a subscription; not billed, held to the plan allowance; written only by apid (ADR-20261111140000).

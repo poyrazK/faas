@@ -177,9 +177,9 @@ func TestEnqueueRequiresSourceConfigurationBeforeBuild(t *testing.T) {
 	result, err := Enqueue(t.Context(), store, notifier, EnqueueParams{
 		AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: source, SourceBytes: size,
 		LogSpool: t.TempDir(), Log: quietLogger(),
-		PrepareBuild: func(ctx context.Context) error {
+		PrepareBuild: func(ctx context.Context, prepared state.Deployment) error {
 			dep, err := store.LatestDeployment(ctx, app.ID)
-			if err != nil || dep.Status != state.DeployPending || dep.BuildID != "" {
+			if err != nil || dep.Status != state.DeployPending || dep.BuildID != "" || dep.ID != prepared.ID {
 				t.Fatalf("configuration must run before queueing: %+v %v", dep, err)
 			}
 			return failure

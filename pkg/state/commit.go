@@ -353,7 +353,7 @@ func (s *PgStore) claimCommitRelaySources(ctx context.Context, limit int, lease 
  FROM due WHERE s.id=due.id
  RETURNING s.id::text,s.account_id::text,s.app_id::text,s.name,s.enabled,COALESCE(s.operation_policy,''),s.contract_version,
  s.allow_tenant_selection,s.destination,s.sealed_connection,s.credential_revision,s.relay_poll_token::text,s.relay_poll_backoff_ms,
- COALESCE(s.queue_name,''),s.changes_feeds,COALESCE(s.managed_database_id::text,''),s.poll_interval_ms,s.last_checked_at,due.relay_next_poll_at,
+ COALESCE(s.queue_name,''),s.changes_feeds,COALESCE(s.managed_database_id::text,''),s.poll_interval_ms,s.last_checked_at,due.relay_next_poll_at,COALESCE(s.changes_capture_id::text,''),
  CASE WHEN s.relay_connect_observed_at=s.last_checked_at THEN COALESCE(s.relay_connect_ms,0) ELSE 0 END`
 	if healthyOnly {
 		query = "/* commit relay reserved poll */ " + query
@@ -370,7 +370,7 @@ func (s *PgStore) claimCommitRelaySources(ctx context.Context, limit int, lease 
 		var feeds []byte
 		if err := rows.Scan(&src.ID, &src.AccountID, &src.AppID, &src.Name, &src.Enabled, &src.OperationPolicy, &src.ContractVersion, &src.AllowTenantSelection, &src.Destination, &src.SealedConnection, &src.CredentialRevision,
 			&src.PollToken, &src.PollBackoffMS,
-			&src.Changes.QueueName, &feeds, &src.Changes.ManagedDatabaseID, &src.Changes.PollIntervalMS, &src.LastCheckedAt, &src.pollDueAt, &src.LastConnectMS); err != nil {
+			&src.Changes.QueueName, &feeds, &src.Changes.ManagedDatabaseID, &src.Changes.PollIntervalMS, &src.LastCheckedAt, &src.pollDueAt, &src.Changes.CaptureID, &src.LastConnectMS); err != nil {
 			return nil, err
 		}
 		if len(feeds) > 0 {

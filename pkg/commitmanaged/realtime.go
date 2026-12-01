@@ -93,7 +93,8 @@ func (m *Manager) tickRealtime(ctx context.Context, pool *pgxpool.Pool, src stat
 	if retention == 0 {
 		retention = 7 * 24 * time.Hour
 	}
-	_, err = pool.Exec(ctx, `DELETE FROM public.gregale_realtime_outbox WHERE event_id IN (SELECT event_id FROM public.gregale_realtime_outbox WHERE published_at<$1 ORDER BY published_at,event_id LIMIT 32)`, time.Now().UTC().Add(-retention))
+	_, err = pool.Exec(ctx, `DELETE FROM public.gregale_realtime_outbox WHERE event_id IN (SELECT event_id FROM public.gregale_realtime_outbox WHERE published_at<$1 AND EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$2::uuid)
+ ORDER BY published_at,event_id FOR UPDATE SKIP LOCKED LIMIT 32)`, time.Now().UTC().Add(-retention), src.ID)
 	failures = append(failures, err)
 	backlog := &commit.Backlog{}
 	err = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE blocked_code IS NULL),count(*) FILTER (WHERE blocked_code IS NOT NULL),min(created_at) FROM public.gregale_realtime_outbox WHERE published_at IS NULL`).Scan(&backlog.Pending, &backlog.Blocked, &backlog.OldestPending)

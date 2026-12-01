@@ -32,3 +32,13 @@ func (c *Client) DeletePostgresChanges(ctx context.Context, slug string) error {
 func (c *Client) PutPostgresChangesConnection(ctx context.Context, slug, connection string) error {
 	return c.do(ctx, "PUT", postgresChangesPath(slug)+"/connection", map[string]string{"connection_url": connection}, nil)
 }
+
+// CompletePostgresChangesInstall activates the capture already installed in
+// the owner database. A running relay login can be kept by omitting connection.
+func (c *Client) CompletePostgresChangesInstall(ctx context.Context, slug, captureID, connection string) error {
+	body := map[string]string{"capture_id": captureID}
+	if connection != "" {
+		body["connection_url"] = connection
+	}
+	return c.do(ctx, "PUT", postgresChangesPath(slug)+"/connection", body, nil)
+}

@@ -19161,7 +19161,9 @@ UPDATE commit_sources SET sealed_connection=sqlc.arg(connection)::bytea,
  relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
  last_checked_at=NULL,pending_events=NULL,blocked_events=NULL,oldest_pending_at=NULL,cleanup_eligible_events=NULL,cleanup_observed_at=NULL
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(source_id)::text::uuid
- AND app_id IS NOT NULL AND managed_database_id IS NULL;
+ AND app_id IS NOT NULL AND managed_database_id IS NULL
+ AND changes_pending_install IS NULL AND changes_capture_id IS NULL
+ AND (queue_name IS NULL OR enabled OR sealed_connection IS NOT NULL);
 
 -- name: CommitRelayObservationSummary :one
 WITH observations AS (

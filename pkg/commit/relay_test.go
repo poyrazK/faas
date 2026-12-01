@@ -237,6 +237,61 @@ func TestPostgresRelayCommitRollbackAndLostAcceptance(t *testing.T) {
 	}
 }
 
+func TestPostgresRelayCleanupRechecksSourceBinding(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, Schema); err != nil {
+		t.Fatal(err)
+	}
+	source, replacement := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES ($1::uuid)`, source); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool, SourceID: source}
+	if err := QualifySource(ctx, pool, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE public.gregale_commit_binding SET source_id=$1::uuid`, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload,accepted_at,receipt_id,operation_id)
+ VALUES (gen_random_uuid(),'order.created','{}',now()-interval '1 day',gen_random_uuid(),gen_random_uuid())`); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Now()
+	if n, err := relay.Cleanup(ctx, cutoff, 32); n != 0 || !errors.Is(err, ErrSourceBindingChanged) {
+		t.Fatalf("cleanup after a changed binding: removed=%d err=%v", n, err)
+	}
+	relay.SourceID = replacement
+	if n, err := relay.Cleanup(ctx, cutoff, 32); n != 1 || err != nil {
+		t.Fatalf("cleanup by the new source: removed=%d err=%v", n, err)
+	}
+}
+
+func TestPostgresRelayBoundsBacklogObservation(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, Schema); err != nil {
+		t.Fatal(err)
+	}
+	total := backlogObservationLimit + 11
+	if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload,next_attempt_at)
+ SELECT gen_random_uuid(),'order.created','{}', now()+interval '1 day' FROM generate_series(1,$1::int)`, total); err != nil {
+		t.Fatal(err)
+	}
+	relay := Relay{Pool: pool}
+	cutoff := time.Now()
+	bounded, err := relay.ObserveBacklog(ctx, cutoff)
+	if err != nil || !bounded.PendingTruncated || bounded.Pending != backlogObservationLimit+1 ||
+		bounded.BlockedTruncated || bounded.Blocked != 0 || bounded.OldestPending == nil {
+		t.Fatalf("bounded backlog: %+v %v", bounded, err)
+	}
+	exact, err := relay.Backlog(ctx, cutoff)
+	if err != nil || exact.Pending != int64(total) || exact.PendingTruncated {
+		t.Fatalf("operator backlog: %+v %v", exact, err)
+	}
+}
+
 func TestPostgresRelayBlockedReplayAndPendingCleanup(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
 	ctx := context.Background()

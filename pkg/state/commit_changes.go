@@ -23,16 +23,31 @@ var ErrCommitChangesDatabaseReplacement = errors.New("state: cannot replace a bo
 // ErrCommitChangesInstallRequired means capture has no installed relay login.
 var ErrCommitChangesInstallRequired = errors.New("state: Postgres Changes capture requires installation")
 
+// ErrCommitChangesDeploymentStale means the deployment cannot configure live capture.
+var ErrCommitChangesDeploymentStale = errors.New("state: Postgres Changes deployment is no longer current")
+
 // CommitChangesConfig is a changes source's declared delivery and capture
 // (ADR-20261112140000). QueueName is empty for every other Commit source.
 type CommitChangesConfig struct {
-	QueueName         string          `json:"queue_name,omitempty"`
-	Feeds             json.RawMessage `json:"feeds,omitempty"`
-	ManagedDatabaseID string          `json:"managed_database_id,omitempty"`
-	PollIntervalMS    int             `json:"poll_interval_ms,omitempty"`
-	RestoreSourceID   string          `json:"-"`
+	QueueName         string                       `json:"queue_name,omitempty"`
+	Feeds             json.RawMessage              `json:"feeds,omitempty"`
+	ManagedDatabaseID string                       `json:"managed_database_id,omitempty"`
+	PollIntervalMS    int                          `json:"poll_interval_ms,omitempty"`
+	RestoreSourceID   string                       `json:"-"`
+	DeploymentID      string                       `json:"-"`
+	CaptureID         string                       `json:"capture_id,omitempty"`
+	PendingInstall    *CommitChangesPendingInstall `json:"pending_install,omitempty"`
 	// Connected reports whether a relay connection has been sealed.
 	Connected bool `json:"connected"`
+}
+
+// CommitChangesPendingInstall is a self-managed configuration awaiting an
+// activation after it has been installed in the customer database.
+type CommitChangesPendingInstall struct {
+	CaptureID      string          `json:"capture_id"`
+	QueueName      string          `json:"queue_name"`
+	Feeds          json.RawMessage `json:"feeds"`
+	PollIntervalMS int             `json:"poll_interval_ms"`
 }
 
 // IsChanges reports whether the source delivers row changes to a queue.
@@ -44,6 +59,7 @@ type CommitChangesStore interface {
 	ConfigureCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig, install CommitChangesInstall) error
 	CommitChangesSourceForApp(ctx context.Context, account, app string) (CommitSource, CommitChangesConfig, error)
 	SetCommitSourceConnection(ctx context.Context, account, id string, blob []byte) error
+	CompleteCommitChangesInstall(ctx context.Context, account, source, captureID string, blob []byte) error
 	UninstallCommitChangesSource(ctx context.Context, account, app string, remove CommitChangesRemove) error
 }
 
@@ -55,15 +71,38 @@ type CommitChangesInstall func(ctx context.Context, sourceID string, preserveLog
 type CommitChangesRemove func(ctx context.Context, sourceID, databaseID string) error
 
 const insertCommitChangesSource = `INSERT INTO commit_sources(account_id, app_id, name, queue_name, changes_feeds, managed_database_id, poll_interval_ms, enabled)
- SELECT $1::uuid, id, $3, $4, $5::jsonb, NULLIF($6, '')::uuid, $7, $8 FROM apps WHERE id = $2::uuid AND account_id = $1::uuid`
+ SELECT $1::uuid, id, $3, $4, $5::jsonb, NULLIF($6, '')::uuid, $7, $8 FROM apps WHERE id = $2::uuid AND account_id = $1::uuid AND status<>'deleted'`
 
 func validCommitChangesConfig(cfg CommitChangesConfig) bool {
 	return cfg.IsChanges() && len(cfg.Feeds) > 0 && cfg.PollIntervalMS >= 1000 && cfg.PollIntervalMS <= 600000
 }
 
-// ConfigureCommitChangesSource makes the new destination and credential visible
-// together. The source row remains locked during installation so the relay
-// cannot admit an old claim using an uncommitted or replaced destination.
+// lockCommitChangesDeployment serializes with cancellation and same-scope
+// supersession. Both production scopes share the app's capture configuration.
+func lockCommitChangesDeployment(ctx context.Context, tx pgx.Tx, app, deployment string) error {
+	// Match deployment creation's app-then-deployment lock order. A source
+	// reservation can take a foreign-key lock on the app after this check.
+	var current bool
+	err := tx.QueryRow(ctx, `SELECT true FROM apps WHERE id=$1 AND status<>'deleted' FOR KEY SHARE`, app).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrCommitChangesDeploymentStale
+	}
+	if err != nil {
+		return err
+	}
+	err = tx.QueryRow(ctx, `SELECT true FROM deployments d
+ WHERE d.id=$1 AND d.app_id=$2 AND d.status='pending' AND d.scope IN ('','default','production')
+ AND NOT EXISTS (SELECT 1 FROM deployments newer
+    WHERE newer.app_id=d.app_id AND newer.scope IN ('','default','production') AND newer.revision>d.revision)
+ FOR UPDATE OF d`, deployment, app).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrCommitChangesDeploymentStale
+	}
+	return err
+}
+
+// ConfigureCommitChangesSource stages self-managed capture and activates
+// managed capture after installation while holding the source lock.
 func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app, name string, cfg CommitChangesConfig, install CommitChangesInstall) error {
 	if !validCommitChangesConfig(cfg) || (cfg.ManagedDatabaseID != "") != (install != nil) {
 		return ErrInvalidArgument
@@ -75,15 +114,34 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		}
 		cfg.RestoreSourceID = id.String()
 	}
-	if install != nil && cfg.RestoreSourceID == "" {
-		// The customer database may have committed its binding even when the
-		// provider response or activation is lost. Retain an inactive source
-		// ID so the next installation can recover that binding.
-		_, err := s.pool.Exec(ctx, insertCommitChangesSource+`
+	reserve := func(db sqlc.DBTX) error {
+		_, err := db.Exec(ctx, insertCommitChangesSource+`
  ON CONFLICT (account_id, name) DO NOTHING`, account, app, name, cfg.QueueName, []byte(cfg.Feeds),
 			cfg.ManagedDatabaseID, cfg.PollIntervalMS, false)
-		if err != nil {
-			return mapErr(err)
+		return mapErr(err)
+	}
+	if cfg.RestoreSourceID == "" && install != nil {
+		// The managed database can commit the binding even when activation
+		// fails. Retain the reserved ID so the next attempt can recover it.
+		if cfg.DeploymentID == "" {
+			if err := reserve(s.pool); err != nil {
+				return err
+			}
+		} else {
+			reservation, err := s.pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = reservation.Rollback(ctx) }()
+			if err := lockCommitChangesDeployment(ctx, reservation, app, cfg.DeploymentID); err != nil {
+				return err
+			}
+			if err := reserve(reservation); err != nil {
+				return err
+			}
+			if err := reservation.Commit(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -95,8 +153,17 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('commit-changes/' || $1::uuid::text || '/' || $2::text,0))`, account, name); err != nil {
 		return err
 	}
+	if cfg.DeploymentID != "" {
+		if err := lockCommitChangesDeployment(ctx, tx, app, cfg.DeploymentID); err != nil {
+			return err
+		}
+	}
 	if cfg.RestoreSourceID != "" {
 		if err := restoreCommitChangesSource(ctx, tx, account, app, name, cfg); err != nil {
+			return err
+		}
+	} else if install == nil {
+		if err := reserve(tx); err != nil {
 			return err
 		}
 	}
@@ -115,25 +182,40 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 	if err == nil && previousDatabase != cfg.ManagedDatabaseID {
 		return ErrCommitChangesDatabaseReplacement
 	}
+	if install == nil {
+		pending := CommitChangesPendingInstall{QueueName: cfg.QueueName, Feeds: cfg.Feeds, PollIntervalMS: cfg.PollIntervalMS}
+		desired, err := json.Marshal(pending)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE commit_sources
+ SET changes_pending_install = CASE
+ WHEN changes_pending_install - 'capture_id' = $4::jsonb - 'capture_id' THEN changes_pending_install
+ ELSE $4::jsonb || jsonb_build_object('capture_id',gen_random_uuid()) END
+ WHERE account_id=$1::uuid AND app_id=$2::uuid AND name=$3 AND queue_name IS NOT NULL AND managed_database_id IS NULL`,
+			account, app, name, desired)
+		if err != nil {
+			return mapErr(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrConflict
+		}
+		return tx.Commit(ctx)
+	}
 	src, err := upsertCommitChangesSource(ctx, tx, account, app, name, cfg)
 	if err != nil {
 		return err
 	}
-	var connection []byte
-	var replaceConnection bool
-	if install != nil {
-		// Keep a working login on a database already connected to this source.
-		// A rollback after customer-side DDL can then retain the old connection.
-		preserve := enabled && connected && status != "credential_unavailable"
-		connection, err = install(ctx, src.ID, preserve)
-		if err != nil {
-			return err
-		}
-		if !preserve && len(connection) == 0 {
-			return ErrInvalidArgument
-		}
-		replaceConnection = len(connection) != 0
+	// Keep a working login on a database already connected to this source.
+	preserve := enabled && connected && status != "credential_unavailable"
+	connection, err := install(ctx, src.ID, preserve)
+	if err != nil {
+		return err
 	}
+	if !preserve && len(connection) == 0 {
+		return ErrInvalidArgument
+	}
+	replaceConnection := len(connection) != 0
 	if !sameConfig || !enabled || replaceConnection {
 		_, err = tx.Exec(ctx, `UPDATE commit_sources
  SET enabled=true,sealed_connection=CASE WHEN $3 THEN $4::bytea ELSE sealed_connection END,
@@ -147,6 +229,37 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// CompleteCommitChangesInstall promotes only the configuration whose capture
+// marker the owner has already committed. Its connection switches atomically.
+func (s *PgStore) CompleteCommitChangesInstall(ctx context.Context, account, source, captureID string, blob []byte) error {
+	id, err := uuid.Parse(captureID)
+	if err != nil || id == uuid.Nil || len(blob) > 16384 {
+		return ErrInvalidArgument
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE commit_sources
+ SET queue_name=COALESCE(changes_pending_install->>'queue_name',queue_name),
+ changes_feeds=COALESCE(changes_pending_install->'feeds',changes_feeds),
+ poll_interval_ms=COALESCE((changes_pending_install->>'poll_interval_ms')::integer,poll_interval_ms),
+ changes_capture_id=$3::uuid,changes_pending_install=NULL,enabled=true,
+ sealed_connection=COALESCE(NULLIF($4::bytea,''::bytea),sealed_connection),
+ credential_revision=credential_revision+1,relay_status='unconfigured',
+ relay_next_poll_at='-infinity',relay_poll_backoff_ms=0,relay_poll_token=NULL,
+ last_checked_at=NULL,pending_events=NULL,blocked_events=NULL,oldest_pending_at=NULL,
+ cleanup_eligible_events=NULL,cleanup_observed_at=NULL
+ WHERE account_id=$1::uuid AND id=$2::uuid AND app_id IS NOT NULL AND queue_name IS NOT NULL
+ AND managed_database_id IS NULL AND (sealed_connection IS NOT NULL OR octet_length($4::bytea)>0)
+ AND (changes_pending_install->>'capture_id'=$3::uuid::text OR
+      (changes_pending_install IS NULL AND changes_capture_id=$3::uuid AND enabled))`,
+		account, source, id.String(), blob)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // restoreCommitChangesSource reattaches a purged app's source to a replacement
@@ -187,7 +300,8 @@ func (s *PgStore) UninstallCommitChangesSource(ctx context.Context, account, app
 	var id, database string
 	var revision int64
 	err := s.pool.QueryRow(ctx, `UPDATE commit_sources
- SET enabled=false, credential_revision=credential_revision+1, relay_poll_token=NULL, sealed_connection=NULL
+ SET enabled=false, credential_revision=credential_revision+1, relay_poll_token=NULL, sealed_connection=NULL,
+ changes_pending_install=NULL,changes_capture_id=NULL
  WHERE account_id=$1::uuid AND app_id=$2::uuid AND queue_name IS NOT NULL
  RETURNING id::text, COALESCE(managed_database_id::text,''), credential_revision`, account, app).
 		Scan(&id, &database, &revision)
@@ -256,17 +370,23 @@ func upsertCommitChangesSource(ctx context.Context, db sqlc.DBTX, account, app, 
 func (s *PgStore) CommitChangesSourceForApp(ctx context.Context, account, app string) (CommitSource, CommitChangesConfig, error) {
 	var src CommitSource
 	var cfg CommitChangesConfig
-	var feeds []byte
+	var feeds, pending []byte
 	err := s.pool.QueryRow(ctx, `SELECT id::text, app_id::text, name, enabled, relay_status, last_checked_at, pending_events, blocked_events, oldest_pending_at,
- queue_name, changes_feeds, COALESCE(managed_database_id::text, ''), poll_interval_ms, sealed_connection IS NOT NULL
+ queue_name, changes_feeds, COALESCE(managed_database_id::text, ''), poll_interval_ms, sealed_connection IS NOT NULL,
+ COALESCE(changes_capture_id::text,''),changes_pending_install
  FROM commit_sources WHERE account_id = $1::uuid AND app_id = $2::uuid AND queue_name IS NOT NULL`, account, app).Scan(
 		&src.ID, &src.AppID, &src.Name, &src.Enabled, &src.RelayStatus, &src.LastCheckedAt, &src.PendingEvents, &src.BlockedEvents, &src.OldestPendingAt,
-		&cfg.QueueName, &feeds, &cfg.ManagedDatabaseID, &cfg.PollIntervalMS, &cfg.Connected)
+		&cfg.QueueName, &feeds, &cfg.ManagedDatabaseID, &cfg.PollIntervalMS, &cfg.Connected, &cfg.CaptureID, &pending)
 	if err != nil {
 		return CommitSource{}, CommitChangesConfig{}, mapErr(err)
 	}
 	src.AccountID, src.Destination, src.ContractVersion = account, "operation", 1
 	cfg.Feeds = json.RawMessage(feeds)
+	if len(pending) != 0 {
+		if err := json.Unmarshal(pending, &cfg.PendingInstall); err != nil {
+			return CommitSource{}, CommitChangesConfig{}, err
+		}
+	}
 	return src, cfg, nil
 }
 

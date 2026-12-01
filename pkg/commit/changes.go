@@ -120,6 +120,8 @@ type ChangesInstall struct {
 	// RequireBoundSource is used for restore, which must keep the existing
 	// customer outbox identity before releasing any unactivated reservation.
 	RequireBoundSource bool
+	// CaptureID is the control-plane activation marker for self-managed capture.
+	CaptureID string
 	// SchemaOwner, when set, is assumed with SET LOCAL ROLE after the relay
 	// login is created, so the outbox and capture functions belong to the
 	// customer schema owner (managed PostgreSQL). BYO installs leave it empty
@@ -193,6 +195,11 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 		}
 		if _, err := tx.Exec(ctx, `SELECT public.gregale_changes_install_feed($1::text::regclass, $2::jsonb)`, f.Table, string(cfg)); err != nil {
 			return ChangesInstallResult{}, fmt.Errorf("commit: install feed %s on %s: %w", f.Name, f.Table, err)
+		}
+	}
+	if in.CaptureID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE public.gregale_commit_binding SET changes_capture_id=$1::uuid WHERE singleton`, in.CaptureID); err != nil {
+			return ChangesInstallResult{}, fmt.Errorf("commit: record capture activation marker: %w", err)
 		}
 	}
 	if err := grantRelay(ctx, tx, role); err != nil {
@@ -278,6 +285,15 @@ func assumeSchemaOwner(ctx context.Context, tx pgx.Tx, owner string) error {
 	return nil
 }
 
+// LockChangesConnection serializes the whole self-managed lifecycle against
+// other local installers, including the control-plane write after COMMIT.
+// The owner connection must be closed to release the session lock.
+func LockChangesConnection(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, `SELECT pg_catalog.pg_advisory_lock(
+ pg_catalog.hashtextextended('gregale/postgres-changes/install',0))`)
+	return err
+}
+
 func lockChangesInstall(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(
  pg_catalog.hashtextextended('gregale/postgres-changes/install',0))`); err != nil {
@@ -314,6 +330,16 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	}
 	if !matches {
 		return nil, ErrDatabaseBound
+	}
+	var stamped bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute
+ WHERE attrelid='public.gregale_commit_binding'::regclass AND attname='changes_capture_id' AND NOT attisdropped)`).Scan(&stamped); err != nil {
+		return nil, err
+	}
+	if stamped {
+		if _, err := tx.Exec(ctx, `UPDATE public.gregale_commit_binding SET changes_capture_id=NULL WHERE singleton`); err != nil {
+			return nil, err
+		}
 	}
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT to_regprocedure('public.gregale_changes_capture()') IS NOT NULL`).Scan(&installed); err != nil {

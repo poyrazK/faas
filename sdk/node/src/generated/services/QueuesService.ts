@@ -422,8 +422,8 @@ export class QueuesService {
     });
   }
   /**
-   * Store the relay login for a database you run; credentials are never returned.
-   * The URL must log in as the relay role the install created and verify TLS. Owner credentials are refused.
+   * Activate installed Postgres change capture for a database you run.
+   * Supply the capture marker committed by the installer. Include a relay URL when there is no stored login or when replacing it. The URL must authenticate as the relay role and verify TLS. An existing legacy install can rotate its login with a URL alone.
    * @returns void
    * @throws ApiError
    */
@@ -436,7 +436,11 @@ export class QueuesService {
      */
     slug: string,
     requestBody: {
-      connection_url: string;
+      connection_url?: string;
+      /**
+       * Marker committed in the customer database.
+       */
+      capture_id?: string;
     },
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {

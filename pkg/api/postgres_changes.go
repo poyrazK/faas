@@ -157,16 +157,26 @@ func (r PutPostgresChangesRequest) PollInterval() time.Duration {
 	return time.Duration(r.PollIntervalSeconds) * time.Second
 }
 
-// PostgresChangesResponse is an app's Postgres change capture and its relay
-// health.
-type PostgresChangesResponse struct {
-	SourceID            string               `json:"source_id"`
+// PostgresChangesPendingInstall is a self-managed configuration waiting for
+// the owner to install capture in the customer database.
+type PostgresChangesPendingInstall struct {
+	CaptureID           string               `json:"capture_id"`
 	QueueName           string               `json:"queue_name"`
-	Database            string               `json:"database,omitempty"`
-	Managed             bool                 `json:"managed"`
 	PollIntervalSeconds int                  `json:"poll_interval_seconds"`
 	Feeds               []PostgresChangeFeed `json:"feeds"`
-	Enabled             bool                 `json:"enabled"`
+}
+
+// PostgresChangesResponse is an app's Postgres change capture and relay health.
+type PostgresChangesResponse struct {
+	CaptureID           string                         `json:"capture_id,omitempty"`
+	PendingInstall      *PostgresChangesPendingInstall `json:"pending_install,omitempty"`
+	SourceID            string                         `json:"source_id"`
+	QueueName           string                         `json:"queue_name"`
+	Database            string                         `json:"database,omitempty"`
+	Managed             bool                           `json:"managed"`
+	PollIntervalSeconds int                            `json:"poll_interval_seconds"`
+	Feeds               []PostgresChangeFeed           `json:"feeds"`
+	Enabled             bool                           `json:"enabled"`
 	// Connected reports whether Gregale holds the relay's login. A BYO
 	// source connects when `gregale postgres-changes install` runs.
 	Connected bool `json:"connected"`

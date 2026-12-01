@@ -349,14 +349,14 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	var prepareBuild func(context.Context) error
+	var prepareBuild func(context.Context, state.Deployment) error
 	if changes := stagedManifest.postgresChanges; changes != nil {
-		prepareBuild = func(ctx context.Context) error {
+		prepareBuild = func(ctx context.Context, d state.Deployment) error {
 			store, ok := s.store.(state.CommitChangesStore)
 			if !ok {
 				return api.ErrCapacity("postgres changes store unavailable")
 			}
-			if problem := s.applyPostgresChanges(ctx, store, acct, app, *changes); problem != nil {
+			if problem := s.applyPostgresChanges(ctx, store, acct, app, *changes, d.ID); problem != nil {
 				return problem
 			}
 			return nil

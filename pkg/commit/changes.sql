@@ -5,6 +5,7 @@
 -- group_key orders one row's changes (ADR-20261112193306): the relay accepts
 -- a change only after every older change with its key. Generic Commit
 -- outboxes leave it NULL.
+ALTER TABLE public.gregale_commit_binding ADD COLUMN IF NOT EXISTS changes_capture_id uuid;
 ALTER TABLE public.gregale_outbox ADD COLUMN IF NOT EXISTS group_key text
     CHECK (group_key IS NULL OR pg_catalog.octet_length(group_key) BETWEEN 1 AND 128);
 CREATE INDEX IF NOT EXISTS gregale_outbox_group_pending
@@ -71,7 +72,8 @@ $upgrade$;
 -- its argument is fixed by the installer, and search_path is pinned with every
 -- customer object schema-qualified.
 CREATE OR REPLACE FUNCTION public.gregale_changes_capture() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+SET timezone = 'UTC' AS $$
 DECLARE
     cfg jsonb := TG_ARGV[0]::jsonb;
     op text := pg_catalog.lower(TG_OP);
@@ -118,6 +120,28 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.gregale_changes_capture() FROM PUBLIC;
 
+-- Convert the typed timestamp keys of already pending capture rows.
+-- Historical payloads remain byte-for-byte available for receipt replay.
+CREATE OR REPLACE FUNCTION public.gregale_changes_key_utc(row_key jsonb, columns text[]) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp SET timezone = 'UTC' AS $$
+DECLARE
+    col text;
+BEGIN
+    FOREACH col IN ARRAY columns LOOP
+        IF pg_catalog.jsonb_typeof(row_key -> col) = 'string' THEN
+            BEGIN
+                row_key := pg_catalog.jsonb_set(row_key, ARRAY[col],
+                    pg_catalog.to_jsonb((row_key ->> col)::timestamptz));
+            EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN
+                CONTINUE;
+            END;
+        END IF;
+    END LOOP;
+    RETURN row_key;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.gregale_changes_key_utc(jsonb, text[]) FROM PUBLIC;
+
 -- One trigger per feed, named gregale_changes_<feed>. Installing a feed again
 -- replaces its configuration.
 CREATE OR REPLACE FUNCTION public.gregale_changes_install_feed(target regclass, config jsonb) RETURNS void
@@ -127,6 +151,7 @@ DECLARE
     cols jsonb := config -> 'columns';
     ops jsonb := COALESCE(config -> 'operations', '["insert","update","delete"]'::jsonb);
     keys jsonb;
+    zone_keys text[];
     col text;
     events text;
     table_schema name;
@@ -150,7 +175,9 @@ BEGIN
        OR (table_schema = 'public' AND table_name LIKE 'gregale\_%') THEN
         RAISE EXCEPTION 'Gregale changes feed requires an ordinary application table';
     END IF;
-    SELECT pg_catalog.jsonb_agg(a.attname ORDER BY ord.ordinality) INTO keys
+    SELECT pg_catalog.jsonb_agg(a.attname ORDER BY ord.ordinality),
+           pg_catalog.array_agg(a.attname::text) FILTER(WHERE a.atttypid='timestamptz'::regtype)
+      INTO keys, zone_keys
       FROM pg_catalog.pg_index i
       CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS ord(attnum, ordinality)
       JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ord.attnum
@@ -176,6 +203,19 @@ BEGIN
         pg_catalog.jsonb_build_object('name', feed,
             'table', pg_catalog.format('%I.%I', table_schema, table_name),
             'columns', cols, 'keyColumns', keys)::text);
+    IF zone_keys IS NOT NULL THEN
+        WITH candidates AS MATERIALIZED (
+            SELECT event_id, public.gregale_changes_group_key(feed,
+                public.gregale_changes_key_utc(payload -> 'key', zone_keys)) AS normalized
+            FROM public.gregale_outbox WHERE accepted_at IS NULL AND group_key IS NOT NULL
+              AND (payload ->> 'feed') = feed
+              AND (payload ->> 'table') = pg_catalog.format('%I.%I', table_schema, table_name)
+              AND pg_catalog.jsonb_typeof(payload -> 'key') = 'object'
+        )
+        UPDATE public.gregale_outbox o SET group_key=candidates.normalized
+        FROM candidates WHERE o.event_id=candidates.event_id AND o.accepted_at IS NULL
+          AND candidates.normalized IS NOT NULL AND o.group_key IS DISTINCT FROM candidates.normalized;
+    END IF;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.gregale_changes_install_feed(regclass, jsonb) FROM PUBLIC;

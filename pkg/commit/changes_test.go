@@ -413,6 +413,38 @@ func TestPostgresChangesKeepsEquivalentNumericKeysInOneLane(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesTimestampKeyUsesOneLaneAcrossZones(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `CREATE TABLE public.temporal(id timestamptz PRIMARY KEY, status text)`); err != nil {
+		t.Fatal(err)
+	}
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.temporal", Columns: []string{"id", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `SET LOCAL TIME ZONE 'UTC'; INSERT INTO public.temporal VALUES('2026-12-02 12:00:00+00','first');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `SET LOCAL TIME ZONE 'America/New_York'; UPDATE public.temporal SET status='second';
+ INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key) VALUES(gen_random_uuid(),'database.orders.update',
+ '{"feed":"orders","table":"public.temporal","key":{"id":"2026-12-02T07:00:00-05:00"}}',
+ 'orders:{"id": "2026-12-02T07:00:00-05:00"}');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	var count, groups, historical int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT group_key),
+ count(*) FILTER (WHERE payload->'key'->>'id'='2026-12-02T07:00:00-05:00') FROM public.gregale_outbox`).
+		Scan(&count, &groups, &historical); err != nil || count != 3 || groups != 1 || historical != 1 {
+		t.Fatalf("timestamp keys diverged or historical payload changed: count=%d groups=%d historical=%d err=%v", count, groups, historical, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()
