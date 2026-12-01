@@ -926,6 +926,34 @@ Provision or attach object storage and inject sealed S3 settings
 | `--key-prefix <KEYS/>` | limit the binding to object keys under this prefix |  |
 | `--wait-timeout <DURATION>` | readiness timeout |  |
 
+### add redis
+
+Declare a managed Redis cache in gregale.yaml and bind it to the app
+
+`gregale add redis [--app <APP>] [--environment-key <KEY>] [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-save] [--dry-run] [name]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app slug (defaults to the linked app) |  |
+| `--environment-key <KEY>` | variable that gets the cache&#39;s URL (default REDIS_URL) |  |
+| `--memory <MB>` | data size in MB for a new cache, a multiple of 32 (default 128) |  |
+| `--eviction-policy <POLICY>` | maxmemory policy for a new cache (default allkeys-lru) |  |
+| `--idle-timeout <SECONDS>` | seconds without traffic before a new cache parks (default 900) |  |
+| `--no-save` | create and bind only; leave gregale.yaml as it is |  |
+| `--dry-run` | show what would change without changing anything |  |
+
+Examples:
+
+```sh
+gregale add redis
+gregale add redis sessions --memory 256 --environment-key CACHE_URL
+gregale add redis sessions --app worker --no-save
+```
+
+Adds a caches: entry to gregale.yaml (created when missing). Every production deploy creates the cache when it is missing and binds it before the upload, so a new app starts with REDIS_URL; removing the entry unbinds it at the next deploy.
+
+When the app already exists, the cache is created and bound now too. The name defaults to &lt;app&gt;-redis.
+
 ### add ai
 
 Set up the AI gateway for an app in one step

@@ -753,6 +753,22 @@ var cliCommands = []cliCommand{
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
 			}},
+			{Name: "redis", Short: "Declare a managed Redis cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
+				"Adds a caches: entry to gregale.yaml (created when missing). Every production deploy creates the cache when it is missing and binds it before the upload, so a new app starts with REDIS_URL; removing the entry unbinds it at the next deploy.",
+				"When the app already exists, the cache is created and bound now too. The name defaults to <app>-redis.",
+			}, Examples: []string{
+				"gregale add redis",
+				"gregale add redis sessions --memory 256 --environment-key CACHE_URL",
+				"gregale add redis sessions --app worker --no-save",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to the linked app)", Value: "APP"},
+				{Name: "environment-key", Short: "variable that gets the cache's URL (default REDIS_URL)", Value: "KEY"},
+				{Name: "memory", Short: "data size in MB for a new cache, a multiple of 32 (default 128)", Value: "MB"},
+				{Name: "eviction-policy", Short: "maxmemory policy for a new cache (default allkeys-lru)", Value: "POLICY"},
+				{Name: "idle-timeout", Short: "seconds without traffic before a new cache parks (default 900)", Value: "SECONDS"},
+				{Name: "no-save", Short: "create and bind only; leave gregale.yaml as it is"},
+				{Name: "dry-run", Short: "show what would change without changing anything"},
+			}},
 			{Name: "datadog", Short: "Send the app's logs and deployment events to Datadog", Examples: []string{
 				"DD_API_KEY=... gregale add datadog --app my-api --site eu1",
 				"gregale add datadog --app my-api --dry-run",

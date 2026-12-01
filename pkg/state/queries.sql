@@ -10570,13 +10570,27 @@ SELECT EXISTS (
 )::boolean AS granted;
 
 -- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id)
-VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid)
-ON CONFLICT (cache_app_id, app_id) DO NOTHING;
+-- The latest binding owns the row: its variable and source replace the
+-- earlier ones (ADR-20261116192126 amendment 3).
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid,
+        sqlc.arg(env_key)::text, sqlc.arg(source)::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, source = EXCLUDED.source;
 
--- name: RevokeManagedValkeyCacheGrant :execrows
+-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
-WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
+WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
+RETURNING env_key, source;
+
+-- name: ListAccountManagedValkeyCacheGrants :many
+-- Every binding of an account's caches to its live apps, so a deploy can
+-- find the bindings its gregale.yaml no longer declares.
+SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.account_id = sqlc.arg(account_id)::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY g.cache_app_id, a.slug;
 
 -- name: ListManagedValkeyCacheGrantees :many
 -- The live apps bound to a cache, so deleting it can name them.

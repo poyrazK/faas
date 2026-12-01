@@ -32248,19 +32248,30 @@ func (q *Queries) GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX
 }
 
 const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id)
-VALUES ($1::uuid, $2::uuid, $3::uuid)
-ON CONFLICT (cache_app_id, app_id) DO NOTHING
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+VALUES ($1::uuid, $2::uuid, $3::uuid,
+        $4::text, $5::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, source = EXCLUDED.source
 `
 
 type GrantManagedValkeyCacheParams struct {
 	CacheAppID pgtype.UUID
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
+	EnvKey     string
+	Source     string
 }
 
+// The latest binding owns the row: its variable and source replace the
+// earlier ones (ADR-20261116192126 amendment 3).
 func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg GrantManagedValkeyCacheParams) error {
-	_, err := db.Exec(ctx, grantManagedValkeyCache, arg.CacheAppID, arg.AppID, arg.AccountID)
+	_, err := db.Exec(ctx, grantManagedValkeyCache,
+		arg.CacheAppID,
+		arg.AppID,
+		arg.AccountID,
+		arg.EnvKey,
+		arg.Source,
+	)
 	return err
 }
 
@@ -46237,6 +46248,49 @@ func (q *Queries) ListAccountDeletedApps(ctx context.Context, db DBTX, arg ListA
 			&i.DeleteGraceUntil,
 			&i.SortAt,
 			&i.PurgeStarted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountManagedValkeyCacheGrants = `-- name: ListAccountManagedValkeyCacheGrants :many
+SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.account_id = $1::uuid
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL
+ORDER BY g.cache_app_id, a.slug
+`
+
+type ListAccountManagedValkeyCacheGrantsRow struct {
+	CacheAppID pgtype.UUID
+	AppSlug    string
+	EnvKey     string
+	Source     string
+}
+
+// Every binding of an account's caches to its live apps, so a deploy can
+// find the bindings its gregale.yaml no longer declares.
+func (q *Queries) ListAccountManagedValkeyCacheGrants(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountManagedValkeyCacheGrantsRow, error) {
+	rows, err := db.Query(ctx, listAccountManagedValkeyCacheGrants, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountManagedValkeyCacheGrantsRow{}
+	for rows.Next() {
+		var i ListAccountManagedValkeyCacheGrantsRow
+		if err := rows.Scan(
+			&i.CacheAppID,
+			&i.AppSlug,
+			&i.EnvKey,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}
@@ -110827,9 +110881,10 @@ func (q *Queries) RevokeManagedPostgresCutoverCredential(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
-const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :execrows
+const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
+RETURNING env_key, source
 `
 
 type RevokeManagedValkeyCacheGrantParams struct {
@@ -110837,12 +110892,16 @@ type RevokeManagedValkeyCacheGrantParams struct {
 	AppID      pgtype.UUID
 }
 
-func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (int64, error) {
-	result, err := db.Exec(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+type RevokeManagedValkeyCacheGrantRow struct {
+	EnvKey string
+	Source string
+}
+
+func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error) {
+	row := db.QueryRow(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
+	var i RevokeManagedValkeyCacheGrantRow
+	err := row.Scan(&i.EnvKey, &i.Source)
+	return i, err
 }
 
 const revokeRuntimeReleaseQualification = `-- name: RevokeRuntimeReleaseQualification :one

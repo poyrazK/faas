@@ -52354,7 +52354,10 @@ CREATE TABLE public.managed_valkey_cache_grants (
     app_id uuid NOT NULL,
     account_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id))
+    env_key text DEFAULT ''::text NOT NULL,
+    source text DEFAULT 'cli'::text NOT NULL,
+    CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id)),
+    CONSTRAINT managed_valkey_cache_grants_source_chk CHECK ((source = ANY (ARRAY['cli'::text, 'compose'::text, 'manifest'::text])))
 );
 
 
@@ -91362,6 +91365,13 @@ CREATE UNIQUE INDEX managed_realtime_subscription_tickets_id ON public.managed_r
 --
 
 CREATE INDEX managed_realtime_subscription_tickets_principal ON public.managed_realtime_subscription_tickets USING btree (endpoint_id, principal);
+
+
+--
+-- Name: managed_valkey_cache_grants_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_grants_account_idx ON public.managed_valkey_cache_grants USING btree (account_id);
 
 
 --
