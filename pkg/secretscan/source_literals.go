@@ -100,7 +100,7 @@ func isPropertyPath(value []byte) bool {
 			return false
 		}
 		for _, c := range segment {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$') {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' && c != '$' {
 				return false
 			}
 		}
