@@ -46,6 +46,8 @@ class FakeGregale {
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
+  recordingListBefore: string | null = null;
+  recordingsDeleted = 0;
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -123,6 +125,20 @@ class FakeGregale {
       return json(200, {
         items: [{ name: 'shop', bytes: 2048, generation: 3, created_at: 'c', updated_at: 'u', last_used_at: 'l', in_use_by: ID }],
       });
+    }
+    if (control && method === 'GET' && path === `${base}/recording`) {
+      return json(200, { sandbox_id: ID, state: 'finished', truncated: false, bytes: 4096, frames: 12, duration_ms: 30000, started_at: 's', ended_at: 'e', expires_at: 'x', player_url: `/v1/sandboxes/${ID}/recording/player`, segments: [{ n: 1, start_ms: 0, end_ms: 10000, frames: 12, bytes: 4096, url: `${base}/recording/segments/1` }] });
+    }
+    if (control && method === 'GET' && path === `${base}/recording/timeline`) {
+      return json(200, { events: [{ t: 5, type: 'action', fields: { action_id: 'a' }, action: { seq: 1, kind: 'click', state: 'done', exit_code: 0, result_url: `${base}/actions/1` } }] });
+    }
+    if (control && method === 'GET' && path === '/v1/browser-recordings') {
+      this.recordingListBefore = url.searchParams.get('before');
+      return json(200, { items: [{ sandbox_id: ID, state: 'finished', truncated: false, bytes: 4096, frames: 12, duration_ms: 30000, started_at: 's', ended_at: 'e', expires_at: 'x', player_url: `/v1/sandboxes/${ID}/recording/player` }], next: 'n1' });
+    }
+    if (control && method === 'DELETE' && path === `${base}/recording`) {
+      this.recordingsDeleted++;
+      return new Response(null, { status: 204 });
     }
     if (control && method === 'DELETE' && path.startsWith('/v1/browser-profiles/')) {
       this.profilesDeleted.push(decodeURIComponent(path.slice('/v1/browser-profiles/'.length)));
@@ -470,6 +486,24 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
   await client.deleteBrowserProfile('shop/x');
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
+test('browser recordings', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, ramMb: 1024, record: true } });
+  assert.equal(fake.created?.record, true);
+  const rec = await session.recording();
+  assert.equal(rec.durationMs, 30000);
+  assert.equal(rec.playerUrl, `/v1/sandboxes/${ID}/recording/player`);
+  assert.deepEqual(rec.segments, [{ n: 1, startMs: 0, endMs: 10000, frames: 12, bytes: 4096, url: `/v1/sandboxes/${ID}/recording/segments/1` }]);
+  const timeline = await session.recordingTimeline();
+  assert.equal(timeline.events[0]?.action?.seq, 1);
+  const list = await client.listBrowserRecordings('n0');
+  assert.equal(fake.recordingListBefore, 'n0');
+  assert.equal(list.next, 'n1');
+  assert.deepEqual(list.items[0]?.segments, []);
+  await client.deleteBrowserRecording(ID);
+  assert.equal(fake.recordingsDeleted, 1);
 });
 
 test('state serializes to its identity and resumes only on this API', async () => {

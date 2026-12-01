@@ -753,6 +753,22 @@ var cliCommands = []cliCommand{
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
 			}},
+			{Name: "redis", Short: "Declare a managed Redis cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
+				"Adds a caches: entry to gregale.yaml (created when missing). Every production deploy creates the cache when it is missing and binds it before the upload, so a new app starts with REDIS_URL; removing the entry unbinds it at the next deploy.",
+				"When the app already exists, the cache is created and bound now too. The name defaults to <app>-redis.",
+			}, Examples: []string{
+				"gregale add redis",
+				"gregale add redis sessions --memory 256 --environment-key CACHE_URL",
+				"gregale add redis sessions --app worker --no-save",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to the linked app)", Value: "APP"},
+				{Name: "environment-key", Short: "variable that gets the cache's URL (default REDIS_URL)", Value: "KEY"},
+				{Name: "memory", Short: "data size in MB for a new cache, a multiple of 32 (default 128)", Value: "MB"},
+				{Name: "eviction-policy", Short: "maxmemory policy for a new cache (default allkeys-lru)", Value: "POLICY"},
+				{Name: "idle-timeout", Short: "seconds without traffic before a new cache parks (default 900)", Value: "SECONDS"},
+				{Name: "no-save", Short: "create and bind only; leave gregale.yaml as it is"},
+				{Name: "dry-run", Short: "show what would change without changing anything"},
+			}},
 			{Name: "datadog", Short: "Send the app's logs and deployment events to Datadog", Examples: []string{
 				"DD_API_KEY=... gregale add datadog --app my-api --site eu1",
 				"gregale add datadog --app my-api --dry-run",
@@ -5248,7 +5264,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
-		Short:   "Watch or take over a sandbox browser, and manage its saved profiles",
+		Short:   "Watch or take over a sandbox browser; manage profiles and recordings",
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
@@ -5257,6 +5273,16 @@ var cliCommands = []cliCommand{
 			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each"},
 				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261201081510: browser session recordings.
+			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+				{Name: subList, Short: "List recordings, newest first",
+					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
+				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
+				{Name: "download", Short: "Save a recording and a replay page that plays it offline", Positionals: []string{"<sandbox-id>"},
+					Flags:    []cliFlag{{Name: "out", Short: "the folder to write (default: recording-<sandbox-id>)", Value: "DIR"}},
+					Examples: []string{"gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42"}},
+				{Name: subRm, Short: "Delete a recording", Positionals: []string{"<sandbox-id>"}},
 			}},
 		},
 	},

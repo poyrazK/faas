@@ -231,9 +231,10 @@ func cmdRedisUnbind(args []string) int {
 // redisBindError explains a bind to an app that does not exist yet. A cache
 // binds only to an existing app, and an app that reads REDIS_URL at startup
 // fails its first deploy's health check without it (prod trial 2026-11-24),
-// so the error spells out the order that works. Bind does not create the app
-// itself: it cannot know the app's shape, plan or lifecycle, which the first
-// deploy sets.
+// so the error points at gregale.yaml `caches:`, which the first deploy
+// binds before the app starts (ADR-20261116192126 amendment 3). Bind does
+// not create the app itself: it cannot know the app's shape, plan or
+// lifecycle, which the first deploy sets.
 func redisBindError(ctx context.Context, client *api.Client, cache, app string, err error) error {
 	if !isNotFound(err) {
 		return err
@@ -245,8 +246,8 @@ func redisBindError(ctx context.Context, client *api.Client, cache, app string, 
 		return err
 	}
 	problem := api.Problem{Status: http.StatusNotFound, Code: api.CodeNotFound, Title: "App does not exist yet",
-		Detail: fmt.Sprintf("a cache binds only to an existing app, and %s has not been deployed; an app that needs Redis to start fails its first deploy's health check, which the deploy after binding fixes", app),
-		Hint:   fmt.Sprintf("Deploy it once with `gregale deploy --name %s`, then bind the cache and deploy again.", app)}
+		Detail: fmt.Sprintf("a cache binds only to an existing app, and %s has not been deployed yet", app),
+		Hint:   fmt.Sprintf("In the app's checkout run `gregale add redis %s --app %s`: it declares the cache in gregale.yaml, and the first `gregale deploy` binds it before the app starts.", cache, app)}
 	return &api.APIError{Problem: problem}
 }
 

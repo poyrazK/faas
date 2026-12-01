@@ -75,6 +75,10 @@ type fakeStore struct {
 	actionErr  error
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
+	// recordings are browser recordings by session, and recordingSegs
+	// their stored segments by recording.
+	recordings    map[string]agentstore.BrowserRecording
+	recordingSegs map[string][]agentstore.BrowserRecordingSegmentInfo
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {

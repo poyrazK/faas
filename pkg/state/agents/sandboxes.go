@@ -145,6 +145,8 @@ type SandboxAdmission struct {
 	// BrowserProfile is the browser profile the session holds
 	// (ADR-20261128180713 §2), claimed under the account's lock.
 	BrowserProfile *BrowserProfileClaim
+	// Record records the session's browser (ADR-20261201081510 §2).
+	Record bool
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -256,6 +258,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a.AccountID, id, *a.BrowserProfile); err != nil {
 			return "", err
+		}
+	}
+	if a.Record {
+		if err := s.q.SetSandboxSessionRecord(ctx, tx, id); err != nil {
+			return "", fmt.Errorf("set sandbox session record: %w", err)
 		}
 	}
 	for _, p := range a.Ports {

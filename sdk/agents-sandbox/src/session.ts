@@ -27,6 +27,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
 /** The workspace every Gregale session has. */
@@ -816,6 +817,19 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
     return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
+  }
+
+  /**
+   * This session's browser recording, for a session created with record:
+   * its segments and the replay page (playerUrl, relative to the API base).
+   */
+  async recording(): Promise<GregaleBrowserRecording> {
+    return browserRecording(await this.#api.control<BrowserRecordingView>('GET', `/v1/sandboxes/${this.sandboxId}/recording`));
+  }
+
+  /** The recording's events in order, each action joined to its result. */
+  async recordingTimeline(): Promise<{ events: GregaleRecordingEvent[] }> {
+    return await this.#api.control<{ events: GregaleRecordingEvent[] }>('GET', `/v1/sandboxes/${this.sandboxId}/recording/timeline`);
   }
 
   // ---- ports -----------------------------------------------------------
