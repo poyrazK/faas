@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createHttpTransport } from '../src/http-transport.js';
+import { currentGregaleAsyncHop, GREGALE_ASYNC_HOP_HEADER, withGregaleRequestContext } from '../src/index.js';
+
+function recordingTransport() {
+  const seen: Array<string | null> = [];
+  const transport = createHttpTransport({
+    fetch: async (_input, init) => {
+      seen.push(new Headers(init?.headers).get(GREGALE_ASYNC_HOP_HEADER));
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  return { seen, transport };
+}
+
+test('API mutations made while handling a delivery forward its async hop', async () => {
+  const { seen, transport } = recordingTransport();
+  await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: '3' }, async () => {
+    assert.equal(currentGregaleAsyncHop(), '3');
+    await transport('https://api.gregale.test/v1/apps/a/invocations', { method: 'POST', body: '{}' });
+    await transport('https://api.gregale.test/v1/apps/a/events', { method: 'POST', headers: { [GREGALE_ASYNC_HOP_HEADER]: '9' }, body: '{}' });
+    await transport('https://api.gregale.test/v1/apps/a', { method: 'GET' });
+  });
+  await transport('https://api.gregale.test/v1/apps/a/invocations', { method: 'POST', body: '{}' });
+  // Forwarded, explicit wins, reads carry nothing, outside a delivery nothing.
+  assert.deepEqual(seen, ['3', '9', null, null]);
+});
+
+test('an invalid inbound hop is not forwarded and concurrent handlers stay isolated', async () => {
+  const { seen, transport } = recordingTransport();
+  for (const bad of ['0', '-1', 'abc', '1.5', '12345678901']) {
+    await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: bad }, async () => {
+      assert.equal(currentGregaleAsyncHop(), undefined, bad);
+      await transport('https://api.gregale.test/v1/x', { method: 'POST', body: '{}' });
+    });
+  }
+  assert.deepEqual(seen, [null, null, null, null, null]);
+
+  const hops = await Promise.all(['1', '2', '16'].map(hop => withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: hop }, async () => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return currentGregaleAsyncHop();
+  })));
+  assert.deepEqual(hops, ['1', '2', '16']);
+});

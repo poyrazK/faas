@@ -48,6 +48,7 @@ from ._async_request import AsyncRequestTransport, AsyncResponseTransport, Respo
 from ._rfc7807 import parse_problem, raise_for_problem
 from .idempotency import HEADER_NAME as IDEMPOTENCY_HEADER
 from .idempotency import current_idempotency_key, mint_idempotency_key
+from .release_context import GREGALE_ASYNC_HOP_HEADER, current_gregale_async_hop
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -231,6 +232,14 @@ class Rfc7807Layer(httpx.BaseTransport):
 # ---------------------------------------------------------------------------
 
 
+def _forward_async_hop(request: httpx.Request) -> None:
+    """Work enqueued while handling an async delivery carries that delivery's
+    hop, so Gregale can stop a loop between functions. An explicit header wins."""
+    hop = current_gregale_async_hop()
+    if hop is not None and GREGALE_ASYNC_HOP_HEADER not in request.headers:
+        request.headers[GREGALE_ASYNC_HOP_HEADER] = hop
+
+
 class IdempotencyTransport(httpx.BaseTransport):
     """Attaches `Idempotency-Key` on mutating calls.
 
@@ -255,6 +264,7 @@ class IdempotencyTransport(httpx.BaseTransport):
                     request.headers[IDEMPOTENCY_HEADER] = ctx
                 else:
                     request.headers[IDEMPOTENCY_HEADER] = mint_idempotency_key()
+            _forward_async_hop(request)
         return self._transport.handle_request(request)
 
 
@@ -379,6 +389,7 @@ class AsyncIdempotencyTransport(httpx.AsyncBaseTransport):
                     request.headers[IDEMPOTENCY_HEADER] = ctx
                 else:
                     request.headers[IDEMPOTENCY_HEADER] = mint_idempotency_key()
+            _forward_async_hop(request)
         return await self._transport.handle_async_request(request)
 
     async def aclose(self) -> None:

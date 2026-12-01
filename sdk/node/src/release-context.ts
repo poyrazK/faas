@@ -18,6 +18,14 @@ export const GREGALE_REQUEST_DEADLINE_HEADER = 'X-Gregale-Request-Deadline';
  */
 export const GREGALE_DEADLINE_MS_HEADER = 'X-Faas-Deadline-Ms';
 
+/**
+ * How many async enqueues led to the delivery being handled. Gregale sets it
+ * on each async delivery; the SDK forwards it on the API calls a handler makes,
+ * so work enqueued from a handler counts one hop more and a loop between
+ * functions is dead-lettered at the hop limit.
+ */
+export const GREGALE_ASYNC_HOP_HEADER = 'X-Gregale-Async-Hop';
+
 /** Longest accepted X-Faas-Deadline-Ms: a day, beyond any plan's budget. */
 const DEADLINE_MS_MAX = 24 * 60 * 60 * 1000;
 
@@ -27,6 +35,13 @@ const releaseContext = new AsyncLocalStorage<string | undefined>();
 const deadlineContext = new AsyncLocalStorage<string | undefined>();
 /** Absolute Date.now() time the current request runs out. */
 const deadlineAtContext = new AsyncLocalStorage<number | undefined>();
+const asyncHopContext = new AsyncLocalStorage<string | undefined>();
+
+/** A positive integer hop, or undefined; Gregale treats anything else as absent. */
+function cleanAsyncHop(value: string | null | undefined): string | undefined {
+  const hop = value?.trim();
+  return hop && /^[1-9]\d{0,8}$/.test(hop) ? hop : undefined;
+}
 
 function parseDeadlineMs(value: string | null | undefined): number | undefined {
   if (!value || !/^\s*\d{1,9}\s*$/.test(value)) return undefined;
@@ -67,16 +82,17 @@ export function withGregaleReleaseContext<T>(release: string | null | undefined,
 }
 
 /**
- * Capture the release, the signed deadline and the time the request has left
- * (`X-Faas-Deadline-Ms`) from a Web Request or Headers object and run a
- * handler.
+ * Capture the release, the signed deadline, the time the request has left
+ * (`X-Faas-Deadline-Ms`) and the async hop from a Web Request or Headers
+ * object and run a handler.
  */
 export function withGregaleRequestContext<T>(headers: HeadersInit, handler: () => T): T {
   const inbound = new Headers(headers);
   const deadlineMs = parseDeadlineMs(inbound.get(GREGALE_DEADLINE_MS_HEADER));
-  return deadlineAtContext.run(deadlineMs === undefined ? undefined : Date.now() + deadlineMs, () =>
-    deadlineContext.run(cleanDeadline(inbound.get(GREGALE_REQUEST_DEADLINE_HEADER)), () =>
-      withGregaleReleaseContext(inbound.get(GREGALE_RELEASE_HEADER), handler)));
+  return asyncHopContext.run(cleanAsyncHop(inbound.get(GREGALE_ASYNC_HOP_HEADER)), () =>
+    deadlineAtContext.run(deadlineMs === undefined ? undefined : Date.now() + deadlineMs, () =>
+      deadlineContext.run(cleanDeadline(inbound.get(GREGALE_REQUEST_DEADLINE_HEADER)), () =>
+        withGregaleReleaseContext(inbound.get(GREGALE_RELEASE_HEADER), handler))));
 }
 
 /**
@@ -115,6 +131,14 @@ export function currentGregaleRelease(): string | undefined {
 export function gregaleRequestTimeRemainingMs(): number | undefined {
   const deadlineAt = deadlineAtContext.getStore();
   return deadlineAt === undefined ? undefined : Math.max(Math.floor(deadlineAt - Date.now()), 0);
+}
+
+/**
+ * The async hop of the delivery being handled, when the handler runs in
+ * `withGregaleRequestContext` and Gregale sent `X-Gregale-Async-Hop`.
+ */
+export function currentGregaleAsyncHop(): string | undefined {
+  return asyncHopContext.getStore();
 }
 
 /** Return the opaque deadline selected for this request. Never edit its bytes. */
