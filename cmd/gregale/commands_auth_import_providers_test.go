@@ -125,8 +125,8 @@ func TestAuthImportFromAuth0MatchesHashesAndReportsSocialAndBlockedUsers(t *test
 	out := captureAuthStdout(t)
 	(*main.JsonOutput) = true
 	t.Cleanup(main.ResetJSONOutput)
-	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--hashes", hashes, "--map-out", mapOut, "--dry-run"}); code != 1 {
-		t.Fatalf("dry run = %d (a blocked user is skipped)\n%s", code, out.String())
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--hashes", hashes, "--map-out", mapOut, "--dry-run"}); code != 0 {
+		t.Fatalf("dry run = %d (a blocked user is skipped, not a failure)\n%s", code, out.String())
 	}
 	var result struct {
 		Records      int `json:"records"`
@@ -426,5 +426,39 @@ func TestAuthImportOrgsSplitsBatchesUnderTheBodyLimit(t *testing.T) {
 	}
 	if len(sizes) < 2 || total != 40 {
 		t.Fatalf("batches = %v", sizes)
+	}
+}
+
+func TestAuthImportMapsOnlyTheUsersGregaleHolds(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		recorder := httptest.NewRecorder()
+		// The second user's email belongs to someone else; the third was
+		// imported by an earlier run.
+		main.WriteJSONTest(recorder, map[string]any{"created": 1, "skipped": []any{map[string]any{"index": 1, "code": "email_exists"}, map[string]any{"index": 2, "code": "already_imported"}}})
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldStdin := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldStdin })
+	path := writeImportFile(t, "auth0.ndjson", strings.Join([]string{
+		`{"user_id":"auth0|1","email":"a@example.test"}`,
+		`{"user_id":"auth0|2","email":"taken@example.test"}`,
+		`{"user_id":"auth0|3","email":"again@example.test"}`,
+	}, "\n"))
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("import = %d\n%s", code, out.String())
+	}
+	mapping, err := os.ReadFile(path + ".gregale-ids.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(mapping)
+	if !strings.Contains(text, importID("auth0", "auth0|1")) || !strings.Contains(text, importID("auth0", "auth0|3")) || strings.Contains(text, "taken@") {
+		t.Fatalf("mapping = %q", text)
 	}
 }

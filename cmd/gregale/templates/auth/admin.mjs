@@ -313,6 +313,14 @@ function importKeys(record) {
   ]
 }
 
+// refusalCode names an address GoTrue already holds for the very user the
+// record names (an earlier run imported it) already_imported.
+async function refusalCode(pool, record, code) {
+  if ((code !== 'email_exists' && code !== 'phone_exists') || !record.id || !pool) return code
+  const { rows } = await pool.query('SELECT 1 FROM auth.users WHERE id = $1', [record.id])
+  return rows.length > 0 ? 'already_imported' : code
+}
+
 async function importUsers(admin, users, pool) {
   if (!Array.isArray(users) || users.length === 0 || users.length > limits.importBatch) throw new HTTPError(400, 'invalid_batch')
   let created = 0
@@ -341,7 +349,7 @@ async function importUsers(admin, users, pool) {
       const { index, record, legacy, pending, extras } = records[next++]
       try {
         const response = await admin('POST', '/admin/users', record)
-        if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: goTrueError(response).code })
+        if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: await refusalCode(pool, record, goTrueError(response).code) })
         else {
           const code = await storeImportExtras(admin, pool, response.data?.id, { legacy, pending }, extras)
           if (code) skipped.push({ index, code })

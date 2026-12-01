@@ -350,19 +350,21 @@ func cmdAuthImport(args []string) int {
 		}
 		valid = append(valid, i)
 	}
-	if *from != "" && (*mapOut != "" || !*dryRun) {
-		if *mapOut == "" {
-			*mapOut = *file + ".gregale-ids.csv"
-		}
-		if err := writeAuthImportMap(*mapOut, result.converted); err != nil {
-			return printErr("Could not write the ID mapping", err)
-		}
-		result.MapFile = *mapOut
-	}
 	if !*dryRun && len(valid) > 0 {
 		if code := sendAuthImport(fs.Arg(0), *keyStdin, records, valid, &result); code != 0 {
 			return code
 		}
+	}
+	// The mapping lists the users Gregale holds after the import (or, in a
+	// dry run, would): a skipped record's ID names no one.
+	if *from != "" && (*mapOut != "" || !*dryRun) {
+		if *mapOut == "" {
+			*mapOut = *file + ".gregale-ids.csv"
+		}
+		if err := writeAuthImportMap(*mapOut, authImportMapped(result)); err != nil {
+			return printErr("Could not write the ID mapping", err)
+		}
+		result.MapFile = *mapOut
 	}
 	return renderAuthImport(result)
 }
@@ -511,11 +513,35 @@ func authAdminError(status int, raw []byte) error {
 	return fmt.Errorf("the Auth app answered %d %s", status, problem.Code)
 }
 
+// authImportSkipsOK are the skips that do not fail an import: the user is
+// already here, or the export marks them blocked or disabled.
+var authImportSkipsOK = map[string]bool{"email_exists": true, "phone_exists": true, "already_imported": true, "blocked_user": true, "disabled_user": true}
+
+// authImportMapped picks the converted records Gregale holds a user for:
+// those not skipped (except already_imported) and not after a batch that
+// stopped the import.
+func authImportMapped(result authImportResult) []authImportConverted {
+	skipped := map[int]bool{}
+	for _, s := range result.Skipped {
+		if s.Code != "already_imported" {
+			skipped[s.Record] = true
+		}
+	}
+	var mapped []authImportConverted
+	for i, c := range result.converted {
+		if skipped[i+1] || (result.Failed != nil && i+1 >= result.Failed.FirstRecord) {
+			continue
+		}
+		mapped = append(mapped, c)
+	}
+	return mapped
+}
+
 func renderAuthImport(result authImportResult) int {
 	sort.Slice(result.Skipped, func(i, j int) bool { return result.Skipped[i].Record < result.Skipped[j].Record })
 	failed := result.Failed != nil
 	for _, skipped := range result.Skipped {
-		if skipped.Code != "email_exists" && skipped.Code != "phone_exists" {
+		if !authImportSkipsOK[skipped.Code] {
 			failed = true
 		}
 	}

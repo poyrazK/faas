@@ -18692,16 +18692,35 @@ const (
 	AuthLegacyResetWorkers = 4
 	// AuthLegacyChecksConcurrent bounds the legacy digests one Auth app
 	// instance verifies at once (PBKDF2 and scrypt share Node's small
-	// threadpool); a check past it is refused. AuthLegacyRetryTimeoutMs
-	// bounds the sign-in the front sends GoTrue again after an upgrade.
+	// threadpool), one per client address; a check waits up to
+	// AuthLegacyCheckWaitMs for a turn and is then refused.
+	// AuthLegacyRetryTimeoutMs bounds the sign-in the front sends GoTrue
+	// again after an upgrade.
 	AuthLegacyChecksConcurrent = 2
+	AuthLegacyCheckWaitMs      = 2000
 	AuthLegacyRetryTimeoutMs   = 10000
+	// AuthLegacyRemoteConcurrent bounds the checks one Auth app instance
+	// sends the old provider at once. After AuthLegacyRemoteFailuresMax
+	// wrong passwords for one user within the sign-in attempt window, no
+	// more are sent for them (the provider would lock its own account);
+	// AuthLegacyRemoteTracked bounds the users those counts are kept for.
+	AuthLegacyRemoteConcurrent  = 8
+	AuthLegacyRemoteFailuresMax = 3
+	AuthLegacyRemoteTracked     = 10000
+	// AuthLegacyNoRowsCacheMs is how long an Auth app trusts that it has no
+	// legacy passwords at all; AuthLegacyRedirectMaxBytes bounds the
+	// redirect a reset link names.
+	AuthLegacyNoRowsCacheMs    = 5000
+	AuthLegacyRedirectMaxBytes = 2048
 	// AuthImportIdentitiesMax bounds the social identities one imported
 	// user brings; AuthOrgImportMembersMax bounds the members one imported
 	// organization brings (`gregale auth import-orgs`), the team page's own
 	// limit, which an organization must stay within to be managed.
 	AuthImportIdentitiesMax = 10
 	AuthOrgImportMembersMax = ProductControlTeamMaxMembers
+	// AuthOrgImportRoleMaxChars bounds a member's role name in an imported
+	// organization (roles the app defines are at most 32).
+	AuthOrgImportRoleMaxChars = 64
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4

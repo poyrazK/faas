@@ -371,6 +371,21 @@ test('keeps an imported legacy password beside the new user, or undoes the user'
   assert.deepEqual(calls.at(-1), { method: 'DELETE', path: `/admin/users/${user}`, body: undefined })
 })
 
+test('an address already held by the very user a record names is already_imported', async t => {
+  const { key, hash } = newAdminKey()
+  const taken = { status: 422, headers: {}, data: { error_code: 'email_exists', msg: 'taken' } }
+  const { admin } = fakeAdmin([[/^POST \/admin\/users$/, () => taken]])
+  const held = '00000000-0000-5000-8000-000000000001'
+  const pool = fakePool((sql, args) => ({ rows: sql.startsWith('SELECT 1 FROM auth.users WHERE id') && args[0] === held ? [{}] : [] }))
+  const call = await serve(t, { admin, pool, keys: adminKeyHashes({ AUTH_ADMIN_KEY_0A1B2C3D: hash }) })
+  const result = await call('POST', '/admin/v1/users/import', { key, body: { users: [
+    { id: held, email: 'again@example.test' },
+    { id: '00000000-0000-5000-8000-000000000002', email: 'taken@example.test' },
+    { email: 'noid@example.test' },
+  ] } })
+  assert.deepEqual(result.body, { created: 0, skipped: [{ index: 0, code: 'already_imported' }, { index: 1, code: 'email_exists' }, { index: 2, code: 'email_exists' }] })
+})
+
 test('imports an authenticator secret and social identities beside the user', async t => {
   assert.deepEqual(importExtras({ totp_secret: 'jbsw y3dp ehpk 3pxp', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] }),
     { totp: 'JBSWY3DPEHPK3PXP', identities: [{ provider: 'google', provider_id: '1093', email: 'a@example.test' }] })

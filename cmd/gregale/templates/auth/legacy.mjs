@@ -160,7 +160,8 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
   }
   // Only a user of the connection checked (auth0|…) can match: anyone may
   // sign up there with another user's email, so the account that answers
-  // must be the one imported.
+  // must be the one imported. Auth0 names a linked account by its primary
+  // user (primary_id), whichever of its identities signed in.
   if (!user.email || !user.legacy_id?.startsWith('auth0|')) return false
   const response = await fetchImpl(`https://${config.domain}/oauth/token`, {
     method: 'POST', redirect: 'error', signal,
@@ -170,7 +171,7 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
     body: JSON.stringify({ grant_type: 'http://auth0.com/oauth/grant-type/password-realm', client_id: config.clientId, client_secret: config.clientSecret, username: user.email, password, realm: config.connection, scope: 'openid' }),
   })
   const body = await response.json().catch(() => null)
-  return response.status === 200 && typeof body?.access_token === 'string' && tokenSubject(body?.id_token) === user.legacy_id
+  return response.status === 200 && typeof body?.access_token === 'string' && [user.legacy_id, user.primary_id].includes(tokenSubject(body?.id_token) ?? '')
 }
 
 // tokenSubject reads the sub claim of an ID token received straight from
@@ -194,7 +195,8 @@ export async function legacyUser(pool, subject) {
   const kind = subject.slice(0, split), value = subject.slice(split + 1)
   if (kind !== 'email' && kind !== 'phone') return null
   const { rows } = await pool.query(`SELECT u.id, u.email, u.email_confirmed_at IS NOT NULL AS email_confirmed,
-      u.raw_app_meta_data->>'legacy_provider' AS provider, coalesce(u.raw_app_meta_data->>'legacy_password_id', u.raw_app_meta_data->>'legacy_id') AS legacy_id, l.hasher, l.digest
+      u.raw_app_meta_data->>'legacy_provider' AS provider, coalesce(u.raw_app_meta_data->>'legacy_password_id', u.raw_app_meta_data->>'legacy_id') AS legacy_id,
+      u.raw_app_meta_data->>'legacy_id' AS primary_id, l.hasher, l.digest
     FROM auth.users u JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id AND l.placeholder = coalesce(u.encrypted_password, '')
     WHERE CASE WHEN $1 = 'email' THEN lower(u.email) = $2 ELSE u.phone = $2 END
       AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
@@ -210,28 +212,79 @@ export async function legacyUser(pool, subject) {
 // when the password was set meanwhile, or null when it did not match.
 export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImpl = globalThis.fetch, now = () => new Date() }) {
   // Digest checks run on Node's small shared threadpool (PBKDF2, scrypt):
-  // at most legacyChecksConcurrent at once, and one past that is refused
-  // as a wrong password rather than queued behind the others.
+  // at most legacyChecksConcurrent at once and one per client address, so
+  // one caller cannot hold every turn. A check waits legacyCheckWaitMs for
+  // a turn, in order, and is then refused ({ busy }).
   let checking = 0
-  // Most apps never imported anyone: "no legacy rows" is kept for five
-  // seconds, so a wrong password costs no join and a fresh import is seen
-  // almost at once. Rows found are not cached.
+  const waiting = []
+  const checkingFrom = new Set()
+  const turn = () => {
+    if (checking < limits.legacyChecksConcurrent) { checking++; return Promise.resolve(true) }
+    return new Promise(resolve => {
+      const waiter = { resolve, timer: setTimeout(() => { waiting.splice(waiting.indexOf(waiter), 1); resolve(false) }, limits.legacyCheckWaitMs) }
+      waiting.push(waiter)
+    })
+  }
+  const done = () => {
+    const next = waiting.shift()
+    if (next) { clearTimeout(next.timer); next.resolve(true) } else checking--
+  }
+  // Wrong passwords sent to the old provider count against the user's
+  // account there (Cognito and Auth0 lock it after a few): past
+  // legacyRemoteFailures within the attempt window none are sent for that
+  // user, and at most legacyRemoteConcurrent are in flight.
+  let remoteChecking = 0
+  const remoteFailures = new Map()
+  const remoteBlocked = id => {
+    const entry = remoteFailures.get(id)
+    if (entry && now().getTime() - entry.since >= limits.attemptWindowSeconds * 1000) remoteFailures.delete(id)
+    return (remoteFailures.get(id)?.count ?? 0) >= limits.legacyRemoteFailures
+  }
+  const remoteFailed = id => {
+    const entry = remoteFailures.get(id) ?? { count: 0, since: now().getTime() }
+    remoteFailures.delete(id)
+    if (remoteFailures.size >= limits.legacyRemoteTracked) remoteFailures.delete(remoteFailures.keys().next().value)
+    remoteFailures.set(id, { since: entry.since, count: entry.count + 1 })
+  }
+  // Most apps never imported anyone: "no legacy rows" is kept for
+  // legacyNoRowsCacheMs, so a wrong password costs no join and a fresh
+  // import is seen almost at once. Rows found are not cached.
   let pending = { any: true, at: -Infinity }
   const anyPending = async () => {
     const at = now().getTime()
-    if (pending.any || at - pending.at >= 5000) {
+    if (pending.any || at - pending.at >= limits.legacyNoRowsCacheMs) {
       const { rows } = await pool.query('SELECT 1 FROM gregale_auth.legacy_passwords LIMIT 1')
       pending = { any: rows.length > 0, at }
     }
     return pending.any
   }
-  const checkDigest = async (hasher, digest, password) => {
-    if (checking >= limits.legacyChecksConcurrent) {
-      console.error(JSON.stringify({ level: 'warning', event: 'legacy_check_busy' }))
-      return 'busy'
+  const busy = () => {
+    console.error(JSON.stringify({ level: 'warning', event: 'legacy_check_busy' }))
+    return 'busy'
+  }
+  const checkDigest = async (hasher, digest, password, address) => {
+    const from = String(address ?? '')
+    if (checkingFrom.has(from)) return busy()
+    checkingFrom.add(from)
+    try {
+      if (!await turn()) return busy()
+      try { return await verifyLegacyPassword(hasher, digest, password) } finally { done() }
+    } finally {
+      checkingFrom.delete(from)
     }
-    checking++
-    try { return await verifyLegacyPassword(hasher, digest, password) } finally { checking-- }
+  }
+  const checkRemote = async (user, password, address) => {
+    if (remoteBlocked(user.id)) return false
+    if (remoteChecking >= limits.legacyRemoteConcurrent) return busy()
+    remoteChecking++
+    try {
+      const matched = await verifyRemote(config, user, password, address, fetchImpl)
+      if (matched) remoteFailures.delete(user.id)
+      else remoteFailed(user.id)
+      return matched
+    } finally {
+      remoteChecking--
+    }
   }
   return {
     async check(subject, password, address) {
@@ -241,12 +294,14 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
       if (!user) return null
       let source = null
       if (user.hasher) {
-        const matched = await checkDigest(user.hasher, user.digest, password)
+        const matched = await checkDigest(user.hasher, user.digest, password, address)
         if (matched === 'busy') return { busy: true }
         if (matched) source = 'digest'
       } else if (config && now() < config.until && user.provider === config.provider) {
         try {
-          if (await verifyRemote(config, user, password, address, fetchImpl)) source = 'provider'
+          const matched = await checkRemote(user, password, address)
+          if (matched === 'busy') return { busy: true }
+          if (matched) source = 'provider'
         } catch (err) {
           console.error(JSON.stringify({ level: 'warning', event: 'legacy_provider_unreachable', provider: config.provider, error: err?.name ?? 'error' }))
         }
@@ -322,7 +377,7 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
   const after = body?.after ?? null
   if (after !== null && (typeof after !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(after))) throw new HTTPError(400, 'invalid_cursor')
   const redirectTo = body?.redirect_to
-  if (redirectTo !== undefined && (typeof redirectTo !== 'string' || redirectTo.length > 2048)) throw new HTTPError(400, 'invalid_redirect_to')
+  if (redirectTo !== undefined && (typeof redirectTo !== 'string' || redirectTo.length > limits.legacyRedirectBytes)) throw new HTTPError(400, 'invalid_redirect_to')
   if (body?.dry_run === true) {
     const { rows: [row] } = await pool.query(`SELECT count(*)::int AS users FROM auth.users u WHERE ${legacyResetWhere}`, [provider])
     return { users: row?.users ?? 0, sent: 0, failed: [], next: null, no_email: await legacyNoEmail(pool, provider) }
@@ -340,7 +395,7 @@ export async function legacyResets({ pool, admin, emails, templates }, body) {
         const link = await admin('POST', '/admin/generate_link', { type: 'recovery', email, ...(redirectTo ? { redirect_to: redirectTo } : {}) })
         const tokenHash = link.data?.hashed_token ?? link.data?.properties?.hashed_token
         if (link.status !== 200 || typeof tokenHash !== 'string') throw new HTTPError(502, link.data?.error_code ?? 'link_failed')
-        const [message] = messagesFor({ user: { email }, email_data: { email_action_type: 'recovery', token_hash: tokenHash, redirect_to: link.data?.redirect_to ?? link.data?.properties?.redirect_to ?? redirectTo } }, { api: emails.api, app: emails.app, templates: owned })
+        const [message] = messagesFor({ user: { email }, email_data: { email_action_type: 'recovery', token_hash: tokenHash, token: link.data?.email_otp ?? link.data?.properties?.email_otp, redirect_to: link.data?.redirect_to ?? link.data?.properties?.redirect_to ?? redirectTo } }, { api: emails.api, app: emails.app, templates: owned })
         // The key follows the token: a link minted again (after a send the
         // mark missed) replaces the one already mailed, so it must go out.
         await emails.mailer.send(message, `legacy-reset-${id}-${createHash('sha256').update(tokenHash).digest('hex').slice(0, 16)}`)

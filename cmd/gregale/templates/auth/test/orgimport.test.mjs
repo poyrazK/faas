@@ -64,3 +64,15 @@ test('an organization past the team page member limit is not imported', async ()
   assert.equal(statements.includes('COMMIT'), false)
   assert.equal(statements.at(-1), 'ROLLBACK')
 })
+
+test('a user listed twice in one organization keeps the higher role', async () => {
+  const pool = fakePool(sql => {
+    if (sql.startsWith('INSERT INTO gregale_auth.organizations')) return { rowCount: 1, rows: [] }
+    if (sql.startsWith('WITH m AS')) return { rows: [{ given: 1, found: 1, defaulted: 0, added: 1 }] }
+    if (sql.includes("role = 'owner'")) return { rows: [{ owned: true, members: 1 }] }
+    return { rows: [] }
+  })
+  await importOrgs(pool, [{ id: org, slug: 'acme', name: 'Acme', members: [] }])
+  const members = pool.log.find(q => q.sql.startsWith("WITH m AS")).sql
+  assert.match(members, /DISTINCT ON \(m\.user_id\)[\s\S]*ORDER BY m\.user_id, CASE .* WHEN 'owner' THEN 0 /)
+})

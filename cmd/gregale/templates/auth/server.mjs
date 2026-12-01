@@ -424,9 +424,10 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
     const answer = { code: 429, error_code: 'over_request_rate_limit', msg: 'Too many sign-ins right now. Try again in a moment.' }
     return { status: 429, answer, payload: Buffer.from(JSON.stringify(answer)) }
   }
-  if (upgraded.settled) return captcha ? null : retry()
   if (!captcha) return retry()
-  const session = await legacySession(goTrue, upgraded.user)
+  // A concurrent sign-in that set the password first leaves this one to
+  // sign in again (its CAPTCHA token is spent).
+  const session = upgraded.settled ? null : await legacySession(goTrue, upgraded.user)
   if (session) return { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) }
   // The password was right and is now set, but no session can be minted
   // without a confirmed email: the user signs in again, and this is not

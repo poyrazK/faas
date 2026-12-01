@@ -94,6 +94,13 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('google-oauth2|1') } })
   assert.equal(await verifyRemote(auth0, { email: 'ann@example.com', legacy_id: 'google-oauth2|1' }, password, '203.0.113.7', fake.fetch), false)
   assert.equal(fake.calls.length, 0)
+  // A database account linked under a social primary: Auth0 names the
+  // primary user, whichever identity signed in.
+  const linked = { email: 'ann@example.com', legacy_id: 'auth0|abc', primary_id: 'google-oauth2|123' }
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('google-oauth2|123') } })
+  assert.equal(await verifyRemote(auth0, linked, password, '203.0.113.7', fake.fetch), true)
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('google-oauth2|999') } })
+  assert.equal(await verifyRemote(auth0, linked, password, '203.0.113.7', fake.fetch), false)
 })
 
 function idToken(sub) {
@@ -174,7 +181,7 @@ async function listen(server) {
 }
 
 // The fake GoTrue accepts "set" once the legacy check has stored it.
-async function harness(t, { captcha = false, confirmed = true, busy = false } = {}) {
+async function harness(t, { captcha = false, confirmed = true, busy = false, settled = false } = {}) {
   const state = { stored: null, tokens: 0 }
   const upstream = http.createServer((req, res) => {
     let body = ''
@@ -191,6 +198,7 @@ async function harness(t, { captcha = false, confirmed = true, busy = false } = 
   const legacy = { async check(subject, given) {
     if (subject !== 'email:ann@example.com' || given !== password) return null
     if (busy) return { busy: true }
+    if (settled) return { settled: true }
     state.stored = given
     return { source: 'digest', user: { id, email: 'ann@example.com', email_confirmed: confirmed } }
   } }
@@ -243,6 +251,14 @@ test('a request naming the password twice is not checked against the legacy one'
   assert.equal(state.stored, null)
 })
 
+test('with a CAPTCHA, a password another sign-in just set asks to sign in again and is not a failure', async t => {
+  const { base, attempts } = await harness(t, { captcha: true, settled: true })
+  const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
+  assert.equal(response.status, 400)
+  assert.equal((await response.json()).error_code, 'password_upgraded')
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0), 0)
+})
+
 test('with a CAPTCHA and no confirmed email the user is told to sign in again, not that the password is wrong', async t => {
   const { base, attempts } = await harness(t, { captcha: true, confirmed: false })
   const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
@@ -250,6 +266,37 @@ test('with a CAPTCHA and no confirmed email the user is told to sign in again, n
   assert.equal((await response.json()).error_code, 'password_upgraded')
   // Not a failed attempt: whatever it took is given back.
   assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0), 0)
+})
+
+test('wrong passwords stop going to the old provider before it locks the account there', async () => {
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'auth0', legacy_id: 'auth0|1', hasher: null, digest: null }
+  const config = { provider: 'auth0', until: new Date('2027-01-31T00:00:00Z'), domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
+  const calls = []
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push(body)
+    return body.password === password
+      ? { status: 200, json: async () => ({ access_token: 'x', id_token: idToken('auth0|1') }) }
+      : { status: 403, json: async () => ({ error: 'invalid_grant' }) }
+  }
+  let at = new Date('2027-01-01T00:00:00Z')
+  const legacy = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin, config, fetch, now: () => at })
+  for (let i = 0; i < limits.legacyRemoteFailures; i++) assert.equal(await legacy.check('email:ann@example.com', 'wrong', '203.0.113.7'), null)
+  assert.equal(await legacy.check('email:ann@example.com', password, '203.0.113.7'), null)
+  assert.equal(calls.length, limits.legacyRemoteFailures)
+  at = new Date(at.getTime() + limits.attemptWindowSeconds * 1000)
+  assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'provider')
+  assert.equal(calls.length, limits.legacyRemoteFailures + 1)
+})
+
+test('a reset email carries the one-time code for templates that show it', async () => {
+  const pool = { query: async sql => ({ rows: sql.includes('ORDER BY u.id') ? [{ id, email: 'ann@example.com' }] : [] }) }
+  const admin = async () => ({ status: 200, data: { hashed_token: 'h', email_otp: '654321', verification_type: 'recovery' } })
+  const sent = []
+  const emails = { api: 'https://shop-auth.gregale.app/auth/v1', app: 'Shop', mailer: { send: async message => { sent.push(message) } } }
+  const templates = async () => ({ recovery: { subject: 'Reset', body: 'Your code is {{code}}. {{link}}' } })
+  assert.equal((await legacyResets({ pool, admin, emails, templates }, {})).sent, 1)
+  assert.match(sent[0].text, /Your code is 654321/)
 })
 
 test('emails reset links to imported users still without a password, a batch at a time', async () => {
@@ -309,12 +356,17 @@ test('emails reset links to imported users still without a password, a batch at 
   assert.ok(attempts <= 4, `${attempts} sends after the provider went down`)
 })
 
-test('digest checks past the concurrency limit are refused, not queued', async () => {
+test('digest checks take turns: one per address, the rest wait briefly', async () => {
   const digest = 'pbkdf2_sha256$1000$salt$' + pbkdf2Sync(password, 'salt', 1000, 32, 'sha256').toString('base64')
   const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'clerk', legacy_id: 'user_a', hasher: 'pbkdf2_sha256', digest }
   const legacy = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin })
-  const checks = await Promise.all(Array.from({ length: limits.legacyChecksConcurrent + 1 }, () => legacy.check('email:ann@example.com', password, '203.0.113.7')))
-  assert.deepEqual(checks.map(c => c?.source ?? (c?.busy ? 'busy' : null)), [...Array(limits.legacyChecksConcurrent).fill('digest'), 'busy'])
+  const outcome = c => c?.source ?? (c?.busy ? 'busy' : null)
+  // Past the limit from other addresses: queued, not refused.
+  const spread = await Promise.all(Array.from({ length: limits.legacyChecksConcurrent + 1 }, (_, i) => legacy.check('email:ann@example.com', password, `203.0.113.${i + 1}`)))
+  assert.deepEqual(spread.map(outcome), Array(limits.legacyChecksConcurrent + 1).fill('digest'))
+  // One address holds at most one turn.
+  const same = await Promise.all([1, 2].map(() => legacy.check('email:ann@example.com', password, '198.51.100.7')))
+  assert.deepEqual(same.map(outcome), ['digest', 'busy'])
   // Once they finish, a check goes ahead again.
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
 })

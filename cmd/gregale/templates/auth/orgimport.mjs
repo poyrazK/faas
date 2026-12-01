@@ -20,7 +20,7 @@ export function orgImportRecord(org) {
   const members = org.members ?? []
   if (!Array.isArray(members) || members.length > limits.orgImportMembers) throw new HTTPError(400, 'invalid_members')
   for (const member of members) {
-    if (!member || typeof member !== 'object' || typeof member.user_id !== 'string' || !uuid.test(member.user_id) || typeof member.role !== 'string' || member.role.length > 64) throw new HTTPError(400, 'invalid_members')
+    if (!member || typeof member !== 'object' || typeof member.user_id !== 'string' || !uuid.test(member.user_id) || typeof member.role !== 'string' || member.role.length > limits.orgImportRoleChars) throw new HTTPError(400, 'invalid_members')
   }
   return { id: org.id, slug: org.slug, name: org.name, members: members.map(m => ({ user_id: m.user_id, role: m.role })) }
 }
@@ -28,7 +28,7 @@ export function orgImportRecord(org) {
 const membersSQL = `WITH m AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS m(user_id uuid, role text)),
   r AS (SELECT DISTINCT ON (m.user_id) m.user_id, coalesce(roles.name, 'member') AS role, roles.name IS NULL AS defaulted
     FROM m JOIN auth.users u ON u.id = m.user_id AND u.deleted_at IS NULL LEFT JOIN gregale_auth.roles roles ON roles.name = m.role
-    ORDER BY m.user_id),
+    ORDER BY m.user_id, CASE coalesce(roles.name, 'member') WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'member' THEN 3 ELSE 2 END),
   ins AS (INSERT INTO gregale_auth.memberships (org_id, user_id, role) SELECT $1, user_id, role FROM r ON CONFLICT DO NOTHING RETURNING user_id)
 SELECT (SELECT count(DISTINCT user_id) FROM m)::int AS given, (SELECT count(*) FROM r)::int AS found,
   (SELECT count(*) FROM r WHERE defaulted AND user_id IN (SELECT user_id FROM ins))::int AS defaulted, (SELECT count(*) FROM ins)::int AS added`

@@ -1686,9 +1686,14 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
   `<provider>:<old id>`), so a re-run gives the same IDs. Cognito's `sub` is
   already a UUID and is kept. The old ID is kept in `app_metadata.legacy_id`,
   with `app_metadata.legacy_provider`.
-- **Mapping file.** A real import first writes `provider,legacy_id,id,email,phone`
-  for every user to `FILE.gregale-ids.csv`, or to `--map-out`. Use it to update
-  the user IDs in your own tables.
+- **Mapping file.** A real import writes `provider,legacy_id,id,email,phone`
+  for every user it holds afterwards to `FILE.gregale-ids.csv`, or to
+  `--map-out`. A skipped user is left out: one whose email already belongs to
+  another user keeps that user's ID. Use it to update the user IDs in your
+  own tables.
+- **Exit status.** The command exits 1 when a record could not be imported.
+  Users already here (`email_exists`, `phone_exists`, `already_imported` on a
+  re-run) and users the export marks blocked or disabled do not count.
 - **Profile fields.** Auth0 `user_metadata` and profile fields, Clerk names,
   username and `unsafe_metadata`, and Cognito standard and `custom:`
   attributes (without the prefix) go to `user_metadata`. Auth0
@@ -1747,7 +1752,12 @@ gregale auth legacy off shop-auth
 
 - **When it applies.** Only for an imported user who has no password yet,
   and only after the Auth app has refused the password. The usual failed
-  sign-in limits apply.
+  sign-in limits apply. After 3 wrong passwords for one user in 15 minutes,
+  no more are sent to the old provider for them, so its own lockout is not
+  triggered on their account there.
+- **Load.** Each Auth app instance checks 2 imported digests at once (one
+  per client address) and sends 8 checks to the old provider at once. A
+  sign-in past that answers `429 over_request_rate_limit`; try again.
 - **What counts.** A match is stored as the user's password. A sign-in that
   the old provider would have finished with a second factor or a new
   password does not count.
