@@ -3550,6 +3550,8 @@ export type { RouteRegressionRollbackCheck } from './RouteRegressionRollbackChec
 export type { RouteRegressionRollbackComparison } from './RouteRegressionRollbackComparison.js';
 export type { RouteRegressionSnapshot } from './RouteRegressionSnapshot.js';
 export type { RouteReleaseComparison } from './RouteReleaseComparison.js';
+export type { RouteReleaseReview } from './RouteReleaseReview.js';
+export type { RouteReleaseReviewRow } from './RouteReleaseReviewRow.js';
 export type { RouteReleaseTraffic } from './RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './RouteReleaseVerdict.js';
 export type { RouteReleaseVerdictEvidence } from './RouteReleaseVerdictEvidence.js';

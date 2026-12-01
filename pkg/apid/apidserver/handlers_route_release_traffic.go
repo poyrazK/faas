@@ -109,27 +109,18 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), EnvironmentID: environmentID,
 		Method: selection.method, Path: selection.path,
 	}
-	rows, err := reader.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
-		AccountID: params.AccountID, AppID: params.AppID, Scope: scope, EnvironmentID: stringToPgUUID(environmentID),
-		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate),
-		WindowUntil: pgtype.Timestamptz{Time: window.Until, Valid: true},
-	})
+	rows, err := loadRouteTrafficReleaseRows(ctx, reader, accountID, appID, environmentID, scope, baseline, candidate, window.Until)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "route release history")
 	}
-	out.ReleasesTruncated = len(rows) > routeTrafficReleaseLimit
+	out.Releases, out.ReleasesTruncated = routeTrafficReleaseMarkers(rows), len(rows) > routeTrafficReleaseLimit
 	selected := make(map[string]sqlc.ListRouteTrafficReleasesRow, 2)
-	for _, row := range rows[:min(len(rows), routeTrafficReleaseLimit)] {
-		marker := api.RouteTrafficRelease{DeploymentID: row.ID, Revision: row.Revision, CommitSHA: row.CommitSha.String,
-			Status: row.Status, MarkerAt: row.MarkerAt.Time, MarkerKind: row.MarkerKind}
-		if row.Status == "live" {
-			marker.TrafficPercent = &row.TrafficPercent
-		}
-		out.Releases = append(out.Releases, marker)
+	for _, row := range rows {
 		if row.ID == baseline || row.ID == candidate {
 			selected[row.ID] = row
 		}
 	}
+
 	if baseline == "" {
 		return out, nil
 	}
@@ -158,6 +149,27 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 	}
 	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete)
 	return out, nil
+}
+
+func loadRouteTrafficReleaseRows(ctx context.Context, reader routeReleaseReader, accountID, appID, environmentID, scope, baseline, candidate string, until time.Time) ([]sqlc.ListRouteTrafficReleasesRow, error) {
+	return reader.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), Scope: scope, EnvironmentID: stringToPgUUID(environmentID),
+		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate),
+		WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
+}
+
+func routeTrafficReleaseMarkers(rows []sqlc.ListRouteTrafficReleasesRow) []api.RouteTrafficRelease {
+	markers := make([]api.RouteTrafficRelease, 0, min(len(rows), routeTrafficReleaseLimit))
+	for _, row := range rows[:min(len(rows), routeTrafficReleaseLimit)] {
+		marker := api.RouteTrafficRelease{DeploymentID: row.ID, Revision: row.Revision, CommitSHA: row.CommitSha.String,
+			Status: row.Status, MarkerAt: row.MarkerAt.Time, MarkerKind: row.MarkerKind}
+		if row.Status == "live" {
+			marker.TrafficPercent = &row.TrafficPercent
+		}
+		markers = append(markers, marker)
+	}
+	return markers
 }
 
 func limitRouteReleaseMetrics(window *api.RouteTrafficWindow) {

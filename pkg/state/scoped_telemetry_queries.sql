@@ -74,16 +74,20 @@ ORDER BY selected DESC, (status='live' AND traffic_percent>0) DESC, marker_at DE
 LIMIT 51;
 
 -- name: ReadRouteReleaseOverlap :many
--- Build the verdict from complete UTC minutes in which both cohorts had
--- attributed requests. The staged raw slice also detects unassigned traffic.
-WITH exact AS (
-  SELECT t.deployment_id, t.latency_ms, t.status, t.count,
+-- Each requested route has its own shared UTC minutes. Keep route identity
+-- through the latency and coverage aggregates so unrelated traffic cannot
+-- supply evidence for a budget.
+WITH routes AS (
+  SELECT m.method, p.path, m.route_ordinal
+  FROM unnest(sqlc.arg(methods)::text[]) WITH ORDINALITY AS m(method,route_ordinal)
+  JOIN unnest(sqlc.arg(paths)::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
+), exact AS (
+  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count,
          date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
-  FROM request_telemetry t
+  FROM routes r
+  JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
   WHERE t.account_id=sqlc.arg(account_id)::uuid AND t.app_id=sqlc.arg(app_id)::uuid
     AND (t.deployment_id IN (sqlc.arg(baseline_id)::uuid, sqlc.arg(candidate_id)::uuid) OR t.deployment_id IS NULL)
-    AND t.method=sqlc.arg(method)::text
-    AND t.route IN (sqlc.arg(path)::text, t.method || ' ' || sqlc.arg(path)::text)
     AND t.received_at>=sqlc.arg(window_from)::timestamptz
     AND t.received_at<sqlc.arg(window_until)::timestamptz AND t.count>0
 ), attributed AS (
@@ -91,28 +95,29 @@ WITH exact AS (
   WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
     AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
 ), shared AS (
-  SELECT bucket FROM attributed GROUP BY bucket HAVING count(DISTINCT deployment_id)=2
+  SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), latencies AS (
-  SELECT a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
          coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
-  FROM attributed a JOIN shared USING (bucket)
-  GROUP BY a.deployment_id,a.latency_ms
+  FROM attributed a JOIN shared USING (route_ordinal,bucket)
+  GROUP BY a.route_ordinal,a.deployment_id,a.latency_ms
 ), ranked AS (
-  SELECT *, sum(requests) OVER (PARTITION BY deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(requests) OVER (PARTITION BY deployment_id) AS total
+  SELECT *, sum(requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
   FROM latencies
 ), coverage AS (
-  SELECT count(*)::bigint AS shared_minutes, min(bucket)::timestamptz AS shared_from,
-         (max(bucket) + interval '1 minute')::timestamptz AS shared_until,
-         EXISTS (SELECT 1 FROM exact JOIN shared USING (bucket) WHERE deployment_id IS NULL) AS unattributed
-  FROM shared
+  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
+         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
+         EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
+                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed
+  FROM shared s GROUP BY s.route_ordinal
 )
-SELECT deployment_id::text AS deployment_id,
+SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
        min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
        shared_minutes,shared_from,shared_until,unattributed
-FROM ranked CROSS JOIN coverage
-GROUP BY deployment_id,shared_minutes,shared_from,shared_until,unattributed;
+FROM ranked JOIN coverage USING (route_ordinal)
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed;
 
 -- name: InsertRouteReleaseVerdictSnapshot :exec
 INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)

@@ -4672,15 +4672,16 @@ var cliCommands = []cliCommand{
 			{Name: "deployment", Value: "ID", Short: "serving deployment UUID or vN (default: the app's serving deployment)"},
 			{Name: "since", Value: "DURATION", Short: "observed usage window (default 168h; also accepts 7d or RFC3339)"},
 		}}, {Name: "compare", Positionals: []string{"<slug>"}, Short: "Compare route windows or compare two releases in one environment", Examples: []string{"gregale api route compare my-api --route 'GET /orders' --environment staging --since 1h"}, Flags: []cliFlag{
-			{Name: "route", Value: "METHOD /PATH", Short: "exact route label", Req: true},
+			{Name: "route", Value: "METHOD /PATH", Short: "exact route label when reviewing a single route"},
 			{Name: "environment", Value: "ENV", Short: "registered environment slug"},
 			{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
 			{Name: "since", Value: "DURATION", Short: "lookback duration or RFC3339 start (default 24h)"},
 			{Name: "until", Value: "RFC3339", Short: "end of the current window"},
-			{Name: "baseline", Value: "UUID", Short: "baseline deployment, paired with --candidate"},
+			{Name: "baseline", Value: "UUID", Short: "baseline deployment; optional with --budgeted"},
 			{Name: "candidate", Value: "UUID", Short: "candidate deployment, paired with --baseline"},
 			{Name: "fail-on-regression", Short: "exit 1 when the advisory release verdict is Regressed"},
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
+			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
 		}}, {Name: "advise", Positionals: []string{"<slug>"}, Short: "Suggest cache, async and throttle rules from observed traffic", Notes: []string{"Includes what-if estimates."}, Examples: []string{"gregale api route advise my-api", "gregale api route advise my-api --cache-max-age 300", "gregale api route advise my-api --apply 3f9a1c2b7d4e"}, Flags: []cliFlag{
 			{Name: "since", Value: "DURATION", Short: "traffic window to analyze (default 7d; clamped to telemetry retention)"},
 			{Name: "until", Value: "RFC3339", Short: "end of the window (default now)"},

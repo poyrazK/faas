@@ -29767,6 +29767,56 @@ paths:
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
 
+  /v1/apps/{slug}/deployments/{id}/route-review:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleaseReview
+      summary: Review budgeted routes for one candidate release.
+      description: Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the previous serving release.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: baseline
+          in: query
+          description: Override the baseline deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Select the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: since
+          in: query
+          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive upper bound. Defaults to the rollout completion time when available.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Scoped release options and advisory verdicts, with regressions first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReview'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/apps/{slug}/deployments/{id}/route-verdicts:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -139126,6 +139176,35 @@ components:
         baseline: { type: number }
         candidate: { type: number }
         delta: { type: number }
+
+    RouteReleaseReview:
+      type: object
+      required: [app_id, scope, candidate_deployment_id, from, until, releases, routes]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        reason: { type: string, enum: [baseline_unavailable, budgets_unconfigured] }
+        releases:
+          type: array
+          items: { $ref: '#/components/schemas/RouteTrafficRelease' }
+        routes:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewRow:
+      type: object
+      required: [method, path, verdict]
+      properties:
+        method: { type: string }
+        path: { type: string }
+        error_rate_delta_pp: { type: number, description: Candidate minus baseline 5xx rate in percentage points when both samples are large enough. }
+        p95_delta_ms: { type: number, description: Candidate minus baseline p95 latency in milliseconds when both samples are large enough. }
+        verdict: { $ref: '#/components/schemas/RouteReleaseVerdict' }
 
     RouteReleaseVerdictEvidence:
       type: object

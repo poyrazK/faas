@@ -3556,6 +3556,8 @@ export type { RouteRegressionRollbackCheck } from './models/RouteRegressionRollb
 export type { RouteRegressionRollbackComparison } from './models/RouteRegressionRollbackComparison.js';
 export type { RouteRegressionSnapshot } from './models/RouteRegressionSnapshot.js';
 export type { RouteReleaseComparison } from './models/RouteReleaseComparison.js';
+export type { RouteReleaseReview } from './models/RouteReleaseReview.js';
+export type { RouteReleaseReviewRow } from './models/RouteReleaseReviewRow.js';
 export type { RouteReleaseTraffic } from './models/RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './models/RouteReleaseVerdict.js';
 export type { RouteReleaseVerdictEvidence } from './models/RouteReleaseVerdictEvidence.js';
@@ -3610,7 +3612,6 @@ export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.j
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
-export type { SaveRouteReleaseVerdictRequest } from './models/SaveRouteReleaseVerdictRequest.js';
 export type { SavedInsight } from './models/SavedInsight.js';
 export type { SavedInsightAlert } from './models/SavedInsightAlert.js';
 export type { SavedInsightList } from './models/SavedInsightList.js';
@@ -3619,6 +3620,7 @@ export type { SavedInsightResult } from './models/SavedInsightResult.js';
 export type { SavedRouteRequirements } from './models/SavedRouteRequirements.js';
 export type { SaveProfileDeploymentPolicyRequest } from './models/SaveProfileDeploymentPolicyRequest.js';
 export type { SaveProfileInvestigationRequest } from './models/SaveProfileInvestigationRequest.js';
+export type { SaveRouteReleaseVerdictRequest } from './models/SaveRouteReleaseVerdictRequest.js';
 export type { SaveRouteRequirementsRequest } from './models/SaveRouteRequirementsRequest.js';
 export type { SaveStoredWorkflowDraftRequest } from './models/SaveStoredWorkflowDraftRequest.js';
 export type { SaveStoredWorkflowLiveSuiteRequest } from './models/SaveStoredWorkflowLiveSuiteRequest.js';

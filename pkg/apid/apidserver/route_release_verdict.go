@@ -24,47 +24,68 @@ type routeReleaseOverlapReader interface {
 }
 
 func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool) *api.RouteReleaseVerdict {
-	out := &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unavailable", Signals: []api.RouteReleaseVerdictSignal{}}
-	policyStore, ok := s.store.(routeReleaseBudgetReader)
+	policy, ok := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
 	if !ok {
-		return out
+		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unavailable", Signals: []api.RouteReleaseVerdictSignal{}}
 	}
-	policy, err := policyStore.GetEnvironmentRouteBudgets(ctx, accountID, report.AppID, report.Scope)
-	if err != nil || policy.AppID != report.AppID || policy.Config.AppID != report.AppID ||
-		policy.Scope != report.Scope || policy.EnvironmentID != report.EnvironmentID {
-		return out
-	}
-	out.BudgetSource, out.BudgetRevision = policy.BudgetSource, &policy.Config.Revision
 	budget := routeReleaseBudget(policy.Config, report.Method, report.Path)
 	if budget == nil {
-		out.Reason = "budget_unconfigured"
-		return out
+		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unconfigured",
+			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}
 	}
-	out.Signals = newRouteVerdictSignals(*budget)
-	if complete == nil || !*complete {
-		out.Reason = "telemetry_unavailable"
-		return out
-	}
-	store, ok := s.store.(routeReleaseOverlapReader)
+	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
+	out := releaseRouteVerdict(policy, *budget, rows[0], reason, baseline, candidate)
+	return &out
+}
+
+func (s *server) readRouteReleaseBudget(ctx context.Context, accountID, appID, scope, environmentID string) (api.EnvironmentRouteBudgets, bool) {
+	store, ok := s.store.(routeReleaseBudgetReader)
 	if !ok {
-		out.Reason = "telemetry_unavailable"
-		return out
+		return api.EnvironmentRouteBudgets{}, false
+	}
+	policy, err := store.GetEnvironmentRouteBudgets(ctx, accountID, appID, scope)
+	return policy, err == nil && policy.AppID == appID && policy.Config.AppID == appID &&
+		policy.Scope == scope && policy.EnvironmentID == environmentID
+}
+
+func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string) {
+	grouped := make([][]sqlc.ReadRouteReleaseOverlapRow, len(routes))
+	store, ok := s.store.(routeReleaseOverlapReader)
+	if !ok || complete == nil || !*complete {
+		return grouped, "telemetry_unavailable"
 	}
 	from, until := wholeRouteMinutes(window.From, window.Until)
 	if until.Sub(from) < api.RouteHealthWindows*time.Minute {
-		out.Reason = "insufficient_shared_minutes"
-		return out
+		return grouped, "insufficient_shared_minutes"
+	}
+	methods, paths := make([]string, len(routes)), make([]string, len(routes))
+	for i, route := range routes {
+		methods[i], paths[i] = route.Method, route.Path
 	}
 	rows, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
-		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(report.AppID),
-		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate), Method: report.Method, Path: report.Path,
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID),
+		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate), Methods: methods, Paths: paths,
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 	})
 	if err != nil {
-		out.Reason = "telemetry_unavailable"
-		return out
+		return grouped, "telemetry_unavailable"
 	}
-	evaluateRouteReleaseVerdict(out, rows, baseline, candidate)
+	for _, row := range rows {
+		if row.RouteOrdinal < 1 || row.RouteOrdinal > int64(len(routes)) {
+			return grouped, "telemetry_unavailable"
+		}
+		i := row.RouteOrdinal - 1
+		grouped[i] = append(grouped[i], row)
+	}
+	return grouped, ""
+}
+
+func releaseRouteVerdict(policy api.EnvironmentRouteBudgets, budget api.RouteMonitorRoute, rows []sqlc.ReadRouteReleaseOverlapRow, reason, baseline, candidate string) api.RouteReleaseVerdict {
+	out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: reason, BudgetSource: policy.BudgetSource,
+		BudgetRevision: &policy.Config.Revision, Signals: newRouteVerdictSignals(budget)}
+	if reason == "" {
+		evaluateRouteReleaseVerdict(&out, rows, baseline, candidate)
+	}
 	return out
 }
 
@@ -73,11 +94,15 @@ func routeReleaseBudget(config api.RouteMonitorConfig, method, path string) *api
 		return nil
 	}
 	for _, route := range config.Routes {
-		if route.Method == method && route.Path == path && (route.Max5xxRateBPS != nil || route.MaxP95MS > 0) {
+		if route.Method == method && route.Path == path && routeReleaseBudgetHasSignal(route) {
 			return &route
 		}
 	}
 	return nil
+}
+
+func routeReleaseBudgetHasSignal(route api.RouteMonitorRoute) bool {
+	return route.Max5xxRateBPS != nil || route.MaxP95MS > 0
 }
 
 func wholeRouteMinutes(from, until time.Time) (time.Time, time.Time) {
@@ -139,10 +164,7 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 		signal.Reason = "insufficient_requests"
 		return
 	}
-	left, right := float64(baseline.P95Ms), float64(candidate.P95Ms)
-	if signal.Metric == "server_error_rate_pct" {
-		left, right = requestErrorRatePct(baseline.Requests, baseline.ServerErrors), requestErrorRatePct(candidate.Requests, candidate.ServerErrors)
-	}
+	left, right := routeReleaseSignalValues(signal.Metric, baseline, candidate)
 	delta := right - left
 	signal.Baseline, signal.Candidate, signal.Delta = &left, &right, &delta
 	switch {
@@ -153,4 +175,11 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 	default:
 		signal.Status, signal.Reason = routeVerdictUnknown, "candidate_exceeds_budget_without_regression"
 	}
+}
+
+func routeReleaseSignalValues(metric string, baseline, candidate sqlc.ReadRouteReleaseOverlapRow) (float64, float64) {
+	if metric == "server_error_rate_pct" {
+		return requestErrorRatePct(baseline.Requests, baseline.ServerErrors), requestErrorRatePct(candidate.Requests, candidate.ServerErrors)
+	}
+	return float64(baseline.P95Ms), float64(candidate.P95Ms)
 }

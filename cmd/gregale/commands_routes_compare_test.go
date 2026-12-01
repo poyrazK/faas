@@ -131,3 +131,39 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 		t.Fatalf("saved artifact must stay on stdout when the guard exits 1: %d %s", code, &output)
 	}
 }
+
+func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
+	const baseline = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
+	from := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/demo/deployments/"+candidate+"/route-review" ||
+			q.Get("environment") != "staging" || q.Get("baseline") != baseline || q.Get("since") != "1h" || q.Has("path") {
+			t.Errorf("unexpected review request: %s %s", r.Method, r.URL)
+		}
+		main.WriteJSONTest(w, api.RouteReleaseReview{
+			AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging", From: from, Until: from.Add(time.Hour),
+			BaselineDeployment: baseline, CandidateDeployment: candidate,
+			Routes: []api.RouteReleaseReviewRow{
+				{Method: "GET", Path: "/orders", Verdict: api.RouteReleaseVerdict{Status: "regressed"}},
+				{Method: "GET", Path: "/quiet", Verdict: api.RouteReleaseVerdict{Status: "unknown"}},
+			},
+		})
+	}))
+	defer server.Close()
+	main.SetPreviewTestAuth(t)
+	t.Setenv("FAAS_API", server.URL)
+	var output bytes.Buffer
+	old := *main.OsStdout
+	*main.OsStdout = &output
+	t.Cleanup(func() { *main.OsStdout = old })
+	main.ResetJSONOut(t)
+	code := main.Run([]string{"api", "route", "compare", "demo", "--budgeted", "--candidate", candidate, "--baseline", baseline,
+		"--environment", "staging", "--since", "1h", "--fail-on-regression", "--json"})
+	var review api.RouteReleaseReview
+	if code != 1 || json.Unmarshal(output.Bytes(), &review) != nil || len(review.Routes) != 2 ||
+		review.Routes[0].Verdict.Status != "regressed" || review.Routes[1].Verdict.Status != "unknown" {
+		t.Fatalf("review JSON and exit status: %d %s", code, &output)
+	}
+}

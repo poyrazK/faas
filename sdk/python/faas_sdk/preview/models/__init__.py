@@ -2660,6 +2660,7 @@ from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalytic
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
+from .get_app_route_release_review_scope import GetAppRouteReleaseReviewScope
 from .get_app_route_releases_scope import GetAppRouteReleasesScope
 from .get_app_route_traffic_compare import GetAppRouteTrafficCompare
 from .get_app_route_traffic_scope import GetAppRouteTrafficScope
@@ -6611,6 +6612,9 @@ from .route_regression_rollback_reason import RouteRegressionRollbackReason
 from .route_regression_rollback_status import RouteRegressionRollbackStatus
 from .route_regression_snapshot import RouteRegressionSnapshot
 from .route_release_comparison import RouteReleaseComparison
+from .route_release_review import RouteReleaseReview
+from .route_release_review_reason import RouteReleaseReviewReason
+from .route_release_review_row import RouteReleaseReviewRow
 from .route_release_traffic import RouteReleaseTraffic
 from .route_release_verdict import RouteReleaseVerdict
 from .route_release_verdict_evidence import RouteReleaseVerdictEvidence
@@ -10424,6 +10428,7 @@ __all__ = (
     "GetAppRequestAnalyticsTimeseriesMethod",
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
+    "GetAppRouteReleaseReviewScope",
     "GetAppRouteReleasesScope",
     "GetAppRoutesScope",
     "GetAppRouteTrafficCompare",
@@ -14131,6 +14136,9 @@ __all__ = (
     "RouteRegressionRollbackStatus",
     "RouteRegressionSnapshot",
     "RouteReleaseComparison",
+    "RouteReleaseReview",
+    "RouteReleaseReviewReason",
+    "RouteReleaseReviewRow",
     "RouteReleaseTraffic",
     "RouteReleaseVerdict",
     "RouteReleaseVerdictEvidence",
@@ -14225,7 +14233,6 @@ __all__ = (
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
     "SaveAppRouteReleaseVerdictScope",
-    "SaveRouteReleaseVerdictRequest",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",
@@ -14239,6 +14246,7 @@ __all__ = (
     "SavedRouteRequirements",
     "SaveProfileDeploymentPolicyRequest",
     "SaveProfileInvestigationRequest",
+    "SaveRouteReleaseVerdictRequest",
     "SaveRouteRequirementsRequest",
     "SaveStoredWorkflowDraftRequest",
     "SaveStoredWorkflowLiveSuiteRequest",

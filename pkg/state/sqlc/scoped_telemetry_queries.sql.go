@@ -450,57 +450,62 @@ func (q *Queries) ReadEnvironmentRouteBudgets(ctx context.Context, db DBTX, arg 
 }
 
 const readRouteReleaseOverlap = `-- name: ReadRouteReleaseOverlap :many
-WITH exact AS (
-  SELECT t.deployment_id, t.latency_ms, t.status, t.count,
+WITH routes AS (
+  SELECT m.method, p.path, m.route_ordinal
+  FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
+), exact AS (
+  SELECT r.route_ordinal, t.deployment_id, t.latency_ms, t.status, t.count,
          date_bin('1 minute', t.received_at, '2000-01-01 00:00:00+00'::timestamptz) AS bucket
-  FROM request_telemetry t
-  WHERE t.account_id=$1::uuid AND t.app_id=$2::uuid
-    AND (t.deployment_id IN ($3::uuid, $4::uuid) OR t.deployment_id IS NULL)
-    AND t.method=$5::text
-    AND t.route IN ($6::text, t.method || ' ' || $6::text)
+  FROM routes r
+  JOIN request_telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
+  WHERE t.account_id=$3::uuid AND t.app_id=$4::uuid
+    AND (t.deployment_id IN ($5::uuid, $6::uuid) OR t.deployment_id IS NULL)
     AND t.received_at>=$7::timestamptz
     AND t.received_at<$8::timestamptz AND t.count>0
 ), attributed AS (
-  SELECT e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$2::uuid
+  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$4::uuid
   WHERE e.bucket>=coalesce(d.rollout_started_at, d.promoted_at, d.created_at)
     AND (d.serving_ended_at IS NULL OR e.bucket + interval '1 minute'<=d.serving_ended_at)
 ), shared AS (
-  SELECT bucket FROM attributed GROUP BY bucket HAVING count(DISTINCT deployment_id)=2
+  SELECT route_ordinal, bucket FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
 ), latencies AS (
-  SELECT a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
+  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, sum(a.count)::bigint AS requests,
          coalesce(sum(a.count) FILTER (WHERE a.status BETWEEN 500 AND 599),0)::bigint AS errors
-  FROM attributed a JOIN shared USING (bucket)
-  GROUP BY a.deployment_id,a.latency_ms
+  FROM attributed a JOIN shared USING (route_ordinal,bucket)
+  GROUP BY a.route_ordinal,a.deployment_id,a.latency_ms
 ), ranked AS (
-  SELECT deployment_id, latency_ms, requests, errors, sum(requests) OVER (PARTITION BY deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(requests) OVER (PARTITION BY deployment_id) AS total
+  SELECT route_ordinal, deployment_id, latency_ms, requests, errors, sum(requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
+            sum(requests) OVER (PARTITION BY route_ordinal,deployment_id) AS total
   FROM latencies
 ), coverage AS (
-  SELECT count(*)::bigint AS shared_minutes, min(bucket)::timestamptz AS shared_from,
-         (max(bucket) + interval '1 minute')::timestamptz AS shared_until,
-         EXISTS (SELECT 1 FROM exact JOIN shared USING (bucket) WHERE deployment_id IS NULL) AS unattributed
-  FROM shared
+  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes, min(s.bucket)::timestamptz AS shared_from,
+         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until,
+         EXISTS (SELECT 1 FROM exact e JOIN shared m USING (route_ordinal,bucket)
+                 WHERE e.route_ordinal=s.route_ordinal AND e.deployment_id IS NULL) AS unattributed
+  FROM shared s GROUP BY s.route_ordinal
 )
-SELECT deployment_id::text AS deployment_id,
+SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
        sum(requests)::bigint AS requests, sum(errors)::bigint AS server_errors,
        min(latency_ms) FILTER (WHERE cumulative >= total * 0.95)::int AS p95_ms,
        shared_minutes,shared_from,shared_until,unattributed
-FROM ranked CROSS JOIN coverage
-GROUP BY deployment_id,shared_minutes,shared_from,shared_until,unattributed
+FROM ranked JOIN coverage USING (route_ordinal)
+GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,shared_from,shared_until,unattributed
 `
 
 type ReadRouteReleaseOverlapParams struct {
+	Methods     []string
+	Paths       []string
 	AccountID   pgtype.UUID
 	AppID       pgtype.UUID
 	BaselineID  pgtype.UUID
 	CandidateID pgtype.UUID
-	Method      string
-	Path        string
 	WindowFrom  pgtype.Timestamptz
 	WindowUntil pgtype.Timestamptz
 }
 
 type ReadRouteReleaseOverlapRow struct {
+	RouteOrdinal  int64
 	DeploymentID  string
 	Requests      int64
 	ServerErrors  int64
@@ -511,16 +516,17 @@ type ReadRouteReleaseOverlapRow struct {
 	Unattributed  bool
 }
 
-// Build the verdict from complete UTC minutes in which both cohorts had
-// attributed requests. The staged raw slice also detects unassigned traffic.
+// Each requested route has its own shared UTC minutes. Keep route identity
+// through the latency and coverage aggregates so unrelated traffic cannot
+// supply evidence for a budget.
 func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error) {
 	rows, err := db.Query(ctx, readRouteReleaseOverlap,
+		arg.Methods,
+		arg.Paths,
 		arg.AccountID,
 		arg.AppID,
 		arg.BaselineID,
 		arg.CandidateID,
-		arg.Method,
-		arg.Path,
 		arg.WindowFrom,
 		arg.WindowUntil,
 	)
@@ -532,6 +538,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 	for rows.Next() {
 		var i ReadRouteReleaseOverlapRow
 		if err := rows.Scan(
+			&i.RouteOrdinal,
 			&i.DeploymentID,
 			&i.Requests,
 			&i.ServerErrors,

@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression", "save-verdict")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "save-verdict", "budgeted")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}
@@ -26,18 +26,32 @@ func cmdRoutesCompare(args []string) int {
 	candidate := fs.String("candidate", "", "candidate deployment UUID")
 	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
 	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
+	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
-	if len(positional) != 1 || !validCLISlug(positional[0]) || method == "" || !strings.HasPrefix(path, "/") {
-		PrintUsage(osStderr, "usage: gregale api route compare APP --route 'GET /path' [--environment ENV | --scope default] [--baseline ID --candidate ID [--fail-on-regression] [--save-verdict]] [--since 24h] [--until RFC3339]", "cli")
+	if len(positional) != 1 || !validCLISlug(positional[0]) || (!*budgeted && (method == "" || !strings.HasPrefix(path, "/"))) {
+		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339]", "cli")
 		return 1
 	}
 	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
 		(opts.Environment != "" && !api.ValidProjectEnvironmentSlug(opts.Environment)) {
 		return printErr("Invalid route comparison scope", errors.New("use --environment with a registered environment slug or --scope default"))
+	}
+	if *budgeted {
+		if *route != "" || *saveVerdict {
+			return printErr("Invalid route release review", errors.New("--route and --save-verdict apply to single-route comparisons"))
+		}
+		if !canonicalRouteHealthID(*candidate) ||
+			(*baseline != "" && (!canonicalRouteHealthID(*baseline) || *baseline == *candidate)) ||
+			(opts.Scope == "" && opts.Environment == "") {
+			return printErr("Invalid route release review", errors.New("--budgeted needs --candidate and --environment or --scope default. Use --baseline to select a different release"))
+		}
+		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
+			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
+		}, *failOnRegression)
 	}
 	releaseMode := *baseline != "" || *candidate != ""
 	if *failOnRegression && !releaseMode {

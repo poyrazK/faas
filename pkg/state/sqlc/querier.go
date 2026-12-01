@@ -7667,8 +7667,9 @@ type Querier interface {
 	// rollback receipts also carry the operation's DB write time and an app-clock
 	// completion; both must describe the current activation of the target.
 	ReadRouteRegressionRollbackCutover(ctx context.Context, db DBTX, arg ReadRouteRegressionRollbackCutoverParams) (ReadRouteRegressionRollbackCutoverRow, error)
-	// Build the verdict from complete UTC minutes in which both cohorts had
-	// attributed requests. The staged raw slice also detects unassigned traffic.
+	// Each requested route has its own shared UTC minutes. Keep route identity
+	// through the latency and coverage aggregates so unrelated traffic cannot
+	// supply evidence for a budget.
 	ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error)
 	ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseVerdictSnapshotParams) (ReadRouteReleaseVerdictSnapshotRow, error)
 	ReadRouteSplit(ctx context.Context, db DBTX, arg ReadRouteSplitParams) (RouteSplit, error)

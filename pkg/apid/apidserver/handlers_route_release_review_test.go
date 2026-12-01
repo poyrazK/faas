@@ -1,0 +1,88 @@
+package apidserver
+
+import (
+	"context"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+type routeReviewTestStore struct {
+	routeReleaseTestStore
+	policy api.EnvironmentRouteBudgets
+	rows   []sqlc.ReadRouteReleaseOverlapRow
+	args   []sqlc.ReadRouteReleaseOverlapParams
+	reads  int
+}
+
+func (s *routeReviewTestStore) GetEnvironmentRouteBudgets(context.Context, string, string, string) (api.EnvironmentRouteBudgets, error) {
+	s.reads++
+	return s.policy, nil
+}
+
+func (s *routeReviewTestStore) ReadRouteReleaseOverlap(_ context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
+	s.args = append(s.args, arg)
+	return s.rows, nil
+}
+
+func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-3 * time.Minute), AsOf: now}
+	completeFrom := pgtype.Timestamptz{Time: window.From, Valid: true}
+	completeUntil := pgtype.Timestamptz{Time: window.From.Add(2 * time.Minute), Valid: true}
+	threshold := int64(500)
+	store := &routeReviewTestStore{
+		policy: api.EnvironmentRouteBudgets{AppID: testRouteEnvID, Scope: "staging", EnvironmentID: testRouteEnvID,
+			BudgetSource: "environment_policy", Config: api.RouteMonitorConfig{AppID: testRouteEnvID, Enabled: true, Revision: 17,
+				Routes: []api.RouteMonitorRoute{
+					{Method: "GET", Path: "/quiet", MaxP95MS: 150},
+					{Method: "GET", Path: "/orders", Max5xxRateBPS: &threshold},
+				}}},
+		rows: []sqlc.ReadRouteReleaseOverlapRow{
+			{RouteOrdinal: 2, DeploymentID: testRouteBaseline, Requests: 100, ServerErrors: 1, P95Ms: 80, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+			{RouteOrdinal: 2, DeploymentID: testRouteCandidate, Requests: 100, ServerErrors: 9, P95Ms: 110, SharedMinutes: 2, SharedFrom: completeFrom, SharedUntil: completeUntil},
+		},
+	}
+	s := &server{store: store}
+	input := api.RouteReleaseReview{AppID: testRouteEnvID, EnvironmentID: testRouteEnvID, Scope: "staging",
+		BaselineDeployment: testRouteBaseline, CandidateDeployment: testRouteCandidate}
+	out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+	if problem != nil || len(out.Routes) != 2 || out.Routes[0].Path != "/orders" || out.Routes[1].Path != "/quiet" {
+		t.Fatalf("unexpected route review: %+v %v", out, problem)
+	}
+	regressed, quiet := out.Routes[0].Verdict, out.Routes[1].Verdict
+	if regressed.Status != routeVerdictRegressed || regressed.BudgetRevision == nil || *regressed.BudgetRevision != 17 ||
+		regressed.CandidateRequests == nil || *regressed.CandidateRequests != 100 || quiet.Status != routeVerdictUnknown || quiet.CandidateRequests != nil {
+		t.Fatalf("route evidence mixed: %+v / %+v", regressed, quiet)
+	}
+	if errors, latency := out.Routes[0].ErrorRateDeltaPP, out.Routes[0].P95DeltaMS; errors == nil || *errors != 8 || latency == nil || *latency != 30 {
+		t.Fatalf("review should show both measured changes: %+v", out.Routes[0])
+	}
+	if store.reads != 1 || len(store.args) != 1 || !reflect.DeepEqual(store.args[0].Paths, []string{"/quiet", "/orders"}) {
+		t.Fatalf("expected one policy read and one batch: %d %+v", store.reads, store.args)
+	}
+	store.rows[0].RouteOrdinal, store.rows[1].RouteOrdinal = 1, 1
+	exact := s.routeReleaseVerdict(t.Context(), testRouteBaseline, window, api.RouteReleaseTraffic{
+		AppID: input.AppID, EnvironmentID: input.EnvironmentID, Scope: input.Scope, Method: "GET", Path: "/orders",
+	}, testRouteBaseline, testRouteCandidate, new(true))
+	if !reflect.DeepEqual(*exact, regressed) {
+		t.Fatalf("review verdict differs from the exact-route verdict: %+v / %+v", regressed, exact)
+	}
+}
+
+func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	completed := now.Add(-4 * time.Hour)
+	candidate := state.Deployment{RolloutCompletedAt: &completed}
+	request := httptest.NewRequest("GET", "/?since=1h", nil)
+	window, err := routeReleaseReviewWindow(request, candidate, now, 72*time.Hour)
+	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
+		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	}
+}

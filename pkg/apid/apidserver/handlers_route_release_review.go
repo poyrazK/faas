@@ -1,0 +1,213 @@
+package apidserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+func routeReleaseReviewQuery(raw, candidate string) (url.Values, string, *api.Problem) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return nil, "", api.ErrValidation("invalid route review query")
+	}
+	selector := url.Values{}
+	for key, values := range query {
+		if len(values) != 1 || values[0] == "" {
+			return nil, "", api.ErrValidation("each route review parameter must have one value")
+		}
+		switch key {
+		case "scope", "environment":
+			selector[key] = values
+		case "baseline", "since", "until":
+		default:
+			return nil, "", api.ErrValidation("unknown route review parameter")
+		}
+	}
+	baseline := query.Get("baseline")
+	if !canonicalReviewDeploymentID(candidate) || (baseline != "" && (!canonicalReviewDeploymentID(baseline) || baseline == candidate)) {
+		return nil, "", api.ErrValidation("select different releases by canonical deployment UUID")
+	}
+	return selector, baseline, nil
+}
+
+func canonicalReviewDeploymentID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed != uuid.Nil && parsed.String() == id
+}
+
+func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	limits := api.MustLimitsFor(acct.Plan)
+	if !limits.DebugTelemetryEnabled {
+		api.WriteProblem(w, api.ErrPlanFeatureGated("analytics", acct.Plan))
+		return
+	}
+	id := r.PathValue("id")
+	selector, baseline, problem := routeReleaseReviewQuery(r.URL.RawQuery, id)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	app, env, scope, _, problem := s.telemetryEnvironmentFor(w, r, acct, app, selector, true)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	candidate, err := s.store.DeploymentByID(r.Context(), id)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.ErrCapacity("release could not be read"))
+		return
+	}
+	if err != nil || candidate.AppID != app.ID || candidate.DeletedAt != nil {
+		s.notFound(w, "release not found")
+		return
+	}
+	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
+	window, err := routeReleaseReviewWindow(r, candidate, time.Now().UTC().Truncate(time.Microsecond), retention)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, app, env, scope, candidate, baseline, window)
+	if problem == nil {
+		problem = s.scopedTelemetryIdentity(r.Context(), acct, app, env)
+	}
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func routeReleaseReviewWindow(r *http.Request, candidate state.Deployment, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
+	query := r.URL.Query()
+	if !query.Has("until") && candidate.RolloutCompletedAt != nil && candidate.RolloutCompletedAt.Before(now) {
+		r = r.Clone(r.Context())
+		query.Set("until", candidate.RolloutCompletedAt.UTC().Format(time.RFC3339Nano))
+		r.URL.RawQuery = query.Encode()
+	}
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
+	return settleRouteTrafficWindow(window), err
+}
+
+func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string, candidate state.Deployment, baseline string, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+	out := api.RouteReleaseReview{AppID: app.ID, EnvironmentID: env.ID, Scope: scope, From: window.From, Until: window.Until,
+		CandidateDeployment: candidate.ID, Routes: []api.RouteReleaseReviewRow{}}
+	reader, ok := s.store.(routeReleaseReader)
+	if !ok {
+		return out, api.ErrCapacity("route release review is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+	defer cancel()
+	explicitBaseline := baseline != ""
+	if !explicitBaseline {
+		previous, problem := s.releaseDiffBase(ctx, app, candidate, "")
+		if problem != nil {
+			return out, problem
+		}
+		if previous != nil {
+			baseline = previous.ID
+		}
+	}
+	rows, err := loadRouteTrafficReleaseRows(ctx, reader, acct.ID, app.ID, env.ID, scope, baseline, candidate.ID, window.Until)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "route release history")
+	}
+	foundCandidate, foundBaseline := false, false
+	for _, row := range rows {
+		foundCandidate = foundCandidate || row.ID == candidate.ID
+		foundBaseline = foundBaseline || row.ID == baseline
+	}
+	if !foundCandidate || (explicitBaseline && !foundBaseline) {
+		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "Both releases must belong to the selected app and environment and have served traffic")
+	}
+	out.Releases = routeTrafficReleaseMarkers(rows)
+	if !foundBaseline {
+		out.Reason = "baseline_unavailable"
+		return out, nil
+	}
+	out.BaselineDeployment = baseline
+	return s.readBudgetedRouteReview(ctx, reader, acct.ID, out, window)
+}
+
+func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleaseReader, accountID string, out api.RouteReleaseReview, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+	policy, ok := s.readRouteReleaseBudget(ctx, accountID, out.AppID, out.Scope, out.EnvironmentID)
+	if !ok {
+		return out, api.ErrCapacity("route budgets could not be read")
+	}
+	var routes []api.RouteMonitorRoute
+	if policy.Config.Enabled {
+		for _, route := range policy.Config.Routes {
+			if routeReleaseBudgetHasSignal(route) {
+				routes = append(routes, route)
+			}
+		}
+	}
+	if len(routes) == 0 {
+		out.Reason = "budgets_unconfigured"
+		return out, nil
+	}
+	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, out.AppID, window)
+	complete, _ = coverageUnknownVerdict(complete, gaps)
+	rows, reason := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
+	for i, route := range routes {
+		verdict := releaseRouteVerdict(policy, route, rows[i], reason, out.BaselineDeployment, out.CandidateDeployment)
+		out.Routes = append(out.Routes, routeReleaseReviewRow(route, verdict, rows[i], out.BaselineDeployment))
+	}
+	sort.Slice(out.Routes, func(i, j int) bool {
+		a, b := out.Routes[i], out.Routes[j]
+		if first, second := routeReviewStatusRank(a.Verdict.Status), routeReviewStatusRank(b.Verdict.Status); first != second {
+			return first < second
+		}
+		if a.Method != b.Method {
+			return a.Method < b.Method
+		}
+		return a.Path < b.Path
+	})
+	return out, nil
+}
+
+func routeReleaseReviewRow(route api.RouteMonitorRoute, verdict api.RouteReleaseVerdict, rows []sqlc.ReadRouteReleaseOverlapRow, baselineID string) api.RouteReleaseReviewRow {
+	review := api.RouteReleaseReviewRow{Method: route.Method, Path: route.Path, Verdict: verdict}
+	if len(rows) != 2 || verdict.SharedMinutes < api.RouteHealthWindows || verdict.BaselineRequests == nil || verdict.CandidateRequests == nil {
+		return review
+	}
+	baseline, candidate := rows[0], rows[1]
+	if baseline.DeploymentID != baselineID {
+		baseline, candidate = candidate, baseline
+	}
+	requests := min(baseline.Requests, candidate.Requests)
+	if requests >= api.RouteHealthMinRequests {
+		left, right := routeReleaseSignalValues("server_error_rate_pct", baseline, candidate)
+		review.ErrorRateDeltaPP = new(right - left)
+	}
+	if requests >= api.RouteHealthMinLatencyRequests {
+		left, right := routeReleaseSignalValues("p95_ms", baseline, candidate)
+		review.P95DeltaMS = new(right - left)
+	}
+	return review
+}
+
+func routeReviewStatusRank(status string) int {
+	switch status {
+	case routeVerdictRegressed:
+		return 0
+	case routeVerdictUnknown:
+		return 1
+	default:
+		return 2
+	}
+}
