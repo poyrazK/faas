@@ -165,8 +165,9 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	// The seeded custom domains have no DNS. With apid's domain doctor on
-	// (its default), two probes 30 s apart revoke them as drifted and every
-	// request from then on is a 404, a third of a 90 s rate step.
+	// (its default), two probes 30 s apart revoke them as drifted within
+	// about a minute of apid starting, whatever the rate step length, and every request from then on is a 404 that never
+	// reaches the WAF. reportWAFLoad fails a rate step that sees one.
 	h := e2etest.StartWithEnv(t, pool, e2etest.APID|e2etest.Gatewayd, []string{"FAAS_DOMAIN_DOCTOR_ENABLED=false"})
 	releaseEdgeFeatures(t, pool)
 	bodies := os.Getenv("FAAS_E2E_WAF_LOAD_BODY") == "1"
@@ -491,6 +492,14 @@ func reportWAFLoad(t *testing.T, rate int, got *wafLoadResult, checks wafInlineS
 	}
 	if got.benignWarned > 0 {
 		t.Errorf("rate %d: %d benign requests warned", rate, got.benignWarned)
+	}
+	// Every seeded host routes for the whole run. A host answered unknown
+	// never reaches the WAF, so its requests skew the numbers above.
+	if n := got.statuses[http.StatusNotFound]; n > 0 {
+		t.Errorf("rate %d: %d requests answered 404, which never reached the WAF", rate, n)
+	}
+	if miss, shed := checks.unknownHost["remembered_miss"], checks.unknownHost["shed"]; miss > 0 || shed > 0 {
+		t.Errorf("rate %d: gatewayd answered seeded hosts as unknown (remembered_miss %.0f, shed %.0f)", rate, miss, shed)
 	}
 	if gate && rate <= wafGateMaxRate {
 		switch skippedFraction := skipped / math.Max(checked+skipped, 1); {
