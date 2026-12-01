@@ -84,6 +84,13 @@ func (d AppWebhookDataChange) Validate() error {
 			return fmt.Errorf("data_change.rules[%d].when %w", i, err)
 		}
 	}
+	encoded, err := json.Marshal(d)
+	if err != nil {
+		return fmt.Errorf("data_change cannot be encoded: %w", err)
+	}
+	if len(encoded) > AppWebhookDataChangeMaxBytes {
+		return fmt.Errorf("data_change is at most %d bytes of JSON, got %d; split the rules across webhooks", AppWebhookDataChangeMaxBytes, len(encoded))
+	}
 	return nil
 }
 

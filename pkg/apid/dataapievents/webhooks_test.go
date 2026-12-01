@@ -4,7 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -119,7 +126,7 @@ func TestHandlerRetriesAnEventWhoseDeliveriesFailed(t *testing.T) {
 		case "1":
 			return state.ErrAppWebhookDeliveryRecorded // a retry: already recorded
 		case "2":
-			return &state.AppWebhookOutboxFullError{Limit: 10, Observed: 10}
+			return errors.New("store blip")
 		}
 		return nil
 	}
@@ -128,8 +135,8 @@ func TestHandlerRetriesAnEventWhoseDeliveriesFailed(t *testing.T) {
 	if out.Results[0].Status != "accepted" || out.Results[0].Retryable {
 		t.Fatalf("an already recorded delivery is not a failure: %+v", out.Results[0])
 	}
-	if !out.Results[1].Retryable || out.Results[1].Problem == nil || out.Results[1].Problem.Code != api.CodeWebhookOutboxFull {
-		t.Fatalf("a full outbox must be retried: %+v", out.Results[1])
+	if !out.Results[1].Retryable || out.Results[1].Problem == nil || out.Results[1].Problem.Code != api.CodeCapacity {
+		t.Fatalf("a store failure must be retried: %+v", out.Results[1])
 	}
 	if out.Results[2].Status == "accepted" || !out.Results[2].Retryable || len(f.publisher.events) != 2 {
 		t.Fatalf("events after a retryable one are not attempted: %+v, published %d", out.Results[2], len(f.publisher.events))
@@ -152,5 +159,52 @@ func TestHandlerPublishesWithoutChangeWebhooks(t *testing.T) {
 	out := decode(t, f.serve(f.token(t, workloadidentity.DataAPIEventsAudience), batch(t, event(1))))
 	if out.Results[0].Status != "accepted" || len(hooks.deliveries) != 0 {
 		t.Fatalf("result %+v deliveries %d", out.Results[0], len(hooks.deliveries))
+	}
+}
+
+// A full outbox can last as long as a receiver is down, so it skips that
+// webhook's delivery, counted, and the app's later changes still publish.
+func TestHandlerSkipsADeliveryAFullOutboxRefuses(t *testing.T) {
+	f := newFixture(t)
+	hooks := &fakeWebhooks{hooks: []state.AppWebhook{changeHook("h", api.AppWebhookDataChangeRule{Table: "api.orders"})}}
+	hooks.recordErr = func(d state.AppWebhookDelivery) error {
+		if strings.HasSuffix(d.SourceEventID, "1") {
+			return &state.AppWebhookOutboxFullError{Limit: 10, Observed: 10}
+		}
+		return nil
+	}
+	registry := prometheus.NewRegistry()
+	f.handler.Webhooks, f.handler.Metrics = hooks, NewMetrics(registry, "faas")
+	f.handler.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	out := decode(t, f.serve(f.token(t, workloadidentity.DataAPIEventsAudience), batch(t, event(1), event(2))))
+	for i, r := range out.Results {
+		if r.Status != "accepted" || r.Retryable {
+			t.Fatalf("result %d %+v", i, r)
+		}
+	}
+	if len(f.publisher.events) != 2 || len(hooks.deliveries) != 1 {
+		t.Fatalf("published %d delivered %d", len(f.publisher.events), len(hooks.deliveries))
+	}
+	if got := testutil.ToFloat64(f.handler.Metrics.dropped.WithLabelValues("outbox_full")); got != 1 {
+		t.Fatalf("dropped = %v", got)
+	}
+}
+
+// A republished change reaches only webhooks that existed when it happened.
+func TestHandlerSkipsWebhooksNewerThanARepublishedChange(t *testing.T) {
+	f := newFixture(t)
+	changed := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	older := changeHook("older", api.AppWebhookDataChangeRule{Table: "api.orders"})
+	older.CreatedAt = changed.Add(-time.Hour)
+	newer := changeHook("newer", api.AppWebhookDataChangeRule{Table: "api.orders"})
+	newer.CreatedAt = changed.Add(time.Hour)
+	hooks := &fakeWebhooks{hooks: []state.AppWebhook{older, newer}}
+	f.handler.Webhooks = hooks
+	f.publisher.outcome = func(int) api.PublishEventBatchResult { return api.PublishEventBatchResult{Status: "duplicate"} }
+	e := event(1)
+	e.Time = &changed
+	decode(t, f.serve(f.token(t, workloadidentity.DataAPIEventsAudience), batch(t, e)))
+	if len(hooks.deliveries) != 1 || hooks.deliveries[0].WebhookID != "older" {
+		t.Fatalf("deliveries %+v", hooks.deliveries)
 	}
 }

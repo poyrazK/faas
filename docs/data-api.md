@@ -1785,7 +1785,8 @@ inserts and deletes are not affected. The first time a URL is used, Gregale
 creates a webhook on the Data API app for row changes only and prints its
 signing secret once; later commands with the same URL add a rule to that
 webhook (a rule for the same table replaces the old one). A webhook holds up
-to 16 rules.
+to 16 rules, at most 8 KiB of JSON in all; split larger filters across
+webhooks.
 
 To send only some rows, add `--where COL=VALUE` (repeatable, up to 8
 columns). A change matches when every named column equals the value: the new
@@ -2115,7 +2116,9 @@ await db.rpc('history_undo_request', { job: 'cleanup' })
   or delete, and the caller must be able to read the entry (a deleted row's
   entries: server keys and jobs). The CLI runs through the MCP data tools as
   their subject, with writes on (`--mcp on` without `--mcp-read-only`);
-  agents use `gregale_restore_data_history`, which a person approves.
+  agents use `gregale_restore_data_history`, which a person approves. A dry
+  run applies the change and rolls it back, so it needs the same writes and
+  approval.
 - **It is a change too.** A restore is recorded like any other change, with
   its actor and `restored_from` naming the entry it put back, so it can be
   undone the same way.

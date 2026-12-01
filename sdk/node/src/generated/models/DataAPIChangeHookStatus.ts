@@ -7,7 +7,7 @@
  */
 export type DataAPIChangeHookStatus = {
   /**
-   * When the platform received the embedding report.
+   * When the platform received the report.
    */
   reported_at: string;
   /**

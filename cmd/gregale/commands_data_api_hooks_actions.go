@@ -195,6 +195,11 @@ func dataAPIHooksOn(ctx context.Context, client *api.Client, slug, target, secre
 		if len(existing.EventFilter) == 0 {
 			return receipt, fmt.Errorf("webhook %s receives every standard event; choose another URL, or list its events with `gregale webhook update --app %s --event ... %s` first", existing.ID, slug, existing.ID)
 		}
+		// The rule joins the webhook already signing with its own secret; a
+		// new --secret would be silently ignored and fail verification.
+		if secret != "" {
+			return receipt, fmt.Errorf("webhook %s already sends to this URL with its own secret; drop --secret to add the rule, or change the secret with `gregale webhook secret rotate --app %s --secret ... %s`", existing.ID, slug, existing.ID)
+		}
 		rules := []api.AppWebhookDataChangeRule{rule}
 		if existing.DataChange != nil {
 			rules = slices.DeleteFunc(slices.Clone(existing.DataChange.Rules), func(r api.AppWebhookDataChangeRule) bool { return r.Table == rule.Table })

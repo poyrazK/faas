@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -42,7 +43,17 @@ type Handler struct {
 	// Webhooks, when set, also enqueues each published change for the
 	// app's webhooks whose data_change rules match it (ADR-20261129210000).
 	Webhooks Webhooks
-	Now      func() time.Time
+	// Metrics and Log record webhook deliveries a full outbox skipped.
+	Metrics *Metrics
+	Log     *slog.Logger
+	Now     func() time.Time
+}
+
+func (h Handler) log() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -89,8 +100,9 @@ func (h Handler) workload(r *http.Request) (state.Account, state.App, error) {
 
 // publish publishes events in order. It stops at the first event that may
 // succeed later, so the runtime retries it before anything recorded after it.
-// A published event whose webhook deliveries cannot all be recorded is such
-// an event: its retry republishes as a duplicate and records what is missing.
+// A published event whose webhook deliveries cannot all be recorded for a
+// passing reason is such an event: its retry republishes as a duplicate and
+// records what is missing. A full outbox is not passing; enqueue skips it.
 func (h Handler) publish(ctx context.Context, acct state.Account, appID string, events []api.DataAPIChangeEvent) []api.PublishEventBatchResult {
 	results := make([]api.PublishEventBatchResult, len(events))
 	stopped, accepted := false, false
@@ -107,7 +119,7 @@ func (h Handler) publish(ctx context.Context, acct state.Account, appID string, 
 				Key: api.DataAPIChangeEventKeyPrefix + event.ID, Type: event.Type, Time: event.Time, Data: event.Data, SchemaVersion: event.SchemaVersion})
 			accepted = accepted || results[i].Status == "accepted"
 			if results[i].Status == "accepted" || results[i].Status == "duplicate" {
-				if err := hooks.enqueue(ctx, h, event); err != nil {
+				if err := hooks.enqueue(ctx, h, event, results[i].Status == "duplicate"); err != nil {
 					results[i] = webhookRetryable(err)
 				}
 			}

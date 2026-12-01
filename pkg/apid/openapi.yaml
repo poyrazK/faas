@@ -104007,7 +104007,7 @@ components:
       additionalProperties: false
       required: [reported_at, pending, failed, publishing]
       properties:
-        reported_at: { type: string, format: date-time, description: When the platform received the embedding report. }
+        reported_at: { type: string, format: date-time, description: When the platform received the report. }
         pending: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Recorded changes waiting to publish. }
         failed: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Changes the platform rejected, kept until retried or discarded in SQL.' }
         oldest_pending_at: { type: string, format: date-time, description: When the oldest waiting change was recorded. }

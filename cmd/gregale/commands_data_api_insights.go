@@ -42,10 +42,10 @@ func (f dataAPIInsightsFlags) alerting() bool { return f.alertOver != "" || f.al
 func parseDataAPIInsightsFlags(args []string) (string, dataAPIInsightsFlags, bool) {
 	var f dataAPIInsightsFlags
 	fs := newFlagSet("data-api insights", flag.ContinueOnError)
-	fs.StringVar(&f.since, "since", "24h", "lookback such as 1h or 24h, or an RFC3339 time")
+	fs.StringVar(&f.since, "since", "24h", "lookback such as 1h or 24h, or an RFC3339 time") // api.DataAPIInsightsDefaultLookback
 	fs.StringVar(&f.sort, "sort", dataapiinsights.SortTime, "time (total database time), p95 or requests")
-	fs.IntVar(&f.limit, "limit", 10, "shapes to show, 1 to 100")
-	fs.Float64Var(&f.minMS, "min-ms", 20, "p95 in milliseconds below which a shape gets no index advice")
+	fs.IntVar(&f.limit, "limit", api.DataAPIInsightsDefaultShapes, fmt.Sprintf("shapes to show, 1 to %d", api.DataAPIInsightsMaxShapes))
+	fs.Float64Var(&f.minMS, "min-ms", api.DataAPIInsightsDefaultMinMS, "p95 in milliseconds below which a shape gets no index advice")
 	fs.BoolVar(&f.compare, "compare-deploy", false, "compare each shape with the deployment before the live one")
 	fs.StringVar(&f.writeMigration, "write-migration", "", "write the advised index for the shape with this id prefix as a migration")
 	fs.StringVar(&f.migrations, "migrations", dataAPIDefaultMigrationsDir, "migration directory whose sql/ receives the file")
@@ -58,7 +58,7 @@ func parseDataAPIInsightsFlags(args []string) (string, dataAPIInsightsFlags, boo
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) {
 		return "", f, false
 	}
-	ok := f.limit >= 1 && f.limit <= 100 && f.minMS >= 0 && dataAPIDiagnosticAllowed(f.sort, dataapiinsights.SortTime, dataapiinsights.SortP95, dataapiinsights.SortRequests) &&
+	ok := f.limit >= 1 && f.limit <= api.DataAPIInsightsMaxShapes && f.minMS >= 0 && dataAPIDiagnosticAllowed(f.sort, dataapiinsights.SortTime, dataapiinsights.SortP95, dataapiinsights.SortRequests) &&
 		(f.alertOver == "" || !f.alertOff) && (!f.alerting() || (f.writeMigration == "" && !f.compare)) && (f.alertOver == "" || f.alertChannels != "") &&
 		f.alertCount >= 1 && f.alertCount <= 100000 && dataAPIDiagnosticAllowed(f.alertWindow, api.LogSearchAlertWindowSpecs...)
 	return fs.Arg(0), f, ok

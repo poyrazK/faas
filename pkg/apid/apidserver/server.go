@@ -44,6 +44,7 @@ import (
 	repairapi "github.com/onebox-faas/faas/pkg/apid/datarepair"
 	"github.com/onebox-faas/faas/pkg/apid/docsassets"
 	"github.com/onebox-faas/faas/pkg/apid/domainverify"
+	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
 	"github.com/onebox-faas/faas/pkg/apid/durable"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	hostingapi "github.com/onebox-faas/faas/pkg/apid/hosting"
@@ -640,6 +641,8 @@ type server struct {
 	devLoopMetrics     *devloop.Metrics
 	// releaseMetrics instruments the release guards; nil records nothing.
 	releaseMetrics *releasemetrics.Metrics
+	// dataAPIEventMetrics counts data-change webhook deliveries a full outbox skipped.
+	dataAPIEventMetrics *dataapievents.Metrics
 	// promqlClient is the Prometheus HTTP client shared by the
 	// statusCache and the per-app metrics endpoint (issue #273 /
 	// ADR-042). Owned here so the GET /v1/apps/{slug}/metrics handler
@@ -1020,6 +1023,9 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 		s.releaseMetrics = nil
 	} else if s.releaseMetrics.Registry() != ops.Registry() {
 		s.releaseMetrics = releasemetrics.New(ops.Registry())
+	}
+	if ops != nil && s.dataAPIEventMetrics.Registry() != ops.Registry() {
+		s.dataAPIEventMetrics = dataapievents.NewMetrics(ops.Registry(), ops.MetricPrefix())
 	}
 	if ops != nil && (s.durable.Metrics == nil || s.durable.Metrics.Registry() != ops.Registry()) {
 		s.durable.Metrics = durable.NewMetrics(ops.Registry(), ops.MetricPrefix())

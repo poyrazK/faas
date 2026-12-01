@@ -255,7 +255,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if err != nil {
 		return printErr("Invalid flags", err)
 	}
-	if *migrations == "" && singleApp && dataAPILocalMigrationsDir() {
+	if *migrations == "" && singleApp && dataAPILocalMigrationsDir(fs.Arg(0)) {
 		*migrations = dataAPIDefaultMigrationsDir
 	}
 	if *migrations != "" {

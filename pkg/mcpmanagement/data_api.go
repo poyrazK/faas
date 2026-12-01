@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/url"
 	"sort"
@@ -78,7 +79,7 @@ func registerDataAPI(s *mcp.Server, m *management) {
 		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. A person approves each write first. Row-level security applies.", false, m.updateData)
 		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. A person approves each delete first. Row-level security applies.", false, m.deleteData)
 		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. A person approves each call first. Row-level security applies.", false, m.callDataWriteFunction)
-		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A person approves each call. Row-level security applies.", false, m.restoreDataHistory)
+		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A dry run applies the change and rolls it back, so it is a write too: a person approves every call, dry run or not, and it needs MCP data tools with writes on (not --mcp-read-only). Row-level security applies.", false, m.restoreDataHistory)
 	}
 }
 
@@ -329,17 +330,17 @@ func (m *management) getDataInsights(ctx context.Context, a dataInsightsArgs) (a
 func insightsOptions(a dataInsightsArgs, now time.Time) (dataapiinsights.Options, error) {
 	opts := dataapiinsights.Options{Sort: a.Sort, Limit: a.Limit, MinMS: a.MinMS}
 	if opts.Limit == 0 {
-		opts.Limit = 10
+		opts.Limit = api.DataAPIInsightsDefaultShapes
 	}
 	if opts.MinMS == 0 {
-		opts.MinMS = 20
+		opts.MinMS = api.DataAPIInsightsDefaultMinMS
 	}
-	if opts.Limit < 1 || opts.Limit > 50 || opts.MinMS < 0 || (a.Sort != "" && a.Sort != dataapiinsights.SortTime && a.Sort != dataapiinsights.SortP95 && a.Sort != dataapiinsights.SortRequests) {
-		return opts, invalid("invalid_argument", "limit is 1 to 50, min_ms at least 0, sort time, p95 or requests")
+	if opts.Limit < 1 || opts.Limit > api.DataAPIInsightsMCPMaxShapes || opts.MinMS < 0 || (a.Sort != "" && a.Sort != dataapiinsights.SortTime && a.Sort != dataapiinsights.SortP95 && a.Sort != dataapiinsights.SortRequests) {
+		return opts, invalid("invalid_argument", fmt.Sprintf("limit is 1 to %d, min_ms at least 0, sort time, p95 or requests", api.DataAPIInsightsMCPMaxShapes))
 	}
 	raw := a.Since
 	if raw == "" {
-		raw = "24h"
+		raw = api.DataAPIInsightsDefaultLookback.String()
 	}
 	if at, err := time.Parse(time.RFC3339Nano, raw); err == nil {
 		opts.Since = at.UTC().Format(time.RFC3339Nano)
@@ -351,7 +352,7 @@ func insightsOptions(a dataInsightsArgs, now time.Time) (dataapiinsights.Options
 		}
 	}
 	d, err := time.ParseDuration(raw)
-	if err != nil || d < time.Minute || d > 7*24*time.Hour {
+	if err != nil || d < api.DataAPIInsightsMinLookback || d > api.DataAPIInsightsMaxLookback {
 		return opts, invalid("invalid_argument", "since must be a lookback from 1m to 7d, such as 24h, or an RFC3339 time")
 	}
 	opts.Since = now.Add(-d).UTC().Format(time.RFC3339Nano)

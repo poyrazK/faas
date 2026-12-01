@@ -376,7 +376,8 @@ func TestDataAPIRuntimeBounds(t *testing.T) {
 		"embedTargetsRefreshMs": int(api.DataAPIEmbedTargetsRefresh.Milliseconds()), "embedQueryCacheEntries": api.DataAPIEmbedQueryCacheEntries, "embedQueryCacheMs": int(api.DataAPIEmbedQueryCacheTTL.Milliseconds()),
 		"embedReportIntervalMs": int(api.DataAPIEmbeddingReportInterval.Milliseconds()), "embedReportHeartbeatMs": int(api.DataAPIEmbeddingReportHeartbeat.Milliseconds()),
 		"embedReportBytes": api.DataAPIEmbeddingReportMaxBytes, "embedReportTables": api.DataAPIEmbeddingReportTablesMax,
-		"jobDefinitionBytes": api.DataAPIJobDefinitionMaxBytes, "jobArgsBytes": api.DataAPIJobArgsMaxBytes, "jobResultBytes": api.DataAPIJobResultMaxBytes} {
+		"jobDefinitionBytes": api.DataAPIJobDefinitionMaxBytes, "jobArgsBytes": api.DataAPIJobArgsMaxBytes, "jobResultBytes": api.DataAPIJobResultMaxBytes,
+		"indexesMaxTables": api.DataAPIIndexesMaxTables} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}

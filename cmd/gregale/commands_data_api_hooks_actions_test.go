@@ -118,6 +118,12 @@ func TestDataAPIHooksOnAddsARuleToTheWebhookForTheURL(t *testing.T) {
 	if !slices.Equal(*update.EventFilter, []string{"deployment.live", api.DataAPIChangeWebhookEvent}) {
 		t.Fatalf("filter %v", *update.EventFilter)
 	}
+	// A new --secret for an existing webhook would be ignored, so it is refused.
+	delete(fake.updates, "h1")
+	_, err = main.DataAPIHooksOn(context.Background(), client, "shop-data", "https://example.com/hook", "new-secret", api.AppWebhookDataChangeRule{Table: "api.users"})
+	if err == nil || !strings.Contains(err.Error(), "secret rotate") || len(fake.updates) != 0 {
+		t.Fatalf("--secret on an existing webhook: %v updates %d", err, len(fake.updates))
+	}
 }
 
 func TestDataAPIHooksOnRefusesAWebhookOfEveryStandardEvent(t *testing.T) {

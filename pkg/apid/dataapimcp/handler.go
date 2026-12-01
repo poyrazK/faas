@@ -23,13 +23,6 @@ import (
 	keystore "github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
 
-// defaultRows bounds a select that names no limit; maxRows is the most a
-// select may ask for, the Data API's own row cap.
-const (
-	defaultRows = 100
-	maxRows     = 1000
-)
-
 // KeyStore keeps the sealed keys.
 type KeyStore interface {
 	Put(ctx context.Context, accountID, appID string, key keystore.Key) error
@@ -86,7 +79,7 @@ func (h Handler) Enable(w http.ResponseWriter, r *http.Request, acct state.Accou
 		return
 	}
 	var req api.DataAPIMCPSettingsRequest
-	if !httpkit.DecodeJSONLimit(w, r, &req, 4<<10) {
+	if !httpkit.DecodeJSONLimit(w, r, &req, api.DataAPIMCPEnvelopeBytes) {
 		return
 	}
 	if err := req.Validate(); err != nil {
@@ -130,7 +123,7 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	var req api.DataAPIMCPRequest
-	if !httpkit.DecodeJSONLimit(w, r, &req, api.DataAPIMCPBodyMaxBytes+api.DataAPIMCPQueryMaxBytes+4<<10) {
+	if !httpkit.DecodeJSONLimit(w, r, &req, api.DataAPIMCPBodyMaxBytes+api.DataAPIMCPQueryMaxBytes+api.DataAPIMCPEnvelopeBytes) {
 		return
 	}
 	query, err := req.Validate(route)
@@ -171,12 +164,12 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 func boundRows(w http.ResponseWriter, query map[string][]string) bool {
 	values := query["limit"]
 	if len(values) == 0 {
-		query["limit"] = []string{strconv.Itoa(defaultRows)}
+		query["limit"] = []string{strconv.Itoa(api.DataAPIMCPDefaultRows)}
 		return true
 	}
 	n, err := strconv.Atoi(values[0])
-	if len(values) != 1 || err != nil || n < 1 || n > maxRows {
-		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("limit must be one number from 1 to %d", maxRows)))
+	if len(values) != 1 || err != nil || n < 1 || n > api.DataAPIMCPMaxRows {
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("limit must be one number from 1 to %d", api.DataAPIMCPMaxRows)))
 		return false
 	}
 	return true

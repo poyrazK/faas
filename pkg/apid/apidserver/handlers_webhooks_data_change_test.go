@@ -110,4 +110,8 @@ func TestAppWebhookDataChangeTestDelivery(t *testing.T) {
 			t.Fatalf("%s: %d %s", tc.name, r.Code, r.Body)
 		}
 	}
+	// The body is optional (openapi.yaml): no body tests the first rule.
+	if r := e.Do(t, http.MethodPost, path(hook.ID), nil, nil); r.Code != http.StatusAccepted {
+		t.Fatalf("no body: %d %s", r.Code, r.Body)
+	}
 }

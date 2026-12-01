@@ -17,6 +17,16 @@ func TestAppWebhookDataChangeValidate(t *testing.T) {
 	for range api.AppWebhookDataChangeRulesMax + 1 {
 		many.Rules = append(many.Rules, api.AppWebhookDataChangeRule{Table: "api.orders"})
 	}
+	// Every field within its own bound, the whole filter over the byte cap the
+	// database CHECK would otherwise refuse with an outage-looking error.
+	large := api.AppWebhookDataChange{}
+	for range api.AppWebhookDataChangeRulesMax {
+		when := map[string]json.RawMessage{}
+		for c := range api.AppWebhookDataChangeWhenMax {
+			when[string(rune('a'+c))] = json.RawMessage(`"` + strings.Repeat("x", api.AppWebhookDataChangeWhenValueMaxBytes-2) + `"`)
+		}
+		large.Rules = append(large.Rules, api.AppWebhookDataChangeRule{Table: "api.orders", When: when})
+	}
 	columns := make([]string, api.AppWebhookDataChangeColumnsMax+1)
 	for i := range columns {
 		columns[i] = "c" + strings.Repeat("x", i)
@@ -45,6 +55,7 @@ func TestAppWebhookDataChangeValidate(t *testing.T) {
 		{"when a bad column", whenRule(map[string]string{"a b": `1`}), "invalid column"},
 		{"when too many", whenRule(map[string]string{"a": `1`, "b": `1`, "c": `1`, "d": `1`, "e": `1`, "f": `1`, "g": `1`, "h": `1`, "i": `1`}), "at most 8 columns"},
 		{"when too long", whenRule(map[string]string{"a": `"` + strings.Repeat("x", 300) + `"`}), "at most 256 bytes"},
+		{"a filter over its byte cap", large, "at most 8192 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.in.Validate()

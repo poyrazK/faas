@@ -67,6 +67,7 @@ export function createJobs(config, { upstreamPort, now = Date.now, monotonic = (
   async function run(parsed, requestId = null) {
     const job = config.jobs.get(parsed.name)
     if (!job) return { status: 404, body: { code: 'data_api_job_unknown', detail: `no job ${parsed.name}; add it with gregale data-api cron add` } }
+    if (job.invalid) return { status: 422, body: { code: 'data_api_job_invalid', detail: `${job.invalid}; fix it with gregale data-api cron add or remove it with gregale data-api cron remove` } }
     const fn = `${job.schema}.${job.function}`
     if (parsed.call !== fn || (parsed.as ?? null) !== job.subject) {
       return { status: 409, body: { code: 'data_api_job_mismatch', detail: `the cron path does not match job ${job.name}; rerun gregale data-api cron add` } }

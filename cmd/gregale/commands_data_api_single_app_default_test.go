@@ -27,19 +27,25 @@ func TestDataAPICreateRejectsContradictoryMigrationFlags(t *testing.T) {
 	}
 }
 
-// deploy, run from a directory holding migrations/, ships them only to a
-// single-app API (one holding the migration credential) and never with
-// --runtime-only.
+// deploy, run from a directory holding Gregale migrations/, ships them only
+// to a single-app API (one holding the migration credential) and never with
+// --runtime-only. Another service's migrations/ (no release.mjs) or a
+// data-api.json naming another app is not this API's.
 func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		migrationBind bool
 		args          []string
+		noRelease     bool
+		project       string
 		want          bool
 	}{
 		{name: "single-app", migrationBind: true, want: true},
 		{name: "two-app", migrationBind: false, want: false},
 		{name: "runtime-only", migrationBind: true, args: []string{"--runtime-only"}, want: false},
+		{name: "another service's migrations", migrationBind: true, noRelease: true, want: false},
+		{name: "this app's project", migrationBind: true, project: `{"migrate":{"command":["gregale","data-api","deploy","notes-data"]}}`, want: true},
+		{name: "another app's project", migrationBind: true, project: `{"migrate":{"command":["gregale","data-api","deploy","billing-data"]}}`, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetJSONOut(t)
@@ -51,8 +57,15 @@ func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(dir, "migrations", "sql"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for name, body := range map[string]string{"release.mjs": "// release\n", "sql/0001_init.sql": "SELECT 1;\n"} {
-				if err := os.WriteFile(filepath.Join(dir, "migrations", name), []byte(body), 0o644); err != nil {
+			files := map[string]string{"migrations/release.mjs": "// release\n", "migrations/sql/0001_init.sql": "SELECT 1;\n"}
+			if tc.noRelease {
+				delete(files, "migrations/release.mjs")
+			}
+			if tc.project != "" {
+				files["data-api.json"] = tc.project
+			}
+			for name, body := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -90,7 +103,7 @@ func TestDataAPIDeployShipsLocalMigrationsToSingleAppAPIs(t *testing.T) {
 			if code := cmdDataAPI(append([]string{"deploy", "notes-data"}, tc.args...)); code != 0 {
 				t.Fatal("deploy failed", code)
 			}
-			_, shipped := uploaded["data-api/migrations/release.mjs"]
+			_, shipped := uploaded["data-api/migrations/sql/0001_init.sql"]
 			if shipped != tc.want {
 				t.Fatalf("migrations shipped=%v want %v (files %d)", shipped, tc.want, len(uploaded))
 			}

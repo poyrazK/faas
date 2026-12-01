@@ -35,7 +35,10 @@ test('job definitions are owner secrets naming an exposed schema function', () =
     [job({ function: 'api.cleanup', args: { blob: 'x'.repeat(limits.jobArgsBytes) } }), 'args'],
     [job({ function: 'api.cleanup', subject: '' }), 'subject'],
     [job({ function: 'api.cleanup', subject: 'a\nb' }), 'subject'],
-  ]) assert.throws(() => jobsConfig({ DATA_API_JOB_X: definition }, ['api']), new RegExp(why), definition)
+  ]) assert.match(jobsConfig({ DATA_API_JOB_X: definition }, ['api']).get('x').invalid, new RegExp(why), definition)
+  // A stale job does not keep the API from starting.
+  const started = runtimeConfig({ ...baseEnv, DATA_API_SCHEMAS: 'api', DATA_API_JOB_OLD: job({ function: 'reports.nightly' }) })
+  assert.match(started.jobs.get('old').invalid, /schema reports, which the API does not expose/)
   assert.equal(runtimeConfig({ ...baseEnv, DATA_API_SCHEMAS: 'api', DATA_API_JOB_CLEANUP: job({ function: 'api.cleanup_sessions' }) }).jobs.size, 1)
 })
 
@@ -70,7 +73,8 @@ test('a platform cron runs the defined function as the cron identity', async t =
     DATA_API_JOB_CLEANUP: job({ function: 'api.cleanup_sessions', args: { days: 30 } }),
     DATA_API_JOB_DIGEST: job({ function: 'api.cleanup_sessions', subject: 'svc-digest' }),
     DATA_API_JOB_BROKEN: job({ function: 'api.broken' }),
-    DATA_API_JOB_HIDDEN: job({ function: 'api.internal_only' }) })
+    DATA_API_JOB_HIDDEN: job({ function: 'api.internal_only' }),
+    DATA_API_JOB_STALE: job({ function: 'reports.nightly' }) })
   config.functions = [{ schema: 'api', name: 'cleanup_sessions' }, { schema: 'api', name: 'broken' }]
   const logs = []
   const server = createServer(config, async () => { throw Error() }, upstream.address().port, 3001, record => logs.push(record))
@@ -104,6 +108,7 @@ test('a platform cron runs the defined function as the cron identity', async t =
     ['/__gregale/jobs/cleanup?call=api.other', 409, 'data_api_job_mismatch'],
     ['/__gregale/jobs/missing?call=api.cleanup_sessions', 404, 'data_api_job_unknown'],
     ['/__gregale/jobs/hidden?call=api.internal_only', 404, 'data_api_job_function_unknown'],
+    ['/__gregale/jobs/stale?call=reports.nightly', 422, 'data_api_job_invalid'],
   ]) {
     const answer = await fire(path)
     assert.equal(answer.status, status, path)

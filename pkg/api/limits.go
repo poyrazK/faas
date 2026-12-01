@@ -18480,6 +18480,10 @@ const (
 	// columns, each with a JSON scalar of at most this many bytes.
 	AppWebhookDataChangeWhenMax           = 8
 	AppWebhookDataChangeWhenValueMaxBytes = 256
+	// The whole filter, as compact JSON, is at most this many bytes. The
+	// migration's CHECK allows 16 KiB of jsonb text, which prints a space
+	// after every ':' and ',', so twice this always fits.
+	AppWebhookDataChangeMaxBytes = 8 << 10
 	// The runtime rereads its access gate (which relations are row-secured,
 	// whether public reads and RPCs are still safe) at most this often while
 	// it serves, and after every snapshot restore (ADR 20261026140223
@@ -18584,6 +18588,24 @@ const (
 	DataAPIMCPTimeout          = 20 * time.Second
 	DataAPIMCPSubjectMaxBytes  = 255
 	DataAPIMCPKeyMaxBytes      = 256
+	// A select that names no limit gets DataAPIMCPDefaultRows; one may ask
+	// for at most DataAPIMCPMaxRows, the Data API's own row cap. A request
+	// envelope adds at most DataAPIMCPEnvelopeBytes to its query and body.
+	DataAPIMCPDefaultRows   = 100
+	DataAPIMCPMaxRows       = 1000
+	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Query insights (ADR-20261130200000): shapes shown by default and at
+	// most (the MCP tool returns fewer than the CLI), the p95 below which a
+	// shape gets no index advice, and the lookback window. The runtime lists
+	// at most DataAPIIndexesMaxTables tables in its index inventory.
+	DataAPIInsightsDefaultShapes   = 10
+	DataAPIInsightsMaxShapes       = 100
+	DataAPIInsightsMCPMaxShapes    = 50
+	DataAPIInsightsDefaultMinMS    = 20
+	DataAPIInsightsDefaultLookback = 24 * time.Hour
+	DataAPIInsightsMinLookback     = time.Minute
+	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
+	DataAPIIndexesMaxTables        = 500
 
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000

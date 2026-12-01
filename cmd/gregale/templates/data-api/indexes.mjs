@@ -7,7 +7,7 @@ import { limits } from './config.mjs'
 // method, uniqueness, whether an index is partial, and the planner's row
 // estimate and on-disk size. Never predicates, expressions or data.
 export const indexesPath = '/__gregale/indexes'
-const maxTables = 500
+const maxTables = limits.indexesMaxTables
 
 export async function readIndexes(connection, snapshot) {
   const exposed = new Set((snapshot?.tables ?? []).map(table => `${table.schema}.${table.name}`))

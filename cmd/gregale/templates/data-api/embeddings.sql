@@ -124,7 +124,6 @@ BEGIN
   RETURNING j.*;
 END
 $$;
-GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_claim(text, integer, integer) TO PUBLIC;
 
 -- gregale_embed_source returns the text of claimed rows, joined from their
 -- source columns. It reads past the table's row-level security (it runs as
@@ -164,7 +163,6 @@ BEGIN
   END LOOP;
 END
 $$;
-GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_source(text, bigint[]) TO PUBLIC;
 
 -- gregale_embed_store writes vectors for claimed rows whose text did not
 -- change since the claim, and removes their queue entries; a null embedding
@@ -214,7 +212,6 @@ BEGIN
   RETURN stored;
 END
 $$;
-GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_store(text, jsonb) TO PUBLIC;
 
 -- gregale_embed_settle removes queue entries for rows that are gone, marks
 -- permanently refused ones failed, and returns the rest of the claim to wait
@@ -243,7 +240,6 @@ BEGIN
    WHERE claimed_by = relay;
 END
 $$;
-GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_settle(text, bigint[], jsonb, integer) TO PUBLIC;
 
 -- gregale_embed_status counts queued and failed rows for `search status`.
 CREATE OR REPLACE FUNCTION {{schema}}.gregale_embed_status()
@@ -262,7 +258,43 @@ BEGIN
     FROM {{schema}}.gregale_embed_targets t), '[]'::jsonb));
 END
 $$;
-GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_status() TO PUBLIC;
+
+-- The embedder's functions run only as the Data API's own login role. Their
+-- claim check reads request.jwt.claims, which any SQL session can set for
+-- itself, and source and store read and write past row-level security; so
+-- EXECUTE goes to that one role, not PUBLIC. The role is, in order: the one
+-- named by gregale.data_api_role (SET LOCAL before this migration), the
+-- data_api role paired with this migration binding's marker, or the local
+-- development role gregale_data_api.
+DO $$
+DECLARE
+  runtime text := nullif(current_setting('gregale.data_api_role', true), '');
+  binding text := substring(coalesce(shobj_description((SELECT oid FROM pg_roles WHERE rolname = session_user), 'pg_authid'), '')
+    FROM '^gregale:credential:v1:([0-9a-f]{40}):migration$');
+BEGIN
+  REVOKE ALL ON FUNCTION {{schema}}.gregale_embed_claim(text, integer, integer) FROM PUBLIC;
+  REVOKE ALL ON FUNCTION {{schema}}.gregale_embed_source(text, bigint[]) FROM PUBLIC;
+  REVOKE ALL ON FUNCTION {{schema}}.gregale_embed_store(text, jsonb) FROM PUBLIC;
+  REVOKE ALL ON FUNCTION {{schema}}.gregale_embed_settle(text, bigint[], jsonb, integer) FROM PUBLIC;
+  REVOKE ALL ON FUNCTION {{schema}}.gregale_embed_status() FROM PUBLIC;
+  IF runtime IS NULL AND binding IS NOT NULL THEN
+    SELECT rolname INTO runtime FROM pg_roles
+     WHERE rolcanlogin AND shobj_description(oid, 'pg_authid') = 'gregale:credential:v1:' || binding || ':data_api';
+  END IF;
+  IF runtime IS NULL THEN
+    SELECT rolname INTO runtime FROM pg_roles WHERE rolname = 'gregale_data_api' AND rolcanlogin;
+  END IF;
+  IF runtime IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime AND rolcanlogin) THEN
+    RAISE EXCEPTION 'cannot tell which role the Data API logs in as'
+      USING ERRCODE = '42704', HINT = 'Run this migration with the API''s migration binding, or SET LOCAL gregale.data_api_role = ''<role>'' first.';
+  END IF;
+  EXECUTE format('GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_claim(text, integer, integer) TO %I', runtime);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_source(text, bigint[]) TO %I', runtime);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_store(text, jsonb) TO %I', runtime);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_settle(text, bigint[], jsonb, integer) TO %I', runtime);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION {{schema}}.gregale_embed_status() TO %I', runtime);
+END
+$$;
 
 -- gregale_embed_query returns the vector the Data API computed for a search
 -- function's query text. The Data API sends it in a header only it can set,

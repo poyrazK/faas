@@ -5,12 +5,14 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,9 +52,26 @@ func dataAPICreateSingleApp(fs *flag.FlagSet, migrations string, separate, readO
 }
 
 // dataAPILocalMigrationsDir reports whether ./migrations is a directory.
-func dataAPILocalMigrationsDir() bool {
-	info, err := os.Stat(dataAPIDefaultMigrationsDir)
-	return err == nil && info.IsDir()
+// dataAPILocalMigrationsDir reports whether the working directory holds this
+// API's Gregale migrations, which deploy then runs without a flag. Any
+// ./migrations folder is not enough: in a monorepo it may be another
+// service's. It needs migrations/release.mjs, the entrypoint Gregale's
+// release command runs, and a data-api.json here, if any, must name the app.
+func dataAPILocalMigrationsDir(app string) bool {
+	info, err := os.Stat(filepath.Join(dataAPIDefaultMigrationsDir, "release.mjs"))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile("data-api.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	var project struct {
+		Migrate struct {
+			Command []string `json:"command"`
+		} `json:"migrate"`
+	}
+	return err == nil && json.Unmarshal(raw, &project) == nil && slices.Contains(project.Migrate.Command, app)
 }
 
 func validDataAPIReleaseCommand(command string) bool {
@@ -289,7 +308,7 @@ func cmdDataAPIDeploy(args []string) int {
 	if _, err = client.UpdateApp(ctx, fs.Arg(0), update); err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
 	}
-	if *migrations == "" && !*runtimeOnly && dataAPILocalMigrationsDir() {
+	if *migrations == "" && !*runtimeOnly && dataAPILocalMigrationsDir(fs.Arg(0)) {
 		// A single-app API deployed from its project directory ships its
 		// migrations without a flag. Two-app APIs (no migration credential)
 		// keep deploying the runtime alone.

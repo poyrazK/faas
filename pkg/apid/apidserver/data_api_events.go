@@ -13,7 +13,7 @@ import (
 // (ADR-20261022121642); workload identity only.
 func (s *server) reportDataAPIChangeEvents(w http.ResponseWriter, r *http.Request) {
 	dataapievents.Handler{Verifier: s.workloadVerifier, Store: s.store, Publisher: &s.appEvents,
-		Admit: s.admitDataAPIChangeEvents, Webhooks: s.store}.ServeHTTP(w, r)
+		Admit: s.admitDataAPIChangeEvents, Webhooks: s.store, Metrics: s.dataAPIEventMetrics, Log: s.log}.ServeHTTP(w, r)
 }
 
 // admitDataAPIChangeEvents holds change hooks to the gates every other

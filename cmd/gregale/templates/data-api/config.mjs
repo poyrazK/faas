@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 
 // Mirrors pkg/api/limits.go; TestDataAPIRuntimeBounds checks this contract.
-export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 45000, accessRecheckMs: 60000, embedBatch: 32, embedLeaseMs: 120000, embedRequestMs: 30000, embedIdleMinMs: 1000, embedIdleMaxMs: 30000, embedRowsPerMinute: 600, embedTextMaxChars: 24000, embedQueryMaxChars: 4000, embedResponseBytes: 8388608, embedTargetsRefreshMs: 60000, embedQueryCacheEntries: 256, embedQueryCacheMs: 600000, embedReportIntervalMs: 60000, embedReportHeartbeatMs: 600000, embedReportBytes: 16384, embedReportTables: 64, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000, jobDefinitionBytes: 8192, jobArgsBytes: 4096, jobResultBytes: 1024 })
+export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 45000, accessRecheckMs: 60000, embedBatch: 32, embedLeaseMs: 120000, embedRequestMs: 30000, embedIdleMinMs: 1000, embedIdleMaxMs: 30000, embedRowsPerMinute: 600, embedTextMaxChars: 24000, embedQueryMaxChars: 4000, embedResponseBytes: 8388608, embedTargetsRefreshMs: 60000, embedQueryCacheEntries: 256, embedQueryCacheMs: 600000, embedReportIntervalMs: 60000, embedReportHeartbeatMs: 600000, embedReportBytes: 16384, embedReportTables: 64, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000, jobDefinitionBytes: 8192, jobArgsBytes: 4096, jobResultBytes: 1024, indexesMaxTables: 500 })
 
 export const relationPart = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
 
@@ -379,18 +379,30 @@ export function jobsConfig(env, schemas) {
   for (const [key, value] of Object.entries(env)) {
     const named = /^DATA_API_JOB_([A-Z][A-Z0-9_]{0,31})$/.exec(key)
     if (!named) continue
-    if (typeof value !== 'string' || Buffer.byteLength(value) > limits.jobDefinitionBytes) throw new Error(`Invalid ${key}`)
-    let job
-    try { job = JSON.parse(value) } catch { throw new Error(`Invalid ${key}`) }
-    const [schema, name, extra] = typeof job?.function === 'string' ? job.function.split('.') : []
-    const args = job?.args ?? {}
-    if (extra !== undefined || !identifierPattern.test(schema ?? '') || !identifierPattern.test(name ?? '') || !schemas.includes(schema)) throw new Error(`Invalid ${key} function`)
-    if (args === null || typeof args !== 'object' || Array.isArray(args) || Buffer.byteLength(JSON.stringify(args)) > limits.jobArgsBytes) throw new Error(`Invalid ${key} args`)
-    const subject = job.subject ?? null
-    if (subject !== null && (typeof subject !== 'string' || !subject || Buffer.byteLength(subject) > limits.serverKeySubjectMaxBytes || /[\x00-\x1f\x7f]/.test(subject))) throw new Error(`Invalid ${key} subject`)
-    jobs.set(named[1].toLowerCase(), Object.freeze({ name: named[1].toLowerCase(), schema, function: name, args, subject }))
+    const name = named[1].toLowerCase()
+    // A job that no longer fits the API (its schema was unexposed, say)
+    // fails alone when it runs; it never stops the API from starting.
+    try {
+      jobs.set(name, Object.freeze({ name, ...jobDefinition(key, value, schemas) }))
+    } catch (error) {
+      jobs.set(name, Object.freeze({ name, invalid: error.message }))
+    }
   }
   return jobs.size ? jobs : null
+}
+
+function jobDefinition(key, value, schemas) {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > limits.jobDefinitionBytes) throw new Error(`Invalid ${key}`)
+  let job
+  try { job = JSON.parse(value) } catch { throw new Error(`Invalid ${key}`) }
+  const [schema, name, extra] = typeof job?.function === 'string' ? job.function.split('.') : []
+  const args = job?.args ?? {}
+  if (extra !== undefined || !identifierPattern.test(schema ?? '') || !identifierPattern.test(name ?? '')) throw new Error(`Invalid ${key} function`)
+  if (!schemas.includes(schema)) throw new Error(`${key} function ${schema}.${name} is in schema ${schema}, which the API does not expose`)
+  if (args === null || typeof args !== 'object' || Array.isArray(args) || Buffer.byteLength(JSON.stringify(args)) > limits.jobArgsBytes) throw new Error(`Invalid ${key} args`)
+  const subject = job.subject ?? null
+  if (subject !== null && (typeof subject !== 'string' || !subject || Buffer.byteLength(subject) > limits.serverKeySubjectMaxBytes || /[\x00-\x1f\x7f]/.test(subject))) throw new Error(`Invalid ${key} subject`)
+  return { schema, function: name, args, subject }
 }
 
 // Slow-query logging threshold in milliseconds (ADR-20261130200000).

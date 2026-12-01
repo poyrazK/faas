@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -55,7 +56,14 @@ func (h Handler) changeHooks(ctx context.Context, acct state.Account, appID stri
 // enqueue records one delivery per matching webhook for a published change.
 // The change event's ID makes each enqueue idempotent, so the runtime's
 // retry of an event whose enqueue failed records only what is missing.
-func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPIChangeEvent) error {
+//
+// A full outbox skips that webhook's delivery instead of failing: the backlog
+// can last as long as a receiver is down, and a retryable rejection would
+// hold every later change of the app, for every consumer, behind it. The
+// skip is logged and counted. A republished (duplicate) change skips
+// webhooks created after it happened, so a new subscription does not receive
+// an old change as if it were new.
+func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPIChangeEvent, duplicate bool) error {
 	if c.err != nil {
 		return c.err
 	}
@@ -67,7 +75,7 @@ func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPICh
 	var payload []byte
 	limits, _ := api.LimitsFor(c.acct.Plan)
 	for _, hook := range c.hooks {
-		if !hook.DataChange.Matches(event.Type, data) {
+		if !hook.DataChange.Matches(event.Type, data) || (duplicate && event.Time != nil && hook.CreatedAt.After(*event.Time)) {
 			continue
 		}
 		if payload == nil {
@@ -90,6 +98,14 @@ func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPICh
 			AdmissionMaxPending:      limits.WebhookOutboxMaxPending,
 			AdmissionMaxBacklogBytes: limits.WebhookOutboxMaxBacklogBytes,
 		})
+		var full *state.AppWebhookOutboxFullError
+		if errors.As(err, &full) {
+			h.Metrics.droppedDelivery("outbox_full")
+			h.log().WarnContext(ctx, "data change webhook delivery dropped: outbox full",
+				slog.String("account_id", c.acct.ID), slog.String("app_id", c.appID), slog.String("webhook_id", hook.ID),
+				slog.String("event_id", event.ID), slog.Int64("limit", full.Limit), slog.Int64("observed", full.Observed))
+			continue
+		}
 		if err != nil && !errors.Is(err, state.ErrAppWebhookDeliveryRecorded) {
 			return err
 		}
@@ -98,12 +114,9 @@ func (c changeHooks) enqueue(ctx context.Context, h Handler, event api.DataAPICh
 }
 
 // webhookRetryable is the result for a published event whose webhook
-// deliveries could not all be recorded: the runtime retries it, and the
-// event republishes as a duplicate while the missing deliveries are added.
-func webhookRetryable(err error) api.PublishEventBatchResult {
-	var full *state.AppWebhookOutboxFullError
-	if errors.As(err, &full) {
-		return api.PublishEventBatchResult{Status: "rejected", Retryable: true, Problem: outboxFullProblem(full)}
-	}
+// deliveries could not all be recorded for a passing reason (the store or
+// the webhook list): the runtime retries it, and the event republishes as a
+// duplicate while the missing deliveries are added.
+func webhookRetryable(error) api.PublishEventBatchResult {
 	return api.PublishEventBatchResult{Status: "rejected", Retryable: true, Problem: api.ErrCapacity("could not enqueue the change's webhook deliveries")}
 }

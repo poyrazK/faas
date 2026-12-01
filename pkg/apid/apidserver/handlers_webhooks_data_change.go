@@ -1,6 +1,8 @@
 package apidserver
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 
@@ -48,8 +50,9 @@ func updatedAppWebhookDataChange(existing state.AppWebhook, req api.UpdateAppWeb
 // testAppWebhookDataChange queues a sample data_api.change delivery to one
 // webhook (ADR-20261130140000); dataapievents.QueueTestDelivery owns it.
 func (s *server) testAppWebhookDataChange(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	// The body is optional: table and op default to the webhook's first rule.
 	var req api.DataAPIChangeWebhookTestRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
 		api.WriteProblem(w, api.ErrAppWebhookInvalid(err.Error()))
 		return
 	}
