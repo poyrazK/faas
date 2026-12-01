@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -46,8 +47,9 @@ func managedValkeyQuotaSuite(t *testing.T, store state.Store) {
 	if err := createCache("valkeyquota-cache"); err != nil {
 		t.Fatalf("first cache: %v", err)
 	}
-	for i, slug := range []string{"valkeyquota-a", "valkeyquota-b", "valkeyquota-c", "valkeyquota-d", "valkeyquota-e"}[:limits.DeployedApps] {
-		if _, err := store.CreateAppIfUnderQuota(ctx, newApp(slug, false), limits); err != nil {
+	// The fixture holds one app; fill the remaining slots.
+	for i := 1; i < limits.DeployedApps; i++ {
+		if _, err := store.CreateAppIfUnderQuota(ctx, newApp(fmt.Sprintf("valkeyquota-%d", i), false), limits); err != nil {
 			t.Fatalf("app %d beside a cache: %v", i, err)
 		}
 	}
