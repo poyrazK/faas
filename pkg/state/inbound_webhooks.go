@@ -18,7 +18,40 @@ type InboundWebhookProvider string
 const (
 	InboundWebhookProviderStripe  InboundWebhookProvider = "stripe"
 	InboundWebhookProviderGeneric InboundWebhookProvider = "generic"
+	// InboundWebhookProviderStandardWebhooks verifies the Standard Webhooks
+	// scheme (webhook-id/-timestamp/-signature), which Svix also sends.
+	InboundWebhookProviderStandardWebhooks InboundWebhookProvider = "standard_webhooks"
+	InboundWebhookProviderGitHub           InboundWebhookProvider = "github"
+	InboundWebhookProviderShopify          InboundWebhookProvider = "shopify"
 )
+
+// Known reports a provider apid can verify.
+func (p InboundWebhookProvider) Known() bool {
+	switch p {
+	case InboundWebhookProviderStripe, InboundWebhookProviderGeneric, InboundWebhookProviderStandardWebhooks,
+		InboundWebhookProviderGitHub, InboundWebhookProviderShopify:
+		return true
+	}
+	return false
+}
+
+// strictEventID reports a provider whose event id must be printable ASCII
+// without spaces (api.ValidInboundWebhookEventID). Stripe ids are checked by
+// length only, as they always were.
+func (p InboundWebhookProvider) strictEventID() bool {
+	return p != InboundWebhookProviderStripe
+}
+
+// typeOutsideBody reports a provider whose event type is not all in the
+// signed JSON body (it comes from a header), so a receipt's body hash also
+// covers the type.
+func (p InboundWebhookProvider) typeOutsideBody() bool {
+	switch p {
+	case InboundWebhookProviderGeneric, InboundWebhookProviderGitHub, InboundWebhookProviderShopify:
+		return true
+	}
+	return false
+}
 
 type InboundWebhookEndpoint struct {
 	ID                  string
