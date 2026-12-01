@@ -94,12 +94,24 @@ func (j *sandboxJourney) request(ctx context.Context, method, u, bearer string, 
 	return httpResult{status: resp.StatusCode, header: resp.Header, body: b, err: err}
 }
 
+// refreshToken reads the main session for a token valid now: the one read
+// at session_ready lasts SandboxTokenTTLSec, which a slow run outlasts.
+func (j *sandboxJourney) refreshToken(t *testing.T) {
+	t.Helper()
+	v := j.view(t, j.id)
+	if v.Token == "" {
+		t.Fatalf("the main session (state %s) has no token", v.State)
+	}
+	j.token = v.Token
+}
+
 // sandboxEchoPort is the guest port the TCP checks echo on.
 const sandboxEchoPort = 7000
 
 // fileLinks: a read link downloads a workspace file and a write link
 // uploads one, each with no credential but the link itself.
 func (j *sandboxJourney) fileLinks(t *testing.T) {
+	j.refreshToken(t)
 	j.mustRun(t, "", "printf link-ok > /workspace/link.txt")
 	read := j.fileLink(t, "link.txt", "read")
 	status, body := j.linkRequest(t, http.MethodGet, read, nil)
@@ -210,6 +222,7 @@ func waitEcho(addr string, wait time.Duration) error {
 // portForward: `gregale sandbox session port-forward` serves a local port
 // whose connections reach the session's port through the data plane.
 func (j *sandboxJourney) portForward(t *testing.T) {
+	j.refreshToken(t)
 	j.startEcho(t, j.id, j.token)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -231,7 +244,9 @@ func (j *sandboxJourney) portForward(t *testing.T) {
 		t.Fatalf("start port-forward: %v", err)
 	}
 	local := make(chan string, 1)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		defer close(local)
 		scan := bufio.NewScanner(stdout)
 		for scan.Scan() {
@@ -251,11 +266,15 @@ func (j *sandboxJourney) portForward(t *testing.T) {
 	if addr != "" {
 		echoErr = waitEcho(addr, time.Minute)
 	}
-	// Stop the CLI before reading what it wrote.
+	// Stop the CLI, and read all it wrote, before Wait closes the pipe.
 	cancel()
+	<-drained
 	_ = cmd.Wait()
 	said := stderr.String()
-	if addr == "" && (strings.Contains(said, "usage:") || strings.Contains(said, "Unknown command") || strings.Contains(said, "unknown command")) {
+	// Only a CLI without the command skips: its own usage (a bad port or
+	// flag) names port-forward and is a failure.
+	missing := strings.Contains(said, "nknown command") || (strings.Contains(said, "usage:") && !strings.Contains(said, "port-forward"))
+	if addr == "" && missing {
 		t.Skipf("this gregale CLI has no sandbox session port-forward: %s", tail(said, 300))
 	}
 	if echoErr != nil {
@@ -270,10 +289,10 @@ var forwardingLine = regexp.MustCompile(`Forwarding (\S+) to port`)
 // can connect to; exposing it again without tcp keeps that address, and
 // removing the port closes it.
 func (j *sandboxJourney) publicTCP(t *testing.T) {
+	j.refreshToken(t)
 	// The probe passes when portForward's server already listens.
 	j.startEcho(t, j.id, j.token)
-	addr, public := j.exposeTCP(t, j.id)
-	j.releasePortOnCleanup(t, j.id)
+	addr, public := j.exposeTCP(t, t, j.id)
 	if err := waitEcho(addr, time.Minute); err != nil {
 		t.Fatalf("echo through the public TCP port %s: %v", addr, err)
 	}
@@ -305,7 +324,10 @@ func (j *sandboxJourney) publicTCP(t *testing.T) {
 
 // exposeTCP exposes sandboxEchoPort with a public TCP port and answers its
 // address and number, skipping where the installation or plan has none.
-func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
+//
+// The port is released when release ends (t, or an enclosing test that
+// holds it longer).
+func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, int) {
 	t.Helper()
 	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/ports", map[string]any{"port": sandboxEchoPort, "tcp": true}, j.key)
 	switch code := problemCode(res.body); {
@@ -320,6 +342,8 @@ func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
 	case res.status/100 != 2:
 		t.Fatalf("expose a public TCP port: %s", j.tg.redact(res.String()))
 	}
+	// The port is held from here, however the answer reads.
+	j.releasePortOnCleanup(release, id)
 	var v struct {
 		TCPPublicPort int    `json:"tcp_public_port"`
 		TCPAddress    string `json:"tcp_address"`
@@ -376,9 +400,8 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 	addr := ""
 	outer := t
 	t.Run("public_tcp_before_pause", func(t *testing.T) {
-		exposed, _ := j.exposeTCP(t, id)
 		// Held for the pause and resume, so released when the check ends.
-		j.releasePortOnCleanup(outer, id)
+		exposed, _ := j.exposeTCP(t, outer, id)
 		if err := waitEcho(exposed, time.Minute); err != nil {
 			t.Fatalf("echo through %s before the pause: %v", exposed, err)
 		}
@@ -390,8 +413,12 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 	}
 	j.waitState(t, id, "paused", sandboxPauseWait, "pausing", "ready", "frozen")
 	if addr != "" {
-		if err := echoes(addr); err == nil {
-			t.Errorf("the public TCP port %s reached a paused session", addr)
+		for try := 0; try < 3; try++ {
+			if err := echoes(addr); err == nil {
+				t.Errorf("the public TCP port %s reached a paused session (dial %d)", addr, try+1)
+				break
+			}
+			time.Sleep(2 * time.Second)
 		}
 		// A resume the connection started would show within seconds.
 		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {

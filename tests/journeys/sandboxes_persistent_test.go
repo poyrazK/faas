@@ -124,7 +124,7 @@ func (j *sandboxJourney) createPersistent(t *testing.T) string {
 	switch code := problemCode(res.body); {
 	case code == "sandbox_unsupported":
 		t.Skipf("persistent sessions are switched off on this installation: %s", tail(string(res.body), 300))
-	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxPersistentMax"):
+	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxPersistentMax") && problemLimit(res.body) == 0:
 		t.Skipf("this account's plan has no persistent sessions: %s", tail(string(res.body), 300))
 	}
 	if res.status/100 != 2 {
