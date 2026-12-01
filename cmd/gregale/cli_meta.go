@@ -5250,7 +5250,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
-		Short:   "Watch or take over a sandbox browser, and manage its saved profiles",
+		Short:   "Watch or take over a sandbox browser; manage profiles and recordings",
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
@@ -5259,6 +5259,16 @@ var cliCommands = []cliCommand{
 			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each"},
 				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261201081510: browser session recordings.
+			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+				{Name: subList, Short: "List recordings, newest first",
+					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
+				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
+				{Name: "download", Short: "Save a recording and a replay page that plays it offline", Positionals: []string{"<sandbox-id>"},
+					Flags:    []cliFlag{{Name: "out", Short: "the folder to write (default: recording-<sandbox-id>)", Value: "DIR"}},
+					Examples: []string{"gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42"}},
+				{Name: subRm, Short: "Delete a recording", Positionals: []string{"<sandbox-id>"}},
 			}},
 		},
 	},

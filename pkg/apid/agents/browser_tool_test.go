@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -74,7 +75,11 @@ func newBrowserFixture(t *testing.T) (*callbackFixture, *fakeBrowse, *fakeBrowse
 		"sbx-ended": {State: "expired", EndpointID: "ep-1", ThreadID: "t-1", Actions: 3},
 		"sbx-full":  {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: api.SandboxBrowserActionsMax[api.PlanPro.PlanIndex()]},
 	}}
-	f.h.BrowserOpen, f.h.BrowserSessions = open.admit, sessions
+	f.h.BrowserOpen = func(ctx context.Context, acct state.Account, url string, maxChars int, _ bool,
+		call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
+		return open.admit(ctx, acct, url, maxChars, call)
+	}
+	f.h.BrowserSessions = sessions
 	f.h.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	f.h.Audit = func(context.Context, string, string, map[string]any) {}
 	return f, open, sessions
