@@ -48,8 +48,8 @@ hours, `until` cannot be in the future, and the window can be at most 7 days.
 | `edge_rule` | Edge rules created, updated or deleted |
 | `runtime_config` | The most recent runtime configuration change (older ones are not kept) |
 | `incident` | Route incidents opened and closed |
-| `health` | Recorded app health transitions, for example healthy to degraded |
-| `activity` | Environment variables set or deleted; domains added, removed, or issued a TLS certificate |
+| `health` | Recorded app health transitions, for example healthy to degraded. A move between healthy and unknown (no traffic to sample, as after a park) is not listed |
+| `activity` | Environment variables and secrets set or deleted; domains added, removed, or issued a TLS certificate; app renames, settings, scaling, access and security changes; parks; webhooks created, updated, deleted or given a new signing secret; configuration rollbacks |
 
 Summaries name what changed, such as a variable name or domain. They never
 contain values, secrets, or who made the change.

@@ -124,7 +124,10 @@ compare it case-insensitively. `/public/../admin/x`, `//admin/x` and
 `/ADMIN/x` are all covered by a rule on `/admin/*`, because many frameworks
 serve them as `/admin/x`. They also match the path with each segment's `;`
 parameters removed, so `/admin;jsessionid=1/x` is covered too, as Java servlet
-containers and Spring serve it as `/admin/x`. For the same reason, such a rule
+containers and Spring serve it as `/admin/x`. They also match the path with a
+raw `#` and everything after it cut, and each segment's trailing NUL, spaces
+and dots dropped, so `/admin%00`, `/admin%20`, `/admin.` and `/admin#x` are
+covered by a rule on `/admin`. For the same reason, such a rule
 that lists `GET` in `match_methods` also covers `HEAD`, which servers answer
 with the `GET` handler, and one that lists `DELETE`, `PUT` or `PATCH` also
 covers a request that asks the app to run it as that method through an

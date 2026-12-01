@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -109,7 +110,57 @@ func (s *server) evaluateRollbackOn5xx(ctx context.Context, telemetry rollbackOn
 			return err
 		}
 	}
+	owned, closedAt, err := s.configGuardOwnsFailure(ctx, c)
+	if err != nil || owned {
+		return err
+	}
+	if closedAt.After(since) && closedAt.Before(until) {
+		// The guard restored or blamed the config: only requests served
+		// after it closed are the code's, and they must breach on their own.
+		if requests, serverErrors, err = s.rollbackOn5xxCounts(ctx, telemetry, c, closedAt, until); err != nil || !rollbackOn5xxBreached(requests, serverErrors) {
+			return err
+		}
+	}
 	return s.autoRollbackOn5xx(ctx, c, requests, serverErrors)
+}
+
+// configGuardOwnsFailure reports whether the release's configuration changed
+// after it was created and that change's guard is still judging it
+// (ADR-1451). Prod hunt r85: a crashing variable set after a deploy rolled
+// back the innocent code while the guard closed clean. The release is judged
+// again on the next sweep. A guard that restored or blamed the config does
+// not own later failures (code review): closedAt names when it closed, and
+// only the requests after it are the code's.
+func (s *server) configGuardOwnsFailure(ctx context.Context, c state.RollbackOn5xxCandidate) (owned bool, closedAt time.Time, err error) {
+	guards, ok := s.store.(state.ConfigRevisionStore)
+	if !ok {
+		return false, time.Time{}, nil
+	}
+	scopes := []string{"default"}
+	if scope := strings.TrimSpace(c.Scope); scope != "" && scope != "default" {
+		scopes = append(scopes, scope)
+	}
+	for _, scope := range scopes {
+		guard, err := guards.LatestConfigGuard(ctx, c.AppID, scope)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, time.Time{}, fmt.Errorf("read config guard: %w", err)
+		}
+		if !guard.LastChangeAt.After(c.CreatedAt) {
+			continue
+		}
+		switch guard.Status {
+		case state.ConfigGuardWatching:
+			return true, time.Time{}, nil
+		case state.ConfigGuardRestored, state.ConfigGuardRegressed:
+			if guard.ClosedAt != nil && guard.ClosedAt.After(closedAt) {
+				closedAt = *guard.ClosedAt
+			}
+		}
+	}
+	return false, closedAt, nil
 }
 
 // rollbackOn5xxCounts reads the release's requests and the 5xx its

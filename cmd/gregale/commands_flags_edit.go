@@ -78,6 +78,7 @@ func cmdFlagsEdit(verb string, args []string) int {
 	owner := fs.String("owner", "", "who decides about the flag: a team or an email")
 	expires := fs.String("expires", "", "expiry date YYYY-MM-DD, or 'never' to clear")
 	all := fs.Bool("all", false, "stale: list every flag, not only those needing attention")
+	_ = fs.Bool("yes", false, "accepted for consistency; rm does not prompt")
 	edgePath := fs.String("path", "", "edge: the routed path, /page or /prefix/*")
 	edgeVariant := fs.String("variant", "", "edge: the variant the route rewrites")
 	edgeRewrite := fs.String("rewrite", "", "edge: the path the variant serves instead")

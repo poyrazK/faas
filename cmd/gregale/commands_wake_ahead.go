@@ -9,10 +9,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const wakeAheadUsage = "usage: gregale app wake-ahead <slug> [on|off]"
+const wakeAheadUsage = "usage: gregale app wake-ahead [slug] [on|off]"
 
 // cmdWakeAhead reads or changes an app's service wake-ahead opt-in (ADR-977).
 func cmdWakeAhead(args []string) int {
+	if len(args) == 0 || args[0] == "on" || args[0] == "off" {
+		// Prod hunt r84: a linked checkout names the app.
+		if linked, err := resolveAppFlagOrContext(""); err == nil && linked != "" {
+			args = append([]string{linked}, args...)
+		}
+	}
 	if len(args) < 1 || len(args) > 2 || !validCLISlug(args[0]) {
 		PrintUsage(osStderr, wakeAheadUsage, "service-wake-ahead")
 		return 1
