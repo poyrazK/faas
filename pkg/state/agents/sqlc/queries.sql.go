@@ -451,6 +451,27 @@ func (q *Queries) ConsumeSpentSandboxForkCaptures(ctx context.Context, db DBTX) 
 	return result.RowsAffected(), nil
 }
 
+const countAccountSandboxTCPPublicPorts = `-- name: CountAccountSandboxTCPPublicPorts :one
+SELECT count(*)::integer FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.account_id=$1::text::uuid AND p.tcp_public_port IS NOT NULL
+  AND sb.state NOT IN ('closed','expired','failed')
+  AND NOT (p.sandbox_id=$2::text::uuid AND p.port=$3::integer)
+`
+
+type CountAccountSandboxTCPPublicPortsParams struct {
+	AccountID string
+	SandboxID string
+	Port      int32
+}
+
+// An account's other public TCP ports, against SandboxTCPPublicPortsMax.
+func (q *Queries) CountAccountSandboxTCPPublicPorts(ctx context.Context, db DBTX, arg CountAccountSandboxTCPPublicPortsParams) (int32, error) {
+	row := db.QueryRow(ctx, countAccountSandboxTCPPublicPorts, arg.AccountID, arg.SandboxID, arg.Port)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countActiveAgents = `-- name: CountActiveAgents :one
 SELECT count(*)::integer FROM agents WHERE account_id=$1::text::uuid AND state='active'
 `
@@ -1683,7 +1704,9 @@ func (q *Queries) GetSandboxForkSource(ctx context.Context, db DBTX, arg GetSand
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
+  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=$1::text::uuid
 `
 
@@ -1694,10 +1717,13 @@ type GetSandboxPreviewRouteRow struct {
 	NodeID     string
 	InstanceID string
 	Ports      string
+	TcpPorts   string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
 // placement, its plan, and its exposed ports as port:visibility pairs.
+// tcp_ports pairs each port that holds a public TCP port with it, so
+// gatewayd-public admits a connection only while the port still owns it.
 func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID string) (GetSandboxPreviewRouteRow, error) {
 	row := db.QueryRow(ctx, getSandboxPreviewRoute, sessionID)
 	var i GetSandboxPreviewRouteRow
@@ -1708,6 +1734,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID
 		&i.NodeID,
 		&i.InstanceID,
 		&i.Ports,
+		&i.TcpPorts,
 	)
 	return i, err
 }
@@ -3605,7 +3632,7 @@ func (q *Queries) ListSandboxBrowserProfiles(ctx context.Context, db DBTX, arg L
 }
 
 const listSandboxPorts = `-- name: ListSandboxPorts :many
-SELECT p.port, p.visibility, p.created_at FROM sandbox_ports p
+SELECT p.port, p.visibility, p.created_at, coalesce(p.tcp_public_port, 0)::integer AS tcp_public_port FROM sandbox_ports p
  WHERE p.sandbox_id=$1::text::uuid AND p.account_id=$2::text::uuid ORDER BY p.port
 `
 
@@ -3615,9 +3642,10 @@ type ListSandboxPortsParams struct {
 }
 
 type ListSandboxPortsRow struct {
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
 }
 
 func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandboxPortsParams) ([]ListSandboxPortsRow, error) {
@@ -3629,7 +3657,12 @@ func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandbox
 	items := []ListSandboxPortsRow{}
 	for rows.Next() {
 		var i ListSandboxPortsRow
-		if err := rows.Scan(&i.Port, &i.Visibility, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.Port,
+			&i.Visibility,
+			&i.CreatedAt,
+			&i.TcpPublicPort,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3915,6 +3948,47 @@ func (q *Queries) ListSandboxStorageHours(ctx context.Context, db DBTX, arg List
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.BrowserProfileBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTCPListeners = `-- name: ListSandboxTCPListeners :many
+SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
+ ORDER BY p.tcp_public_port
+`
+
+type ListSandboxTCPListenersRow struct {
+	SandboxID     string
+	AccountID     string
+	Port          int32
+	TcpPublicPort int32
+}
+
+// What gatewayd-public's sandbox tcpd binds: every public TCP port of a
+// session that has not ended.
+func (q *Queries) ListSandboxTCPListeners(ctx context.Context, db DBTX) ([]ListSandboxTCPListenersRow, error) {
+	rows, err := db.Query(ctx, listSandboxTCPListeners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxTCPListenersRow{}
+	for rows.Next() {
+		var i ListSandboxTCPListenersRow
+		if err := rows.Scan(
+			&i.SandboxID,
+			&i.AccountID,
+			&i.Port,
+			&i.TcpPublicPort,
 		); err != nil {
 			return nil, err
 		}
@@ -4611,6 +4685,16 @@ func (q *Queries) LockSandboxBrowserProfile(ctx context.Context, db DBTX, arg Lo
 	return i, err
 }
 
+const lockSandboxTCPPublicPorts = `-- name: LockSandboxTCPPublicPorts :exec
+SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint)
+`
+
+// ADR-20261027090013 item 17: serializes public TCP port allocation.
+func (q *Queries) LockSandboxTCPPublicPorts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, lockSandboxTCPPublicPorts)
+	return err
+}
+
 const markAgentDeleted = `-- name: MarkAgentDeleted :execrows
 UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND state='active'
@@ -5084,6 +5168,21 @@ func (q *Queries) PauseLostSandboxSession(ctx context.Context, db DBTX, arg Paus
 	return result.RowsAffected(), nil
 }
 
+const pickSandboxTCPPublicPort = `-- name: PickSandboxTCPPublicPort :one
+SELECT g.port::integer FROM generate_series(50000, 59999) AS g(port)
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_ports s WHERE s.tcp_public_port=g.port)
+ ORDER BY random() LIMIT 1
+`
+
+// A free public TCP port, chosen at random so a port an ended session held
+// is unlikely to be handed out again soon.
+func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32, error) {
+	row := db.QueryRow(ctx, pickSandboxTCPPublicPort)
+	var g_port int32
+	err := row.Scan(&g_port)
+	return g_port, err
+}
+
 const putSandboxEgressPolicy = `-- name: PutSandboxEgressPolicy :one
 INSERT INTO sandbox_egress_policies (account_id, allow_rules, deny_rules)
 VALUES ($1::text::uuid, $2::text[], $3::text[])
@@ -5108,6 +5207,20 @@ func (q *Queries) PutSandboxEgressPolicy(ctx context.Context, db DBTX, arg PutSa
 	var i PutSandboxEgressPolicyRow
 	err := row.Scan(&i.AllowRules, &i.DenyRules, &i.UpdatedAt)
 	return i, err
+}
+
+const reclaimSandboxTCPPublicPorts = `-- name: ReclaimSandboxTCPPublicPorts :execrows
+UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
+ WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL AND sb.state IN ('closed','expired','failed')
+`
+
+// Ended sessions give up their public TCP ports.
+func (q *Queries) ReclaimSandboxTCPPublicPorts(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, reclaimSandboxTCPPublicPorts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordAbandonedSandboxSessionCapture = `-- name: RecordAbandonedSandboxSessionCapture :exec
@@ -6215,6 +6328,37 @@ func (q *Queries) SetSandboxSessionFrozen(ctx context.Context, db DBTX, arg SetS
 	return result.RowsAffected(), nil
 }
 
+const setSandboxTCPPublicPort = `-- name: SetSandboxTCPPublicPort :one
+UPDATE sandbox_ports SET tcp_public_port=$1::integer
+ WHERE sandbox_id=$2::text::uuid AND port=$3::integer
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port
+`
+
+type SetSandboxTCPPublicPortParams struct {
+	TcpPublicPort int32
+	SandboxID     string
+	Port          int32
+}
+
+type SetSandboxTCPPublicPortRow struct {
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
+}
+
+func (q *Queries) SetSandboxTCPPublicPort(ctx context.Context, db DBTX, arg SetSandboxTCPPublicPortParams) (SetSandboxTCPPublicPortRow, error) {
+	row := db.QueryRow(ctx, setSandboxTCPPublicPort, arg.TcpPublicPort, arg.SandboxID, arg.Port)
+	var i SetSandboxTCPPublicPortRow
+	err := row.Scan(
+		&i.Port,
+		&i.Visibility,
+		&i.CreatedAt,
+		&i.TcpPublicPort,
+	)
+	return i, err
+}
+
 const settleCapturedEmailDeliveries = `-- name: SettleCapturedEmailDeliveries :many
 UPDATE agent_deliveries d SET state=CASE WHEN o.disposition='queued' THEN 'delivered' ELSE 'failed' END,
   outcome_code=CASE WHEN o.disposition='queued' THEN NULL ELSE 'mail_'||o.disposition END,
@@ -6481,8 +6625,9 @@ func (q *Queries) UpdateSandboxTemplateCommands(ctx context.Context, db DBTX, ar
 const upsertSandboxPort = `-- name: UpsertSandboxPort :one
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text)
-ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility
-RETURNING port, visibility, created_at
+ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
+  tcp_public_port=CASE WHEN $5::boolean THEN sandbox_ports.tcp_public_port END
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port
 `
 
 type UpsertSandboxPortParams struct {
@@ -6490,23 +6635,33 @@ type UpsertSandboxPortParams struct {
 	AccountID  string
 	Port       int32
 	Visibility string
+	KeepTcp    bool
 }
 
 type UpsertSandboxPortRow struct {
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
 }
 
-// Exposing an exposed port again changes its visibility.
+// Exposing an exposed port again changes its visibility; it keeps its
+// public TCP port when keep_tcp, and gives it up otherwise
+// (ADR-20261027090013 item 17).
 func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSandboxPortParams) (UpsertSandboxPortRow, error) {
 	row := db.QueryRow(ctx, upsertSandboxPort,
 		arg.SandboxID,
 		arg.AccountID,
 		arg.Port,
 		arg.Visibility,
+		arg.KeepTcp,
 	)
 	var i UpsertSandboxPortRow
-	err := row.Scan(&i.Port, &i.Visibility, &i.CreatedAt)
+	err := row.Scan(
+		&i.Port,
+		&i.Visibility,
+		&i.CreatedAt,
+		&i.TcpPublicPort,
+	)
 	return i, err
 }
