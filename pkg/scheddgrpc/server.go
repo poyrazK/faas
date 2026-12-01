@@ -1561,6 +1561,10 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			v := value.GetValue()
 			item.RequestCountTotal = &v
 		}
+		if value := row.GetOpenInboundConns(); value != nil {
+			v := value.GetValue()
+			item.OpenInboundConns = &v
+		}
 		if value := row.GetResidentBytes(); value != nil {
 			v := value.GetValue()
 			item.ResidentBytes = &v

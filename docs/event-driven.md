@@ -856,8 +856,8 @@ side effects must be idempotent. Use a stable `Idempotency-Key` (or the CLI's
 `--idempotency-key`) when retrying creation after an uncertain response; that
 prevents duplicate task rows during the API's 24-hour replay window.
 
-Paid plans support delayed tasks. The per-app pending limits are Hobby 5, Pro
-50, and Scale 1,000,000. A purpose-built API key can use
+Paid plans support delayed tasks. The per-app pending limits are Hobby 100, Pro
+1,000, and Scale 1,000,000. A purpose-built API key can use
 `delayed_tasks:write` to create/cancel and `delayed_tasks:read` to list/get;
 existing `deploy:write` and `apps:read` keys remain compatible.
 
