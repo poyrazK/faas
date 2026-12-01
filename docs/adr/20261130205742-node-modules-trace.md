@@ -104,8 +104,9 @@ imaged keeps only the listed `node_modules` paths when:
   start or release set at deploy time that the build did not see ships
   whole. The release command's text is part of the app layer reuse key.
 
-A release command that calls npm or `npx` keeps every layer above the runner
-base, toolchain included (ADR-1500): imaged reads those layers once for the
+A release command that calls npm or `npx` (except an installed `npx <bin>`,
+amendment 1) keeps every layer above the runner base, toolchain included
+(ADR-1500): imaged reads those layers once for the
 list and copies them again without the unlisted `node_modules` entries. A
 hardlink to a dropped file, or any error while selecting, ships the layer as
 it would have shipped before.
@@ -172,3 +173,31 @@ the startup crash's last output.
    dropped, the opt-out); `docs/build.md`.
 3. After release: a journey case on prod, and metal or journey cases for an
    app with dependencies and a Prisma release command.
+
+## Amendment 1 (2026-12-02): `npx <bin>` releases drop the toolchain
+
+Measured on metal (2026-12-01): epic-stack on Node 24 traced to a 638 MB app
+layer (Pro), of which about 250 MB is mise's Node and npm. They ship only
+because the release command is `npx prisma migrate deploy` (ADR-1500 keeps
+the toolchain for any release that calls a package manager). `npx <bin>`
+with the binary installed runs `node_modules/.bin/<bin>`; it needs npm only
+to download a package that is not installed.
+
+Decision: when npx is the only package manager a Node release command calls
+and every use names a bare binary (`npx prisma …`, `npx -y drizzle-kit …`;
+not `npx pkg@1`, `npx @scope/cli`, `npx -p …`), and `/app/node_modules/.bin`
+holds each of those binaries, imaged drops the toolchain as for any other
+release and adds a last layer holding a shell `npx` at `/usr/local/bin/npx`
+(`sharedruntime.NpxShim`). It skips npx's no-op flags (`-y`, `--yes`,
+`--no-install`, …) and runs the nearest `node_modules/.bin/<bin>` at or above
+the working directory, as npx does; anything else exits 127 with a message
+that the app ships without npm. A missing binary keeps the toolchain as
+before, with the dependency trace still applied. The trace already resolves
+`npx <bin>` to the bin's file, and the keep list always keeps
+`node_modules/.bin`.
+
+Consequences: epic-stack's layer is expected to drop to about 390 MB (Hobby).
+Ad-hoc `gregale app exec npx <bin>` on such an app runs installed binaries
+only. The shim is part of imaged's app layer code, so it ships with the
+imaged that decides to drop npm; the layer reuse key already names the
+imaged version and the release command.

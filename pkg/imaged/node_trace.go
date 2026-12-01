@@ -3,6 +3,7 @@ package imaged
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -158,6 +159,75 @@ func filterNodeModules(layers []io.ReadCloser, trace sharedruntime.NodeTrace) ([
 		readers[i] = f
 	}
 	return readers, cleanup, nil
+}
+
+// nodeToolchainLayers keeps every layer above the runner base for a release
+// command that needs the toolchain, and only the node_modules files the
+// commands load when the build's list covers them (ADR-20261130205742).
+// layers are those layers, unread; it reopens the artifact to copy them.
+func (h *Handler) nodeToolchainLayers(ctx context.Context, archivePath string, start int, layers []io.ReadCloser, commands []string) (sharedRuntimeLayers, error) {
+	if traced, ok := h.toolchainNodeTrace(ctx, archivePath, start, layers, commands); ok {
+		return traced, nil
+	}
+	// The scan read the layers; reopen them.
+	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	if err != nil {
+		return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
+	}
+	if start > len(all) {
+		allCleanup()
+		return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
+	}
+	return sharedRuntimeLayers{layers: layersAsReaders(all[start:]), cleanup: allCleanup, Reason: sharedruntime.ReasonReleasePackageManager}, nil
+}
+
+// missingNpxBin returns the first of bins that /app/node_modules/.bin does
+// not hold, or "".
+func missingNpxBin(bins []string, installed map[string]bool) string {
+	for _, bin := range bins {
+		if !installed[bin] {
+			return bin
+		}
+	}
+	return ""
+}
+
+// withNpxShim adds the npx shim (sharedruntime.NpxShim) as a last layer
+// when the release command runs installed binaries through npx and the
+// layer has no npm (ADR-20261130205742 amendment 1).
+func withNpxShim(layers sharedRuntimeLayers, bins []string) (sharedRuntimeLayers, error) {
+	if len(bins) == 0 {
+		return layers, nil
+	}
+	shim, err := npxShimLayer()
+	if err != nil {
+		layers.cleanup()
+		return sharedRuntimeLayers{}, err
+	}
+	layers.layers = append(layers.layers, bytes.NewReader(shim))
+	return layers, nil
+}
+
+// npxShimLayer is a gzip tar holding NpxShim at NpxShimPath.
+func npxShimLayer() ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	for _, dir := range []string{"usr/", "usr/local/", "usr/local/bin/"} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o755}); err != nil {
+			return nil, fmt.Errorf("npx shim layer: %w", err)
+		}
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: sharedruntime.NpxShimPath, Mode: 0o755, Size: int64(len(sharedruntime.NpxShim))}); err != nil {
+		return nil, fmt.Errorf("npx shim layer: %w", err)
+	}
+	if _, err := io.WriteString(tw, sharedruntime.NpxShim); err != nil {
+		return nil, fmt.Errorf("npx shim layer: %w", err)
+	}
+	if err := errors.Join(tw.Close(), zw.Close()); err != nil {
+		return nil, fmt.Errorf("npx shim layer: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 // toolchainNodeTrace applies the list to an artifact whose layers above the

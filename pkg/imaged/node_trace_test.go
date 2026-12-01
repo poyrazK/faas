@@ -75,6 +75,16 @@ func TestSharedRuntimeAppLayersNodeTrace(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
+	withBin := func(l string) map[string]string {
+		f := with(l)
+		f["app/node_modules/.bin/prisma"] = "#!/bin/sh"
+		return f
+	}
+	withShim := func(names []string) []string {
+		names = append(names, "usr/", "usr/local/", "usr/local/bin/", sharedruntime.NpxShimPath)
+		slices.Sort(names)
+		return names
+	}
 	untraced := []string{"app/node_modules/express/Readme.md", "app/node_modules/typescript/lib/tsc.js", sharedruntime.NodeTraceList}
 
 	tests := []struct {
@@ -83,6 +93,7 @@ func TestSharedRuntimeAppLayersNodeTrace(t *testing.T) {
 		start     string
 		release   string
 		toolchain bool
+		npxBins   []string
 		wantTrace bool
 		wantNames []string
 	}{
@@ -120,6 +131,16 @@ func TestSharedRuntimeAppLayersNodeTrace(t *testing.T) {
 			start: "node server.js", release: "npx prisma migrate deploy", toolchain: true,
 			wantNames: allNames(with(list("node server.js"))),
 		},
+		{
+			name: "npx release of an installed bin ships the shim, not the toolchain", files: withBin(list("node server.js", "npx prisma migrate deploy")),
+			start: "node server.js", release: "npx prisma migrate deploy", npxBins: []string{"prisma"},
+			wantTrace: true, wantNames: withShim(appNames(withBin(list("node server.js", "npx prisma migrate deploy")), untraced...)),
+		},
+		{
+			name: "npx release of a missing bin keeps the toolchain", files: with(list("node server.js", "npx prisma migrate deploy")),
+			start: "node server.js", release: "npx prisma migrate deploy", npxBins: []string{"prisma"},
+			wantTrace: true, wantNames: allNames(with(list("node server.js", "npx prisma migrate deploy")), untraced...),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,7 +155,7 @@ func TestSharedRuntimeAppLayersNodeTrace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			split := sharedRuntimeSplit{keepsToolchain: tt.toolchain, keepsApp: tt.release != "", releaseCommand: tt.release,
+			split := sharedRuntimeSplit{keepsToolchain: tt.toolchain, npxBins: tt.npxBins, keepsApp: tt.release != "", releaseCommand: tt.release,
 				plan: api.PlanFree, guestInitBytes: 1 << 20}
 			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
 			if err != nil {

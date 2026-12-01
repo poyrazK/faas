@@ -153,6 +153,14 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		plan:           in.Plan,
 		releaseCommand: sharedruntime.CommandLine(dep.ReleaseCommand),
 	}
+	if release.keepsToolchain && !sharedruntime.PythonRuntime(runtime) {
+		// ADR-20261130205742 amendment 1: `npx <bin>` runs the app's own
+		// binary through the npx shim; the toolchain stays only when a bin
+		// is not installed.
+		if bins, ok := sharedruntime.ReleaseNpxBins(dep.ReleaseCommand); ok {
+			release.keepsToolchain, release.npxBins = false, bins
+		}
+	}
 	if info, err := os.Stat(h.guestInitPath); err == nil {
 		release.guestInitBytes = info.Size()
 	} else {
@@ -408,6 +416,9 @@ type appLayerReport struct {
 	NitroJSON   []byte
 	// NodeTraceList is the builder's dependency list (ADR-20261130205742).
 	NodeTraceList []byte
+	// NodeBins names the entries of /app/node_modules/.bin the layers keep:
+	// the binaries the npx shim can run.
+	NodeBins map[string]bool
 	// trackSizes fills keptSizes: the size of every file the filtered layers
 	// keep, by name, with later layers, whiteouts and hardlinks applied, as
 	// the staged tree will hold them. Only the Nitro choice reads it.
@@ -454,6 +465,13 @@ func (r *appLayerReport) noteKept(hdr *tar.Header) {
 		r.NitroServer = true
 	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
 		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
+	}
+	if bin, ok := strings.CutPrefix(hdr.Name, "app/node_modules/.bin/"); ok && bin != "" && !strings.Contains(bin, "/") &&
+		hdr.Typeflag != tar.TypeDir && !strings.HasPrefix(bin, ".wh.") {
+		if r.NodeBins == nil {
+			r.NodeBins = map[string]bool{}
+		}
+		r.NodeBins[bin] = true
 	}
 }
 

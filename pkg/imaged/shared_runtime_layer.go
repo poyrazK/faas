@@ -157,6 +157,11 @@ type sharedRuntimeSplit struct {
 	// sharedruntime.CommandLine writes it: the builder's dependency list
 	// applies only when it traced the same one (ADR-20261130205742).
 	releaseCommand string
+	// npxBins are the binaries the release command runs through npx when
+	// npx is the only package manager it calls: the layer drops the
+	// toolchain and carries the npx shim when /app/node_modules/.bin holds
+	// them all (ADR-20261130205742 amendment 1).
+	npxBins []string
 	// limitsFor is api.LimitsFor when nil; tests set a small cap.
 	limitsFor func(api.Plan) (api.Limits, bool)
 }
@@ -177,22 +182,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 	}
 	if releaseKeepsToolchain {
 		if !sharedruntime.PythonRuntime(runtime) {
-			// ADR-20261130205742: keep the toolchain the release needs, and
-			// only the node_modules files the commands load.
-			commands := sharedruntime.NodeTraceCommands(sharedRuntimeCommand(*manifest, app), release.releaseCommand)
-			if traced, ok := h.toolchainNodeTrace(ctx, archivePath, start, layers[start:], commands); ok {
-				return traced, nil
-			}
-			// The scan read the layers; reopen them.
-			_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
-			if err != nil {
-				return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
-			}
-			if start > len(all) {
-				allCleanup()
-				return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
-			}
-			return sharedRuntimeLayers{layers: layersAsReaders(all[start:]), cleanup: allCleanup, Reason: sharedruntime.ReasonReleasePackageManager}, nil
+			return h.nodeToolchainLayers(ctx, archivePath, start, layers[start:], sharedruntime.NodeTraceCommands(sharedRuntimeCommand(*manifest, app), release.releaseCommand))
 		}
 		return sharedRuntimeLayers{layers: layersAsReaders(layers[start:]), cleanup: func() {}, Reason: sharedruntime.ReasonReleasePackageManager}, nil
 	}
@@ -209,6 +199,13 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 	case len(report.Unexpected) > 0:
 		reason = "content_outside_app"
 	default:
+		if missing := missingNpxBin(release.npxBins, report.NodeBins); missing != "" {
+			// ADR-20261130205742 amendment 1: the release's npx would have
+			// to download the binary, which only npm can.
+			h.log.Info("imaged: release command's npx binary is not installed; keeping the toolchain", "app", app.Slug, "bin", missing)
+			reason = sharedruntime.ReasonReleasePackageManager
+			break
+		}
 		nextArgv, nextStart := sharedruntime.NextStandaloneStartFor(command, report.PackageJSON)
 		if nodeRunner && report.NextStandalone && !release.keepsApp && nextStart {
 			// ADR-20261124160000: the builder kept a standalone tree, which
@@ -267,7 +264,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				argv = manifest.Entrypoint
 			}
 			setSharedRuntimeStart(manifest, argv, sharedruntime.BunRunnerPath(report.BunBinDir))
-			return sharedRuntimeLayers{layers: filtered, cleanup: cleanup}, nil
+			return withNpxShim(sharedRuntimeLayers{layers: filtered, cleanup: cleanup}, release.npxBins)
 		}
 		if nodeRunner && sharedruntime.StartReachesBun(command, report.PackageJSON) {
 			// A package manager script runs Bun; keep the toolchain.
@@ -303,7 +300,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				traced, tracedCleanup, err := selectNodeTrace(filtered, trace)
 				if err == nil {
 					cleanup()
-					return sharedRuntimeLayers{layers: traced, cleanup: tracedCleanup, NodeTrace: true}, nil
+					return withNpxShim(sharedRuntimeLayers{layers: traced, cleanup: tracedCleanup, NodeTrace: true}, release.npxBins)
 				}
 				h.log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug, "err", err)
 				if err := rewindLayers(filtered); err != nil {
@@ -312,10 +309,23 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 				}
 			}
 		}
-		return sharedRuntimeLayers{layers: filtered, cleanup: cleanup}, nil
+		return withNpxShim(sharedRuntimeLayers{layers: filtered, cleanup: cleanup}, release.npxBins)
 	}
 	if filterErr == nil {
 		cleanup()
+	}
+	if reason == sharedruntime.ReasonReleasePackageManager {
+		// An npx binary is missing: keep the toolchain as a release
+		// command that calls npm does, trace included.
+		_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+		if err != nil {
+			return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
+		}
+		defer allCleanup()
+		if start > len(all) {
+			return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
+		}
+		return h.nodeToolchainLayers(ctx, archivePath, start, all[start:], sharedruntime.NodeTraceCommands(command, release.releaseCommand))
 	}
 	// The filter consumed the readers; reopen the artifact and keep every
 	// layer above the runner base with the image's own start command.
