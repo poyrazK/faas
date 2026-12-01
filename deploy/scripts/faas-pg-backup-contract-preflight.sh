@@ -11,6 +11,8 @@ SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 RUNUSER_BIN="${RUNUSER_BIN:-runuser}"
 PSQL_BIN="${PSQL_BIN:-psql}"
 BACKUP_IDENTITY_HELPER="${BACKUP_IDENTITY_HELPER:-/usr/local/lib/faas/faas-rclone-backup-identity.py}"
+# The root copy (push) and the postgres-readable copy (archive_command, prune).
+BACKUP_RCLONE_CONFIGS="${BACKUP_RCLONE_CONFIGS:-/etc/faas/secrets/storage-box/rclone.conf /var/lib/pgsql/backup-rclone.conf}"
 
 usage() {
   cat <<'EOF'
@@ -24,6 +26,15 @@ EOF
 
 fail() { printf 'backup contract: FAIL: %s\n' "$*" >&2; exit 1; }
 ok() { printf 'backup contract: OK: %s\n' "$*"; }
+warn() { printf 'backup contract: WARN: %s\n' "$*" >&2; }
+# remote_type prints the backend `type` of section [$2] in rclone config $1.
+remote_type() {
+  awk -v want="[$2]" '
+    /^[[:space:]]*\[/ { in_section = ($0 == want); next }
+    in_section && /^[[:space:]]*type[[:space:]]*=/ {
+      sub(/^[[:space:]]*type[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit
+    }' "$1"
+}
 
 static_check() {
   local root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -81,6 +92,18 @@ static_check() {
   grep -Fq 'ALTER SYSTEM RESET archive_command' "$postgres" \
     || fail "PostgreSQL role does not clear stale ALTER SYSTEM archive_command overrides"
 
+  local script
+  for script in "$push" "$prune"; do
+    grep -Fq 'verify=cryptcheck' "$script" \
+      || fail "$(basename "$script") does not verify crypt remotes with cryptcheck"
+    grep -Fq 'FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION' "$script" \
+      || fail "$(basename "$script") ignores FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION"
+  done
+  grep -Fq 'off_host_backup_require_encryption:' "$vars" \
+    || fail "Ansible does not declare off_host_backup_require_encryption"
+  [[ "$(grep -Fc 'Environment=FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=' "$root/deploy/ansible/roles/postgres_backup/tasks/main.yml")" == 2 ]] \
+    || fail "postgres_backup role does not pass the encryption requirement to both push and prune"
+
   if grep -Fq 'gregale-pg-backups' "$postgres" "$restore" "$push" "$prune"; then
     fail "provider-specific bucket namespace found in a backup producer/consumer"
   fi
@@ -124,6 +147,25 @@ runtime_check() {
     || fail "archive_command does not use ${BACKUP_IDENTITY_HELPER}"
   ok "effective PostgreSQL archive_command targets ${expected}"
   ok "systemd push/prune environments agree with the canonical namespace"
+
+  local require=0 conf type checked=0
+  [[ "$base_env" == *"FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=1"* ]] && require=1
+  [[ "$wal_env" == *"FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=1"* ]] && require=1
+  for conf in $BACKUP_RCLONE_CONFIGS; do
+    [[ -r "$conf" ]] || continue
+    checked=$((checked + 1))
+    type="$(remote_type "$conf" "$REMOTE")"
+    if [[ "$type" == crypt ]]; then
+      ok "${conf}: [${REMOTE}] is a crypt remote; backups are encrypted before upload"
+    elif ((require)); then
+      fail "${conf}: [${REMOTE}] is type '${type:-unknown}', not crypt, but encryption is required"
+    else
+      warn "${conf}: [${REMOTE}] is type '${type:-unknown}', not crypt; backups leave the host in plaintext"
+    fi
+  done
+  if ((require && checked == 0)); then
+    fail "encryption is required but no rclone config was readable (${BACKUP_RCLONE_CONFIGS})"
+  fi
 }
 
 case "${1:-}" in

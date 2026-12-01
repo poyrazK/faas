@@ -45,6 +45,11 @@ off-host recovery source.
   `/var/lib/pgsql/archive/.offhost-last-success` marker that
   `archive_command` touches). `PgWalArchiveStalled` fires when no segment
   has been archived locally for ten minutes.
+- **Encryption**: basebackups and WAL are a full copy of the control-plane
+  database. `offhostbox` must be an rclone `crypt` remote, so both are
+  encrypted on the host before upload; the object-store provider and anyone
+  holding only the bucket credentials see ciphertext. See
+  [Encrypting the off-host copy](#encrypting-the-off-host-copy).
 
 ## Preconditions
 
@@ -138,6 +143,7 @@ label only when that record is a committed PASS from the last 30 days.
 | `apid_pg_wal_prune_last_success_timestamp_seconds` | Unix timestamp within 2h | same metrics endpoint |
 | `apid_pg_wal_archive_oldest_age_seconds` | below 3 days (24–48 h with two retained basebackups) | same metrics endpoint |
 | `apid_pg_wal_archive_bytes` | about 20 GiB per retained day (one-minute `archive_timeout`) | same metrics endpoint |
+| `apid_pg_backup_offhost_encrypted` | `1` | same metrics endpoint; `0` = last push went out in plaintext |
 | Remote basebackup count | at least local count | `rclone lsd offhostbox:faas-pg-basebackup --config /etc/faas/secrets/storage-box/rclone.conf \| wc -l` vs `ls /var/lib/pgsql/basebackup \| wc -l` |
 | Remote `du` vs local `$PG_BB_ROOT` | ±10% | provider-side storage UI |
 | `archive_command` line | local copy followed by best-effort `rclone copyto` to `offhostbox:` | `grep ^archive_command /etc/postgresql/15/main/postgresql.conf` |
@@ -165,6 +171,8 @@ one `sed` rewrite.
 | basebackup timestamp missing or older than 26h | warn (ADR-1236; review the warn route daily) | inspect `faas-pg-basebackup-push.service`; check the configured rclone identity and destination |
 | WAL prune timestamp missing or older than 2h | warn | run the dry-run below and inspect `faas-pg-wal-prune.service` |
 | oldest local WAL segment older than 3 days (`PgWalArchiveLarge`) | warn | verify off-host reachability, the basebackup push and the retained basebackup boundary |
+| `PgBackupOffHostPlaintext` | warn | `offhostbox` is not a crypt remote; follow [Encrypting the off-host copy](#encrypting-the-off-host-copy) |
+| push/prune log `not crypt; refusing` | via `PgBackupStale` / `PgWalPruneStale` | `off_host_backup_require_encryption` is on but the installed `rclone.conf` lost its crypt remote; reinstall the sealed envelope, never turn the requirement off to get a push through |
 | `archive_command` line shows old `cp` | warn | the operator has not converged the PostgreSQL role; re-run the control-plane bootstrap target |
 | T-7 row-count ratio < 0.95 | page | the restore is partial — check `rclone cat offhostbox:faas-pg-wal/` returns the right segment; check `recovery.signal` + `restore_command` are in the throwaway postgresql.conf |
 
@@ -276,6 +284,95 @@ gcloud storage restore 'gs://<bucket>/<object>#<generation>'
 ```
 
 An unversioned S3 bucket keeps nothing after expiry.
+
+## Encrypting the off-host copy
+
+The push and the WAL prune read the backend type of `[offhostbox]` in the
+rclone config. With `type = crypt` they verify uploads with `rclone
+cryptcheck` (plain `check` has no hash in common with a crypt remote and
+would compare sizes only) and the push records `encrypted` for
+`apid_pg_backup_offhost_encrypted`. With
+`off_host_backup_require_encryption: true`
+(`group_vars/control_plane/off_host_backup.yml`) both refuse any other
+type before uploading anything. Restore (`pg-restore-verify.sh`, its
+`restore_command`) already reads through `offhostbox`, so it decrypts
+without changes.
+
+The crypt keys are the only way to read the backups. Losing them loses
+every off-host recovery point, so escrow them before the first encrypted
+push.
+
+1. **Generate the keys** on an operator machine, never on the fleet:
+
+   ```bash
+   pw="$(openssl rand -base64 48)"; salt="$(openssl rand -base64 48)"
+   printf 'password=%s\npassword2=%s\n' "$pw" "$salt" \
+     | age -r <recipient> [-r <recipient> ...] > pg-backup-crypt-keys.age
+   ```
+
+   Use the same operator recipients as `disk_encryption.recovery_recipients`
+   in the manifest. Store `pg-backup-crypt-keys.age` off-fleet (operator
+   password manager) and confirm one operator can decrypt it.
+
+2. **Add the crypt layer** to the operator's copy of `rclone.conf`. Keep the
+   S3 section under a new name and make `offhostbox` a crypt remote over the
+   bucket root:
+
+   ```ini
+   [offhostbox-s3]
+   type = s3
+   # ... endpoint and credentials unchanged ...
+
+   [offhostbox]
+   type = crypt
+   remote = offhostbox-s3:<bucket>
+   filename_encryption = off
+   directory_name_encryption = false
+   password = <rclone obscure "$pw">
+   password2 = <rclone obscure "$salt">
+   ```
+
+   Contents are encrypted (XSalsa20-Poly1305 per 64 KiB block). File names
+   carry only WAL segment names and backup timestamps, so they stay readable
+   and gain a `.bin` suffix (`filename_encryption = off`). Encrypted objects
+   therefore stay under `faas-pg-basebackup/` and `faas-pg-wal/`, where the
+   [lifecycle policy](#remote-retention) expires them. Through `offhostbox`
+   rclone lists only `.bin` objects and skips the older plaintext ones, so
+   restore never mixes the two.
+
+3. **Install it**: seal the new `rclone.conf` to the host's `host.age`
+   recipient, copy it to `/root/rclone.conf.age` and run
+   `sudo gregalectl backup unseal-rclone --force`. Re-run the
+   `postgres_backup` role (control-plane converge) so
+   `/var/lib/pgsql/backup-rclone.conf` is refreshed from it.
+
+4. **Seed the encrypted copy** so it holds a complete chain on its own:
+
+   ```bash
+   sudo systemctl start faas-pg-basebackup.service
+   sudo /usr/local/lib/faas/faas-rclone-backup-identity.py copy /var/lib/pgsql/archive offhostbox:faas-pg-wal \
+     --config=/var/lib/pgsql/backup-rclone.conf --stats=0
+   sudo systemctl start faas-pg-basebackup-push.service
+   sudo journalctl -u faas-pg-basebackup-push.service -n 20 --no-pager   # "... encrypted backup(s) off-host"
+   ```
+
+   Check `apid_pg_backup_offhost_encrypted 1`, then prove a restore from the
+   encrypted copy: `sudo bash deploy/scripts/pg-restore-verify.sh`.
+
+5. **Require it**: set `off_host_backup_require_encryption: true`, converge,
+   and run `sudo /usr/local/lib/faas/faas-pg-backup-contract-preflight.sh`.
+   From then on the push and the prune refuse a non-crypt remote, and the
+   `postgres_backup` role removes `/var/lib/pgsql/backup-rclone.conf` when
+   the installed remote is not crypt. `archive_command` then keeps WAL
+   local only (`PgWalOffHostPushStale` fires, and the prune unit, which
+   needs that file, stops) rather than uploading plaintext.
+
+6. **Let the plaintext copies expire.** The lifecycle policy removes the
+   old plaintext base backups after 14 days and WAL after 16, the same as
+   encrypted ones. Until then they are the bucket's only copy of older
+   recovery points, readable only through `offhostbox-s3`. If the policy is
+   not applied to the bucket, apply it first ([Remote retention](#remote-retention)).
+   An unversioned S3 bucket keeps nothing after expiry.
 
 ## Refs
 

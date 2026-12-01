@@ -1117,6 +1117,7 @@ type OpsMetrics struct {
 	pgWalArchiveOldestAge    prometheus.Gauge
 	pgWalArchiveNewestAge    prometheus.Gauge
 	pgWalPruneLastSuccessful prometheus.Gauge
+	pgBackupOffHostEncrypted prometheus.Gauge
 	// alertEvaluatorMu + alertEvaluatorEnabledValue shadow the gauge
 	// so AlertEvaluatorEnabled() can return a bool without scraping
 	// /metrics or relying on a non-existent prometheus.Gauge.Value()
@@ -4212,8 +4213,12 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Name: prefix + "_pg_wal_prune_last_success_timestamp_seconds",
 		Help: "Unix timestamp of the last local WAL prune completed after off-host copy verification. Zero means no verified prune has completed (issue #1695).",
 	})
+	pgBackupOffHostEncrypted := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: prefix + "_pg_backup_offhost_encrypted",
+		Help: "1 when the last verified basebackup push went through an rclone crypt remote (encrypted before leaving the host); 0 when it went out in plaintext or no push recorded its encryption.",
+	})
 	commonCollectors = append(commonCollectors, pgBackupLastPushed, pgWalArchiveBytes,
-		pgWalArchiveOldestAge, pgWalArchiveNewestAge, pgWalPruneLastSuccessful)
+		pgWalArchiveOldestAge, pgWalArchiveNewestAge, pgWalPruneLastSuccessful, pgBackupOffHostEncrypted)
 	// ADR-038 / Tier 3 / issue #197 B3.1: build_provenance
 	// populator counter. Single CounterVec with a closed `code`
 	// label set ({ok, error}); pre-instantiated below so both rows
@@ -5781,6 +5786,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		pgWalArchiveOldestAge:                pgWalArchiveOldestAge,
 		pgWalArchiveNewestAge:                pgWalArchiveNewestAge,
 		pgWalPruneLastSuccessful:             pgWalPruneLastSuccessful,
+		pgBackupOffHostEncrypted:             pgBackupOffHostEncrypted,
 		ipLabels:                             newIPLabelSet(maxIPLabelValues),
 		topTenantRPS:                         topTenantRPS,
 		topAccounts:                          newTopAccountSet(topAccountSetCap),
@@ -9583,6 +9589,15 @@ func (m *OpsMetrics) PgWalPruneLastSuccessful() prometheus.Gauge {
 		return nil
 	}
 	return m.pgWalPruneLastSuccessful
+}
+
+// PgBackupOffHostEncrypted returns the gauge that is 1 when the last
+// verified basebackup push was encrypted client-side (rclone crypt).
+func (m *OpsMetrics) PgBackupOffHostEncrypted() prometheus.Gauge {
+	if m == nil {
+		return nil
+	}
+	return m.pgBackupOffHostEncrypted
 }
 
 // SetAlertEvaluatorEnabled stamps the alert-evaluator-enabled gauge.

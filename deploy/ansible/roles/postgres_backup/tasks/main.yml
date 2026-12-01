@@ -133,6 +133,7 @@
       [Service]
       Environment=OFF_HOST_BACKUP_REMOTE={{ off_host_backup_remote }}
       Environment=OFF_HOST_BACKUP_BASEBACKUP_PATH={{ off_host_backup_basebackup_path }}
+      Environment=FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION={{ '1' if (off_host_backup_require_encryption | default(false) | bool) else '0' }}
   notify: daemon-reload postgres_backup
 
 - name: postgres_backup — create local helper directory
@@ -212,6 +213,7 @@
       Environment=OFF_HOST_BACKUP_REMOTE={{ off_host_backup_remote }}
       Environment=OFF_HOST_BACKUP_WAL_PATH={{ off_host_backup_wal_path }}
       Environment=FAAS_RCLONE_BIN=/usr/local/lib/faas/faas-rclone-backup-identity.py
+      Environment=FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION={{ '1' if (off_host_backup_require_encryption | default(false) | bool) else '0' }}
   notify: daemon-reload postgres_backup
 
 # Issue #250 (review F3): rclone copyto / rclone sync do NOT
@@ -243,6 +245,32 @@
   failed_when: false
   when: pg_rclone_conf.stat.exists | default(false)
 
+# archive_command uploads WAL only while /var/lib/pgsql/backup-rclone.conf
+# exists. With off_host_backup_require_encryption the copy is installed only
+# when the remote is an rclone crypt remote; otherwise it is removed, so WAL
+# stays local (PgWalOffHostPushStale fires) instead of leaving in plaintext.
+- name: postgres_backup — read the offhostbox remote type
+  ansible.builtin.command:
+    argv:
+      - awk
+      - -v
+      - "want=[{{ off_host_backup_remote }}]"
+      - >-
+        /^[[:space:]]*\[/ { s = ($0 == want); next }
+        s && /^[[:space:]]*type[[:space:]]*=/ { sub(/^[[:space:]]*type[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit }
+      - /etc/faas/secrets/storage-box/rclone.conf
+  register: pg_rclone_remote_type
+  changed_when: false
+  failed_when: false
+  when: (pg_rclone_remote.rc | default(1)) == 0
+
+- name: postgres_backup — decide whether WAL may be mirrored off-host
+  ansible.builtin.set_fact:
+    pg_offhost_wal_allowed: >-
+      {{ (pg_rclone_remote.rc | default(1)) == 0
+         and (not (off_host_backup_require_encryption | default(false) | bool)
+              or (pg_rclone_remote_type.stdout | default('') | trim) == 'crypt') }}
+
 - name: postgres_backup — install postgres-readable rclone runtime config
   ansible.builtin.copy:
     src: /etc/faas/secrets/storage-box/rclone.conf
@@ -253,8 +281,29 @@
     mode: "0440"
   when:
     - pg_rclone_conf.stat.exists | default(false)
-    - (pg_rclone_remote.rc | default(1)) == 0
+    - pg_offhost_wal_allowed | bool
   failed_when: false  # chroot/CI may not have the postgres user
+
+- name: postgres_backup — withhold the WAL mirror config from a plaintext remote
+  ansible.builtin.file:
+    path: /var/lib/pgsql/backup-rclone.conf
+    state: absent
+  when:
+    - off_host_backup_require_encryption | default(false) | bool
+    - (pg_rclone_remote.rc | default(1)) == 0
+    - not (pg_offhost_wal_allowed | bool)
+
+- name: postgres_backup — warn that off-host WAL is withheld
+  ansible.builtin.debug:
+    msg: >-
+      off_host_backup_require_encryption is on but [{{ off_host_backup_remote }}] is type
+      '{{ pg_rclone_remote_type.stdout | default('unknown') | trim }}', not crypt:
+      /var/lib/pgsql/backup-rclone.conf removed, WAL is archived locally only.
+      Install the crypt rclone.conf (docs/runbooks/PostgresBackup.md).
+  when:
+    - off_host_backup_require_encryption | default(false) | bool
+    - (pg_rclone_remote.rc | default(1)) == 0
+    - not (pg_offhost_wal_allowed | bool)
 
 - name: postgres_backup — create off-host backup dirs (issue # 250 / F3)
   ansible.builtin.command:

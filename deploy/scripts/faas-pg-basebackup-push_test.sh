@@ -16,7 +16,7 @@ cat >"$BIN/rclone" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$MOCK_RCLONE_LOG"
-if [[ "$1" == check && "${MOCK_RCLONE_FAIL:-0}" == 1 ]]; then
+if [[ ( "$1" == check || "$1" == cryptcheck ) && "${MOCK_RCLONE_FAIL:-0}" == 1 ]]; then
   exit 9
 fi
 EOF
@@ -43,6 +43,7 @@ run_pusher() {
     FAAS_PG_LOCAL_BASEBACKUP_KEEP=2 \
     MOCK_RCLONE_FAIL="${MOCK_RCLONE_FAIL:-0}" \
     MOCK_RCLONE_LOG="$ROOT/rclone.log" \
+    FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION="${REQUIRE_ENCRYPTION:-0}" \
     "$PUSHER"
 }
 
@@ -77,3 +78,38 @@ for verb in copy check; do
 done
 [[ -s "$stamped/base.tar.gz" ]]
 echo "PASS: basebackup push never sends a host age identity off-host"
+
+[[ "$(cat "$STATE/basebackup-push-encryption")" == plaintext ]]
+
+# Encryption required + plaintext remote: refuse before any upload.
+rm -rf "$STATE" "$ROOT/rclone.log"
+if REQUIRE_ENCRYPTION=1 run_pusher >/dev/null 2>&1; then
+  echo 'expected plaintext-remote refusal' >&2
+  exit 1
+fi
+[[ ! -e "$ROOT/rclone.log" ]]
+[[ ! -e "$STATE/basebackup-push-success" ]]
+
+# Crypt remote: verified with cryptcheck and recorded as encrypted.
+printf '[offhostbox-s3]\ntype = s3\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket\n' >"$CONF"
+REQUIRE_ENCRYPTION=1 run_pusher >/dev/null
+grep -q '^cryptcheck ' "$ROOT/rclone.log"
+if grep -q '^check ' "$ROOT/rclone.log"; then
+  echo 'crypt remote must not be verified with plain check' >&2
+  exit 1
+fi
+[[ "$(cat "$STATE/basebackup-push-encryption")" == encrypted ]]
+
+# A disabled push (no remote configured) clears the encrypted marker.
+printf '[elsewhere]\ntype = crypt\n' >"$CONF"
+run_pusher >/dev/null 2>&1
+[[ ! -e "$STATE/basebackup-push-encryption" ]]
+
+# The section lookup reads only [offhostbox]: a crypt remote elsewhere does
+# not make a plaintext offhostbox pass.
+printf '[offhostbox]\ntype = s3\n\n[other]\ntype = crypt\n' >"$CONF"
+if REQUIRE_ENCRYPTION=1 run_pusher >/dev/null 2>&1; then
+  echo 'expected refusal when only another section is crypt' >&2
+  exit 1
+fi
+echo "PASS: basebackup push verifies the remote (cryptcheck through crypt) before pruning, and refuses plaintext when encryption is required"

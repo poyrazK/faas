@@ -57,6 +57,9 @@ func (s *pgBackupPushedSampler) tick() {
 	setTimestampGauge(s.ops.PgBackupLastPushed(), backupStamp, backupOK)
 	pruneStamp, pruneOK := readRFC3339Marker(pgBackupStateRoot + "/wal-prune-success")
 	setTimestampGauge(s.ops.PgWalPruneLastSuccessful(), pruneStamp, pruneOK)
+	if gauge := s.ops.PgBackupOffHostEncrypted(); gauge != nil {
+		gauge.Set(readEncryptionMarker(pgBackupStateRoot + "/basebackup-push-encryption"))
+	}
 
 	bytes, oldest, newest, ok := readWalArchiveStats(pgBackupStateRoot + "/wal-archive-stats")
 	if !ok {
@@ -88,6 +91,16 @@ func readRFC3339Marker(path string) (time.Time, bool) {
 	}
 	stamp, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 	return stamp, err == nil
+}
+
+// readEncryptionMarker returns 1 only when the push recorded "encrypted";
+// a missing, unreadable or "plaintext" marker counts as not encrypted.
+func readEncryptionMarker(path string) float64 {
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.TrimSpace(string(raw)) != "encrypted" {
+		return 0
+	}
+	return 1
 }
 
 func readWalArchiveStats(path string) (bytes int64, oldest, newest time.Time, ok bool) {
