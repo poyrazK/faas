@@ -15,8 +15,8 @@ import (
 )
 
 // sandboxDownloadServer serves, on 127.0.0.1:8765 in the guest, /file as a
-// small attachment and /big as an attachment that announces 600 MB (over
-// Pro's 500 MB cap) and then trickles.
+// small attachment, /big as an attachment that announces 600 MB (over
+// Pro's 500 MB cap) and then trickles, and any other path as a page.
 const sandboxDownloadServer = `cat > /tmp/dl-server.py <<'PY'
 import http.server, time
 class H(http.server.BaseHTTPRequestHandler):
@@ -42,8 +42,12 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception:
                 pass
         else:
-            self.send_response(404)
+            body = b"<html><title>page</title><p>no file here</p></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
     def log_message(self, *a):
         pass
 http.server.ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
@@ -118,7 +122,7 @@ func TestMetalSandboxBrowserDownloadsIntoWorkspace(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if got := act("http://127.0.0.1:8765/missing"); len(got) != 0 {
+	if got := act("http://127.0.0.1:8765/page"); len(got) != 0 {
 		t.Fatalf("downloads reported twice: %+v", got)
 	}
 	if err := m.Destroy(ctx, req.Instance); err != nil {
