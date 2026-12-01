@@ -5234,7 +5234,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
-		Short:   "Watch or take over a sandbox browser, and manage its saved profiles and recordings",
+		Short:   "Watch or take over a sandbox browser; manage profiles and recordings",
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
