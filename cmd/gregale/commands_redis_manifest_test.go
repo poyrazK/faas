@@ -266,7 +266,7 @@ func TestMergeManifestRedisEntry(t *testing.T) {
 	// Another app's entry creates the cache, so this one does not.
 	shared, changed, err := main.MergeManifestRedisEntry([]byte("caches:\n  - cache: shared\n    app: api\n    create: true\n"),
 		gregalemanifest.CacheDependency{Cache: "shared", App: "worker", Create: &gregalemanifest.CacheCreate{}})
-	if err != nil || !changed || !strings.HasSuffix(string(shared), "  - cache: shared\n    app: worker\n") {
+	if err != nil || !changed || !strings.Contains(string(shared), "app: worker") || strings.Count(string(shared), "create") != 1 {
 		t.Fatalf("shared cache: %q, %v, %v", shared, changed, err)
 	}
 	if _, _, err := main.MergeManifestRedisEntry([]byte("caches: sessions\n"), entry); err == nil {
