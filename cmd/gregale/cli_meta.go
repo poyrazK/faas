@@ -4671,7 +4671,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{{Name: "status", Positionals: []string{"<slug>"}, Short: "Show each route's contract, traffic, health, budget and gaps", Notes: []string{"Also shows canary health and rollback mode."}, Examples: []string{"gregale api route status my-api", "gregale api route status my-api --since 24h --json"}, Flags: []cliFlag{
 			{Name: "deployment", Value: "ID", Short: "serving deployment UUID or vN (default: the app's serving deployment)"},
 			{Name: "since", Value: "DURATION", Short: "observed usage window (default 168h; also accepts 7d or RFC3339)"},
-		}}, {Name: "compare", Positionals: []string{"<slug>"}, Short: "Compare route windows or compare two releases in one environment", Examples: []string{"gregale api route compare my-api --route 'GET /orders' --environment staging --since 1h"}, Flags: []cliFlag{
+		}}, {Name: "compare", Positionals: []string{"<slug>"}, Short: "Compare route windows or compare two releases in one environment", Notes: []string{"In release comparisons, --fail-on-incomplete requires evidence for every evaluated budget signal. Combine it with --fail-on-regression to check for confirmed regressions as well."}, Examples: []string{"gregale api route compare my-api --route 'GET /orders' --environment staging --since 1h"}, Flags: []cliFlag{
 			{Name: "route", Value: "METHOD /PATH", Short: "exact route label when reviewing a single route"},
 			{Name: "environment", Value: "ENV", Short: "registered environment slug"},
 			{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
@@ -4680,6 +4680,7 @@ var cliCommands = []cliCommand{
 			{Name: "baseline", Value: "UUID", Short: "baseline deployment; optional with --budgeted"},
 			{Name: "candidate", Value: "UUID", Short: "candidate deployment, paired with --baseline"},
 			{Name: "fail-on-regression", Short: "exit 1 when the advisory release verdict is Regressed"},
+			{Name: "fail-on-incomplete", Short: "exit 1 when the release review lacks comparison evidence"},
 			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
 			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
 		}}, {Name: "advise", Positionals: []string{"<slug>"}, Short: "Suggest cache, async and throttle rules from observed traffic", Notes: []string{"Includes what-if estimates."}, Examples: []string{"gregale api route advise my-api", "gregale api route advise my-api --cache-max-age 300", "gregale api route advise my-api --apply 3f9a1c2b7d4e"}, Flags: []cliFlag{

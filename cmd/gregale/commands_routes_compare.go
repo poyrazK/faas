@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression", "save-verdict", "budgeted")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "budgeted")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}
@@ -25,15 +25,17 @@ func cmdRoutesCompare(args []string) int {
 	baseline := fs.String("baseline", "", "baseline deployment UUID")
 	candidate := fs.String("candidate", "", "candidate deployment UUID")
 	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
+	failOnIncomplete := fs.Bool("fail-on-incomplete", false, "exit 1 when the release review lacks comparison evidence")
 	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
 	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
+	checks := routeReleaseChecks{failOnRegression: *failOnRegression, failOnIncomplete: *failOnIncomplete}
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
 	if len(positional) != 1 || !validCLISlug(positional[0]) || (!*budgeted && (method == "" || !strings.HasPrefix(path, "/"))) {
-		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339]", "cli")
+		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339] [--fail-on-incomplete]", "cli")
 		return 1
 	}
 	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
@@ -51,11 +53,14 @@ func cmdRoutesCompare(args []string) int {
 		}
 		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
 			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
-		}, *failOnRegression)
+		}, checks)
 	}
 	releaseMode := *baseline != "" || *candidate != ""
 	if *failOnRegression && !releaseMode {
 		return printErr("Invalid route comparison", errors.New("--fail-on-regression requires --baseline and --candidate"))
+	}
+	if *failOnIncomplete && !releaseMode {
+		return printErr("Invalid route comparison", errors.New("--fail-on-incomplete requires --baseline and --candidate or --budgeted --candidate"))
 	}
 	if *saveVerdict && !releaseMode {
 		return printErr("Invalid route comparison", errors.New("--save-verdict requires --baseline and --candidate"))
@@ -73,7 +78,7 @@ func cmdRoutesCompare(args []string) int {
 	if releaseMode {
 		return cmdRouteReleaseComparison(ctx, client, positional[0], api.RouteReleaseOptions{
 			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
-		}, *failOnRegression, *saveVerdict)
+		}, checks, *saveVerdict)
 	}
 	report, err := client.GetAppRouteTraffic(ctx, positional[0], opts)
 	if err != nil {
@@ -140,7 +145,7 @@ func renderRouteComparisonTable(w io.Writer, leftLabel, rightLabel string, left,
 	}
 }
 
-func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, failOnRegression, saveVerdict bool) int {
+func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, checks routeReleaseChecks, saveVerdict bool) int {
 	report, err := client.GetAppRouteReleases(ctx, slug, opts)
 	if err != nil {
 		return printErr("Could not compare releases", err)
@@ -194,7 +199,10 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 			_, _ = fmt.Fprintf(osStdout, "Saved verdict  %s\n", savedDigest)
 		}
 	}
-	if failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
+	if checks.failOnIncomplete && !routeReleaseEvidenceComplete(pair.Verdict) {
+		return 1
+	}
+	if checks.failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
 		return 1
 	}
 	return 0

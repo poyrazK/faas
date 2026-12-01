@@ -55,6 +55,9 @@ func TestRoutesCompareCLIUsesScopedEndpoint(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &report); err != nil || report.Previous == nil || report.Previous.Requests != nil || report.Requests == nil || *report.Requests != 0 || report.Scope != "staging" {
 		t.Fatalf("missing comparison in JSON: %s", &output)
 	}
+	if code := main.Run(append(args, "--fail-on-incomplete")); code != 1 {
+		t.Fatalf("window comparison accepted the release evidence check, exit %d", code)
+	}
 }
 
 func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
@@ -122,13 +125,15 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 		report.Comparison.Verdict == nil || report.Comparison.Verdict.Status != "regressed" {
 		t.Fatalf("flag must preserve the payload and exit 1: %d %s", code, &output)
 	}
-	output.Reset()
-	code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
-		"--baseline", baseline, "--candidate", candidate, "--save-verdict", "--fail-on-regression", "--json"})
-	var saved api.RouteReleaseVerdictSnapshot
-	if code != 1 || json.Unmarshal(output.Bytes(), &saved) != nil || saved.EvidenceSHA256 != digest ||
-		!saved.SavedAt.Equal(until.Add(time.Hour)) || saved.Evidence.Comparison.Verdict == nil || saved.Evidence.Comparison.Verdict.Status != "regressed" {
-		t.Fatalf("saved artifact must stay on stdout when the guard exits 1: %d %s", code, &output)
+	for _, flag := range []string{"--fail-on-regression", "--fail-on-incomplete"} {
+		output.Reset()
+		code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
+			"--baseline", baseline, "--candidate", candidate, "--save-verdict", flag, "--json"})
+		var saved api.RouteReleaseVerdictSnapshot
+		if code != 1 || json.Unmarshal(output.Bytes(), &saved) != nil || saved.EvidenceSHA256 != digest ||
+			!saved.SavedAt.Equal(until.Add(time.Hour)) || saved.Evidence.Comparison.Verdict == nil || saved.Evidence.Comparison.Verdict.Status != "regressed" {
+			t.Fatalf("saved artifact must stay on stdout when %s exits 1: %d %s", flag, code, &output)
+		}
 	}
 }
 

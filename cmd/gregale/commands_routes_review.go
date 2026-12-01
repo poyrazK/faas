@@ -10,7 +10,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, failOnRegression bool) int {
+type routeReleaseChecks struct {
+	failOnRegression bool
+	failOnIncomplete bool
+}
+
+func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -39,12 +44,48 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 	} else {
 		renderRouteReleaseReview(slug, review)
 	}
-	if failOnRegression && slices.ContainsFunc(review.Routes, func(row api.RouteReleaseReviewRow) bool {
+	if checks.failOnIncomplete && (review.BaselineDeployment == "" || review.Reason != "" || len(review.Routes) == 0 ||
+		slices.ContainsFunc(review.Routes, func(row api.RouteReleaseReviewRow) bool {
+			return !routeReleaseEvidenceComplete(&row.Verdict)
+		})) {
+		return 1
+	}
+	if checks.failOnRegression && slices.ContainsFunc(review.Routes, func(row api.RouteReleaseReviewRow) bool {
 		return row.Verdict.Status == "regressed"
 	}) {
 		return 1
 	}
 	return 0
+}
+
+func routeReleaseEvidenceComplete(verdict *api.RouteReleaseVerdict) bool {
+	if verdict == nil || !routeReleaseMeasurementAvailable(verdict.Status, verdict.Reason) ||
+		len(verdict.TelemetryGaps) > 0 || len(verdict.Signals) == 0 ||
+		verdict.BaselineRequests == nil || verdict.CandidateRequests == nil {
+		return false
+	}
+	minimumMinutes := verdict.MinimumSharedMinutes
+	if minimumMinutes == 0 {
+		minimumMinutes = api.RouteHealthWindows
+	}
+	if minimumMinutes < 0 || verdict.SharedMinutes < minimumMinutes {
+		return false
+	}
+	requests := min(*verdict.BaselineRequests, *verdict.CandidateRequests)
+	for _, signal := range verdict.Signals {
+		if !routeReleaseMeasurementAvailable(signal.Status, signal.Reason) ||
+			signal.Baseline == nil || signal.Candidate == nil ||
+			signal.MinimumRequests <= 0 || requests < signal.MinimumRequests {
+			return false
+		}
+	}
+	return true
+}
+
+func routeReleaseMeasurementAvailable(status, reason string) bool {
+	// A flat or improving candidate can exceed a budget with complete measurements.
+	return status == "regressed" || status == "within_policy" ||
+		(status == "unknown" && reason == "candidate_exceeds_budget_without_regression")
 }
 
 func renderRouteReleaseReview(slug string, review api.RouteReleaseReview) {
