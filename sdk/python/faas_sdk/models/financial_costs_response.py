@@ -43,8 +43,8 @@ class FinancialCostsResponse:
     invoice_reconciliation: FinancialCostsResponseInvoiceReconciliation
     missing_bill_components: list[str]
     redis_cache_app_ids: list[str] | Unset = UNSET
-    """The account's managed Redis cache apps among the report's applications, so a listing can show caches on their
-    own lines. Their cost is already in the meters. Omitted when the account has none."""
+    """The account's managed Redis cache apps among the report's applications, so a listing can show caches on
+    their own lines. Their cost is already in the meters. Omitted when the account has none."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
