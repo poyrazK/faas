@@ -27,6 +27,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // CreateAppWebhook is the un-capped insert path used by tests.
@@ -369,9 +371,8 @@ func (s *PgStore) RecordAppWebhookDelivery(ctx context.Context, in AppWebhookDel
 	defer func() { _ = tx.Rollback(ctx) }()
 	if in.SourceEventID != "" {
 		// A retried source event already recorded needs no outbox room.
-		var exists bool
-		if err := tx.QueryRow(ctx, `select exists(select 1 from app_webhook_deliveries
-			where source_event_id = $1::uuid and webhook_id = $2)`, in.SourceEventID, in.WebhookID).Scan(&exists); err != nil {
+		exists, err := sqlc.New().AppWebhookDeliveryRecorded(ctx, tx, sqlc.AppWebhookDeliveryRecordedParams{SourceEventID: in.SourceEventID, WebhookID: in.WebhookID})
+		if err != nil {
 			return AppWebhookDelivery{}, fmt.Errorf("state: check app_webhook_delivery source event: %w", err)
 		}
 		if exists {

@@ -35,7 +35,9 @@ var dataAPIDiagnosticCodes = []string{"storage_commit_unknown", "storage_session
 	"storage_backend_unavailable", "storage_commit_failed", "storage_forbidden", "storage_rejected", "storage_not_found", "storage_bucket_not_found",
 	"storage_invalid_name", "storage_invalid_content_type", "storage_invalid_length", "storage_length_required", "storage_object_too_large",
 	"storage_range_not_satisfiable", "data_api_job_unknown", "data_api_job_mismatch", "data_api_job_function_unknown",
-	"data_api_job_failed", "data_api_indexes_owner_required", "data_api_indexes_unavailable"}
+	"data_api_job_failed", "data_api_job_invalid", "data_api_indexes_owner_required", "data_api_indexes_unavailable",
+	"storage_maintenance_unavailable", "data_api_query_too_long", "data_api_embeddings_unavailable", "data_api_embeddings_unreachable",
+	"data_api_embeddings_unconfigured", "data_api_embeddings_response_too_large", "embedding_dimensions_mismatch"}
 
 type dataAPIRequestRecord struct {
 	Time             string                         `json:"time"`
