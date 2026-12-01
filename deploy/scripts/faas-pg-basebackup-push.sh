@@ -51,10 +51,17 @@ if [[ "$type" == crypt ]]; then
 else
   encryption=plaintext
   verify=check
-  [[ "$require_encryption" == 0 ]] \
-    || fail "remote [$remote] is type '${type:-unknown}', not crypt; refusing to upload a plaintext basebackup"
+  if [[ "$require_encryption" == 1 ]]; then
+    rm -f -- "$state_root/basebackup-push-encryption"
+    fail "remote [$remote] is type '${type:-unknown}', not crypt; refusing to upload a plaintext basebackup"
+  fi
   echo "faas-pg-basebackup-push: WARNING: remote [$remote] is type '${type:-unknown}', not crypt; basebackups leave the host unencrypted" >&2
 fi
+# Record what is about to leave the host before uploading, so a copy that
+# lands but fails verification still reports its encryption truthfully.
+mkdir -p "$state_root"
+printf '%s\n' "$encryption" >"$state_root/basebackup-push-encryption"
+chmod 0644 "$state_root/basebackup-push-encryption"
 
 backups=()
 while IFS= read -r backup; do
@@ -91,6 +98,4 @@ fi
 mkdir -p "$state_root"
 date -u +%FT%TZ >"$state_root/basebackup-push-success"
 chmod 0644 "$state_root/basebackup-push-success"
-printf '%s\n' "$encryption" >"$state_root/basebackup-push-encryption"
-chmod 0644 "$state_root/basebackup-push-encryption"
 echo "faas-pg-basebackup-push: verified ${#backups[@]} $encryption backup(s) off-host; pruned $remove_count local backup(s)"

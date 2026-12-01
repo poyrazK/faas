@@ -81,14 +81,27 @@ echo "PASS: basebackup push never sends a host age identity off-host"
 
 [[ "$(cat "$STATE/basebackup-push-encryption")" == plaintext ]]
 
-# Encryption required + plaintext remote: refuse before any upload.
+# A plaintext upload that then fails verification still reports plaintext,
+# even over an earlier "encrypted" marker: the marker is written before copy.
+printf 'encrypted\n' >"$STATE/basebackup-push-encryption"
+if MOCK_RCLONE_FAIL=1 run_pusher >/dev/null 2>&1; then
+  echo 'expected remote verification failure' >&2
+  exit 1
+fi
+[[ "$(cat "$STATE/basebackup-push-encryption")" == plaintext ]]
+
+# Encryption required + plaintext remote: refuse before any upload, and drop
+# an earlier "encrypted" marker (nothing is being sent).
 rm -rf "$STATE" "$ROOT/rclone.log"
+mkdir -p "$STATE"
+printf 'encrypted\n' >"$STATE/basebackup-push-encryption"
 if REQUIRE_ENCRYPTION=1 run_pusher >/dev/null 2>&1; then
   echo 'expected plaintext-remote refusal' >&2
   exit 1
 fi
 [[ ! -e "$ROOT/rclone.log" ]]
 [[ ! -e "$STATE/basebackup-push-success" ]]
+[[ ! -e "$STATE/basebackup-push-encryption" ]]
 
 # Crypt remote: verified with cryptcheck and recorded as encrypted.
 printf '[offhostbox-s3]\ntype = s3\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket\n' >"$CONF"

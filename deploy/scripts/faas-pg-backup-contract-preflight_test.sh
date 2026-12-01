@@ -48,7 +48,9 @@ EOF
 cat >"$BIN/psql" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf "if test ! -f /var/lib/pgsql/archive/%%f; then cp %%p /var/lib/pgsql/archive/%%f; fi; %s copyto offhostbox:faas-pg-wal/%%f\n" "${BACKUP_IDENTITY_HELPER:?}"
+gate='test ! -e /var/lib/pgsql/offhost-wal-withheld && '
+[[ "${MOCK_UNGATED:-0}" == 1 ]] && gate=''
+printf "if test ! -f /var/lib/pgsql/archive/%%f; then cp %%p /var/lib/pgsql/archive/%%f; fi; if %stest -r /var/lib/pgsql/backup-rclone.conf; then %s copyto offhostbox:faas-pg-wal/%%f; fi\n" "$gate" "${BACKUP_IDENTITY_HELPER:?}"
 EOF
 cat >"$BIN/runuser" <<'EOF'
 #!/usr/bin/env bash
@@ -79,6 +81,12 @@ fi
 # Crypt remote passes with the requirement on.
 printf '[offhostbox-s3]\ntype = s3\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket/enc\n' >"$CONF"
 MOCK_REQUIRE=1 run_runtime | grep -Fq 'is a crypt remote'
+
+# Required, crypt remote, but archive_command ignores the withheld gate.
+if MOCK_UNGATED=1 MOCK_REQUIRE=1 run_runtime >/dev/null 2>&1; then
+  echo "expected an ungated archive_command to fail when encryption is required" >&2
+  exit 1
+fi
 
 # Required but nothing readable to inspect: not silently OK.
 rm -f "$CONF"

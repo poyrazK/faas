@@ -337,8 +337,10 @@ push.
    and gain a `.bin` suffix (`filename_encryption = off`). Encrypted objects
    therefore stay under `faas-pg-basebackup/` and `faas-pg-wal/`, where the
    [lifecycle policy](#remote-retention) expires them. Through `offhostbox`
-   rclone lists only `.bin` objects and skips the older plaintext ones, so
-   restore never mixes the two.
+   rclone reads only `.bin` objects and skips the older plaintext files, but
+   directory names pass through: an old plaintext basebackup directory still
+   lists, and looks empty. `pg-restore-verify.sh` therefore restores from the
+   newest directory whose `base.tar.gz` is readable through the remote.
 
 3. **Install it**: seal the new `rclone.conf` to the host's `host.age`
    recipient, copy it to `/root/rclone.conf.age` and run
@@ -361,11 +363,14 @@ push.
 
 5. **Require it**: set `off_host_backup_require_encryption: true`, converge,
    and run `sudo /usr/local/lib/faas/faas-pg-backup-contract-preflight.sh`.
-   From then on the push and the prune refuse a non-crypt remote, and the
-   `postgres_backup` role removes `/var/lib/pgsql/backup-rclone.conf` when
-   the installed remote is not crypt. `archive_command` then keeps WAL
-   local only (`PgWalOffHostPushStale` fires, and the prune unit, which
-   needs that file, stops) rather than uploading plaintext.
+   From then on the push and the prune refuse a non-crypt remote. When the
+   runtime copy `/var/lib/pgsql/backup-rclone.conf` is not crypt, the
+   `postgres_backup` role writes `/var/lib/pgsql/offhost-wal-withheld` and
+   `archive_command` keeps WAL local instead of uploading plaintext.
+   `PgWalOffHostPushStale` fires within 15 minutes, the prune fails its
+   refusal (`PgWalPruneStale`), and the push stops (`PgBackupStale`).
+   Reinstall the crypt `rclone.conf` and converge; the role removes the
+   marker. Never turn the requirement off to get WAL out.
 
 6. **Let the plaintext copies expire.** The lifecycle policy removes the
    old plaintext base backups after 14 days and WAL after 16, the same as

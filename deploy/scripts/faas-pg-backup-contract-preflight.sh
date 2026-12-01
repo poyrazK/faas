@@ -91,6 +91,14 @@ static_check() {
     || fail "PostgreSQL archive command is not tied to the canonical WAL variable"
   grep -Fq 'ALTER SYSTEM RESET archive_command' "$postgres" \
     || fail "PostgreSQL role does not clear stale ALTER SYSTEM archive_command overrides"
+  # Both writers of archive_command (the role and the CD workflow's ALTER
+  # SYSTEM) must skip the off-host upload while WAL is withheld.
+  grep -Fq 'test ! -e /var/lib/pgsql/offhost-wal-withheld' "$postgres" \
+    || fail "PostgreSQL role archive_command ignores the offhost-wal-withheld gate"
+  local cd_workflow="$root/.github/workflows/cd-controlplane.yml"
+  if [[ -f "$cd_workflow" ]] && ! grep -Fq 'test ! -e /var/lib/pgsql/offhost-wal-withheld' "$cd_workflow"; then
+    fail "cd-controlplane archive_command ignores the offhost-wal-withheld gate"
+  fi
 
   local script
   for script in "$push" "$prune"; do
@@ -151,6 +159,9 @@ runtime_check() {
   local require=0 conf type checked=0
   [[ "$base_env" == *"FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=1"* ]] && require=1
   [[ "$wal_env" == *"FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=1"* ]] && require=1
+  if ((require)) && [[ "$archive_command" != *"test ! -e /var/lib/pgsql/offhost-wal-withheld"* ]]; then
+    fail "encryption is required but the effective archive_command does not honour /var/lib/pgsql/offhost-wal-withheld"
+  fi
   for conf in $BACKUP_RCLONE_CONFIGS; do
     [[ -r "$conf" ]] || continue
     checked=$((checked + 1))

@@ -153,9 +153,10 @@ groups:
 
       - alert: PgBackupOffHostPlaintext
         # Basebackups and WAL are a full copy of the control-plane database.
-        # The push records whether it went through an rclone crypt remote;
-        # 0 after a verified push means the off-host copy is plaintext.
-        expr: apid_pg_backup_offhost_encrypted == 0 and apid_pg_backup_last_pushed_seconds > 0
+        # The push records what it sends before uploading: 1 = crypt remote,
+        # 0 = plaintext, -1 = unknown (disabled, refused, or no push yet;
+        # PgBackupStale covers a push that stopped).
+        expr: apid_pg_backup_offhost_encrypted == 0
         for: 1h
         labels:
           severity: warn

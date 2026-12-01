@@ -129,11 +129,20 @@ mapfile -t REMOTE_SUBDIRS < <(rclone lsd "${RCLONE_REMOTE}:${BASEBACKUP_PATH}" -
   | awk '{print $NF}' | sed 's:/$::' | sort)
 [[ ${#REMOTE_SUBDIRS[@]} -ge 1 ]] || fail "no subdirs under ${RCLONE_REMOTE}:${BASEBACKUP_PATH}"
 
-# Pick the newest subdir by rclone lsf -t (timestamp order). The
-# T_DAYS_BACK knob is reserved for a future PR — today we just take
-# the newest.
-TGT_REMOTE_DIR="${REMOTE_SUBDIRS[-1]}"
-ok "picked newest remote basebackup: $TGT_REMOTE_DIR"
+# Pick the newest subdir (names are timestamps, so sort order) whose
+# base.tar.gz is readable through the remote. Through a crypt remote,
+# directories that hold only older plaintext objects still list but contain
+# no readable files; skip those rather than restoring from an empty copy.
+TGT_REMOTE_DIR=""
+for ((i = ${#REMOTE_SUBDIRS[@]} - 1; i >= 0; i--)); do
+  if rclone lsf "${RCLONE_REMOTE}:${BASEBACKUP_PATH}/${REMOTE_SUBDIRS[$i]}" --config "$RCLONE_CONF" \
+    --include base.tar.gz 2>/dev/null | grep -qx base.tar.gz; then
+    TGT_REMOTE_DIR="${REMOTE_SUBDIRS[$i]}"
+    break
+  fi
+done
+[[ -n "$TGT_REMOTE_DIR" ]] || fail "no subdir under ${RCLONE_REMOTE}:${BASEBACKUP_PATH} has a readable base.tar.gz"
+ok "picked newest readable remote basebackup: $TGT_REMOTE_DIR"
 
 # --- 2. Fetch ---------------------------------------------------------
 

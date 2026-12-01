@@ -93,14 +93,22 @@ func readRFC3339Marker(path string) (time.Time, bool) {
 	return stamp, err == nil
 }
 
-// readEncryptionMarker returns 1 only when the push recorded "encrypted";
-// a missing, unreadable or "plaintext" marker counts as not encrypted.
+// readEncryptionMarker maps the push's marker to 1 (encrypted) or 0
+// (plaintext). A missing or unrecognised marker is -1: no push has recorded
+// what it sends, for example because the push is disabled or refused.
 func readEncryptionMarker(path string) float64 {
 	raw, err := os.ReadFile(path)
-	if err != nil || strings.TrimSpace(string(raw)) != "encrypted" {
-		return 0
+	if err != nil {
+		return -1
 	}
-	return 1
+	switch strings.TrimSpace(string(raw)) {
+	case "encrypted":
+		return 1
+	case "plaintext":
+		return 0
+	default:
+		return -1
+	}
 }
 
 func readWalArchiveStats(path string) (bytes int64, oldest, newest time.Time, ok bool) {

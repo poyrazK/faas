@@ -4215,8 +4215,9 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	})
 	pgBackupOffHostEncrypted := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: prefix + "_pg_backup_offhost_encrypted",
-		Help: "1 when the last verified basebackup push went through an rclone crypt remote (encrypted before leaving the host); 0 when it went out in plaintext or no push recorded its encryption.",
+		Help: "Encryption of what the last basebackup push sent off-host: 1 = through an rclone crypt remote (encrypted before leaving the host), 0 = plaintext, -1 = unknown (no push has recorded it, or the push is disabled or refused).",
 	})
+	pgBackupOffHostEncrypted.Set(-1) // unknown until a push records its encryption
 	commonCollectors = append(commonCollectors, pgBackupLastPushed, pgWalArchiveBytes,
 		pgWalArchiveOldestAge, pgWalArchiveNewestAge, pgWalPruneLastSuccessful, pgBackupOffHostEncrypted)
 	// ADR-038 / Tier 3 / issue #197 B3.1: build_provenance
