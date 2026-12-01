@@ -3079,6 +3079,9 @@ export type { ProjectEnvironmentStateWorkloadResponse } from './models/ProjectEn
 export type { ProjectEnvironmentVariableChangeResponse } from './models/ProjectEnvironmentVariableChangeResponse.js';
 export type { ProjectEnvironmentVariableResponse } from './models/ProjectEnvironmentVariableResponse.js';
 export type { ProjectEnvironmentWorkloadDiffResponse } from './models/ProjectEnvironmentWorkloadDiffResponse.js';
+export type { ProjectImageUploadID } from './models/ProjectImageUploadID.js';
+export type { ProjectImageUploadOffset } from './models/ProjectImageUploadOffset.js';
+export type { ProjectImageUploadRequest } from './models/ProjectImageUploadRequest.js';
 export type { ProjectInitialSecrets } from './models/ProjectInitialSecrets.js';
 export type { ProjectMigration } from './models/ProjectMigration.js';
 export type { ProjectMigrationBaselineVerification } from './models/ProjectMigrationBaselineVerification.js';
