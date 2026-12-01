@@ -203,6 +203,20 @@ apps now:
 printf 'STRIPE_KEY=%s\n' "$NEW_KEY" | gregale secret-group rotate stripe-live --from-stdin --restart
 ```
 
+A bad rotation is one command to take back. Each key keeps its earlier values,
+sealed, for 30 days (at most 10 per key); `rotate --undo` restores the previous
+one everywhere the group reaches, and running it again goes back again.
+`secret-group history` lists them, metadata only:
+
+```bash
+gregale secret-group history stripe-live STRIPE_KEY
+gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart
+```
+
+`secret-group unset` keeps the removed value for undo too; after a leak, pass
+`--purge-history` to destroy every earlier value of the key as well. Deleting
+the group destroys its history.
+
 Groups belong to your account, or to an organization with `--org ORG`: an
 organization's groups link only into its own projects and apps, and creating,
 changing or linking them needs `org.manage_secret_groups` (owners and admins).

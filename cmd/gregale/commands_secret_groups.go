@@ -17,7 +17,9 @@ const secretGroupUsage = "usage: gregale secret-group list [--org ORG]\n" +
 	"       gregale secret-group delete NAME [--unlink] [--yes] [--org ORG]\n" +
 	"       gregale secret-group set NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--restart] [--org ORG]\n" +
 	"       gregale secret-group rotate NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--restart] [--org ORG]\n" +
-	"       gregale secret-group unset NAME KEY ... [--org ORG]\n" +
+	"       gregale secret-group rotate NAME --undo KEY ... [--restart] [--org ORG]\n" +
+	"       gregale secret-group history NAME KEY [--org ORG]\n" +
+	"       gregale secret-group unset NAME KEY ... [--purge-history] [--org ORG]\n" +
 	"       gregale secret-group link NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]\n" +
 	"       gregale secret-group unlink NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]"
 
@@ -43,6 +45,8 @@ func cmdSecretGroup(args []string) int {
 		return cmdSecretGroupWrite(args[1:], true)
 	case "unset":
 		return cmdSecretGroupUnset(args[1:])
+	case "history":
+		return cmdSecretGroupHistory(args[1:])
 	case "link":
 		return cmdSecretGroupLink(args[1:], true)
 	case "unlink":
@@ -221,7 +225,7 @@ func cmdSecretGroupDelete(args []string) int {
 }
 
 func cmdSecretGroupWrite(args []string, rotate bool) int {
-	var fromStdin, restart *bool
+	var fromStdin, restart, undo *bool
 	var file *string
 	verb := "set"
 	if rotate {
@@ -231,9 +235,15 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		fromStdin = fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 		file = fs.String("file", "", "read KEY=VALUE pairs from a private file")
 		restart = fs.Bool("restart", false, "restart every linked app still running an older value")
+		if rotate {
+			undo = fs.Bool("undo", false, "restore each named key's previous value instead of setting a new one")
+		}
 	})
 	if !ok || len(positional) < 1 {
 		return secretGroupUsageErr()
+	}
+	if undo != nil && *undo {
+		return secretGroupUndo(org, positional, *restart)
 	}
 	pairs, err := projectSecretPairs(positional[1:], *fromStdin, *file)
 	if err != nil {
@@ -337,7 +347,10 @@ func printSecretGroupReach(reach []api.SecretGroupReachApp, restarted []string) 
 }
 
 func cmdSecretGroupUnset(args []string) int {
-	org, positional, ok := secretGroupFlags("unset", args, nil)
+	var purge *bool
+	org, positional, ok := secretGroupFlags("unset", args, func(fs *flag.FlagSet) {
+		purge = fs.Bool("purge-history", false, "also destroy the key's retained earlier values, so rotate --undo cannot bring it back")
+	})
 	if !ok || len(positional) < 2 {
 		return secretGroupUsageErr()
 	}
@@ -347,7 +360,11 @@ func cmdSecretGroupUnset(args []string) int {
 	}
 	name := positional[0]
 	for _, key := range positional[1:] {
-		if err := client.DeleteSecretGroupValue(context.Background(), org, name, key); err != nil {
+		remove := client.DeleteSecretGroupValue
+		if *purge {
+			remove = client.DeleteSecretGroupValuePurgingHistory
+		}
+		if err := remove(context.Background(), org, name, key); err != nil {
 			return printErr("Could not remove "+key+" from secret group "+name, err)
 		}
 		if !jsonOutput {
@@ -425,4 +442,82 @@ func secretGroupLinkRemove(client *api.Client, org, name string, req api.CreateS
 		return 0
 	}
 	return printErr("Secret group link not found", fmt.Errorf("%s is not linked there; see its links with `gregale secret-group get %s`", name, name))
+}
+
+// secretGroupUndo restores each key's previous value (ADR-20261130214124 §7)
+// and prints the same receipt as rotate.
+func secretGroupUndo(org string, positional []string, restart bool) int {
+	if len(positional) < 2 {
+		return secretGroupUsageErr()
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	name := positional[0]
+	written := make([]api.SecretGroupValueResponse, 0, len(positional)-1)
+	restored := make([]api.SecretGroupValueUndoResponse, 0, len(positional)-1)
+	for _, key := range positional[1:] {
+		out, err := client.UndoSecretGroupValue(context.Background(), org, name, key)
+		if err != nil {
+			return printErr("Could not undo "+key+" in secret group "+name, err)
+		}
+		restored = append(restored, out)
+		written = append(written, api.SecretGroupValueResponse{Group: out.Group, Value: out.Value})
+	}
+	receipt, err := secretGroupWriteReceipt(client, org, name, written, restart)
+	if err != nil {
+		return printErr("Restored, but could not finish the receipt", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(receipt))
+	}
+	for _, out := range restored {
+		_, _ = fmt.Fprintf(osStdout, "Restored %s in %s to the value from v%d (now v%d).\n",
+			out.Value.Key, out.Group, out.Restored.Version, out.Value.Version)
+	}
+	printSecretGroupReach(receipt.Reach, receipt.Restarted)
+	return 0
+}
+
+// cmdSecretGroupHistory lists a key's retained earlier values: metadata only.
+func cmdSecretGroupHistory(args []string) int {
+	org, positional, ok := secretGroupFlags("history", args, nil)
+	if !ok || len(positional) != 2 {
+		return secretGroupUsageErr()
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	out, err := client.ListSecretGroupValueVersions(context.Background(), org, positional[0], positional[1])
+	if err != nil {
+		return printErr("Could not read the history of "+positional[1], err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	printSecretGroupHistory(out)
+	return 0
+}
+
+func printSecretGroupHistory(out api.SecretGroupValueVersionsResponse) {
+	if out.Current != nil {
+		_, _ = fmt.Fprintf(osStdout, "%s in %s: v%d (hash %s), set %s\n", out.Key, out.Group, out.Current.Version, out.Current.ValueHash, out.Current.UpdatedAt)
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "%s in %s: not set\n", out.Key, out.Group)
+	}
+	if len(out.Versions) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No earlier values are retained (kept 30 days, at most 10 per key).")
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "Earlier values, newest first:")
+	for _, v := range out.Versions {
+		how := "replaced"
+		if v.ReplacedBy == "delete" {
+			how = "unset"
+		}
+		_, _ = fmt.Fprintf(osStdout, "  v%d (hash %s) %s %s\n", v.Version, v.ValueHash, how, v.ReplacedAt)
+	}
+	_, _ = fmt.Fprintf(osStdout, "Restore the newest with: gregale secret-group rotate %s --undo %s\n", out.Group, out.Key)
 }

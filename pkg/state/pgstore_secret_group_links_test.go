@@ -61,3 +61,8 @@ func TestPgSecretGroupLinkStampsRuntimeChange(t *testing.T) {
 		t.Fatalf("links after the environment left = %+v, %v; want none", links, err)
 	}
 }
+
+func TestPgSecretGroupValueVersions(t *testing.T) {
+	store, _, _ := pgWithPool(t)
+	testSecretGroupValueVersions(t, store)
+}

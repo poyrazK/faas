@@ -47864,7 +47864,13 @@ paths:
       tags: [secrets]
       operationId: deleteSecretGroupValue
       summary: Remove a key from a secret group.
-      description: Removes one key and its value from the group.
+      description: Removes one key and its value from the group. The removed value is retained for undo unless `purge_history=true`.
+      parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also destroy every retained earlier value of the key, so undo can no longer restore it.
+          schema: { type: boolean, default: false }
       responses:
         '204': { description: The group key was removed. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -48021,6 +48027,12 @@ paths:
       operationId: deleteOrgSecretGroupValue
       summary: Remove a key from a secret group of an organization.
       description: Removes one key and its value from the organization group.
+      parameters:
+        - name: purge_history
+          in: query
+          required: false
+          description: Also destroy every retained earlier value of the key, so undo can no longer restore it.
+          schema: { type: boolean, default: false }
       responses:
         '204': { description: The organization group key was removed. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -48274,6 +48286,126 @@ paths:
               schema: { $ref: '#/components/schemas/SecretGroupReachResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-groups/{name}/values/{key}/versions:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key history is listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    get:
+      tags: [secrets]
+      operationId: listSecretGroupValueVersions
+      summary: List the retained earlier values of a key of a secret group.
+      description: |
+        The key's current metadata and its earlier values, newest first:
+        metadata only, never a value. Earlier values are kept for 30 days, at
+        most 10 per key; unsetting the key with `purge_history=true` or
+        deleting the group destroys them.
+      responses:
+        '200':
+          description: The key's current metadata and retained earlier values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupValueVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-groups/{name}/values/{key}/undo:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose key is restored.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: undoSecretGroupValue
+      summary: Restore the previous value of a key of a secret group.
+      description: |
+        Copies back the newest retained value that differs from the current
+        one (or, for an unset key, the value it had), so every app the group
+        reaches reads it at its next boot. The replaced value is retained in
+        turn, so undoing again goes back again. 404
+        `secret_version_not_retained` when nothing earlier is retained.
+      responses:
+        '200':
+          description: The key's metadata after the restore, and the version restored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupValueUndoResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretGroupKeys' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key history is listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretGroupValueVersions
+      summary: List the retained earlier values of a key of a secret group of an organization.
+      description: |
+        The key's current metadata and its earlier values, newest first:
+        metadata only, never a value. Earlier values are kept for 30 days, at
+        most 10 per key; unsetting the key with `purge_history=true` or
+        deleting the group destroys them.
+      responses:
+        '200':
+          description: The key's current metadata and retained earlier values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupValueVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose key is restored.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    post:
+      tags: [secrets]
+      operationId: undoOrgSecretGroupValue
+      summary: Restore the previous value of a key of a secret group of an organization.
+      description: |
+        Copies back the newest retained value that differs from the current
+        one (or, for an unset key, the value it had), so every app the group
+        reaches reads it at its next boot. The replaced value is retained in
+        turn, so undoing again goes back again. 404
+        `secret_version_not_retained` when nothing earlier is retained.
+      responses:
+        '200':
+          description: The key's metadata after the restore, and the version restored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupValueUndoResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretGroupKeys' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/projects/{slug}/environments/{environment}/releases:
@@ -130051,6 +130183,38 @@ components:
       properties:
         group: { type: string }
         value: { $ref: '#/components/schemas/SecretGroupValue' }
+
+    SecretGroupValueVersion:
+      description: One retained earlier value of a group key. Metadata only; the value is never returned.
+      type: object
+      required: [version, kid, value_hash, replaced_by, replaced_at]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        kid: { type: string }
+        value_hash: { type: string, description: "Per-owner HMAC fingerprint of this earlier value." }
+        replaced_by: { type: string, enum: [set, delete], description: "set: a new value replaced it; delete: the key was unset." }
+        replaced_at: { type: string, format: date-time }
+
+    SecretGroupValueVersionsResponse:
+      description: A group key's current metadata and its retained earlier values, newest first.
+      type: object
+      required: [group, key, versions]
+      properties:
+        group: { type: string }
+        key: { type: string }
+        current: { $ref: '#/components/schemas/SecretGroupValue' }
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/SecretGroupValueVersion' }
+
+    SecretGroupValueUndoResponse:
+      description: A group key after an undo, and the retained version it restored.
+      type: object
+      required: [group, value, restored]
+      properties:
+        group: { type: string }
+        value: { $ref: '#/components/schemas/SecretGroupValue' }
+        restored: { $ref: '#/components/schemas/SecretGroupValueVersion' }
 
     ProjectEnvironmentConfigChange:
       description: One key-level change between two environment configuration snapshots.

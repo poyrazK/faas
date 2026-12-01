@@ -236,6 +236,8 @@ func (s Service) admitKey(w http.ResponseWriter, r *http.Request, groups state.S
 	return true
 }
 
+// DeleteValue removes a key; with purge_history=true it also drops every
+// retained earlier value, so undo can no longer bring it back.
 func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	owner := ownerOf(r, acct)
 	name, key := r.PathValue("name"), r.PathValue("key")
@@ -251,7 +253,21 @@ func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.
 		writeStoreProblem(w, err, name, key)
 		return
 	}
-	s.audit(r.Context(), "secret_group.value_deleted", owner, name, map[string]any{"key": key})
+	data := map[string]any{"key": key}
+	if r.URL.Query().Get("purge_history") == "true" {
+		versions, ok := s.Host.Store().(state.SecretGroupVersionStore)
+		if !ok {
+			api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+			return
+		}
+		purged, err := versions.PurgeSecretGroupValueVersions(r.Context(), owner.ID, name, key)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the key was removed but its history could not be purged; retry with purge_history=true"))
+			return
+		}
+		data["purged_versions"] = purged
+	}
+	s.audit(r.Context(), "secret_group.value_deleted", owner, name, data)
 	w.WriteHeader(http.StatusNoContent)
 }
 
