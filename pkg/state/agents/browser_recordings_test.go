@@ -21,7 +21,7 @@ func TestBrowserRecordingSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := agents.BrowserRecordingStart{AccountID: account, SandboxID: sb.ID, MaxBytes: 3000, RetentionDays: 7}
+	start := agents.BrowserRecordingStart{AccountID: account, SandboxID: sb.ID, MaxBytes: 3000, RetentionDays: 7, QuotaBytes: 1 << 30}
 	rec, err := s.StartBrowserRecording(ctx, start)
 	if err != nil || rec.Left != 3000 || rec.NextSegment != 1 || rec.OffsetMS != 0 {
 		t.Fatalf("start %+v, %v", rec, err)
@@ -111,14 +111,14 @@ func TestBrowserRecordingSegments(t *testing.T) {
 }
 
 func TestBrowserRecordingQuota(t *testing.T) {
-	_, s := agentdFixture(t)
+	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	sb, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Browser: true, Record: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.StartBrowserRecording(ctx, agents.BrowserRecordingStart{AccountID: account, SandboxID: sb.ID, MaxBytes: 1 << 20,
-		RetentionDays: 1}); err != nil {
+		RetentionDays: 1, QuotaBytes: 800}); err != nil {
 		t.Fatal(err)
 	}
 	r := agents.BrowserRecordingSegmentReservation{AccountID: account, SandboxID: sb.ID, N: 1, EndMS: 10, MaxBytes: 500, QuotaBytes: 800}
@@ -138,5 +138,47 @@ func TestBrowserRecordingQuota(t *testing.T) {
 	other := agents.BrowserRecordingSegmentReservation{AccountID: account, SandboxID: account, N: 1, EndMS: 1, MaxBytes: 1, QuotaBytes: 1}
 	if _, err := s.ReserveBrowserRecordingSegment(ctx, other); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("a session without a recording = %v", err)
+	}
+	// A reservation past its pending TTL is the sweep's: it cannot complete.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_recording_segments SET created_at=now()-interval '2 days' WHERE n=1`); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.BrowserRecording(ctx, account, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBrowserRecordingSegment(ctx, first.ID, 1, 10, strings.Repeat("a", 64), false); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
+		t.Fatalf("completing an expired reservation = %v", err)
+	}
+	if segs, err := s.SweepableBrowserRecordingSegments(ctx, 10); err != nil || len(segs) != 1 || segs[0].N != 1 {
+		t.Fatalf("sweepable segments %+v, %v", segs, err)
+	}
+	// A recording that starts with the quota full is truncated from the
+	// start; one asked to be deleted no longer counts toward the quota.
+	sb2, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Browser: true, Record: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start2 := agents.BrowserRecordingStart{AccountID: account, SandboxID: sb2.ID, MaxBytes: 1 << 20, RetentionDays: 1, QuotaBytes: 800}
+	if rec, err := s.StartBrowserRecording(ctx, start2); err != nil || rec.Left != 0 || !rec.Truncated {
+		t.Fatalf("start with the quota full %+v, %v", rec, err)
+	}
+	// Recordings that started together page by ID.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_recordings SET started_at='2026-12-01T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.BrowserRecordings(ctx, account, agents.BrowserRecordingCursor{}, 1)
+	if err != nil || len(page) != 1 {
+		t.Fatalf("first page %+v, %v", page, err)
+	}
+	next, err := s.BrowserRecordings(ctx, account, agents.BrowserRecordingCursor{StartedAt: page[0].StartedAt, ID: page[0].ID}, 10)
+	if err != nil || len(next) != 1 || next[0].ID == page[0].ID {
+		t.Fatalf("next page %+v, %v", next, err)
+	}
+	if err := s.DeleteBrowserRecording(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := s.StartBrowserRecording(ctx, start2); err != nil || rec.Left != 800 {
+		t.Fatalf("start after a delete %+v, %v", rec, err)
 	}
 }

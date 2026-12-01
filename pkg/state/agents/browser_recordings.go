@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -35,6 +36,10 @@ func BrowserRecordingSegmentKey(accountID, sandboxID string, n int) string {
 	return fmt.Sprintf("agents/browser-recordings/%s/%s/%06d.seg", accountID, sandboxID, n)
 }
 
+// BrowserRecordingPendingTTL is how long a segment reservation may wait
+// for its archive before the sweep deletes it (api.SandboxSnapshotPendingSec).
+var BrowserRecordingPendingTTL = time.Duration(api.SandboxSnapshotPendingSec) * time.Second
+
 // ErrBrowserRecordingSegmentGone is a segment whose reservation is gone
 // (swept), or whose recording is being deleted: vmmd deletes the archive.
 var ErrBrowserRecordingSegmentGone = errors.New("agents: the browser recording segment is no longer reserved")
@@ -43,10 +48,12 @@ var ErrBrowserRecordingSegmentGone = errors.New("agents: the browser recording s
 type BrowserRecordingStart struct {
 	AccountID string
 	SandboxID string
-	// MaxBytes is the plan's SandboxBrowserRecordingMaxMB in bytes, and
-	// RetentionDays its SandboxBrowserRecordingRetentionDays.
+	// MaxBytes is the plan's SandboxBrowserRecordingMaxMB in bytes,
+	// RetentionDays its SandboxBrowserRecordingRetentionDays, and
+	// QuotaBytes its SandboxBrowserRecordingGBPerAccount in bytes.
 	MaxBytes      int64
 	RetentionDays int
+	QuotaBytes    int64
 }
 
 // BrowserRecordingStarted is a session's recording as agentd starts it:
@@ -61,9 +68,11 @@ type BrowserRecordingStarted struct {
 }
 
 // StartBrowserRecording makes the session's recording, or returns the one
-// it has (a resumed session keeps recording into it).
+// it has (a resumed session keeps recording into it). Left is the less of
+// what its cap and the account's quota leave; a recording that starts
+// with nothing left is truncated from the start.
 func (s *Store) StartBrowserRecording(ctx context.Context, r BrowserRecordingStart) (BrowserRecordingStarted, error) {
-	if !isUUID(r.AccountID) || !isUUID(r.SandboxID) || r.MaxBytes < 0 || r.RetentionDays < 1 {
+	if !isUUID(r.AccountID) || !isUUID(r.SandboxID) || r.MaxBytes < 0 || r.RetentionDays < 1 || r.QuotaBytes < 0 {
 		return BrowserRecordingStarted{}, errors.New("start browser recording: invalid recording")
 	}
 	row, err := s.q.EnsureSandboxBrowserRecording(ctx, s.pool, sqlc.EnsureSandboxBrowserRecordingParams{AccountID: r.AccountID,
@@ -71,8 +80,31 @@ func (s *Store) StartBrowserRecording(ctx context.Context, r BrowserRecordingSta
 	if err != nil {
 		return BrowserRecordingStarted{}, fmt.Errorf("ensure browser recording: %w", err)
 	}
-	return BrowserRecordingStarted{ID: row.ID, Left: max(0, row.MaxBytes-row.Bytes), Truncated: row.Truncated,
-		NextSegment: int(row.NextSegment), OffsetMS: row.DurationMs}, nil
+	used, err := s.q.SandboxBrowserRecordingBytesUsed(ctx, s.pool, r.AccountID)
+	if err != nil {
+		return BrowserRecordingStarted{}, fmt.Errorf("sum browser recordings: %w", err)
+	}
+	out := BrowserRecordingStarted{ID: row.ID, Left: max(0, min(row.MaxBytes-row.Bytes, r.QuotaBytes-used)), Truncated: row.Truncated,
+		NextSegment: int(row.NextSegment), OffsetMS: row.DurationMs}
+	if out.Left == 0 && !out.Truncated {
+		if err := s.TruncateBrowserRecording(ctx, row.ID); err != nil {
+			return BrowserRecordingStarted{}, err
+		}
+		out.Truncated = true
+	}
+	return out, nil
+}
+
+// TruncateBrowserRecording marks a recording that lost frames at its cap
+// or the account's quota.
+func (s *Store) TruncateBrowserRecording(ctx context.Context, recordingID string) error {
+	if !isUUID(recordingID) {
+		return nil
+	}
+	if err := s.q.MarkSandboxBrowserRecordingTruncated(ctx, s.pool, recordingID); err != nil {
+		return fmt.Errorf("truncate browser recording: %w", err)
+	}
+	return nil
 }
 
 // BrowserRecordingSegmentReservation reserves room for one segment.
@@ -156,13 +188,15 @@ func (s *Store) ReserveBrowserRecordingSegment(ctx context.Context, r BrowserRec
 
 // CompleteBrowserRecordingSegment marks a written segment stored and adds
 // it to its recording; truncated says the recorder stopped taking frames
-// at the recording's cap.
+// at the recording's cap. A reservation older than
+// BrowserRecordingPendingTTL is the sweep's and is gone.
 func (s *Store) CompleteBrowserRecordingSegment(ctx context.Context, recordingID string, n int, bytes int64, sha256 string, truncated bool) error {
 	if !isUUID(recordingID) || n < 1 || n > BrowserRecordingSegmentMax || bytes < 0 || len(sha256) != 64 {
 		return errors.New("complete browser recording segment: invalid segment")
 	}
 	_, err := s.q.CompleteSandboxBrowserRecordingSegment(ctx, s.pool, sqlc.CompleteSandboxBrowserRecordingSegmentParams{Bytes: bytes,
-		Truncated: truncated, Sha256: sha256, RecordingID: recordingID, N: int32(n)})
+		Truncated: truncated, Sha256: sha256, RecordingID: recordingID, N: int32(n),
+		PendingTtlSeconds: BrowserRecordingPendingTTL.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrBrowserRecordingSegmentGone
 	}
@@ -203,10 +237,11 @@ type SweepableRecordingSegment struct {
 }
 
 // SweepableBrowserRecordingSegments are segment reservations never
-// completed within pendingTTL.
-func (s *Store) SweepableBrowserRecordingSegments(ctx context.Context, pendingTTL time.Duration, limit int) ([]SweepableRecordingSegment, error) {
+// completed within BrowserRecordingPendingTTL, which can no longer
+// complete.
+func (s *Store) SweepableBrowserRecordingSegments(ctx context.Context, limit int) ([]SweepableRecordingSegment, error) {
 	rows, err := s.q.ListSweepableSandboxBrowserRecordingSegments(ctx, s.pool, sqlc.ListSweepableSandboxBrowserRecordingSegmentsParams{
-		PendingTtlSeconds: pendingTTL.Seconds(), MaxRows: int32(limit)})
+		PendingTtlSeconds: BrowserRecordingPendingTTL.Seconds(), MaxRows: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("list sweepable browser recording segments: %w", err)
 	}
@@ -311,17 +346,25 @@ func (s *Store) BrowserRecordingSegments(ctx context.Context, recordingID string
 	return out, nil
 }
 
+// BrowserRecordingCursor pages BrowserRecordings back: the recordings
+// that started before StartedAt, or at it with an ID before ID. The zero
+// cursor starts at the newest.
+type BrowserRecordingCursor struct {
+	StartedAt time.Time
+	ID        string
+}
+
 // BrowserRecordings lists an account's recordings newest first, those
 // started before before (zero: now), at most limit.
-func (s *Store) BrowserRecordings(ctx context.Context, accountID string, before time.Time, limit int) ([]BrowserRecording, error) {
+func (s *Store) BrowserRecordings(ctx context.Context, accountID string, before BrowserRecordingCursor, limit int) ([]BrowserRecording, error) {
 	if !isUUID(accountID) {
 		return nil, nil
 	}
-	if before.IsZero() {
-		before = time.Now().Add(time.Minute)
+	if before.StartedAt.IsZero() {
+		before = BrowserRecordingCursor{StartedAt: time.Now().Add(time.Minute)}
 	}
 	rows, err := s.q.ListSandboxBrowserRecordings(ctx, s.pool, sqlc.ListSandboxBrowserRecordingsParams{AccountID: accountID,
-		Before: pgtype.Timestamptz{Time: before, Valid: true}, MaxRows: int32(limit)})
+		Before: pgtype.Timestamptz{Time: before.StartedAt, Valid: true}, BeforeID: before.ID, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("list browser recordings: %w", err)
 	}

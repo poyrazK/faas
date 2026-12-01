@@ -1045,7 +1045,8 @@ WITH paused AS (
    GROUP BY p.account_id
 ), recordings AS (
   SELECT g.account_id, sum(g.bytes)::bigint AS bytes FROM sandbox_browser_recording_segments g
-   WHERE g.state='stored'
+    JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+   WHERE g.state='stored' AND r.delete_requested_at IS NULL
    GROUP BY g.account_id
 ), accounts_metered AS (
   SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
@@ -1682,9 +1683,12 @@ RETURNING id::text AS id, state, max_bytes, bytes, truncated, duration_ms,
   (SELECT coalesce(max(g.n), 0) + 1 FROM sandbox_browser_recording_segments g WHERE g.recording_id = sandbox_browser_recordings.id)::integer AS next_segment;
 
 -- name: SandboxBrowserRecordingBytesUsed :one
--- An account's recordings: stored segments and pending reservations.
-SELECT (coalesce(sum(CASE WHEN state='stored' THEN bytes ELSE reserved_bytes END), 0))::bigint
-  FROM sandbox_browser_recording_segments WHERE account_id=sqlc.arg(account_id)::text::uuid;
+-- An account's recordings: stored segments and pending reservations,
+-- less recordings asked to be deleted.
+SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_bytes END), 0))::bigint
+  FROM sandbox_browser_recording_segments g
+  JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND r.delete_requested_at IS NULL;
 
 -- name: LockSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
@@ -1706,12 +1710,17 @@ WITH seg AS (
   UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text
    WHERE g.recording_id=sqlc.arg(recording_id)::text::uuid AND g.n=sqlc.arg(n)::integer AND g.state='pending'
      AND g.reserved_bytes >= sqlc.arg(bytes)::bigint
+     AND g.created_at >= now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
   RETURNING g.recording_id, g.end_ms, g.frames
 )
 UPDATE sandbox_browser_recordings r SET bytes=r.bytes+sqlc.arg(bytes)::bigint, frames=r.frames+seg.frames,
   duration_ms=greatest(r.duration_ms, seg.end_ms), truncated=r.truncated OR sqlc.arg(truncated)::boolean
   FROM seg WHERE r.id=seg.recording_id
 RETURNING r.id::text AS id;
+
+-- name: MarkSandboxBrowserRecordingTruncated :exec
+-- A recording that lost frames at its cap or the account's quota.
+UPDATE sandbox_browser_recordings SET truncated=true WHERE id=sqlc.arg(id)::text::uuid;
 
 -- name: DeleteSandboxBrowserRecordingSegment :execrows
 DELETE FROM sandbox_browser_recording_segments
@@ -1754,13 +1763,15 @@ SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_reco
  WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND state='stored' ORDER BY n;
 
 -- name: ListSandboxBrowserRecordings :many
--- An account's recordings, newest first; before pages back by started_at.
+-- An account's recordings, newest first; (before, before_id) pages back
+-- by (started_at, id), so recordings that started together are not lost
+-- between pages ('' before_id: everything that started before).
 SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.frames, r.duration_ms, r.truncated,
   r.started_at, r.ended_at, r.expires_at
   FROM sandbox_browser_recordings r
  WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.delete_requested_at IS NULL
-   AND r.started_at < sqlc.arg(before)::timestamptz
- ORDER BY r.started_at DESC LIMIT sqlc.arg(max_rows)::integer;
+   AND (r.started_at, r.id::text) < (sqlc.arg(before)::timestamptz, sqlc.arg(before_id)::text)
+ ORDER BY r.started_at DESC, r.id::text DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: RequestSandboxBrowserRecordingDelete :execrows
 UPDATE sandbox_browser_recordings SET delete_requested_at=now()

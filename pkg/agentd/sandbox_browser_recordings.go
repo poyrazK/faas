@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -38,8 +37,9 @@ type browserRecordingStore interface {
 	ReserveBrowserRecordingSegment(ctx context.Context, r agentstore.BrowserRecordingSegmentReservation) (agentstore.BrowserRecordingSegment, error)
 	CompleteBrowserRecordingSegment(ctx context.Context, recordingID string, n int, bytes int64, sha256 string, truncated bool) error
 	DropBrowserRecordingSegment(ctx context.Context, recordingID string, n int) error
+	TruncateBrowserRecording(ctx context.Context, recordingID string) error
 	FinishEndedBrowserRecordings(ctx context.Context) (int64, error)
-	SweepableBrowserRecordingSegments(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableRecordingSegment, error)
+	SweepableBrowserRecordingSegments(ctx context.Context, limit int) ([]agentstore.SweepableRecordingSegment, error)
 	SweepableBrowserRecordings(ctx context.Context, limit int) ([]string, error)
 	BrowserRecordingSegmentKeys(ctx context.Context, recordingID string) ([]string, error)
 	DeleteSweptBrowserRecording(ctx context.Context, recordingID string) error
@@ -58,6 +58,10 @@ type recordingSegment struct {
 	recordingID string
 	n           int
 	truncated   bool
+	// short is a reservation cut to what the recording's cap or the
+	// account's quota left: an archive that fails within it lost frames
+	// to that limit, and the recording is truncated.
+	short bool
 }
 
 // sessionBrowserRecording is the recording a claimed browser session
@@ -71,7 +75,8 @@ func (s *Sandboxes) sessionBrowserRecording(ctx context.Context, claim agentstor
 		return nil, nil
 	}
 	rec, err := store.StartBrowserRecording(ctx, agentstore.BrowserRecordingStart{AccountID: claim.AccountID, SandboxID: claim.ID,
-		MaxBytes: int64(api.SandboxBrowserRecordingMaxMB[idx]) << 20, RetentionDays: api.SandboxBrowserRecordingRetentionDays[idx]})
+		MaxBytes: int64(api.SandboxBrowserRecordingMaxMB[idx]) << 20, RetentionDays: api.SandboxBrowserRecordingRetentionDays[idx],
+		QuotaBytes: int64(api.SandboxBrowserRecordingGBPerAccount[idx]) << 30})
 	if err != nil {
 		return nil, fmt.Errorf("start browser recording: %w", err)
 	}
@@ -88,7 +93,8 @@ func (s *Sandboxes) grantRecordingSegment(ctx context.Context, ss *session, req 
 		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.recordingSegs[req.GetRequestId()] = recordingSegment{recordingID: seg.RecordingID, n: seg.N, truncated: req.GetSegment().GetTruncated()}
+		ss.recordingSegs[req.GetRequestId()] = recordingSegment{recordingID: seg.RecordingID, n: seg.N, truncated: req.GetSegment().GetTruncated(),
+			short: seg.ReservedBytes < req.GetSegment().GetBytes()+recordingSegmentOverhead}
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = seg.RecordingID, seg.StorageKey, seg.ReservedBytes
 	}
@@ -147,6 +153,11 @@ func (s *Sandboxes) recordRecordingSegment(ctx context.Context, ss *session, don
 		if err := store.DropBrowserRecordingSegment(ctx, seg.recordingID, seg.n); err != nil {
 			s.log.Warn("agentd: drop recording segment failed", "sandbox_id", ss.claim.ID, "segment", seg.n, "err", err)
 		}
+		if seg.short {
+			if err := store.TruncateBrowserRecording(ctx, seg.recordingID); err != nil {
+				s.log.Warn("agentd: truncate recording failed", "sandbox_id", ss.claim.ID, "err", err)
+			}
+		}
 	default:
 		err := store.CompleteBrowserRecordingSegment(ctx, seg.recordingID, seg.n, done.GetBytes(), done.GetSha256(), seg.truncated)
 		if err != nil {
@@ -175,7 +186,9 @@ func (s *Sandboxes) sweepBrowserRecordings(ctx context.Context) error {
 	if _, err := store.FinishEndedBrowserRecordings(ctx); err != nil {
 		errs = append(errs, err)
 	}
-	segs, err := store.SweepableBrowserRecordingSegments(ctx, time.Duration(api.SandboxSnapshotPendingSec)*time.Second, snapshotSweepBatch)
+	// A reservation past its pending TTL can no longer complete, so its
+	// archive goes before its row.
+	segs, err := store.SweepableBrowserRecordingSegments(ctx, snapshotSweepBatch)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -31,7 +32,7 @@ import (
 type RecordingStore interface {
 	BrowserRecording(ctx context.Context, accountID, sandboxID string) (agentstore.BrowserRecording, error)
 	BrowserRecordingSegments(ctx context.Context, recordingID string) ([]agentstore.BrowserRecordingSegmentInfo, error)
-	BrowserRecordings(ctx context.Context, accountID string, before time.Time, limit int) ([]agentstore.BrowserRecording, error)
+	BrowserRecordings(ctx context.Context, accountID string, before agentstore.BrowserRecordingCursor, limit int) ([]agentstore.BrowserRecording, error)
 	DeleteBrowserRecording(ctx context.Context, accountID, sandboxID string) error
 	ListSandboxActions(ctx context.Context, accountID, sessionID string, before, limit int) ([]agentstore.SandboxActionSummary, error)
 }
@@ -202,9 +203,11 @@ func (h *Handler) RecordingTimeline(w http.ResponseWriter, r *http.Request, acct
 		}
 		events, err := h.segmentEvents(r.Context(), g)
 		if err != nil {
+			// One unreadable segment is a gap, not a lost timeline.
 			h.logWarn("sandboxes: read recording segment events", r, err)
-			api.WriteProblem(w, api.ErrCapacity("the recording's timeline could not be read"))
-			return
+			out.Events = append(out.Events, api.SandboxBrowserRecordingEvent{T: g.StartMS, Type: "gap",
+				Fields: map[string]any{"reason": "segment_unreadable", "segment": g.N, "end_ms": g.EndMS}})
+			continue
 		}
 		for _, ev := range events {
 			if id, _ := ev.Fields["action_id"].(string); id != "" {
@@ -248,27 +251,65 @@ func (h *Handler) segmentEvents(ctx context.Context, g agentstore.BrowserRecordi
 }
 
 func parseEvents(r io.Reader) ([]api.SandboxBrowserRecordingEvent, error) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 4096), timelineLineMax)
+	br := bufio.NewReaderSize(r, 4096)
 	var out []api.SandboxBrowserRecordingEvent
-	for sc.Scan() && len(out) < timelineEventsMax {
-		var fields map[string]any
-		if json.Unmarshal(sc.Bytes(), &fields) != nil {
-			continue
+	for len(out) < timelineEventsMax {
+		line, err := readLine(br, timelineLineMax)
+		if line != nil {
+			if ev, ok := parseEvent(line); ok {
+				out = append(out, ev)
+			}
 		}
-		t, _ := fields["t"].(float64)
-		typ, _ := fields["type"].(string)
-		if typ == "" {
-			continue
+		if errors.Is(err, io.EOF) {
+			return out, nil
 		}
-		delete(fields, "t")
-		delete(fields, "type")
-		if len(fields) == 0 {
-			fields = nil
+		if err != nil {
+			return out, err
 		}
-		out = append(out, api.SandboxBrowserRecordingEvent{T: int64(t), Type: typ, Fields: fields})
 	}
-	return out, sc.Err()
+	return out, nil
+}
+
+// readLine reads one line; a line longer than max is skipped whole and
+// read as nil.
+func readLine(br *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	over := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !over {
+			if len(line)+len(chunk) > max {
+				over, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if over {
+			return nil, err
+		}
+		return line, err
+	}
+}
+
+func parseEvent(line []byte) (api.SandboxBrowserRecordingEvent, bool) {
+	var fields map[string]any
+	if json.Unmarshal(line, &fields) != nil {
+		return api.SandboxBrowserRecordingEvent{}, false
+	}
+	t, _ := fields["t"].(float64)
+	typ, _ := fields["type"].(string)
+	if typ == "" {
+		return api.SandboxBrowserRecordingEvent{}, false
+	}
+	delete(fields, "t")
+	delete(fields, "type")
+	if len(fields) == 0 {
+		fields = nil
+	}
+	return api.SandboxBrowserRecordingEvent{T: int64(t), Type: typ, Fields: fields}, true
 }
 
 // RecordingPlayer handles GET /v1/sandboxes/{id}/recording/player: a
@@ -293,14 +334,10 @@ func (h *Handler) ListRecordings(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	var before time.Time
-	if v := r.URL.Query().Get("before"); v != "" {
-		t, err := time.Parse(time.RFC3339Nano, v)
-		if err != nil {
-			api.WriteProblem(w, api.ErrValidation("before must be an RFC 3339 time, a page's next"))
-			return
-		}
-		before = t
+	before, ok := recordingCursor(r.URL.Query().Get("before"))
+	if !ok {
+		api.WriteProblem(w, api.ErrValidation("before must be a page's next, or an RFC 3339 time"))
+		return
 	}
 	rows, err := store.BrowserRecordings(r.Context(), acct.ID, before, browserRecordingsListMax)
 	if err != nil {
@@ -312,9 +349,24 @@ func (h *Handler) ListRecordings(w http.ResponseWriter, r *http.Request, acct st
 		out.Items = append(out.Items, recordingView(rec))
 	}
 	if len(rows) == browserRecordingsListMax {
-		out.Next = rows[len(rows)-1].StartedAt.Format(time.RFC3339Nano)
+		last := rows[len(rows)-1]
+		out.Next = last.StartedAt.UTC().Format(time.RFC3339Nano) + "," + last.ID
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// recordingCursor reads a list's before: a page's next, "<started_at>,<id>",
+// or a bare RFC 3339 time.
+func recordingCursor(v string) (agentstore.BrowserRecordingCursor, bool) {
+	if v == "" {
+		return agentstore.BrowserRecordingCursor{}, true
+	}
+	ts, id, _ := strings.Cut(v, ",")
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil || len(id) > 64 {
+		return agentstore.BrowserRecordingCursor{}, false
+	}
+	return agentstore.BrowserRecordingCursor{StartedAt: t, ID: id}, true
 }
 
 // DeleteRecording handles DELETE /v1/sandboxes/{id}/recording: it goes at

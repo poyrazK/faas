@@ -38,16 +38,19 @@ func (f *fakeStore) BrowserRecordingSegments(_ context.Context, recordingID stri
 	return f.recordingSegs[recordingID], nil
 }
 
-func (f *fakeStore) BrowserRecordings(_ context.Context, accountID string, before time.Time, limit int) ([]agentstore.BrowserRecording, error) {
+func (f *fakeStore) BrowserRecordings(_ context.Context, accountID string, before agentstore.BrowserRecordingCursor, limit int) ([]agentstore.BrowserRecording, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	newer := func(a agentstore.BrowserRecording, t time.Time, id string) bool {
+		return a.StartedAt.After(t) || (a.StartedAt.Equal(t) && a.ID > id)
+	}
 	var out []agentstore.BrowserRecording
 	for _, rec := range f.recordings {
-		if accountID == account && (before.IsZero() || rec.StartedAt.Before(before)) {
+		if accountID == account && (before.StartedAt.IsZero() || newer(agentstore.BrowserRecording{StartedAt: before.StartedAt, ID: before.ID}, rec.StartedAt, rec.ID)) {
 			out = append(out, rec)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
+	sort.Slice(out, func(i, j int) bool { return newer(out[i], out[j].StartedAt, out[j].ID) })
 	return out[:min(limit, len(out))], nil
 }
 
@@ -234,7 +237,7 @@ func TestListAndDeleteRecordings(t *testing.T) {
 	}
 	for i := range 60 {
 		id := fmt.Sprintf("sbx-p%02d", i)
-		f.store.recordings[id] = agentstore.BrowserRecording{ID: "rec-" + id, SandboxID: id, StartedAt: f.now.Add(-time.Duration(i+3) * time.Hour)}
+		f.store.recordings[id] = agentstore.BrowserRecording{ID: "rec-" + id, SandboxID: id, StartedAt: f.now.Add(-3 * time.Hour)}
 	}
 	list = api.SandboxBrowserRecordingList{}
 	if _ = f.call(t, f.h.ListRecordings, pro(), http.MethodGet, "/v1/browser-recordings", "", "", &list); len(list.Items) != 50 || list.Next == "" {
@@ -259,5 +262,34 @@ func TestListAndDeleteRecordings(t *testing.T) {
 	}
 	if f.audits[len(f.audits)-1] != "sandbox.browser_recording.deleted" {
 		t.Fatalf("audits %v", f.audits)
+	}
+}
+
+// adr: 20261201081510 §5 — one unreadable segment is a gap in the
+// timeline, and an event line too long to read is skipped.
+func TestRecordingTimelineSurvivesBadSegments(t *testing.T) {
+	f, seg := recordingFixture(t)
+	long := `{"t":800,"type":"tabs","tabs":"` + strings.Repeat("x", 70<<10) + `"}`
+	seg2 := segment(t, long+"\n"+`{"t":10500,"type":"navigate","url":"https://example.com/2"}`+"\n")
+	key2 := agentstore.BrowserRecordingSegmentKey(account, "sbx", 2)
+	if err := f.h.Files.Put(context.Background(), key2, bytes.NewReader(seg2)); err != nil {
+		t.Fatal(err)
+	}
+	f.store.recordingSegs["rec-1"] = append(f.store.recordingSegs["rec-1"],
+		agentstore.BrowserRecordingSegmentInfo{N: 2, Bytes: int64(len(seg2)), StartMS: 10_000, EndMS: 20_000, StorageKey: key2},
+		agentstore.BrowserRecordingSegmentInfo{N: 3, Bytes: int64(len(seg)), StartMS: 20_000, EndMS: 30_000, StorageKey: "gone"})
+	var tl api.SandboxBrowserRecordingTimeline
+	if code := f.call(t, f.h.RecordingTimeline, pro(), http.MethodGet, "", "", "sbx", &tl); code != http.StatusOK {
+		t.Fatalf("timeline = %d", code)
+	}
+	var types []string
+	for _, ev := range tl.Events {
+		types = append(types, ev.Type)
+	}
+	if got := strings.Join(types, ","); got != "action,action_end,navigate,navigate,gap" {
+		t.Fatalf("events %s", got)
+	}
+	if gap := tl.Events[4]; gap.T != 20_000 || gap.Fields["reason"] != "segment_unreadable" {
+		t.Fatalf("gap %+v", gap)
 	}
 }

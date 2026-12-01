@@ -420,6 +420,7 @@ WITH seg AS (
   UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text
    WHERE g.recording_id=$4::text::uuid AND g.n=$5::integer AND g.state='pending'
      AND g.reserved_bytes >= $1::bigint
+     AND g.created_at >= now()-make_interval(secs=>$6::double precision)
   RETURNING g.recording_id, g.end_ms, g.frames
 )
 UPDATE sandbox_browser_recordings r SET bytes=r.bytes+$1::bigint, frames=r.frames+seg.frames,
@@ -429,11 +430,12 @@ RETURNING r.id::text AS id
 `
 
 type CompleteSandboxBrowserRecordingSegmentParams struct {
-	Bytes       int64
-	Truncated   bool
-	Sha256      string
-	RecordingID string
-	N           int32
+	Bytes             int64
+	Truncated         bool
+	Sha256            string
+	RecordingID       string
+	N                 int32
+	PendingTtlSeconds float64
 }
 
 // A written segment becomes stored and counts toward its recording.
@@ -444,6 +446,7 @@ func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db
 		arg.Sha256,
 		arg.RecordingID,
 		arg.N,
+		arg.PendingTtlSeconds,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -3913,13 +3916,14 @@ SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.f
   r.started_at, r.ended_at, r.expires_at
   FROM sandbox_browser_recordings r
  WHERE r.account_id=$1::text::uuid AND r.delete_requested_at IS NULL
-   AND r.started_at < $2::timestamptz
- ORDER BY r.started_at DESC LIMIT $3::integer
+   AND (r.started_at, r.id::text) < ($2::timestamptz, $3::text)
+ ORDER BY r.started_at DESC, r.id::text DESC LIMIT $4::integer
 `
 
 type ListSandboxBrowserRecordingsParams struct {
 	AccountID string
 	Before    pgtype.Timestamptz
+	BeforeID  string
 	MaxRows   int32
 }
 
@@ -3936,9 +3940,16 @@ type ListSandboxBrowserRecordingsRow struct {
 	ExpiresAt  pgtype.Timestamptz
 }
 
-// An account's recordings, newest first; before pages back by started_at.
+// An account's recordings, newest first; (before, before_id) pages back
+// by (started_at, id), so recordings that started together are not lost
+// between pages (” before_id: everything that started before).
 func (q *Queries) ListSandboxBrowserRecordings(ctx context.Context, db DBTX, arg ListSandboxBrowserRecordingsParams) ([]ListSandboxBrowserRecordingsRow, error) {
-	rows, err := db.Query(ctx, listSandboxBrowserRecordings, arg.AccountID, arg.Before, arg.MaxRows)
+	rows, err := db.Query(ctx, listSandboxBrowserRecordings,
+		arg.AccountID,
+		arg.Before,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -5172,6 +5183,16 @@ func (q *Queries) MarkSandboxActionDelivered(ctx context.Context, db DBTX, id st
 	return err
 }
 
+const markSandboxBrowserRecordingTruncated = `-- name: MarkSandboxBrowserRecordingTruncated :exec
+UPDATE sandbox_browser_recordings SET truncated=true WHERE id=$1::text::uuid
+`
+
+// A recording that lost frames at its cap or the account's quota.
+func (q *Queries) MarkSandboxBrowserRecordingTruncated(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, markSandboxBrowserRecordingTruncated, id)
+	return err
+}
+
 const markSandboxCaptureRemote = `-- name: MarkSandboxCaptureRemote :execrows
 WITH uploaded AS (
   UPDATE sandbox_session_captures SET uploaded_at=coalesce(uploaded_at, now())
@@ -5873,7 +5894,8 @@ WITH paused AS (
    GROUP BY p.account_id
 ), recordings AS (
   SELECT g.account_id, sum(g.bytes)::bigint AS bytes FROM sandbox_browser_recording_segments g
-   WHERE g.state='stored'
+    JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+   WHERE g.state='stored' AND r.delete_requested_at IS NULL
    GROUP BY g.account_id
 ), accounts_metered AS (
   SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
@@ -6574,11 +6596,14 @@ func (q *Queries) SandboxBrowserProfileStoredBytes(ctx context.Context, db DBTX)
 }
 
 const sandboxBrowserRecordingBytesUsed = `-- name: SandboxBrowserRecordingBytesUsed :one
-SELECT (coalesce(sum(CASE WHEN state='stored' THEN bytes ELSE reserved_bytes END), 0))::bigint
-  FROM sandbox_browser_recording_segments WHERE account_id=$1::text::uuid
+SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_bytes END), 0))::bigint
+  FROM sandbox_browser_recording_segments g
+  JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+ WHERE g.account_id=$1::text::uuid AND r.delete_requested_at IS NULL
 `
 
-// An account's recordings: stored segments and pending reservations.
+// An account's recordings: stored segments and pending reservations,
+// less recordings asked to be deleted.
 func (q *Queries) SandboxBrowserRecordingBytesUsed(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, sandboxBrowserRecordingBytesUsed, accountID)
 	var column_1 int64

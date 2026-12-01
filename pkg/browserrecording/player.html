@@ -38,7 +38,7 @@ aside .bad { color: var(--bad); }
 <body>
 <header><h1>Browser recording</h1><span class="meta" id="meta">Loading…</span></header>
 <div class="picker" id="picker" hidden>
-  <p>This is a saved recording. Choose the folder <code>gregale sandbox browser recording download</code> wrote.</p>
+  <p>This is a saved recording. Choose the folder <code>gregale sandbox browser recordings download</code> wrote.</p>
   <input type="file" id="dir" webkitdirectory multiple>
 </div>
 <main id="main">
@@ -118,6 +118,7 @@ function describe(ev) {
   if (ev.type === 'paused') return 'paused: a person took control';
   if (ev.type === 'resumed') return 'resumed';
   if (ev.type === 'truncated') return 'size reached: frames stop, the timeline goes on';
+  if (ev.type === 'gap') return 'gap: a segment could not be read';
   if (ev.type === 'tabs') return (f.tabs || []).length + ' tabs';
   if (ev.type === 'action' || ev.type === 'action_end') return esc(ev.type + ' ' + (f.kind || ''));
   return esc(ev.type);
@@ -164,7 +165,7 @@ async function load() {
   render();
   for (const seg of rec.segments || []) {
     for (const f of await untar(await source.segment(seg.n))) {
-      const m = /^(\d{10})\.jpg$/.exec(f.name);
+      const m = /^(\d{10,})\.jpg$/.exec(f.name);
       if (m) frames.push({ t: Number(m[1]), url: URL.createObjectURL(new Blob([f.data], { type: 'image/jpeg' })) });
     }
     frames.sort((a, b) => a.t - b.t);

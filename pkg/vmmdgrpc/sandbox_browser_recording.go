@@ -23,6 +23,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -166,6 +167,13 @@ func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWa
 	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, s.sandboxStorage, grant.GetStorageKey())
 	if err != nil {
 		s.persistFailed(ctx, act, grant)
+		// An archive over its reservation is over what the recording's cap
+		// or the account's quota leaves, and will be on every retry: it is
+		// dropped, and agentd marks the recording truncated.
+		if p, ok := grpcerr.FromStatus(err); ok && p.Code == api.CodeSandboxTooLarge {
+			s.log.Warn("sandbox: recording segment over its reservation; dropped", "instance", wake.Instance, "segment", seg.N)
+			return true, nil
+		}
 		return false, err
 	}
 	if err := s.persistRecord(ctx, act, grant, result); err != nil {
