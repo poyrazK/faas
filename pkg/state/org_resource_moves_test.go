@@ -420,8 +420,8 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 	// A source being deleted, kept only for its restore copy, moves with
 	// the copy rather than blocking it.
 	source := database("orders-old")
-	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET restore_source_database_id = $1, restore_source_resource_id = $1::text,
-restore_point_in_time = now() WHERE id = $2`, source, orders); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET restore_source_database_id = $1::uuid, restore_source_resource_id = $3,
+restore_point_in_time = now() WHERE id = $2`, source, orders, source); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state = 'deleting' WHERE id = $1`, source); err != nil {
