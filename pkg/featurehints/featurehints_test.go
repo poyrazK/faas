@@ -122,4 +122,12 @@ func TestQuietPlansGetNoHints(t *testing.T) {
 	if got := byID(featurehints.For(none)); got[featurehints.IDHealthcheck].ID != "" || got[featurehints.IDHealthDefault].ID == "" {
 		t.Fatalf("NONE must count as no healthcheck: %+v", got)
 	}
+	// A curl or wget healthcheck the scan converted to the deployment's
+	// probes leaves Test ["NONE"] and a readiness check: it is declared.
+	converted := featurehints.Input{Workloads: []api.PlanWorkload{{Name: "web",
+		ImageHealthcheck: &api.ComposeHealthcheck{Test: []string{"NONE"}},
+		ReadinessCheck:   &api.DeploymentHealthcheck{Path: "/health"}}}}
+	if got := byID(featurehints.For(converted)); got[featurehints.IDHealthcheck].ID == "" || got[featurehints.IDHealthDefault].ID != "" {
+		t.Fatalf("a converted healthcheck must count as declared: %+v", got)
+	}
 }

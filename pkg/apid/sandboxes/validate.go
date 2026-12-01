@@ -71,6 +71,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -119,6 +120,9 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 		}
 		if prob := portRequestProblem(acct, p); prob != nil {
 			return prob
+		}
+		if p.WantsTCP() {
+			return api.ErrSandboxUnsupported("ports[].tcp", "expose a public TCP port once the session is up, with POST /v1/sandboxes/{id}/ports")
 		}
 		if seen[p.Port] {
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))

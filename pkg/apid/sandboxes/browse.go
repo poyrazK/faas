@@ -131,7 +131,7 @@ type BrowserStore interface {
 // SandboxBrowserIdleCloseSec without an action and lives at most
 // SandboxBrowserLifetimeSec. A call already linked returns its session
 // with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int,
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
@@ -146,7 +146,7 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserLifetimeSec", 0, 1)
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
 	if prob != nil {
 		return sb, false, prob
 	}

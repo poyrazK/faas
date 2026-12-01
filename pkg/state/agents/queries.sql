@@ -614,7 +614,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
     tpl.rootfs_key, '')::text AS image_key,
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
   coalesce(st.start_cmd, '')::text AS start_cmd, coalesce(st.ready_cmd, '')::text AS ready_cmd,
-  coalesce(st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser,
+  coalesce(st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
   coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
@@ -1028,7 +1028,7 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 -- counts its memory and vmstate bytes, a volume the data chunks of its
 -- newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
 -- an account's saved browser profiles count too, with or without paused
--- sessions.
+-- sessions, and ADR-20261201081510 §4 its stored browser recordings.
 WITH paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
@@ -1043,17 +1043,28 @@ WITH paused AS (
   SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
    WHERE p.storage_key IS NOT NULL
    GROUP BY p.account_id
+), recordings AS (
+  SELECT g.account_id, sum(g.bytes)::bigint AS bytes FROM sandbox_browser_recording_segments g
+    JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+   WHERE g.state='stored' AND r.delete_requested_at IS NULL
+   GROUP BY g.account_id
+), accounts_metered AS (
+  SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
 )
-INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes)
-SELECT coalesce(pa.account_id, pr.account_id), date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
-  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0), coalesce(pa.volume_bytes, 0), coalesce(pr.bytes, 0)
-  FROM paused pa FULL JOIN profiles pr ON pr.account_id=pa.account_id
+INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
+  browser_recording_bytes)
+SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0), coalesce(pa.volume_bytes, 0), coalesce(pr.bytes, 0), coalesce(rc.bytes, 0)
+  FROM accounts_metered m
+  LEFT JOIN paused pa ON pa.account_id=m.account_id
+  LEFT JOIN profiles pr ON pr.account_id=m.account_id
+  LEFT JOIN recordings rc ON rc.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING;
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour
 -- (exclusive), oldest first.
-SELECT hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes FROM sandbox_storage_hours
+SELECT hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes, browser_recording_bytes FROM sandbox_storage_hours
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz
  ORDER BY hour;
 
@@ -1252,15 +1263,54 @@ SELECT state FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND
  AND state IN ('queued','starting','ready','frozen') AND close_requested_at IS NULL FOR UPDATE;
 
 -- name: UpsertSandboxPort :one
--- Exposing an exposed port again changes its visibility.
+-- Exposing an exposed port again changes its visibility; it keeps its
+-- public TCP port when keep_tcp, and gives it up otherwise
+-- (ADR-20261027090013 item 17).
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text)
-ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility
-RETURNING port, visibility, created_at;
+ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
+  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
 
 -- name: ListSandboxPorts :many
-SELECT p.port, p.visibility, p.created_at FROM sandbox_ports p
+SELECT p.port, p.visibility, p.created_at, coalesce(p.tcp_public_port, 0)::integer AS tcp_public_port FROM sandbox_ports p
  WHERE p.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid ORDER BY p.port;
+
+-- name: LockSandboxTCPPublicPorts :exec
+-- ADR-20261027090013 item 17: serializes public TCP port allocation.
+SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint);
+
+-- name: ReclaimSandboxTCPPublicPorts :execrows
+-- Ended sessions give up their public TCP ports.
+UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
+ WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL AND sb.state IN ('closed','expired','failed');
+
+-- name: CountAccountSandboxTCPPublicPorts :one
+-- An account's other public TCP ports, against SandboxTCPPublicPortsMax.
+SELECT count(*)::integer FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.tcp_public_port IS NOT NULL
+  AND sb.state NOT IN ('closed','expired','failed')
+  AND NOT (p.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND p.port=sqlc.arg(port)::integer);
+
+-- name: PickSandboxTCPPublicPort :one
+-- A free public TCP port, chosen at random so a port an ended session held
+-- is unlikely to be handed out again soon.
+SELECT g.port::integer FROM generate_series(50000, 59999) AS g(port)
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_ports s WHERE s.tcp_public_port=g.port)
+ ORDER BY random() LIMIT 1;
+
+-- name: SetSandboxTCPPublicPort :one
+UPDATE sandbox_ports SET tcp_public_port=sqlc.arg(tcp_public_port)::integer
+ WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND port=sqlc.arg(port)::integer
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
+
+-- name: ListSandboxTCPListeners :many
+-- What gatewayd-public's sandbox tcpd binds: every public TCP port of a
+-- session that has not ended.
+SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
+ ORDER BY p.tcp_public_port;
 
 -- name: DeleteSandboxPort :execrows
 DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
@@ -1269,9 +1319,13 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- name: GetSandboxPreviewRoute :one
 -- What gatewayd-internal caches to route a preview host: the session's
 -- placement, its plan, and its exposed ports as port:visibility pairs.
+-- tcp_ports pairs each port that holds a public TCP port with it, so
+-- gatewayd-public admits a connection only while the port still owns it.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
+  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: InsertSandboxTemplate :one
@@ -1410,7 +1464,7 @@ UPDATE sandbox_actions a SET state='done', finished_at=now(),
 -- first action's), its state, and how many actions it has had. A session
 -- the HTTP API drives answers no thread: its endpoint and thread are ''.
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 
@@ -1457,7 +1511,7 @@ SELECT id::text AS id, seq, kind, args FROM sandbox_actions
 -- ADR-20261128180713 §3: a session's actions, newest first, for GET
 -- /v1/sandboxes/{id}/actions.
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
  FROM sandbox_actions a
  WHERE a.session_id = sqlc.arg(session_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
  AND a.seq < sqlc.arg(before_seq)::integer
@@ -1655,3 +1709,113 @@ DELETE FROM sandbox_browser_profiles p WHERE p.id=sqlc.arg(profile_id)::text::uu
 -- ADR-20261128180713 §2 metering: each account's stored profile bytes.
 SELECT account_id::text AS account_id, sum(bytes)::bigint AS bytes FROM sandbox_browser_profiles
  WHERE bytes > 0 GROUP BY account_id ORDER BY account_id;
+
+-- ADR-20261201081510: browser session recordings.
+
+-- name: SetSandboxSessionRecord :exec
+UPDATE sandbox_sessions SET record=true WHERE id=sqlc.arg(session_id)::text::uuid;
+
+-- name: EnsureSandboxBrowserRecording :one
+-- A recording session's recording, made when agentd first starts it; a
+-- restored session keeps the one it has.
+INSERT INTO sandbox_browser_recordings (account_id, sandbox_id, max_bytes, retention_days, truncated)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(max_bytes)::bigint,
+  sqlc.arg(retention_days)::integer, sqlc.arg(max_bytes)::bigint = 0)
+ON CONFLICT (sandbox_id) DO UPDATE SET sandbox_id=EXCLUDED.sandbox_id
+RETURNING id::text AS id, state, max_bytes, bytes, truncated, duration_ms,
+  (SELECT coalesce(max(g.n), 0) + 1 FROM sandbox_browser_recording_segments g WHERE g.recording_id = sandbox_browser_recordings.id)::integer AS next_segment;
+
+-- name: SandboxBrowserRecordingBytesUsed :one
+-- An account's recordings: stored segments and pending reservations,
+-- less recordings asked to be deleted.
+SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_bytes END), 0))::bigint
+  FROM sandbox_browser_recording_segments g
+  JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND r.delete_requested_at IS NULL;
+
+-- name: LockSandboxBrowserRecording :one
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
+  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
+  FROM sandbox_browser_recordings r WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid FOR UPDATE;
+
+-- name: GetSandboxBrowserRecordingSegment :one
+SELECT state, storage_key, reserved_bytes FROM sandbox_browser_recording_segments
+ WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND n=sqlc.arg(n)::integer;
+
+-- name: InsertSandboxBrowserRecordingSegment :exec
+INSERT INTO sandbox_browser_recording_segments (recording_id, n, account_id, storage_key, reserved_bytes, start_ms, end_ms, frames)
+VALUES (sqlc.arg(recording_id)::text::uuid, sqlc.arg(n)::integer, sqlc.arg(account_id)::text::uuid, sqlc.arg(storage_key)::text,
+  sqlc.arg(reserved_bytes)::bigint, sqlc.arg(start_ms)::bigint, sqlc.arg(end_ms)::bigint, sqlc.arg(frames)::integer);
+
+-- name: CompleteSandboxBrowserRecordingSegment :one
+-- A written segment becomes stored and counts toward its recording.
+WITH seg AS (
+  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text
+   WHERE g.recording_id=sqlc.arg(recording_id)::text::uuid AND g.n=sqlc.arg(n)::integer AND g.state='pending'
+     AND g.reserved_bytes >= sqlc.arg(bytes)::bigint
+     AND g.created_at >= now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
+  RETURNING g.recording_id, g.end_ms, g.frames
+)
+UPDATE sandbox_browser_recordings r SET bytes=r.bytes+sqlc.arg(bytes)::bigint, frames=r.frames+seg.frames,
+  duration_ms=greatest(r.duration_ms, seg.end_ms), truncated=r.truncated OR sqlc.arg(truncated)::boolean
+  FROM seg WHERE r.id=seg.recording_id
+RETURNING r.id::text AS id;
+
+-- name: MarkSandboxBrowserRecordingTruncated :exec
+-- A recording that lost frames at its cap or the account's quota.
+UPDATE sandbox_browser_recordings SET truncated=true WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: DeleteSandboxBrowserRecordingSegment :execrows
+DELETE FROM sandbox_browser_recording_segments
+ WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND n=sqlc.arg(n)::integer AND state='pending';
+
+-- name: FinishEndedSandboxBrowserRecordings :execrows
+-- Recordings of sessions that ended start their retention.
+UPDATE sandbox_browser_recordings r SET state='finished', ended_at=coalesce(sb.closed_at, now()),
+  expires_at=coalesce(sb.closed_at, now()) + make_interval(days=>r.retention_days)
+  FROM sandbox_sessions sb
+ WHERE sb.id=r.sandbox_id AND r.state='recording' AND sb.state IN ('closed', 'expired', 'failed');
+
+-- name: ListSweepableSandboxBrowserRecordingSegments :many
+-- Segment reservations never completed within pending_ttl.
+SELECT recording_id::text AS recording_id, n, storage_key FROM sandbox_browser_recording_segments
+ WHERE state='pending' AND created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
+ ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSweepableSandboxBrowserRecordings :many
+-- Recordings past their retention, and ones apid was asked to delete
+-- whose session ended.
+SELECT r.id::text AS id FROM sandbox_browser_recordings r
+ WHERE (r.expires_at IS NOT NULL AND r.expires_at < now()) OR (r.delete_requested_at IS NOT NULL AND r.state='finished')
+ ORDER BY coalesce(r.delete_requested_at, r.expires_at) LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxBrowserRecordingSegmentKeys :many
+SELECT n, storage_key FROM sandbox_browser_recording_segments WHERE recording_id=sqlc.arg(recording_id)::text::uuid ORDER BY n;
+
+-- name: DeleteSandboxBrowserRecording :execrows
+DELETE FROM sandbox_browser_recordings WHERE id=sqlc.arg(recording_id)::text::uuid;
+
+-- name: GetSandboxBrowserRecording :one
+SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.max_bytes, r.bytes, r.frames, r.duration_ms, r.truncated,
+  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
+  FROM sandbox_browser_recordings r
+ WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxBrowserRecordingSegments :many
+SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_recording_segments
+ WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND state='stored' ORDER BY n;
+
+-- name: ListSandboxBrowserRecordings :many
+-- An account's recordings, newest first; (before, before_id) pages back
+-- by (started_at, id), so recordings that started together are not lost
+-- between pages ('' before_id: everything that started before).
+SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.frames, r.duration_ms, r.truncated,
+  r.started_at, r.ended_at, r.expires_at
+  FROM sandbox_browser_recordings r
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.delete_requested_at IS NULL
+   AND (r.started_at, r.id::text) < (sqlc.arg(before)::timestamptz, sqlc.arg(before_id)::text)
+ ORDER BY r.started_at DESC, r.id::text DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: RequestSandboxBrowserRecordingDelete :execrows
+UPDATE sandbox_browser_recordings SET delete_requested_at=now()
+ WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;

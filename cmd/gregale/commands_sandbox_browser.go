@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles|recordings> [args]"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|rm> [args]"
 )
@@ -29,6 +29,8 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserLive(args[1:])
 	case "profiles":
 		return cmdSandboxBrowserProfiles(args[1:])
+	case "recordings":
+		return cmdSandboxBrowserRecordings(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox browser subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-browser", parent, args[0])
