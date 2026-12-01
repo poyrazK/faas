@@ -1,4 +1,4 @@
--- filename: 20261201122859300_secret_group_links_follow_environment.sql
+-- filename: 20261201215822300_secret_group_links_follow_environment.sql
 
 -- ADR-20261130214124: a project environment's secret group links leave with
 -- it on every deletion path, so a later environment of the same slug never
