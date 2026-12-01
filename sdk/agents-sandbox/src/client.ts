@@ -17,6 +17,7 @@ import {
   type SandboxSessionResumeValidationInput,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
 import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions } from './session.js';
 
 export interface GregaleSandboxClientOptions extends SandboxClientOptions {
@@ -48,6 +49,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * at a time may hold a profile read_write.
    */
   browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  /**
+   * Record the browser session (needs browser): its frames, paused while a
+   * person holds control, and a timeline of its actions, kept for the
+   * plan's retention days. session.recording() reads it.
+   */
+  record?: boolean;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -134,6 +141,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
         volume_gb: options.volumeGb,
         vcpu: options.vcpu,
         browser_profile: options.browserProfile,
+        record: options.record || undefined,
       },
     });
     const session = this.#session(
@@ -190,6 +198,21 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** Deletes a saved browser profile; refused while a live session holds it. */
   async deleteBrowserProfile(name: string): Promise<void> {
     await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * The account's browser recordings, newest first; pass a page's next as
+   * before for older ones.
+   */
+  async listBrowserRecordings(before?: string): Promise<{ items: GregaleBrowserRecording[]; next?: string }> {
+    const q = before ? `?before=${encodeURIComponent(before)}` : '';
+    const list = await this.#api.control<{ items: BrowserRecordingView[]; next?: string }>('GET', `/v1/browser-recordings${q}`);
+    return { items: list.items.map(browserRecording), ...(list.next ? { next: list.next } : {}) };
+  }
+
+  /** Deletes a session's browser recording. */
+  async deleteBrowserRecording(sandboxId: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/sandboxes/${encodeURIComponent(sandboxId)}/recording`);
   }
 
   async delete(state: GregaleSandboxSessionState): Promise<void> {
