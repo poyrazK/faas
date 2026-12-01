@@ -222,9 +222,13 @@ func localImagesPlanProblem(plan api.PlanResponse, images []composeLocalImage) e
 }
 
 // stageComposeLocalImages saves, converts and uploads each image, staged for
-// project. It returns each service's upload ID; on failure it cancels the
-// uploads it opened.
-func stageComposeLocalImages(ctx context.Context, client *Client, project string, images []composeLocalImage) (map[string]string, error) {
+// the plan's project. It returns each service's upload ID; on failure it
+// cancels the uploads it opened.
+func stageComposeLocalImages(ctx context.Context, client *Client, plan api.PlanResponse, images []composeLocalImage) (map[string]string, error) {
+	appSlugs := make(map[string]string, len(plan.Workloads))
+	for _, w := range plan.Workloads {
+		appSlugs[strings.ToLower(w.Name)] = w.AppSlug
+	}
 	uploads := make(map[string]string, len(images))
 	ok := false
 	defer func() {
@@ -236,7 +240,7 @@ func stageComposeLocalImages(ctx context.Context, client *Client, project string
 		}
 	}()
 	for _, image := range images {
-		id, err := stageComposeLocalImage(ctx, client, project, image)
+		id, err := stageComposeLocalImage(ctx, client, plan.ProjectSlug, appSlugs[strings.ToLower(image.service)], image)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", image.service, err)
 		}
@@ -246,7 +250,10 @@ func stageComposeLocalImages(ctx context.Context, client *Client, project string
 	return uploads, nil
 }
 
-func stageComposeLocalImage(ctx context.Context, client *Client, project string, image composeLocalImage) (string, error) {
+// stageComposeLocalImage uploads one service's image. When the service's app
+// already exists, it first leaves out the layers the app's previous uploaded
+// image has (as `--local-image` does); the apply rebuilds the full archive.
+func stageComposeLocalImage(ctx context.Context, client *Client, project, appSlug string, image composeLocalImage) (string, error) {
 	img, code := planLocalImageDeploy(image.image, "", nil)
 	if code != 0 || img == nil {
 		return "", fmt.Errorf("invalid image name %q", image.image)
@@ -268,7 +275,13 @@ func stageComposeLocalImage(ctx context.Context, client *Client, project string,
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(img.archivePath) //nolint:forbidigo // CLI-owned temporary file.
+	path, reuse := img.archivePath, false
+	if appSlug != "" {
+		if thin := img.thinArchive(ctx, client, appSlug); thin != "" {
+			path, reuse = thin, true
+		}
+	}
+	f, err := os.Open(path) //nolint:forbidigo // CLI-owned temporary file.
 	if err != nil {
 		return "", err
 	}
@@ -283,6 +296,7 @@ func stageComposeLocalImage(ctx context.Context, client *Client, project string,
 	}
 	session, err := client.StartProjectImageUpload(ctx, api.ProjectImageUploadRequest{
 		ProjectSlug: project, Workload: image.service, TotalSize: info.Size(), Sha256Hex: sum, ImageName: img.imageName,
+		ReuseImageBase: reuse,
 	})
 	if err != nil {
 		return "", err

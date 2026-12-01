@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/ociarchive"
 	"github.com/onebox-faas/faas/pkg/ociarchive/ociarchivetest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -89,9 +91,14 @@ func serveAs(e apidserver.TestEnv, req *http.Request) *httptest.ResponseRecorder
 // stageProjectImage opens a staged upload for workload and sends body.
 func stageProjectImage(t *testing.T, e apidserver.TestEnv, project, workload string, body []byte) string {
 	t.Helper()
-	rec := e.Do(t, "POST", "/v1/projects/image-uploads", api.ProjectImageUploadRequest{
-		ProjectSlug: project, Workload: workload, TotalSize: int64(len(body)), ImageName: "local/" + workload + ":dev",
-	}, nil)
+	return stageProjectImageWith(t, e, api.ProjectImageUploadRequest{ProjectSlug: project, Workload: workload}, body)
+}
+
+func stageProjectImageWith(t *testing.T, e apidserver.TestEnv, start api.ProjectImageUploadRequest, body []byte) string {
+	t.Helper()
+	workload := start.Workload
+	start.TotalSize, start.ImageName = int64(len(body)), "local/"+workload+":dev"
+	rec := e.Do(t, "POST", "/v1/projects/image-uploads", start, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("stage %s: %d %s", workload, rec.Code, rec.Body.String())
 	}
@@ -268,5 +275,98 @@ func TestProjectLocalImages_ApplyMustMatchThePlan(t *testing.T) {
 	})
 	if apply.Code != http.StatusConflict || !strings.Contains(apply.Body.String(), "plan_token_stale") {
 		t.Fatalf("apply: %d %s", apply.Code, apply.Body.String())
+	}
+}
+
+// planAndApplyLocalImages scans and applies the project with uploads.
+func planAndApplyLocalImages(t *testing.T, e apidserver.TestEnv, source []byte, uploads map[string]string) map[string]api.AppliedBuild {
+	t.Helper()
+	names := map[string]string{}
+	for service := range uploads {
+		names[service] = ""
+	}
+	scan := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{
+		"project_slug": "shop", "local_images": localImagesField(t, names),
+	})
+	var plan api.PlanResponse
+	if err := json.Unmarshal(scan.Body.Bytes(), &plan); err != nil || scan.Code != http.StatusOK {
+		t.Fatalf("scan: %d %s", scan.Code, scan.Body.String())
+	}
+	apply := localImagesRequest(t, e, "/v1/projects", source, map[string]string{
+		"project_slug": "shop", "plan_token": plan.PlanToken, "local_images": localImagesField(t, uploads),
+	})
+	var applied api.ApplyResponse
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil || apply.Code != http.StatusOK {
+		t.Fatalf("apply: %d %s", apply.Code, apply.Body.String())
+	}
+	builds := map[string]api.AppliedBuild{}
+	for _, b := range applied.Builds {
+		builds[strings.TrimPrefix(b.Slug, "shop-")] = b
+	}
+	return builds
+}
+
+// thinArchive leaves out of full the layers base holds.
+func thinArchive(t *testing.T, full []byte, base api.ImageBase) []byte {
+	t.Helper()
+	reuse := map[string]int64{}
+	for _, l := range base.Layers {
+		reuse[l.Digest] = l.Size
+	}
+	var thin bytes.Buffer
+	if omitted, _, err := ociarchive.Thin(bytes.NewReader(full), &thin, reuse); err != nil || omitted == 0 {
+		t.Fatalf("thin: omitted=%d err=%v", omitted, err)
+	}
+	return thin.Bytes()
+}
+
+// A redeploy stages only the layers a service's previous image lacks; the
+// apply rebuilds the full archive from that app's image base, and refuses a
+// thin upload its own base cannot fill.
+func TestProjectLocalImages_ThinUploadReusesTheServiceImageBase(t *testing.T) {
+	e := setupProjectLocalImages(t, true)
+	source := filesTarGz(t, localImagesProject)
+	apiV1, _ := ociarchivetest.CanonicalLayers(t, "os", "runtime", "api v1")
+	webV1, _ := ociarchivetest.CanonicalLayers(t, "web base", "web v1")
+	first := planAndApplyLocalImages(t, e, source, map[string]string{
+		"api": stageProjectImage(t, e, "shop", "api", apiV1),
+		"web": stageProjectImage(t, e, "shop", "web", webV1),
+	})
+	for service, b := range first {
+		if b.Error != "" {
+			t.Fatalf("first apply %s: %s", service, b.Error)
+		}
+	}
+	apiBase := waitImageBase(t, e, "shop-api")
+	waitImageBase(t, e, "shop-web")
+
+	apiV2, apiV2Digest := ociarchivetest.CanonicalLayers(t, "os", "runtime", "api v2")
+	// web's own base has no "os" layer, so a thin web archive built against
+	// api's base cannot be filled.
+	webV2, _ := ociarchivetest.CanonicalLayers(t, "os", "web v2")
+	second := planAndApplyLocalImages(t, e, source, map[string]string{
+		"api": stageProjectImageWith(t, e, api.ProjectImageUploadRequest{ProjectSlug: "shop", Workload: "api", ReuseImageBase: true}, thinArchive(t, apiV2, apiBase)),
+		"web": stageProjectImageWith(t, e, api.ProjectImageUploadRequest{ProjectSlug: "shop", Workload: "web", ReuseImageBase: true}, thinArchive(t, webV2, apiBase)),
+	})
+	if b := second["api"]; b.Error != "" {
+		t.Fatalf("thin api apply: %s", b.Error)
+	}
+	dep, err := (*e.Store()).DeploymentByID(t.Context(), second["api"].DeploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image := frameworkprofile.UploadedImageIn(dep.InferredProfile); image == nil || image.ManifestDigest != apiV2Digest {
+		t.Fatalf("api deployed image = %+v, want %s", image, apiV2Digest)
+	}
+	if b := second["web"]; !strings.Contains(b.Error, "previous image changed") {
+		t.Fatalf("thin web apply without a matching base: %+v", b)
+	}
+	// The rebuilt api image becomes its next base.
+	deadline := time.Now().Add(10 * time.Second)
+	for waitImageBase(t, e, "shop-api").ManifestDigest != apiV2Digest {
+		if time.Now().After(deadline) {
+			t.Fatal("the rebuilt image did not replace the base")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -1387,7 +1387,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		res.DeploymentID = enqRes.DeploymentID
 		if localImage.uploadID != "" {
-			s.recordProjectLocalImage(ctx, localImage, enqRes.DeploymentID, enqRes.BuildID)
+			s.recordProjectLocalImage(ctx, app, localImage, enqRes.DeploymentID, enqRes.BuildID)
 		}
 		if managedCrons {
 			res.Configuration = s.readProjectDeploymentConfiguration(ctx, acct.ID, res.DeploymentID)

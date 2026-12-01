@@ -4408,7 +4408,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if *localImages {
 			// The reviewed plan named these services; stage their images
 			// for the project, then name each upload on the apply.
-			uploads, stageErr := stageComposeLocalImages(ctx, client, plan.ProjectSlug, composeImages)
+			uploads, stageErr := stageComposeLocalImages(ctx, client, plan, composeImages)
 			if stageErr != nil {
 				return printErr("Could not upload local images; no project apply was submitted", stageErr)
 			}

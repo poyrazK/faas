@@ -22,6 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
+	"github.com/onebox-faas/faas/pkg/ociarchive"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -99,7 +100,7 @@ func (s *server) handleStartProjectImageUpload(w http.ResponseWriter, r *http.Re
 		api.WriteProblem(w, prob)
 		return
 	}
-	opts := &api.UploadDeployOptions{SourceFormat: api.UploadSourceFormatOCIImageArchive, ImageName: req.ImageName}
+	opts := &api.UploadDeployOptions{SourceFormat: api.UploadSourceFormatOCIImageArchive, ImageName: req.ImageName, ReuseImageBase: req.ReuseImageBase}
 	if prob := opts.ValidateSourceFormat(); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -218,6 +219,11 @@ type projectLocalImage struct {
 	uploadID string
 	row      sqlc.UploadSession
 	params   *apidsource.UploadedImage
+	// partPath and bytes are the archive to deploy: the upload, or the full
+	// archive rebuilt from a thin upload and the app's image base.
+	partPath string
+	bytes    int64
+	summary  ociarchive.Summary
 }
 
 // acceptProjectLocalImage checks a staged upload against the service it is
@@ -250,7 +256,20 @@ func (s *server) acceptProjectLocalImage(ctx context.Context, acct state.Account
 	if prob := imageupload.AppProblem(app, opts); prob != nil {
 		return projectLocalImage{}, prob.Detail
 	}
-	summary, prob := imageupload.Inspect(row.PartPath)
+	partPath, size := row.PartPath, row.ReceivedBytes
+	if opts.ReuseImageBase {
+		// A thin upload left out layers the app's image base holds: rebuild
+		// the full archive next to it, as a single-app commit does.
+		full, prob := s.rebuildImageUpload(ctx, app, row.PartPath, api.MustLimitsFor(acct.Plan))
+		if prob != nil {
+			if prob.Code == api.CodeImageBaseChanged {
+				return projectLocalImage{}, "the service's previous image changed since the upload; deploy again"
+			}
+			return projectLocalImage{}, prob.Detail
+		}
+		partPath, size = imageupload.FullPath(row.PartPath), full
+	}
+	summary, prob := imageupload.Inspect(partPath)
 	if prob != nil {
 		return projectLocalImage{}, prob.Detail
 	}
@@ -259,7 +278,7 @@ func (s *server) acceptProjectLocalImage(ctx context.Context, acct state.Account
 	if params != nil && app.Manifest.ProjectImagePort > 0 {
 		params.Port = app.Manifest.ProjectImagePort
 	}
-	return projectLocalImage{uploadID: uploadID, row: row, params: params}, ""
+	return projectLocalImage{uploadID: uploadID, row: row, params: params, partPath: partPath, bytes: size, summary: summary}, ""
 }
 
 // useProjectLocalImage turns a service's enqueue parameters into an
@@ -270,16 +289,18 @@ func useProjectLocalImage(p *apidsource.EnqueueParams, image projectLocalImage) 
 	p.Kind = state.DeploymentKindDockerfile
 	p.ImageRef, p.ImagePort, p.ImageCommand = "", 0, nil
 	p.DockerfilePath, p.SourceRoot, p.DockerfileBuild = "", "", nil
-	p.SourcePath = image.row.PartPath
-	p.SourceBytes = image.row.ReceivedBytes
+	p.SourcePath = image.partPath
+	p.SourceBytes = image.bytes
 	p.SourceURL = "local-image://project-upload/" + image.uploadID
 	p.UploadedImage = image.params
 }
 
 // recordProjectLocalImage marks a staged upload committed to the deployment
 // the apply created, so the reaper keeps its archive while the build reads
-// it and no later apply consumes it twice.
-func (s *server) recordProjectLocalImage(ctx context.Context, image projectLocalImage, deploymentID, buildID string) {
+// it and no later apply consumes it twice. The archive becomes the app's
+// image base, so its next --local-images deploy uploads only new layers.
+func (s *server) recordProjectLocalImage(ctx context.Context, app state.App, image projectLocalImage, deploymentID, buildID string) {
+	s.saveImageBase(ctx, app, image.partPath, image.summary)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uploadCommitFinishTimeout)
 	defer cancel()
 	if _, err := s.store.RecordUploadCommitOutcome(ctx, sqlc.RecordUploadCommitOutcomeParams{

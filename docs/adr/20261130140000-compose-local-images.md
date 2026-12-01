@@ -95,9 +95,14 @@ that app on its own.
   plane before a CLI that sends `--local-images` is useful. The CLI's
   pre-upload marker check makes an older apid fail safely, before any bytes
   move.
-- Layer reuse (ADR-20261127120000 amendment 1) is not part of the first
-  slice. Each local-image service uploads its full archive. Reusing an
-  existing app's image base is a follow-up.
+- Layer reuse (ADR-20261127120000 amendment 1) applies per service: when a
+  service's app exists, the CLI asks for its image base and stages a thin
+  archive with `reuse_image_base`. The apply rebuilds the full archive from
+  that app's base before it inspects and deploys it, and an accepted archive
+  becomes the app's next base. If the base changed between the CLI's lookup
+  and the apply, that service's result is refused ("previous image changed")
+  and the next deploy uploads against the new base. A first deploy, or a
+  service with no shared layer, uploads the full archive.
 - An abandoned staged upload expires after 24 hours and the existing reaper
   removes it.
 - The upload session's 1 GiB `total_size` check still bounds a single image,

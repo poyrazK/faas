@@ -116736,6 +116736,7 @@ components:
         total_size: { type: integer, minimum: 1, maximum: 1073741824 }
         sha256_hex: { type: string, pattern: '^[a-f0-9]{64}$' }
         image_name: { type: string, description: "The local repository tag, informational only." }
+        reuse_image_base: { type: boolean, description: "The archive leaves out layers of the service app's image base (GET /v1/apps/{app}/image-base); the apply rebuilds the full archive from it." }
 
     UploadStartRequest:
       description: "Body of POST /v1/uploads. `total_size` must be ≤ the per-plan SourceTarballMaxMB cap (Free/Hobby 100 MB, Pro/Scale 250 MB); the handler returns 413 + `source_too_large` otherwise. `sha256_hex` is recorded for the build_provenance audit row only — the server does NOT re-verify it at commit time (trust boundary)."

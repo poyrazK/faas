@@ -67,6 +67,10 @@ type ProjectImageUploadRequest struct {
 	Sha256Hex   string `json:"sha256_hex,omitempty"`
 	// ImageName is the local repository tag, informational only.
 	ImageName string `json:"image_name,omitempty"`
+	// ReuseImageBase marks a thin archive that leaves out layers of the
+	// service app's image base (GET /v1/apps/{app}/image-base); the apply
+	// rebuilds the full archive from it.
+	ReuseImageBase bool `json:"reuse_image_base,omitempty"`
 }
 
 const projectImageUploadsPath = "/v1/projects/image-uploads"
