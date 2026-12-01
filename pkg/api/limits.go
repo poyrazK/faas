@@ -18682,6 +18682,67 @@ const (
 	AuthEmailBodyMaxBytes    = 4000
 	// AuthImportFileMaxBytes bounds a `gregale auth import` file.
 	AuthImportFileMaxBytes = 256 << 20
+	// Legacy passwords (ADR-20261130090000 slice 2): an imported digest GoTrue
+	// cannot verify is at most AuthLegacyDigestMaxBytes, and its cost is
+	// bounded so one sign-in cannot tie up an Auth app instance (PBKDF2
+	// iterations; scrypt memory, 128·N·r·p bytes). A check against the old
+	// provider waits AuthLegacyCheckTimeoutMs; its client secret is at most
+	// AuthLegacyClientSecretMaxBytes.
+	AuthLegacyDigestMaxBytes       = 1024
+	AuthLegacyPBKDF2MaxIterations  = 2_000_000
+	AuthLegacyScryptMaxBytes       = 64 << 20
+	AuthLegacyCheckTimeoutMs       = 5000
+	AuthLegacyClientSecretMaxBytes = 512
+	// AuthLegacySignInMaxDays bounds how far ahead `gregale auth legacy set
+	// --until` may put the cutoff for checking passwords with the old provider.
+	AuthLegacySignInMaxDays = 365
+	// AuthLegacyResetBatch is how many reset links one `gregale auth legacy
+	// send-resets` request to the Auth app emails, AuthLegacyResetWorkers how
+	// many at once.
+	AuthLegacyResetBatch   = 50
+	AuthLegacyResetWorkers = 4
+	// AuthLegacyChecksConcurrent bounds the legacy digests one Auth app
+	// instance verifies at once (PBKDF2 and scrypt share Node's small
+	// threadpool), one per client address; a check waits up to
+	// AuthLegacyCheckWaitMs for a turn and is then refused.
+	// AuthLegacyRetryTimeoutMs bounds the sign-in the front sends GoTrue
+	// again after an upgrade.
+	AuthLegacyChecksConcurrent = 2
+	AuthLegacyCheckWaitMs      = 2000
+	AuthLegacyRetryTimeoutMs   = 10000
+	// AuthLegacyRemoteConcurrent bounds the checks one Auth app instance
+	// sends the old provider at once. After AuthLegacyRemoteFailuresMax
+	// wrong passwords for one user within the sign-in attempt window, no
+	// more are sent for them (the provider would lock its own account);
+	// AuthLegacyRemoteTracked bounds the users those counts are kept for.
+	AuthLegacyRemoteConcurrent  = 8
+	AuthLegacyRemoteFailuresMax = 3
+	AuthLegacyRemoteTracked     = 10000
+	// AuthLegacyProviderDownMs is how long after the old provider failed to
+	// answer every refused password is answered busy, alike for all accounts.
+	AuthLegacyProviderDownMs = 5000
+	// AuthLegacyNoRowsCacheMs is how long an Auth app trusts that it has no
+	// legacy passwords at all; AuthLegacyRedirectMaxBytes bounds the
+	// redirect a reset link names.
+	AuthLegacyNoRowsCacheMs    = 5000
+	AuthLegacyRedirectMaxBytes = 2048
+	// AuthImportIdentitiesMax bounds the social identities one imported
+	// user brings; AuthOrgImportMembersMax bounds the members one imported
+	// organization brings (`gregale auth import-orgs`), the team page's own
+	// limit, which an organization must stay within to be managed.
+	AuthImportIdentitiesMax = 10
+	AuthOrgImportMembersMax = ProductControlTeamMaxMembers
+	// AuthOrgImportRoleMaxChars bounds a member's role name in an imported
+	// organization; AuthRoleNameMaxChars bounds the roles an Auth app defines
+	// (gregale_auth.roles), which an imported role is cut to.
+	AuthOrgImportRoleMaxChars = 64
+	AuthRoleNameMaxChars      = 32
+	// An imported user's authenticator secret is base32 of
+	// AuthImportTOTPSecretMinChars..MaxChars; a social identity's provider
+	// id is at most AuthImportProviderIDMaxChars.
+	AuthImportTOTPSecretMinChars = 16
+	AuthImportTOTPSecretMaxChars = 128
+	AuthImportProviderIDMaxChars = 255
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4
