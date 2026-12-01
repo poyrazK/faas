@@ -1,0 +1,123 @@
+//go:build metal
+
+// node_trace_real_apps_metal_test.go — ADR-20261130205742 measurement: real
+// open-source Node apps built for real in builder microVMs, each deployed
+// with the dependency trace and again with `trace_dependencies: false`. It
+// logs both app layers, the smallest plan each fits, and what the traced app
+// answers. Opt-in: FAAS_E2E_NODE_TRACE_APPS names a directory whose
+// subdirectories are app sources; node_modules and top-level build output
+// are left out. A subdirectory's gregale.yaml and .env ship with it.
+package e2e_test
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// realAppSkipTop are build outputs and caches at an app's top level.
+var realAppSkipTop = map[string]bool{
+	".git": true, "build": true, "dist": true, ".output": true, ".svelte-kit": true,
+	".react-router": true, ".astro": true, ".cache": true, ".nuxt": true, ".next": true,
+}
+
+func realAppSource(t *testing.T, root string, replace map[string]string) []byte {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if d.Name() == "node_modules" || (!strings.Contains(rel, "/") && realAppSkipTop[rel]) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || strings.HasSuffix(rel, ".log") {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[rel] = string(body)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read %s: %v", root, err)
+	}
+	for path, body := range replace {
+		files[path] = body
+	}
+	files["faas-build-token"] = filepath.Base(root) + time.Now().UTC().Format(time.RFC3339Nano) + "\n"
+	return buildTarGz(t, files)
+}
+
+// smallestPlanFor names the smallest plan whose app layer cap holds bytes.
+func smallestPlanFor(bytes int64) string {
+	for _, p := range api.Plans {
+		if l, ok := api.LimitsFor(p); ok && bytes <= int64(l.AppLayerMaxMB)<<20 {
+			return string(p)
+		}
+	}
+	return "none"
+}
+
+func TestNodeTraceRealAppsMetal(t *testing.T) {
+	dir := os.Getenv("FAAS_E2E_NODE_TRACE_APPS")
+	if dir == "" {
+		t.Skip("FAAS_E2E_NODE_TRACE_APPS is not set")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read FAAS_E2E_NODE_TRACE_APPS: %v", err)
+	}
+	var apps []string
+	for _, e := range entries {
+		if e.IsDir() {
+			apps = append(apps, e.Name())
+		}
+	}
+	sort.Strings(apps)
+	seed := newSharedRuntimeApp(t, "trace-seed", "unused")
+	if seed == nil {
+		return
+	}
+	h, pool := seed.h, seed.pool
+	var summary []string
+	for i, name := range apps {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(dir, name)
+			yaml, _ := os.ReadFile(filepath.Join(root, "gregale.yaml"))
+			// Scale's 2 GB cap holds every untraced layer, so both deploys
+			// measure instead of failing app_layer_too_large.
+			app := addSharedRuntimeApp(t, h, pool, api.PlanScale, fmt.Sprintf("real-%d", i))
+			traced := app.deploy(t, realAppSource(t, root, nil), fmt.Sprintf("dddddddd-0000-4000-8000-%012d", 2*i), sharedBaseStallWindow, sharedBaseCeiling)
+			body, _, status := doGetWithHostCapturingWakeID(t, h.HTTPClient(), h.GatewayURL+"/", app.slug+".apps.test.example", 3*time.Minute)
+			t.Logf("%s traced: runtime_base=%q app layer=%d MB (fits %s); GET / = %d %q", name, traced.RuntimeBase,
+				traced.RootfsBytes>>20, smallestPlanFor(traced.RootfsBytes), status, tailString(string(body), 200))
+
+			full := app.deploy(t, realAppSource(t, root, map[string]string{"gregale.yaml": string(yaml) + "\ntrace_dependencies: false\n"}),
+				fmt.Sprintf("dddddddd-0000-4000-8000-%012d", 2*i+1), sharedBaseStallWindow, sharedBaseCeiling)
+			t.Logf("%s untraced: runtime_base=%q app layer=%d MB (fits %s)", name, full.RuntimeBase, full.RootfsBytes>>20, smallestPlanFor(full.RootfsBytes))
+			summary = append(summary, fmt.Sprintf("%s: traced %d MB (%s, GET / %d) vs untraced %d MB (%s)", name,
+				traced.RootfsBytes>>20, smallestPlanFor(traced.RootfsBytes), status, full.RootfsBytes>>20, smallestPlanFor(full.RootfsBytes)))
+		})
+	}
+	for _, line := range summary {
+		t.Logf("summary %s", line)
+	}
+}
