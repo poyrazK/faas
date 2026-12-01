@@ -232,6 +232,9 @@ type EnqueueParams struct {
 	// The activity is a prevalidated customer-safe projection; Enqueue fills
 	// its deployment identifiers before crossing the store boundary.
 	Activity *state.OrgActivity
+	// PrepareBuild applies required source configuration after the deployment
+	// is recorded and before its build becomes claimable.
+	PrepareBuild func(context.Context) error
 	// BuildNotBefore, when set, queues the build so no claim takes it before
 	// then (ADR-20261021221906): the convergence build of a developer sync that
 	// already reached the running instance as a live patch. A store without
@@ -805,6 +808,17 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			case !errors.Is(readErr, state.ErrNotFound):
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
 			}
+		}
+	}
+
+	if p.PrepareBuild != nil {
+		if err := p.PrepareBuild(ctx); err != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if cleanupErr := store.FailSourceDeployment(cleanupCtx, d.ID, err.Error()); cleanupErr != nil {
+				p.Log.Warn("apidsource.Enqueue: mark source deployment failed", "deployment", d.ID, "err", cleanupErr)
+			}
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: prepare build: %w", err)
 		}
 	}
 

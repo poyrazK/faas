@@ -4780,11 +4780,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 	}
 
-	if err := deployManifestQueueBindings(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest queue bindings failed", err)
-	}
-	if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir); err != nil {
-		return printErr("Manifest postgres_changes failed", err)
+	productionScope := verifyProductionScope(strings.TrimSpace(*environment)) && verifyProductionScope(manifestScope)
+	if productionScope {
+		if err := deployManifestQueueBindings(ctx, client, slug, sourceDir); err != nil {
+			return printErr("Manifest queue bindings failed", err)
+		}
 	}
 	if err := deployManifestLabels(ctx, client, slug, sourceDir); err != nil {
 		return printErr("Manifest labels failed", err)
@@ -4799,6 +4799,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		execution.notifyQueued(dep)
 		if saveErr != nil {
 			return savedSession.failure("Could not save accepted deployment", "submission", saveErr)
+		}
+		if productionScope && !*noTriggers && *trafficPercent != 0 {
+			if err := deployManifestPostgresChanges(ctx, client, slug, sourceDir); err != nil {
+				return savedSession.failure("Deployment queued but manifest postgres_changes failed", "configuration", err)
+			}
 		}
 		return 0
 	}

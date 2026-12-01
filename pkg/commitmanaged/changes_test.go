@@ -299,6 +299,10 @@ func TestChangesUninstallFencesConcurrentInstall(t *testing.T) {
 		t.Fatalf("provider failure lost the pause: %+v, %v", source, err)
 	}
 
+	if _, err := e.store.SetCommitSourceEnabled(ctx, e.account.ID, e.source.ID, true); !errors.Is(err, state.ErrCommitChangesInstallRequired) {
+		t.Fatalf("generic resume accepted uninstalled capture: %v", err)
+	}
+
 	cleanupStarted := make(chan struct{})
 	releaseCleanup := make(chan struct{})
 	uninstalled := make(chan error, 1)
@@ -346,6 +350,74 @@ func TestChangesUninstallFencesConcurrentInstall(t *testing.T) {
 	}
 	if source, err := e.store.CommitSourceByID(ctx, e.account.ID, e.source.ID); err != nil || !source.Enabled {
 		t.Fatalf("reinstall did not activate the source: %+v, %v", source, err)
+	}
+}
+
+func TestManagedChangesRestoreReplacesUnboundReservation(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, false)
+	ctx := t.Context()
+	database := uuid.NewString()
+	if _, err := e.control.Exec(ctx, `UPDATE commit_sources SET managed_database_id=$2::uuid WHERE id=$1::uuid`, e.source.ID, database); err != nil {
+		t.Fatal(err)
+	}
+	_, cfg, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.control.Exec(ctx, `DELETE FROM apps WHERE id=$1::uuid`, e.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.account.ID, Slug: "changes-replacement", RAMMB: 512, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "postgres-changes-" + app.ID
+	var feeds []commitwork.ChangeFeed
+	if err := json.Unmarshal(cfg.Feeds, &feeds); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(ctx context.Context, source string, _ bool) ([]byte, error) {
+		tx, err := e.customer.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		password, err := commitwork.NewRelayPassword()
+		if err != nil {
+			return nil, err
+		}
+		_, err = commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
+			SourceID: source, Feeds: feeds, RelayPassword: password, RequireBoundSource: cfg.RestoreSourceID != "",
+		})
+		if err != nil {
+			return nil, err
+		}
+		return []byte("fixture connection"), tx.Commit(ctx)
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, app.ID, name, cfg, apply); !errors.Is(err, commitwork.ErrDatabaseBound) {
+		t.Fatalf("fresh install did not reject the original binding: %v", err)
+	}
+	reservation, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
+	if err != nil || reservation.ID == e.source.ID || reservation.Enabled {
+		t.Fatalf("expected inactive reserve: %+v, %v", reservation, err)
+	}
+	cfg.RestoreSourceID = e.source.ID
+	driverErr := errors.New("fixture installer failed")
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, app.ID, name, cfg,
+		func(context.Context, string, bool) ([]byte, error) { return nil, driverErr }); !errors.Is(err, driverErr) {
+		t.Fatalf("failed restore: %v", err)
+	}
+	stillReserved, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
+	if err != nil || stillReserved.ID != reservation.ID {
+		t.Fatalf("failed restore lost the reservation: %+v, %v", stillReserved, err)
+	}
+	if err := e.store.ConfigureCommitChangesSource(ctx, e.account.ID, app.ID, name, cfg, apply); err != nil {
+		t.Fatal(err)
+	}
+	recovered, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, app.ID)
+	if err != nil || recovered.ID != e.source.ID || !recovered.Enabled {
+		t.Fatalf("restore lost the bound source: %+v, %v", recovered, err)
 	}
 }
 

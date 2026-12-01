@@ -166,6 +166,32 @@ func stageSource(t *testing.T, dir string) (string, int64) {
 	return p, fi.Size()
 }
 
+func TestEnqueueRequiresSourceConfigurationBeforeBuild(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
+	store := state.NewMemStore()
+	app := mustSeedApp(t, store)
+	source, size := writeHandlerOnlyTarball(t)
+	notifier := &recordingNotifier{}
+	failure := api.ErrValidation("customer table missing")
+	result, err := Enqueue(t.Context(), store, notifier, EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: source, SourceBytes: size,
+		LogSpool: t.TempDir(), Log: quietLogger(),
+		PrepareBuild: func(ctx context.Context) error {
+			dep, err := store.LatestDeployment(ctx, app.ID)
+			if err != nil || dep.Status != state.DeployPending || dep.BuildID != "" {
+				t.Fatalf("configuration must run before queueing: %+v %v", dep, err)
+			}
+			return failure
+		},
+	})
+	dep, depErr := store.LatestDeployment(t.Context(), app.ID)
+	if !errors.Is(err, failure) || result.BuildID != "" || notifier.callCount() != 0 ||
+		depErr != nil || dep.Status != state.DeployFailed || dep.BuildID != "" {
+		t.Fatalf("failed configuration published work: result=%+v err=%v deployment=%+v read=%v", result, err, dep, depErr)
+	}
+}
+
 func TestEnqueue_HappyPath_FirstDeploy(t *testing.T) {
 	st := state.NewMemStore()
 	app := mustSeedApp(t, st)

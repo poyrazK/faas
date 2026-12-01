@@ -88,7 +88,7 @@ func (s *server) applyPostgresChanges(ctx context.Context, store state.CommitCha
 	var install state.CommitChangesInstall
 	if database.ID != "" {
 		install = func(ctx context.Context, sourceID string, preserveLogin bool) ([]byte, error) {
-			blob, problem := s.installManagedPostgresChanges(ctx, acct, database, sourceID, req.Feeds, preserveLogin)
+			blob, problem := s.installManagedPostgresChanges(ctx, acct, database, sourceID, req.Feeds, preserveLogin, req.RestoreSourceID != "")
 			if problem != nil {
 				return nil, problem
 			}
@@ -146,24 +146,6 @@ func (s *server) stageSourcePostgresChanges(ctx context.Context, acct state.Acco
 	return &req, nil
 }
 
-// applyStagedPostgresChanges installs a source deploy's validated
-// postgres_changes block once its deployment is queued. Installing before
-// that would leave capture, the relay login and the Commit source behind
-// when a later manifest step or the enqueue fails. The deployment is already
-// accepted, so a failure here is logged rather than failing the request.
-func (s *server) applyStagedPostgresChanges(ctx context.Context, acct state.Account, app state.App, req *api.PutPostgresChangesRequest) {
-	if req == nil {
-		return
-	}
-	store, ok := s.store.(state.CommitChangesStore)
-	if !ok {
-		return
-	}
-	if problem := s.applyPostgresChanges(ctx, store, acct, app, *req); problem != nil {
-		s.log.Warn("source deploy postgres_changes not applied", "app_id", app.ID, "code", problem.Code, "detail", problem.Detail)
-	}
-}
-
 // postgresChangesDatabase resolves a managed database the account owns, by
 // name or ID, under the same ownership scope as manifest dependencies.
 func (s *server) postgresChangesDatabase(ctx context.Context, acct state.Account, reference string) (context.Context, managedpostgres.Database, *api.Problem) {
@@ -190,7 +172,7 @@ func (s *server) postgresChangesDatabase(ctx context.Context, acct state.Account
 
 // installManagedPostgresChanges installs capture as the customer schema owner.
 // Seal any replacement login before committing the customer transaction.
-func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed, preserveLogin bool) ([]byte, *api.Problem) {
+func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.Account, database managedpostgres.Database, sourceID string, feeds []api.PostgresChangeFeed, preserveLogin, restore bool) ([]byte, *api.Problem) {
 	var password string
 	if !preserveLogin {
 		var err error
@@ -208,7 +190,7 @@ func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.A
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
-			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner,
+			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner, RequireBoundSource: restore,
 		})
 		if err != nil {
 			installErr = err
@@ -235,6 +217,9 @@ func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.A
 	case errors.Is(installErr, commitwork.ErrDatabaseBound):
 		return nil, api.NewProblem(http.StatusConflict, "postgres_changes_database_bound", "Database already bound",
 			"this database already feeds another app's Postgres changes or Commit source")
+	case errors.Is(installErr, commitwork.ErrChangesBindingMissing):
+		return nil, api.NewProblem(http.StatusConflict, "postgres_changes_binding_missing", "Original database binding required",
+			"restore using the managed database that still holds the original Commit source binding")
 	case installErr != nil:
 		// The database's own refusal (a missing table, a primary key that
 		// is not allowlisted) is about the customer's schema.

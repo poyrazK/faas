@@ -142,8 +142,8 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
  SELECT event_id FROM public.gregale_outbox
  WHERE accepted_at IS NULL AND blocked_code IS NULL
  AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$4::uuid))
- AND next_attempt_at <= clock_timestamp()
- AND (lease_until IS NULL OR lease_until <= clock_timestamp())`+headOnly+`
+ AND next_attempt_at <= statement_timestamp()
+ AND (lease_until IS NULL OR lease_until <= statement_timestamp())`+headOnly+`
  ORDER BY next_attempt_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT $1
  ), claimed AS (
  UPDATE public.gregale_outbox o SET lease_token=$2::uuid,

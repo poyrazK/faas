@@ -580,19 +580,10 @@ func (s *PgStore) AcceptCommitEvent(ctx context.Context, account, source, event,
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err
 	}
-	var app string
-	var enabled bool
-	var tenantRequired bool
-	var changes bool
-	err = tx.QueryRow(ctx, `SELECT c.app_id::text,c.enabled,a.platform_tenant_required,c.queue_name IS NOT NULL FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
- WHERE c.account_id=$1::uuid AND c.id=$2::uuid FOR UPDATE OF c FOR SHARE OF a`, account, source).Scan(&app, &enabled, &tenantRequired, &changes)
-	if err != nil {
-		return CommitReceipt{}, mapErr(err)
-	}
 	var receipt CommitReceipt
 	var matches bool
 	err = tx.QueryRow(ctx, `SELECT id::text,source_id::text,event_id::text,invocation_id::text,accepted_at,
- event_type=$4 AND payload=$5::jsonb FROM commit_receipts WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid`, account, source, event, kind, []byte(data)).Scan(&receipt.ID, &receipt.SourceID, &receipt.EventID, &receipt.InvocationID, &receipt.AcceptedAt, &matches)
+ event_type=$4 AND payload=$5::jsonb FROM commit_receipts WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid AND invocation_id IS NOT NULL`, account, source, event, kind, []byte(data)).Scan(&receipt.ID, &receipt.SourceID, &receipt.EventID, &receipt.InvocationID, &receipt.AcceptedAt, &matches)
 	if err == nil {
 		if !matches {
 			return CommitReceipt{}, ErrConflict
@@ -602,6 +593,15 @@ func (s *PgStore) AcceptCommitEvent(ctx context.Context, account, source, event,
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, err
+	}
+	var app string
+	var enabled bool
+	var tenantRequired bool
+	var changes bool
+	err = tx.QueryRow(ctx, `SELECT c.app_id::text,c.enabled,a.platform_tenant_required,c.queue_name IS NOT NULL FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
+ WHERE c.account_id=$1::uuid AND c.id=$2::uuid FOR UPDATE OF c FOR SHARE OF a`, account, source).Scan(&app, &enabled, &tenantRequired, &changes)
+	if err != nil {
+		return CommitReceipt{}, mapErr(err)
 	}
 	// A changes source accepts only captured row changes, through
 	// AcceptCommitChange; its existing receipts stay recoverable above.

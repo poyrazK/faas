@@ -54,8 +54,12 @@ postgres_changes:
 | `feeds[].columns` | The only columns an event carries. The primary key must be listed. |
 | `feeds[].operations` | Any of `insert`, `update`, `delete` (default all three). |
 
-`gregale deploy` applies the block after the queue bindings. Removing a feed
-from the list and deploying again removes its trigger.
+Postgres Changes is app-wide. A production deploy applies the block after its
+queue bindings. Environment and workload-only deploys leave live capture
+settings in place. A source-ref deploy must apply capture successfully before
+its build enters the queue. Removing a feed from the production manifest and
+deploying again removes its trigger. Reapplying capture also normalizes numeric
+ordering keys on pending outbox rows while preserving their event IDs and payloads.
 
 ### Managed databases
 
@@ -82,6 +86,9 @@ to Gregale; the owner URL never leaves your machine. The login can read the
 outbox, update its delivery columns and delete delivered rows, and nothing
 else. Gregale connects with verified TLS to your database's host name, which
 must resolve to public addresses and present a publicly trusted certificate.
+The installer commits capture before registering a new relay credential.
+Reinstalling a connected feed keeps its working login. Retry the install if
+credential registration fails after PostgreSQL commits.
 
 ## Consume the changes
 
@@ -146,6 +153,11 @@ gregale postgres-changes status --app orders-worker    # relay health and backlo
 gregale dlq orders-worker                               # changes your handler failed
 gregale postgres-changes uninstall --app orders-worker  # stop and remove capture
 ```
+
+After uninstalling, apply the capture configuration again to reinstall and
+reconnect the relay. If you run the database, complete the local installation
+with its owner URL. Use `gregale commit resume` to resume installed capture
+after a pause.
 
 One database feeds one app: a second app cannot capture changes from a
 database that already feeds another.

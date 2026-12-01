@@ -11,6 +11,60 @@ CREATE INDEX IF NOT EXISTS gregale_outbox_group_pending
     ON public.gregale_outbox(group_key, created_at, event_id)
     WHERE accepted_at IS NULL AND group_key IS NOT NULL;
 
+-- Normalize numeric primary-key values before deriving the lane. PostgreSQL
+-- can preserve scale in JSON text even when the database keys compare equal.
+DO $upgrade$
+BEGIN
+    IF pg_catalog.to_regprocedure('public.gregale_changes_group_key(text,jsonb)') IS NOT NULL THEN
+        RETURN;
+    END IF;
+
+    CREATE FUNCTION public.gregale_changes_normalize_key(value jsonb) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $normalize$
+        SELECT CASE pg_catalog.jsonb_typeof(value)
+            WHEN 'number' THEN pg_catalog.to_jsonb(pg_catalog.trim_scale((value #>> '{}')::numeric))
+            WHEN 'object' THEN COALESCE((
+                SELECT pg_catalog.jsonb_object_agg(k, public.gregale_changes_normalize_key(v))
+                FROM pg_catalog.jsonb_each(value) AS component(k, v)
+            ), '{}'::jsonb)
+            WHEN 'array' THEN COALESCE((
+                SELECT pg_catalog.jsonb_agg(public.gregale_changes_normalize_key(v) ORDER BY position)
+                FROM pg_catalog.jsonb_array_elements(value) WITH ORDINALITY AS component(v, position)
+            ), '[]'::jsonb)
+            ELSE value END
+    $normalize$;
+    REVOKE ALL ON FUNCTION public.gregale_changes_normalize_key(jsonb) FROM PUBLIC;
+
+    CREATE FUNCTION public.gregale_changes_group_key(feed text, row_key jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $key$
+        WITH canonical AS (
+            SELECT public.gregale_changes_normalize_key(row_key)::text AS key
+        )
+        SELECT CASE
+            WHEN pg_catalog.octet_length(feed || ':' || key) > 128 OR (feed || ':' || key) !~ '^[ -~]+$'
+            THEN feed || ':sha256:' || pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(key, 'UTF8')), 'hex')
+            ELSE feed || ':' || key END
+        FROM canonical
+    $key$;
+    REVOKE ALL ON FUNCTION public.gregale_changes_group_key(text, jsonb) FROM PUBLIC;
+
+    -- Keep existing delivery identities and payloads. Only queued capture
+    -- rows need to move to the canonical key.
+    WITH candidates AS MATERIALIZED (
+        SELECT event_id, public.gregale_changes_group_key(payload ->> 'feed', payload -> 'key') AS normalized
+        FROM public.gregale_outbox
+        WHERE accepted_at IS NULL AND group_key IS NOT NULL
+          AND pg_catalog.jsonb_typeof(payload -> 'key') = 'object'
+          AND (payload ->> 'feed') ~ '^[a-z][a-z0-9_]{0,39}$'
+          AND (payload ->> 'operation') IN ('insert','update','delete')
+          AND event_type = 'database.' || (payload ->> 'feed') || '.' || (payload ->> 'operation')
+    )
+    UPDATE public.gregale_outbox o SET group_key = candidates.normalized
+    FROM candidates WHERE o.event_id = candidates.event_id AND o.accepted_at IS NULL
+      AND candidates.normalized IS NOT NULL AND o.group_key IS DISTINCT FROM candidates.normalized;
+END;
+$upgrade$;
+
 -- The capture function is SECURITY DEFINER so writers of a tracked table need
 -- no grant on the outbox: a role created after installation must never have
 -- its writes refused by capture. A trigger function cannot be called directly,
@@ -56,14 +110,7 @@ BEGIN
     IF missing IS NOT NULL THEN
         payload := payload || pg_catalog.jsonb_build_object('missing_columns', missing);
     END IF;
-    -- <feed>:<primary key JSON>; jsonb prints keys in a fixed order. A key
-    -- that is long or not printable ASCII is hashed: capture must never
-    -- refuse the write over the key's bound.
-    change_group := (cfg ->> 'name') || ':' || row_key::text;
-    IF pg_catalog.octet_length(change_group) > 128 OR change_group !~ '^[ -~]+$' THEN
-        change_group := (cfg ->> 'name') || ':sha256:' ||
-            pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(row_key::text, 'UTF8')), 'hex');
-    END IF;
+    change_group := public.gregale_changes_group_key(cfg ->> 'name', row_key);
     INSERT INTO public.gregale_outbox(event_id, event_type, payload, group_key)
     VALUES (pg_catalog.gen_random_uuid(), 'database.' || (cfg ->> 'name') || '.' || op, payload, change_group);
     RETURN NULL;

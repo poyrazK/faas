@@ -45,6 +45,8 @@ var (
 	// ErrDatabaseBound means the database's outbox already belongs to another
 	// Commit source: one database feeds exactly one source.
 	ErrDatabaseBound = errors.New("commit: database outbox is bound to another source")
+	// ErrChangesBindingMissing means a restore found no previous outbox binding.
+	ErrChangesBindingMissing = errors.New("commit: database outbox has no existing source binding")
 	// ErrRelayRoleUnsafe means a role with the relay's name exists with
 	// attributes the relay must never hold.
 	ErrRelayRoleUnsafe = errors.New("commit: changes relay role holds elevated attributes")
@@ -115,6 +117,9 @@ type ChangesInstall struct {
 	RelayPassword string
 	// PreserveRelayPassword reuses an installed relay login and its credential.
 	PreserveRelayPassword bool
+	// RequireBoundSource is used for restore, which must keep the existing
+	// customer outbox identity before releasing any unactivated reservation.
+	RequireBoundSource bool
 	// SchemaOwner, when set, is assumed with SET LOCAL ROLE after the relay
 	// login is created, so the outbox and capture functions belong to the
 	// customer schema owner (managed PostgreSQL). BYO installs leave it empty
@@ -163,7 +168,7 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 	if _, err := tx.Exec(ctx, Schema); err != nil {
 		return ChangesInstallResult{}, fmt.Errorf("commit: install outbox: %w", err)
 	}
-	if err := bindOutbox(ctx, tx, in.SourceID); err != nil {
+	if err := bindOutbox(ctx, tx, in.SourceID, in.RequireBoundSource); err != nil {
 		return ChangesInstallResult{}, err
 	}
 	var canInsert bool
@@ -391,12 +396,17 @@ func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func bindOutbox(ctx context.Context, tx pgx.Tx, sourceID string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES ($1::uuid) ON CONFLICT (singleton) DO NOTHING`, sourceID); err != nil {
-		return fmt.Errorf("commit: bind outbox: %w", err)
+func bindOutbox(ctx context.Context, tx pgx.Tx, sourceID string, requireBound bool) error {
+	if !requireBound {
+		if _, err := tx.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES ($1::uuid) ON CONFLICT (singleton) DO NOTHING`, sourceID); err != nil {
+			return fmt.Errorf("commit: bind outbox: %w", err)
+		}
 	}
 	var bound string
-	if err := tx.QueryRow(ctx, `SELECT source_id::text FROM public.gregale_commit_binding WHERE singleton`).Scan(&bound); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT source_id::text FROM public.gregale_commit_binding WHERE singleton FOR SHARE`).Scan(&bound); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChangesBindingMissing
+		}
 		return fmt.Errorf("commit: read outbox binding: %w", err)
 	}
 	if !strings.EqualFold(bound, sourceID) {

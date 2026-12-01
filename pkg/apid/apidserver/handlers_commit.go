@@ -229,6 +229,10 @@ func (s *server) setCommitSourceEnabled(w http.ResponseWriter, r *http.Request, 
 		api.WriteProblem(w, api.NewProblem(404, "commit_source_not_found", "Source not found", "commit source is unavailable"))
 		return
 	}
+	if errors.Is(err, state.ErrCommitChangesInstallRequired) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "postgres_changes_install_required", "Postgres Changes requires installation", "reinstall or reconnect the app's Postgres Changes capture before resuming"))
+		return
+	}
 	if errors.Is(err, state.ErrInvalidArgument) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "commit_operation_policy_unavailable", "Operation policy unavailable", "the source requires a compatible active queue policy and its original routing authority"))
 		return

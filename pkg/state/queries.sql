@@ -19076,7 +19076,8 @@ UPDATE deployments d SET status='building',build_id=queued.id FROM queued
 WHERE d.id=queued.deployment_id AND d.environment_workload_held AND d.status='pending';
 -- name: CommitSourceForManagedAdmission :one
 SELECT c.app_id::text, c.enabled, COALESCE(c.operation_policy,'')::text AS operation_policy,
- c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required
+ c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required,
+ (c.queue_name IS NOT NULL AND c.sealed_connection IS NULL)::boolean AS needs_changes_install
 FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
 WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.id=sqlc.arg(source_id)::text::uuid
 FOR UPDATE OF c FOR SHARE OF a;
@@ -19099,7 +19100,7 @@ SELECT id::text, source_id::text, event_id::text,
  event_type=sqlc.arg(event_type)::text AND payload=sqlc.arg(payload)::jsonb
  AND routing IS NOT DISTINCT FROM sqlc.narg(routing)::jsonb AS matches
 FROM commit_receipts WHERE account_id=sqlc.arg(account_id)::text::uuid
- AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid;
+ AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid AND publication_acceptance_id IS NULL;
 
 -- name: CommitManagedReceipt :one
 INSERT INTO commit_receipts(id,account_id,source_id,event_id,event_type,payload,operation_id,operation_state,completed_at,routing)
@@ -28905,7 +28906,7 @@ SELECT id::text,accepted_at,publication_acceptance_id,
  event_type=sqlc.arg(event_type)::text AND payload=sqlc.arg(payload)::jsonb
  AND schema_version=sqlc.arg(schema_version)::text AND routing IS NULL AS matches
 FROM commit_receipts WHERE account_id=sqlc.arg(account_id)::text::uuid
- AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid;
+ AND source_id=sqlc.arg(source_id)::text::uuid AND event_id=sqlc.arg(event_id)::text::uuid AND publication_acceptance_id IS NOT NULL;
 
 -- name: CommitPublicationAcceptance :one
 SELECT id,created_at FROM event_fanout_outbox

@@ -349,7 +349,21 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
+	var prepareBuild func(context.Context) error
+	if changes := stagedManifest.postgresChanges; changes != nil {
+		prepareBuild = func(ctx context.Context) error {
+			store, ok := s.store.(state.CommitChangesStore)
+			if !ok {
+				return api.ErrCapacity("postgres changes store unavailable")
+			}
+			if problem := s.applyPostgresChanges(ctx, store, acct, app, *changes); problem != nil {
+				return problem
+			}
+			return nil
+		}
+	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		PrepareBuild:              prepareBuild,
 		ExpectedReview:            rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:       req.NativeRollout,
 		ReviewedSettings:          reviewedSettings,
@@ -420,9 +434,6 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 	}
 	manifestCommitted = true
 	sourceAccepted = true
-	// `gregale deploy` installs its own block with PUT; only the
-	// source-ref path (GitHub pushes, `deploy --ref`) installs it here.
-	s.applyStagedPostgresChanges(context.WithoutCancel(r.Context()), acct, app, stagedManifest.postgresChanges)
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
 	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)
 	// Reload the deployment row so the response carries the

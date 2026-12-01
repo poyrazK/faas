@@ -9759,7 +9759,7 @@ SELECT id::text, source_id::text, event_id::text,
  event_type=$1::text AND payload=$2::jsonb
  AND routing IS NOT DISTINCT FROM $3::jsonb AS matches
 FROM commit_receipts WHERE account_id=$4::text::uuid
- AND source_id=$5::text::uuid AND event_id=$6::text::uuid
+ AND source_id=$5::text::uuid AND event_id=$6::text::uuid AND publication_acceptance_id IS NULL
 `
 
 type CommitManagedReceiptReplayParams struct {
@@ -9976,7 +9976,7 @@ SELECT id::text,accepted_at,publication_acceptance_id,
  event_type=$1::text AND payload=$2::jsonb
  AND schema_version=$3::text AND routing IS NULL AS matches
 FROM commit_receipts WHERE account_id=$4::text::uuid
- AND source_id=$5::text::uuid AND event_id=$6::text::uuid
+ AND source_id=$5::text::uuid AND event_id=$6::text::uuid AND publication_acceptance_id IS NOT NULL
 `
 
 type CommitPublicationReplayParams struct {
@@ -10187,7 +10187,8 @@ func (q *Queries) CommitRelayObservationSummary(ctx context.Context, db DBTX, ar
 
 const commitSourceForManagedAdmission = `-- name: CommitSourceForManagedAdmission :one
 SELECT c.app_id::text, c.enabled, COALESCE(c.operation_policy,'')::text AS operation_policy,
- c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required
+ c.contract_version, c.allow_tenant_selection, c.destination, a.platform_tenant_required,
+ (c.queue_name IS NOT NULL AND c.sealed_connection IS NULL)::boolean AS needs_changes_install
 FROM commit_sources c JOIN apps a ON a.id=c.app_id AND a.account_id=c.account_id
 WHERE c.account_id=$1::text::uuid AND c.id=$2::text::uuid
 FOR UPDATE OF c FOR SHARE OF a
@@ -10206,6 +10207,7 @@ type CommitSourceForManagedAdmissionRow struct {
 	AllowTenantSelection   bool
 	Destination            string
 	PlatformTenantRequired bool
+	NeedsChangesInstall    bool
 }
 
 func (q *Queries) CommitSourceForManagedAdmission(ctx context.Context, db DBTX, arg CommitSourceForManagedAdmissionParams) (CommitSourceForManagedAdmissionRow, error) {
@@ -10219,6 +10221,7 @@ func (q *Queries) CommitSourceForManagedAdmission(ctx context.Context, db DBTX, 
 		&i.AllowTenantSelection,
 		&i.Destination,
 		&i.PlatformTenantRequired,
+		&i.NeedsChangesInstall,
 	)
 	return i, err
 }

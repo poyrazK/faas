@@ -89,13 +89,6 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err
 	}
-	src, err := q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
-	if err != nil {
-		return CommitReceipt{}, mapErr(err)
-	}
-	if src.Destination != "event" {
-		return CommitReceipt{}, ErrInvalidArgument
-	}
 	prior, err := q.CommitPublicationReplay(ctx, tx, sqlc.CommitPublicationReplayParams{AccountID: account, SourceID: source, EventID: event.ID, EventType: event.Type, Payload: event.Data, SchemaVersion: event.SchemaVersion})
 	if err == nil {
 		if !prior.Matches.Valid || !prior.Matches.Bool || !prior.PublicationAcceptanceID.Valid {
@@ -106,6 +99,13 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, err
+	}
+	src, err := q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
+	if err != nil {
+		return CommitReceipt{}, mapErr(err)
+	}
+	if src.Destination != "event" {
+		return CommitReceipt{}, ErrInvalidArgument
 	}
 	if !src.Enabled {
 		return CommitReceipt{}, ErrCommitSourcePaused

@@ -165,9 +165,13 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 	if status.Managed {
 		return errors.New("this app captures a managed database; Gregale installs it on deploy")
 	}
-	password, err := commitwork.NewRelayPassword()
-	if err != nil {
-		return err
+	preserveLogin := status.Connected && status.RelayStatus != "credential_unavailable"
+	var password string
+	if !preserveLogin {
+		password, err = commitwork.NewRelayPassword()
+		if err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -181,22 +185,27 @@ func installPostgresChanges(ctx context.Context, client postgresChangesClient, s
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{SourceID: status.SourceID, Feeds: status.Feeds, RelayPassword: password})
+	res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
+		SourceID: status.SourceID, Feeds: status.Feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin,
+	})
 	if err != nil {
 		return redactPostgresError(err, raw)
 	}
-	cfg := conn.Config()
-	relayURL, err := commitwork.ChangesRelayURL(cfg.Host, cfg.Port, cfg.Database, res.RelayRole, password)
-	if err != nil {
-		return fmt.Errorf("the relay connects with verified TLS to a host name: %w", err)
-	}
-	// Upload before committing: if Gregale refuses the login, the database
-	// keeps its previous relay password and nothing is half-installed.
-	if err := client.PutPostgresChangesConnection(ctx, slug, relayURL); err != nil {
-		return err
+	var relayURL string
+	if !preserveLogin {
+		cfg := conn.Config()
+		relayURL, err = commitwork.ChangesRelayURL(cfg.Host, cfg.Port, cfg.Database, res.RelayRole, password)
+		if err != nil {
+			return fmt.Errorf("the relay connects with verified TLS to a host name: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if !preserveLogin {
+		if err := client.PutPostgresChangesConnection(ctx, slug, relayURL); err != nil {
+			return fmt.Errorf("capture installed but relay credential upload failed; retry install: %w", err)
+		}
 	}
 	for _, removed := range res.Removed {
 		PrintOK(osStdout, "Removed capture %s (no longer declared).", removed)

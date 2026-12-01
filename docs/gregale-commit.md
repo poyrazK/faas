@@ -961,16 +961,18 @@ and drain that outbox before uninstalling its capture.
 ### Recover a source after app purge
 
 App purge pauses and disconnects Commit sources and keeps their receipt and
-source IDs. For an operation or event-publication source, register its original
+source IDs. Retrying an accepted event still returns its original receipt while
+the source is detached. For an operation or event-publication source, register its original
 name and contract on a replacement app in the same account, reconnect the
 original database, then resume the source. If the source uses an operation
 policy, add the replacement app to that policy first.
 
 For Postgres Changes, send `restore_source_id` with the original source UUID in
 `PUT /v1/apps/{slug}/postgres-changes`. The replacement app must be in the same
-account and have no existing Changes source. For managed capture, specify the
-original database in the request. For self-managed capture, reconnect the same
-outbox after restoring the source. The replacement app must declare the queue
+account. For managed capture, specify the original database in the request.
+Restore can replace an unused reservation from a failed install when the
+database is still bound to the original source. For self-managed capture,
+reconnect the same outbox after restoring the source. The replacement app must declare the queue
 that will receive the pending rows. Reuse the customer-side binding and event
 IDs so the relay can recover existing receipts without delivering those rows
 again.

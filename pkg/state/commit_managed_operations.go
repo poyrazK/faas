@@ -47,6 +47,9 @@ func (s *PgStore) setCommitSourceEnabled(ctx context.Context, account, id string
 	if err != nil {
 		return CommitSource{}, exclusiveSQLError(err)
 	}
+	if enabled && row.NeedsChangesInstall {
+		return CommitSource{}, ErrCommitChangesInstallRequired
+	}
 	if enabled && row.Destination == "event" && row.PlatformTenantRequired {
 		return CommitSource{}, ErrInvalidArgument
 	}
@@ -134,10 +137,6 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err
 	}
-	src, err := owner.q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
-	if err != nil {
-		return CommitReceipt{}, exclusiveSQLError(err)
-	}
 	prior, err := owner.q.CommitManagedReceiptReplay(ctx, tx, sqlc.CommitManagedReceiptReplayParams{
 		AccountID: account, SourceID: source, EventID: event, EventType: kind, Payload: data, Routing: routingJSON,
 	})
@@ -152,6 +151,10 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, fmt.Errorf("state: recover Commit operation receipt: %w", err)
+	}
+	src, err := owner.q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
+	if err != nil {
+		return CommitReceipt{}, exclusiveSQLError(err)
 	}
 	if !src.Enabled {
 		return CommitReceipt{}, ErrCommitSourcePaused

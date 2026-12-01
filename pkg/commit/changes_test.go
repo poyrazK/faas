@@ -384,6 +384,35 @@ func TestPostgresChangesSchemaOwnerAndUnsafeRole(t *testing.T) {
 	}
 }
 
+func TestPostgresChangesKeepsEquivalentNumericKeysInOneLane(t *testing.T) {
+	pool, _ := changesFixture(t)
+	ctx := t.Context()
+	// An already installed feed can have queued keys containing numeric scale.
+	if _, err := pool.Exec(ctx, Schema+`
+ ALTER TABLE public.gregale_outbox ADD COLUMN group_key text;
+ CREATE TABLE public.numeric_orders(id numeric, metadata jsonb, status text, PRIMARY KEY(id,metadata));
+ INSERT INTO public.gregale_outbox(event_id,event_type,payload,group_key) VALUES
+   (gen_random_uuid(), 'database.orders.insert', '{"feed":"orders","operation":"insert","key":{"id":1.00,"metadata":[2.0,{"x":3.00}]}}',
+    'orders:{"id": 1.00, "metadata": [2.0, {"x": 3.00}]}');`); err != nil {
+		t.Fatal(err)
+	}
+	in := ChangesInstall{SourceID: uuid.NewString(), Feeds: []ChangeFeed{
+		{Name: "orders", Table: "public.numeric_orders", Columns: []string{"id", "metadata", "status"}},
+	}}
+	if _, err := install(t, pool, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.numeric_orders VALUES (1,'[2,{"x":3}]','first');
+ UPDATE public.numeric_orders SET id=1.0,metadata='[2.000,{"x":3.0}]',status='second' WHERE id=1;`); err != nil {
+		t.Fatal(err)
+	}
+	var count, groups int
+	if err := pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT group_key) FROM public.gregale_outbox
+ WHERE group_key='orders:{"id": 1, "metadata": [2, {"x": 3}]}'`).Scan(&count, &groups); err != nil || count != 3 || groups != 1 {
+		t.Fatalf("old and new events use different lanes: count=%d groups=%d err=%v", count, groups, err)
+	}
+}
+
 func TestPostgresChangesUnqualifiedTableAndRemove(t *testing.T) {
 	pool, writer := changesFixture(t)
 	ctx := t.Context()

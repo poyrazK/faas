@@ -20,6 +20,9 @@ var ErrCommitQueueUnavailable = errors.New("state: commit changes queue binding 
 // ErrCommitChangesDatabaseReplacement means an existing source already has a fixed database.
 var ErrCommitChangesDatabaseReplacement = errors.New("state: cannot replace a bound Postgres Changes database")
 
+// ErrCommitChangesInstallRequired means capture has no installed relay login.
+var ErrCommitChangesInstallRequired = errors.New("state: Postgres Changes capture requires installation")
+
 // CommitChangesConfig is a changes source's declared delivery and capture
 // (ADR-20261112140000). QueueName is empty for every other Commit source.
 type CommitChangesConfig struct {
@@ -149,6 +152,19 @@ func (s *PgStore) ConfigureCommitChangesSource(ctx context.Context, account, app
 // restoreCommitChangesSource reattaches a purged app's source to a replacement
 // in the same account, keeping the customer binding and receipt identities.
 func restoreCommitChangesSource(ctx context.Context, tx pgx.Tx, account, app, name string, cfg CommitChangesConfig) error {
+	if cfg.ManagedDatabaseID != "" {
+		// Release a failed installation reservation in the same transaction as
+		// restore. The installer must confirm the original customer binding
+		// before this change can commit, so a live binding is never discarded.
+		if _, err := tx.Exec(ctx, `DELETE FROM commit_sources s
+ WHERE s.account_id=$1::uuid AND s.app_id=$2::uuid AND s.name=$3
+ AND s.id<>$4::uuid AND s.managed_database_id=$5::uuid AND s.queue_name IS NOT NULL
+ AND NOT s.enabled AND s.sealed_connection IS NULL AND s.last_checked_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM commit_receipts r WHERE r.account_id=s.account_id AND r.source_id=s.id)`,
+			account, app, name, cfg.RestoreSourceID, cfg.ManagedDatabaseID); err != nil {
+			return mapErr(err)
+		}
+	}
 	tag, err := tx.Exec(ctx, `UPDATE commit_sources s SET app_id=a.id, name=$4
  FROM apps a WHERE a.id=$2::uuid AND a.account_id=$1::uuid AND a.status<>'deleted'
  AND s.account_id=a.account_id AND s.id=$3::uuid AND s.queue_name IS NOT NULL
@@ -171,7 +187,7 @@ func (s *PgStore) UninstallCommitChangesSource(ctx context.Context, account, app
 	var id, database string
 	var revision int64
 	err := s.pool.QueryRow(ctx, `UPDATE commit_sources
- SET enabled=false, credential_revision=credential_revision+1, relay_poll_token=NULL
+ SET enabled=false, credential_revision=credential_revision+1, relay_poll_token=NULL, sealed_connection=NULL
  WHERE account_id=$1::uuid AND app_id=$2::uuid AND queue_name IS NOT NULL
  RETURNING id::text, COALESCE(managed_database_id::text,''), credential_revision`, account, app).
 		Scan(&id, &database, &revision)

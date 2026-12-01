@@ -101,6 +101,13 @@ func TestPgCommitRecoverPurgedAppSource(t *testing.T) {
 	if err != nil || prior.ReceiptID != original.ID {
 		t.Fatalf("operation history was lost: %+v, %v", prior, err)
 	}
+	retry, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || retry.ID != original.ID || retry.OperationID != original.OperationID {
+		t.Fatalf("detached source lost its retry receipt: %+v, %v", retry, err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", json.RawMessage(`{"changed":true}`), state.Invocation{}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("detached source accepted a content mismatch: %v", err)
+	}
 	replacement, err := store.CreateApp(ctx, state.App{AccountID: source.AccountID, Slug: "replace-commit-" + uuid.NewString()[:8], Type: state.AppTypeApp, Runtime: "node22", RAMMB: 256})
 	if err != nil {
 		t.Fatal(err)
