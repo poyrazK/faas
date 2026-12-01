@@ -24,8 +24,17 @@ rclone_remote="${OFF_HOST_BACKUP_REMOTE:-offhostbox}"
 wal_path="${OFF_HOST_BACKUP_WAL_PATH:-faas-pg-wal}"
 rclone_config="${FAAS_OFF_HOST_BACKUP_RCLONE_CONFIG:-/var/lib/pgsql/backup-rclone.conf}"
 rclone_bin="${FAAS_RCLONE_BIN:-rclone}"
+require_encryption="${FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION:-0}"
 
 fail() { echo "faas-pg-wal-prune: $*" >&2; exit 1; }
+# remote_type prints the backend `type` of section [$2] in rclone config $1.
+remote_type() {
+  awk -v want="[$2]" '
+    /^[[:space:]]*\[/ { in_section = ($0 == want); next }
+    in_section && /^[[:space:]]*type[[:space:]]*=/ {
+      sub(/^[[:space:]]*type[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit
+    }' "$1"
+}
 for tool in find sort tar sed head pg_archivecleanup "$rclone_bin" mktemp basename wc tr date stat mv chmod mkdir; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
 done
@@ -34,6 +43,19 @@ done
 [[ -r "$rclone_config" ]] || fail "rclone config unreadable: $rclone_config"
 grep -Fqx "[$rclone_remote]" "$rclone_config" || fail "rclone remote [$rclone_remote] is not configured"
 [[ -n "$wal_path" ]] || fail "OFF_HOST_BACKUP_WAL_PATH is empty"
+[[ "$require_encryption" == 0 || "$require_encryption" == 1 ]] \
+  || fail "FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION must be 0 or 1"
+
+# A crypt remote shares no hash with the local WAL, so plain `check` would
+# compare sizes only; cryptcheck keeps the byte-for-byte promise below.
+type="$(remote_type "$rclone_config" "$rclone_remote")"
+if [[ "$type" == crypt ]]; then
+  verify=cryptcheck
+else
+  verify=check
+  [[ "$require_encryption" == 0 ]] \
+    || fail "remote [$rclone_remote] is type '${type:-unknown}', not crypt; refusing to upload plaintext WAL"
+fi
 
 backups=()
 while IFS= read -r backup; do
@@ -76,8 +98,8 @@ count="$(wc -l <"$candidate_names" | tr -d ' ')"
 if ((count == 0)); then
   echo "faas-pg-wal-prune: no WAL precedes retained boundary $boundary"
 else
-  # GCS and S3 expose object hashes to rclone. `check` fails if any object
-  # is absent or differs; upload candidates that archive_command may have
+  # GCS and S3 expose object hashes to rclone. `check` (or `cryptcheck`
+  # through a crypt remote) fails if any object is absent or differs; upload candidates that archive_command may have
   # missed during an outage, then complete all checks before the first unlink.
   if [[ "$apply" == true ]]; then
     "$rclone_bin" copy "$archive_root" "$rclone_remote:$wal_path" \
@@ -89,7 +111,7 @@ else
   fi
   # Each checker hashes local segments from the disk PostgreSQL runs on, and
   # the unit caps that disk's reads; more checkers only queue behind the cap.
-  "$rclone_bin" check "$archive_root" "$rclone_remote:$wal_path" \
+  "$rclone_bin" "$verify" "$archive_root" "$rclone_remote:$wal_path" \
     --config="$rclone_config" \
     --files-from="$candidate_names" \
     --one-way \
