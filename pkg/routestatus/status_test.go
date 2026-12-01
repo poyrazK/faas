@@ -120,3 +120,21 @@ func TestBuildAmbiguousShapeAndUnavailableSections(t *testing.T) {
 		t.Errorf("empty build = %+v", empty)
 	}
 }
+
+func TestBuildTruncatedTrafficDoesNotProveZeroRequests(t *testing.T) {
+	s := Build(Inputs{
+		ContractCaptured: true,
+		Contract:         []Operation{{Method: "GET", Path: "/missing"}},
+		Usage: &api.RouteCustomerUsageResponse{
+			From: "2026-10-08T12:00:00Z", Until: "2026-10-09T12:00:00Z",
+			WindowClamped: true, RoutesLimit: 1, RoutesTruncated: true,
+			Routes: []api.RouteCustomerUsage{usage("GET", "/observed", 10, 1)},
+		},
+	})
+	if s.Traffic == nil || !s.Traffic.RoutesTruncated || !s.Traffic.WindowClamped || s.Traffic.From != "2026-10-08T12:00:00Z" || s.Traffic.Until != "2026-10-09T12:00:00Z" {
+		t.Fatalf("traffic evidence = %+v", s.Traffic)
+	}
+	if len(s.Routes) != 2 || !s.Routes[0].TrafficKnown || s.Routes[0].Requests != 10 || s.Routes[1].TrafficKnown || hasGap(s.Routes[1], GapNoTraffic) {
+		t.Fatalf("routes = %+v", s.Routes)
+	}
+}
