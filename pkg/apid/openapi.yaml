@@ -147669,7 +147669,7 @@ components:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
           maxLength: 63
-        provider: { type: string, enum: [stripe, generic] }
+        provider: { type: string, enum: [stripe, generic, standard_webhooks, github, shopify] }
         signing_secret:
           type: string
           minLength: 1
@@ -147704,7 +147704,7 @@ components:
         app_id: { type: string, format: uuid }
         account_id: { type: string, format: uuid }
         name: { type: string, maxLength: 63 }
-        provider: { type: string, enum: [stripe, generic] }
+        provider: { type: string, enum: [stripe, generic, standard_webhooks, github, shopify] }
         delivery_path: { type: string, maxLength: 256 }
         enabled: { type: boolean }
         signing_secret_masked: { type: string, enum: ['***'] }

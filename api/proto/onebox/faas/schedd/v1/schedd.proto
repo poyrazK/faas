@@ -1257,6 +1257,9 @@ message InstanceTelemetry {
   // Billing review R8-2: vmmd's InstanceStats.internal_tx_bytes, the
   // cumulative part of net_tx_bytes the guest sent to internal destinations.
   google.protobuf.Int64Value internal_tx_bytes = 26;
+  // vmmd's InstanceStats.open_inbound_conns: the open flows a peer opened
+  // toward the instance. Absent on older nodes; zero is a real value.
+  google.protobuf.Int64Value open_inbound_conns = 27;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"

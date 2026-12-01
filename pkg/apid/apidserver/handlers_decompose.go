@@ -550,6 +550,9 @@ func quotaProblem(plan api.Plan, l api.Limits, qe *state.QuotaError) *api.Proble
 		if qe.NotAllowed {
 			return api.ErrPlanCronsNotAllowed(plan)
 		}
+		if qe.TooFrequent {
+			return api.ErrPlanCronTooFrequent(plan, qe.Limit, qe.Observed)
+		}
 		return api.ErrPlanCronQuota(plan, "account", qe.Limit, qe.Observed)
 	case state.QuotaErrorKindApps:
 		return api.ErrPlanLimitApps(l, qe.Observed)

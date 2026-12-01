@@ -861,7 +861,7 @@ Scaffold a function that declares its own trigger and settings
 | `--schedule <CRON>` | cron schedule for --trigger cron |  |
 | `--queue <NAME>` | queue for --trigger queue (default: the function name) |  |
 | `--bucket <NAME>` | bucket for --trigger bucket |  |
-| `--provider <PROVIDER>` | webhook provider for --trigger webhook | one of `stripe` · `generic` |
+| `--provider <PROVIDER>` | webhook provider for --trigger webhook | one of `stripe` · `generic` · `standard_webhooks` · `github` · `shopify` |
 | `--path <DIR>` | project directory |  |
 | `--dry-run` | show the files without writing them |  |
 

@@ -1388,7 +1388,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook delivery; Invalid webhook timestamp
 
 ### `inbound_webhook_invalid`
 
@@ -2463,6 +2463,12 @@ See [Plans and pricing](plans.md).
 ### `plan_cron_quota`
 
 HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
+
+See [Crons](crons.md).
+
+### `plan_cron_too_frequent`
+
+HTTP 402 Payment Required · Cron runs too often for this plan
 
 See [Crons](crons.md).
 
