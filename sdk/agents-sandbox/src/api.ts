@@ -51,12 +51,15 @@ export class GregaleApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly problem: Problem;
-  constructor(status: number, problem: Problem) {
+  /** The refusal's headers, which may carry a fresh session token. */
+  readonly headers?: Headers;
+  constructor(status: number, problem: Problem, headers?: Headers) {
     super(`${problem.title ?? 'Gregale API error'} (${status}${problem.code ? ` ${problem.code}` : ''})${problem.detail ? `: ${problem.detail}` : ''}`);
     this.name = 'GregaleApiError';
     this.status = status;
     this.code = problem.code ?? '';
     this.problem = problem;
+    this.headers = headers;
   }
 }
 
@@ -125,7 +128,7 @@ export class SandboxApi {
       } catch {
         // Not a problem document; the status says enough.
       }
-      throw new GregaleApiError(res.status, problem);
+      throw new GregaleApiError(res.status, problem, res.headers);
     }
     return res;
   }
