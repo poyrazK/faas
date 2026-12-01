@@ -19,7 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 // realAppSkipTop are build outputs and caches at an app's top level.
@@ -76,6 +82,55 @@ func smallestPlanFor(bytes int64) string {
 	return "none"
 }
 
+// startReleaseHarness starts the shared-runtime harness with release
+// commands on: apid accepts them, imaged runs them as app tasks, and the
+// host keys those tasks need exist.
+func startReleaseHarness(t *testing.T) (*e2etest.Harness, *pgxpool.Pool) {
+	t.Helper()
+	if os.Getenv("FAAS_TEST_KERNEL") == "" || os.Getenv("FAAS_BUILDER_BASE_PATH") == "" {
+		t.Skip("FAAS_TEST_KERNEL or FAAS_BUILDER_BASE_PATH unset")
+	}
+	if _, err := os.Stat("/dev/kvm"); err != nil {
+		t.Skipf("/dev/kvm not available: %v", err)
+	}
+	pool := pgtest.OpenMigrated(t)
+	if pool == nil {
+		t.Skip("no test Postgres")
+	}
+	if err := dbMigrateUp(t, pool); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	registry := e2etest.NewFakeRegistry()
+	t.Cleanup(registry.Close)
+	builderImg, _ := e2etest.HelloImage("onebox-faas/builder-base", "")
+	e2etest.OverrideBuilderBase(t, registry.AddImage("onebox-faas/builder-base", builderImg))
+	deployBaseImg, _ := e2etest.BaseLayerImage("onebox-faas/deploy-base", "unused")
+	_ = registry.AddImage("onebox-faas/deploy-base", deployBaseImg)
+	e2etest.OverrideDeployBase(t, registry.Host()+"/onebox-faas/deploy-base:latest")
+
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := t.TempDir()
+	for _, name := range []string{"host.age", "fleet.age"} {
+		if err := secretbox.WriteHostKeyAtPath(filepath.Join(keys, name), identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	public := filepath.Join(keys, "host.age.pub")
+	if err := secretbox.WriteRecipientFile(public, identity); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(keys, "host.age")
+	h := e2etest.Start(t, pool, e2etest.All,
+		"FAAS_RELEASE_PHASE_ENABLED=1", "FAAS_APP_TASK_DISPATCH=1",
+		"FAAS_HOST_KEY_PATH="+private, "FAAS_HOST_AGE_IDENTITY_PATH="+private,
+		"FAAS_HOST_AGE_RECIPIENT_PATH="+public, "FAAS_FLEET_AGE_RECIPIENT_PATH="+public)
+	t.Cleanup(func() { h.DumpLogs(t) })
+	return h, pool
+}
+
 func TestNodeTraceRealAppsMetal(t *testing.T) {
 	dir := os.Getenv("FAAS_E2E_NODE_TRACE_APPS")
 	if dir == "" {
@@ -92,11 +147,7 @@ func TestNodeTraceRealAppsMetal(t *testing.T) {
 		}
 	}
 	sort.Strings(apps)
-	seed := newSharedRuntimeApp(t, "trace-seed", "unused")
-	if seed == nil {
-		return
-	}
-	h, pool := seed.h, seed.pool
+	h, pool := startReleaseHarness(t)
 	var summary []string
 	for i, name := range apps {
 		t.Run(name, func(t *testing.T) {
