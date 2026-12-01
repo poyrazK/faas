@@ -34,18 +34,15 @@ func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sealed := func() string {
+	// Listings carry no ciphertext, so the envelope a write replaced is
+	// read from the newest retained version.
+	replaced := func() string {
 		t.Helper()
-		values, err := store.ListSecretGroupValues(ctx, acct.ID, "stripe")
-		if err != nil {
-			t.Fatal(err)
+		versions, err := store.ListSecretGroupValueVersions(ctx, acct.ID, "stripe", "STRIPE_KEY")
+		if err != nil || len(versions) == 0 {
+			t.Fatalf("versions = %+v, %v", versions, err)
 		}
-		for _, v := range values {
-			if v.Key == "STRIPE_KEY" {
-				return string(v.Ciphertext)
-			}
-		}
-		return ""
+		return string(versions[0].Ciphertext)
 	}
 	base := "/v1/secret-groups/stripe/values/STRIPE_KEY"
 	undo := func(want int) api.SecretGroupValueUndoResponse {
@@ -67,24 +64,30 @@ func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 		history.Current.Version != 2 || len(history.Versions) != 1 || history.Versions[0].Version != 1 || history.Versions[0].ReplacedBy != "set" {
 		t.Fatalf("versions = %d %s", rec.Code, rec.Body)
 	}
-	if out := undo(http.StatusOK); out.Restored.Version != 1 || out.Value.Version != 3 || sealed() != "sealed-1" {
-		t.Fatalf("undo = %+v, sealed %q; want v1's envelope as v3", out, sealed())
+	if out := undo(http.StatusOK); out.Restored.Version != 1 || out.Value.Version != 3 || replaced() != "sealed-2" {
+		t.Fatalf("undo = %+v, replaced %q; want v1 restored as v3 over sealed-2", out, replaced())
 	}
-	if out := undo(http.StatusOK); out.Restored.Version != 2 || sealed() != "sealed-2" {
-		t.Fatalf("second undo = %+v, sealed %q; want v2's envelope back", out, sealed())
+	// The second undo replaces v3, so v3's envelope shows what the first
+	// undo restored.
+	if out := undo(http.StatusOK); out.Restored.Version != 2 || replaced() != "sealed-1" {
+		t.Fatalf("second undo = %+v, replaced %q; want v2 back over v1's envelope", out, replaced())
 	}
 
 	if rec := e.Do(t, http.MethodDelete, base, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("unset = %d %s", rec.Code, rec.Body)
 	}
-	if out := undo(http.StatusOK); out.Restored.ReplacedBy != "delete" || sealed() != "sealed-2" {
-		t.Fatalf("undo of an unset key = %+v, sealed %q", out, sealed())
+	if got := replaced(); got != "sealed-2" {
+		t.Fatalf("unset kept %q, want the second undo's sealed-2", got)
+	}
+	if out := undo(http.StatusOK); out.Restored.ReplacedBy != "delete" || out.Restored.Version != 4 {
+		t.Fatalf("undo of an unset key = %+v, want v4 (removed by unset) back", out)
 	}
 	if rec := e.Do(t, http.MethodDelete, base+"?purge_history=true", nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("unset --purge-history = %d %s", rec.Code, rec.Body)
 	}
 	undo(http.StatusNotFound)
 	rec = e.Do(t, http.MethodGet, base+"/versions", nil, nil)
+	history = api.SecretGroupValueVersionsResponse{}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &history) != nil || history.Current != nil || len(history.Versions) != 0 {
 		t.Fatalf("versions after purge = %d %s", rec.Code, rec.Body)
 	}

@@ -27,6 +27,8 @@ import type { SecretGroupReachResponse } from '../models/SecretGroupReachRespons
 import type { SecretGroupResponse } from '../models/SecretGroupResponse.js';
 import type { SecretGroupsResponse } from '../models/SecretGroupsResponse.js';
 import type { SecretGroupValueResponse } from '../models/SecretGroupValueResponse.js';
+import type { SecretGroupValueUndoResponse } from '../models/SecretGroupValueUndoResponse.js';
+import type { SecretGroupValueVersionsResponse } from '../models/SecretGroupValueVersionsResponse.js';
 import type { SetSecretGroupValueRequest } from '../models/SetSecretGroupValueRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
@@ -906,13 +908,14 @@ export class SecretsService {
   }
   /**
    * Remove a key from a secret group.
-   * Removes one key and its value from the group.
+   * Removes one key and its value from the group. The removed value is retained for undo unless `purge_history=true`.
    * @returns void
    * @throws ApiError
    */
   public static deleteSecretGroupValue({
     name,
     key,
+    purgeHistory = false,
   }: {
     /**
      * Name of the group whose key is set or removed.
@@ -922,6 +925,10 @@ export class SecretsService {
      * Secret key. Must start with a letter; A-Z, 0-9, underscore.
      */
     key: string,
+    /**
+     * Also destroy every retained earlier value of the key, so undo can no longer restore it.
+     */
+    purgeHistory?: boolean,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -929,6 +936,9 @@ export class SecretsService {
       path: {
         'name': name,
         'key': key,
+      },
+      query: {
+        'purge_history': purgeHistory,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -1212,6 +1222,7 @@ export class SecretsService {
     organization,
     name,
     key,
+    purgeHistory = false,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -1225,6 +1236,10 @@ export class SecretsService {
      * Secret key. Must start with a letter; A-Z, 0-9, underscore.
      */
     key: string,
+    /**
+     * Also destroy every retained earlier value of the key, so undo can no longer restore it.
+     */
+    purgeHistory?: boolean,
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -1233,6 +1248,9 @@ export class SecretsService {
         'organization': organization,
         'name': name,
         'key': key,
+      },
+      query: {
+        'purge_history': purgeHistory,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -1629,6 +1647,200 @@ export class SecretsService {
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the retained earlier values of a key of a secret group.
+   * The key's current metadata and its earlier values, newest first:
+   * metadata only, never a value. Earlier values are kept for 30 days, at
+   * most 10 per key; unsetting the key with `purge_history=true` or
+   * deleting the group destroys them.
+   *
+   * @returns SecretGroupValueVersionsResponse The key's current metadata and retained earlier values.
+   * @throws ApiError
+   */
+  public static listSecretGroupValueVersions({
+    name,
+    key,
+  }: {
+    /**
+     * Name of the group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Restore the previous value of a key of a secret group.
+   * Copies back the newest retained value that differs from the current
+   * one (or, for an unset key, the value it had), so every app the group
+   * reaches reads it at its next boot. The replaced value is retained in
+   * turn, so undoing again goes back again. 404
+   * `secret_version_not_retained` when nothing earlier is retained.
+   *
+   * @returns SecretGroupValueUndoResponse The key's metadata after the restore, and the version restored.
+   * @throws ApiError
+   */
+  public static undoSecretGroupValue({
+    name,
+    key,
+  }: {
+    /**
+     * Name of the group whose key is restored.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueUndoResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-groups/{name}/values/{key}/undo',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the retained earlier values of a key of a secret group of an organization.
+   * The key's current metadata and its earlier values, newest first:
+   * metadata only, never a value. Earlier values are kept for 30 days, at
+   * most 10 per key; unsetting the key with `purge_history=true` or
+   * deleting the group destroys them.
+   *
+   * @returns SecretGroupValueVersionsResponse The key's current metadata and retained earlier values.
+   * @throws ApiError
+   */
+  public static listOrgSecretGroupValueVersions({
+    organization,
+    name,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Restore the previous value of a key of a secret group of an organization.
+   * Copies back the newest retained value that differs from the current
+   * one (or, for an unset key, the value it had), so every app the group
+   * reaches reads it at its next boot. The replaced value is retained in
+   * turn, so undoing again goes back again. 404
+   * `secret_version_not_retained` when nothing earlier is retained.
+   *
+   * @returns SecretGroupValueUndoResponse The key's metadata after the restore, and the version restored.
+   * @throws ApiError
+   */
+  public static undoOrgSecretGroupValue({
+    organization,
+    name,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key is restored.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretGroupValueUndoResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_group_keys`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

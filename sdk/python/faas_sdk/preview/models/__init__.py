@@ -6869,6 +6869,10 @@ from .secret_group_reach_response import SecretGroupReachResponse
 from .secret_group_response import SecretGroupResponse
 from .secret_group_value import SecretGroupValue
 from .secret_group_value_response import SecretGroupValueResponse
+from .secret_group_value_undo_response import SecretGroupValueUndoResponse
+from .secret_group_value_version import SecretGroupValueVersion
+from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
+from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
 from .secret_groups_response import SecretGroupsResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
@@ -14382,6 +14386,10 @@ __all__ = (
     "SecretGroupsResponse",
     "SecretGroupValue",
     "SecretGroupValueResponse",
+    "SecretGroupValueUndoResponse",
+    "SecretGroupValueVersion",
+    "SecretGroupValueVersionReplacedBy",
+    "SecretGroupValueVersionsResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",

@@ -7,13 +7,21 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     name: str,
     key: str,
+    *,
+    purge_history: bool | Unset = False,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["purge_history"] = purge_history
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
@@ -21,6 +29,7 @@ def _get_kwargs(
             name=quote(str(name), safe=""),
             key=quote(str(key), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -76,14 +85,17 @@ def sync_detailed(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
 ) -> Response[Any | Problem]:
     """Remove a key from a secret group.
 
-     Removes one key and its value from the group.
+     Removes one key and its value from the group. The removed value is retained for undo unless
+    `purge_history=true`.
 
     Args:
         name (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -96,6 +108,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         name=name,
         key=key,
+        purge_history=purge_history,
     )
 
     response = client.get_httpx_client().request(
@@ -110,14 +123,17 @@ def sync(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
 ) -> Any | Problem | None:
     """Remove a key from a secret group.
 
-     Removes one key and its value from the group.
+     Removes one key and its value from the group. The removed value is retained for undo unless
+    `purge_history=true`.
 
     Args:
         name (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,6 +147,7 @@ def sync(
         name=name,
         key=key,
         client=client,
+        purge_history=purge_history,
     ).parsed
 
 
@@ -139,14 +156,17 @@ async def asyncio_detailed(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
 ) -> Response[Any | Problem]:
     """Remove a key from a secret group.
 
-     Removes one key and its value from the group.
+     Removes one key and its value from the group. The removed value is retained for undo unless
+    `purge_history=true`.
 
     Args:
         name (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +179,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         name=name,
         key=key,
+        purge_history=purge_history,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -171,14 +192,17 @@ async def asyncio(
     key: str,
     *,
     client: AuthenticatedClient | Client,
+    purge_history: bool | Unset = False,
 ) -> Any | Problem | None:
     """Remove a key from a secret group.
 
-     Removes one key and its value from the group.
+     Removes one key and its value from the group. The removed value is retained for undo unless
+    `purge_history=true`.
 
     Args:
         name (str):
         key (str):
+        purge_history (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,5 +217,6 @@ async def asyncio(
             name=name,
             key=key,
             client=client,
+            purge_history=purge_history,
         )
     ).parsed

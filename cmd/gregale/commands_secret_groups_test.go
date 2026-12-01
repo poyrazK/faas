@@ -48,6 +48,13 @@ func secretGroupServer(t *testing.T) *[]secretGroupCall {
 			_ = json.NewEncoder(w).Encode(api.SecretGroupLink{ID: "l-new", Target: api.SecretGroupTargetEnvironment, Project: req.Project, Environment: req.Environment})
 		case strings.HasSuffix(path, "/restart"):
 			_ = json.NewEncoder(w).Encode(api.AppRestartResponse{})
+		case strings.HasSuffix(path, "/versions"):
+			_ = json.NewEncoder(w).Encode(api.SecretGroupValueVersionsResponse{Group: "stripe-live", Key: "STRIPE_KEY",
+				Current: &api.SecretGroupValue{Key: "STRIPE_KEY", Version: 3, ValueHash: "hcur"},
+				Versions: []api.SecretGroupValueVersion{{Version: 2, ValueHash: "hprev", ReplacedBy: "set"}, {Version: 1, ValueHash: "hold", ReplacedBy: "delete"}}})
+		case strings.HasSuffix(path, "/undo"):
+			_ = json.NewEncoder(w).Encode(api.SecretGroupValueUndoResponse{Group: "stripe-live",
+				Value: api.SecretGroupValue{Key: "STRIPE_KEY", Version: 4}, Restored: api.SecretGroupValueVersion{Version: 2}})
 		case strings.Contains(path, "/values/"):
 			key := strings.TrimSuffix(path[strings.LastIndex(path, "/values/")+len("/values/"):], "/rotate")
 			_ = json.NewEncoder(w).Encode(api.SecretGroupValueResponse{Group: "stripe-live", Value: api.SecretGroupValue{Key: key, Version: 2}})
@@ -108,5 +115,42 @@ func TestSecretGroupCLI(t *testing.T) {
 	}
 	if !strings.Contains((*calls)[0].body, `"environment":"production"`) {
 		t.Fatalf("link body = %s", (*calls)[0].body)
+	}
+}
+
+func TestSecretGroupCLIHistoryUndo(t *testing.T) {
+	calls := secretGroupServer(t)
+	base := "/v1/secret-groups/stripe-live"
+
+	code, out := runSecretGroup(t, "history", "stripe-live", "STRIPE_KEY")
+	if code != 0 || !strings.Contains(out, "v3 (hash hcur)") || !strings.Contains(out, "v2 (hash hprev) replaced") ||
+		!strings.Contains(out, "v1 (hash hold) unset") || !strings.Contains(out, "rotate stripe-live --undo STRIPE_KEY") {
+		t.Fatalf("history = %d %q", code, out)
+	}
+	code, out = runSecretGroup(t, "rotate", "stripe-live", "--undo", "STRIPE_KEY", "--restart")
+	if code != 0 || !strings.Contains(out, "Restored STRIPE_KEY in stripe-live to the value from v2 (now v4)") ||
+		!strings.Contains(out, "api (scope default): restarting") {
+		t.Fatalf("rotate --undo = %d %q", code, out)
+	}
+	if code, _ = runSecretGroup(t, "rotate", "stripe-live", "--undo"); code == 0 {
+		t.Fatal("rotate --undo without a key succeeded")
+	}
+	if code, _ = runSecretGroup(t, "unset", "stripe-live", "STRIPE_KEY", "--purge-history"); code != 0 {
+		t.Fatalf("unset --purge-history = %d", code)
+	}
+
+	want := []string{
+		"GET " + base + "/values/STRIPE_KEY/versions",
+		"POST " + base + "/values/STRIPE_KEY/undo",
+		"GET " + base + "/reach",
+		"POST /v1/apps/api/restart?fresh=true",
+		"DELETE " + base + "/values/STRIPE_KEY?purge_history=true",
+	}
+	var got []string
+	for _, call := range *calls {
+		got = append(got, call.method+" "+call.path)
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

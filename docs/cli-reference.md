@@ -3990,29 +3990,48 @@ printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group set stripe-live --from-st
 
 Replace values of existing keys
 
-`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
+| `--undo` | restore each named key&#39;s previous value instead of setting a new one |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
 
 ```sh
 printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group rotate stripe-live --from-stdin --restart
+gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart
+```
+
+### secret-group history
+
+List a key&#39;s retained earlier values (metadata only)
+
+`gregale secret-group history [--org <ORG>] <name> <KEY>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group history stripe-live STRIPE_KEY
 ```
 
 ### secret-group unset
 
 Remove keys from a group
 
-`gregale secret-group unset [--org <ORG>] <name> <KEY>...`
+`gregale secret-group unset [--purge-history] [--org <ORG>] <name> <KEY>...`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--purge-history` | also destroy retained earlier values, so rotate --undo cannot bring them back |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 ### secret-group link
