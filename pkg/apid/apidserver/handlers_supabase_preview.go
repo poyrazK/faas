@@ -16,42 +16,15 @@ func isSupabaseBindingPreview(app state.App) bool {
 
 func (s *server) supabasePreviewProductionRef(r *http.Request, app state.App) (state.App, string, *api.Problem) {
 	ctx := r.Context()
-	parent, err := s.store.AppBySlug(ctx, app.PreviewOfSlug)
-	if err != nil || parent.Status == state.AppDeleted || parent.OrgID != "" ||
-		parent.AccountID != app.AccountID || parent.PreviewOfSlug != "" || parent.ProjectID != app.ProjectID {
+	parent, err := apisupabase.Parent(ctx, s.store, app)
+	if err != nil {
 		return parent, "", supabasePreviewProblem("supabase_parent_unavailable", "Production configuration unavailable",
 			"Could not confirm the preview's production app")
 	}
-	prodScope := api.DefaultEnvScope
-	if parent.ProjectID != "" {
-		var problem *api.Problem
-		prodScope, problem = s.appValueScope(ctx, parent, "production")
-		if problem != nil {
-			return parent, "", problem
-		}
-	}
-	current, err := s.envExecPlainValues(ctx, parent, prodScope)
+	prodRef, err := apisupabase.ProductionRef(ctx, s.store, parent)
 	if err != nil {
-		return parent, "", api.ErrCapacity("could not read production configuration")
-	}
-
-	// Fail closed if production was never configured, uses a custom URL,
-	// or a sealed variable takes precedence over the readable binding.
-	prodRef := apisupabase.CloudProjectRef(current["SUPABASE_URL"])
-	for _, layer := range []string{api.DefaultEnvScope, prodScope} {
-		secrets, err := s.store.ListAppSecretsInScope(ctx, parent.AccountID, parent.ID, layer)
-		if err != nil {
-			return parent, "", api.ErrCapacity("could not check production configuration")
-		}
-		for _, secret := range secrets {
-			if secret.Key == "SUPABASE_URL" {
-				prodRef = ""
-			}
-		}
-	}
-	if prodRef == "" {
 		return parent, "", supabasePreviewProblem("supabase_production_unknown", "Production project not identified",
-			"The production app needs a readable canonical SUPABASE_URL. No preview configuration was changed.")
+			"The parent needs a serving deployment with a provable canonical SUPABASE_URL. No preview configuration was changed.")
 	}
 
 	return parent, prodRef, nil

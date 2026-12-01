@@ -14,7 +14,11 @@ import (
 
 func TestSupabasePreviewBindingOnlyChangesExactPreview(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
-	parent := apidserver.CreateApp(t, e, "supabase-parent")
+	dep := apidserver.MustSeedDeployment(t, e, "supabase-parent")
+	parent, err := (*e.Store()).AppBySlug(t.Context(), "supabase-parent")
+	if err != nil {
+		t.Fatal(err)
+	}
 	parentPath := "/v1/apps/" + parent.Slug
 	production := strings.Repeat("p", 20)
 	stage := strings.Repeat("s", 20)
@@ -23,6 +27,9 @@ func TestSupabasePreviewBindingOnlyChangesExactPreview(t *testing.T) {
 		api.PutAppEnvRequest{Value: "https://" + production + ".supabase.co"}, nil)
 	if r.Code != 200 {
 		t.Fatalf("configure production: %d %s", r.Code, r.Body.String())
+	}
+	if err := (*e.Store()).MarkDeploymentLive(t.Context(), dep.ID); err != nil {
+		t.Fatal(err)
 	}
 	createPreview := func(number int) api.AppResponse {
 		t.Helper()
