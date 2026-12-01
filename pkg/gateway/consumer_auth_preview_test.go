@@ -115,14 +115,16 @@ func TestPreviewWithholdsVerifiedConsumerKey(t *testing.T) {
 		preview    bool
 		verified   bool
 		production bool
+		sandbox    bool
 		want       string
 	}{
-		{"preview with a production consumer's key", true, true, true, ""},
+		{"preview with a production consumer's key", true, true, true, false, ""},
 		// A developer or scenario-test environment's own consumers belong to
 		// the preview; its app reads them as production reads its own.
-		{"preview with its own consumer's key", true, true, false, "Bearer app-own"},
-		{"preview with an application credential", true, false, false, "Bearer app-own"},
-		{"production with a verified key", false, true, false, "Bearer app-own"},
+		{"preview with its own consumer's key", true, true, false, false, "Bearer app-own"},
+		{"API sandbox with its own key", true, true, false, true, ""},
+		{"preview with an application credential", true, false, false, false, "Bearer app-own"},
+		{"production with a verified key", false, true, false, false, "Bearer app-own"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "https://pr-1-api.example.test/", nil)
@@ -130,7 +132,7 @@ func TestPreviewWithholdsVerifiedConsumerKey(t *testing.T) {
 			if tc.verified {
 				r = r.WithContext(withAuthenticated(r.Context(), Authenticated{ConsumerID: "consumer-1", ConsumerKeyID: "key-1", ProductionConsumer: tc.production}))
 			}
-			withholdPreviewGateCredential(r, App{ID: "app-1", IsPreview: tc.preview, ConsumerAuthMode: api.ConsumerAuthModeOptional})
+			withholdPreviewGateCredential(r, App{ID: "app-1", IsPreview: tc.preview, IsAPISandbox: tc.sandbox, ConsumerAuthMode: api.ConsumerAuthModeOptional})
 			if got := r.Header.Get("Authorization"); got != tc.want {
 				t.Fatalf("Authorization = %q, want %q", got, tc.want)
 			}
