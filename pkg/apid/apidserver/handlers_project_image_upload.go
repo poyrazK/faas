@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/ociarchive"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/reposcan"
+	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -137,6 +138,7 @@ func parseProjectLocalImages(part io.Reader) (map[string]string, *api.Problem) {
 		return nil, api.ErrValidation(fmt.Sprintf("local_images names %d services; at most %d may use local images", len(uploads), api.MaxProjectLocalImages))
 	}
 	out := make(map[string]string, len(uploads))
+	ids := make(map[string]bool, len(uploads))
 	for name, id := range uploads {
 		if !validProjectWorkloadName(name) || (id != "" && !uploadIDPattern.MatchString(id)) {
 			return nil, api.ErrValidation("local_images holds an invalid service name or upload ID")
@@ -145,6 +147,12 @@ func parseProjectLocalImages(part io.Reader) (map[string]string, *api.Problem) {
 		if _, dup := out[key]; dup {
 			return nil, api.ErrValidation("local_images names a service twice")
 		}
+		// One upload deploys one service; the apply holds each upload's
+		// lock while it deploys it.
+		if id != "" && ids[id] {
+			return nil, api.ErrValidation("local_images names one upload for two services")
+		}
+		ids[id] = true
 		out[key] = id
 	}
 	return out, nil
@@ -227,13 +235,22 @@ func withProjectLocalImageApps(selected, added, changed []state.App, uploads map
 	}
 	out := changed
 	for _, app := range selected {
-		if touched[app.ID] || uploads[strings.ToLower(app.WorkloadName)] == "" {
+		if touched[app.ID] || uploads[strings.ToLower(projectAppServiceName(app))] == "" {
 			continue
 		}
 		out = append(out, app)
 		touched[app.ID] = true
 	}
 	return out
+}
+
+// uploadSessionKeyLabel names an upload session's key for customers: an app,
+// or the project service a staged session (<project>/<service>) is for.
+func uploadSessionKeyLabel(key string) string {
+	if project, service, ok := strings.Cut(key, "/"); ok {
+		return fmt.Sprintf("service %q of project %q", service, project)
+	}
+	return fmt.Sprintf("app %q", key)
 }
 
 // projectLocalImage is a staged upload the apply accepted for one service.
@@ -246,14 +263,39 @@ type projectLocalImage struct {
 	partPath string
 	bytes    int64
 	summary  ociarchive.Summary
+	// unlock releases the upload's session lock, held from accept until
+	// recordProjectLocalImage marks it committed, so a cancel, the reaper or
+	// a concurrent apply cannot touch the archive in between.
+	unlock func()
+}
+
+// release drops the session lock of an accepted upload; it is safe to call
+// on the zero value and more than once.
+func (p *projectLocalImage) release() {
+	if p.unlock != nil {
+		p.unlock()
+		p.unlock = nil
+	}
 }
 
 // acceptProjectLocalImage checks a staged upload against the service it is
 // named for and inspects the archive, as a single-app commit does. The
-// returned string is the customer-facing refusal.
+// returned string is the customer-facing refusal. An accepted upload holds
+// its session lock until the caller releases it.
 func (s *server) acceptProjectLocalImage(ctx context.Context, acct state.Account, project state.Project, app state.App, uploadID string) (projectLocalImage, string) {
+	unlock := lockUploadSession(uploadID)
+	image, refusal := s.acceptLockedProjectLocalImage(ctx, acct, project, app, uploadID)
+	if refusal != "" {
+		unlock()
+		return projectLocalImage{}, refusal
+	}
+	image.unlock = unlock
+	return image, ""
+}
+
+func (s *server) acceptLockedProjectLocalImage(ctx context.Context, acct state.Account, project state.Project, app state.App, uploadID string) (projectLocalImage, string) {
 	row, err := s.store.GetUploadSession(ctx, uploadID)
-	if err != nil || row.AccountID != pgtypeFromUUIDString(acct.ID) || row.AppSlug != stagedUploadKey(project.Slug, app.WorkloadName) {
+	if err != nil || row.AccountID != pgtypeFromUUIDString(acct.ID) || row.AppSlug != stagedUploadKey(project.Slug, projectAppServiceName(app)) {
 		return projectLocalImage{}, "local image upload not found for this service"
 	}
 	if row.Status != "open" {
@@ -265,7 +307,16 @@ func (s *server) acceptProjectLocalImage(ctx context.Context, acct state.Account
 	if row.ReceivedBytes != row.TotalSize {
 		return projectLocalImage{}, fmt.Sprintf("local image upload is incomplete (%d of %d bytes)", row.ReceivedBytes, row.TotalSize)
 	}
+	// Hashing, rebuilding and inspecting the archive get the size-scaled
+	// bound a single-app commit gives them (H10-26), not what is left of
+	// the apply's fixed deadline after earlier services.
+	ctx, cancel := reqbudget.Detached(ctx, uploadCommitProcessTimeout(uploadCommitWorkBytes(row)))
+	defer cancel()
 	if prob, err := s.verifyUploadChecksum(ctx, row, acct.ID); err != nil || prob != nil {
+		if err != nil {
+			s.log.Warn("apid: verify project local image", "upload_id", uploadID, "err", err)
+			return projectLocalImage{}, "local image upload could not be verified; deploy again"
+		}
 		return projectLocalImage{}, "local image upload failed its checksum; upload the image again"
 	}
 	var opts api.UploadDeployOptions

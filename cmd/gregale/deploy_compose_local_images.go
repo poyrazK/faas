@@ -250,6 +250,38 @@ func stageComposeLocalImages(ctx context.Context, client *Client, plan api.PlanR
 	return uploads, nil
 }
 
+// releaseUnusedLocalImages cancels staged uploads the apply did not deploy,
+// so their bytes stop counting against the account's open-upload budget: all
+// of them when apid refused the apply, else those of services whose result
+// is an error. A transport error leaves them for the reaper, since the apply
+// may still have committed them.
+func releaseUnusedLocalImages(ctx context.Context, client *Client, plan api.PlanResponse, uploads map[string]string, apply api.ApplyResponse, applyErr error) {
+	if len(uploads) == 0 {
+		return
+	}
+	cancel := func(id string) { _ = client.CancelProjectImageUpload(context.WithoutCancel(ctx), id) }
+	if applyErr != nil {
+		var apiErr *APIError
+		if errors.As(applyErr, &apiErr) {
+			for _, id := range uploads {
+				cancel(id)
+			}
+		}
+		return
+	}
+	failed := map[string]bool{}
+	for _, b := range apply.Builds {
+		if b.Error != "" {
+			failed[b.Slug] = true
+		}
+	}
+	for _, w := range plan.Workloads {
+		if id := uploads[w.Name]; id != "" && failed[w.AppSlug] {
+			cancel(id)
+		}
+	}
+}
+
 // stageComposeLocalImage uploads one service's image. When the service's app
 // already exists, it first leaves out the layers the app's previous uploaded
 // image has (as `--local-image` does); the apply rebuilds the full archive.

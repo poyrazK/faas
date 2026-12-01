@@ -25,10 +25,6 @@ const PlanImageSourceLocalUpload = "local_upload"
 // local-image services on a project scan and apply.
 const ProjectLocalImagesField = "local_images"
 
-// MaxProjectLocalImages bounds how many services one deploy may supply as
-// local images.
-const MaxProjectLocalImages = 32
-
 type projectLocalImagesContextKey struct{}
 
 // ContextWithProjectLocalImages makes the next project scan or apply send

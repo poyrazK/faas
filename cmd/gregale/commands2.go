@@ -4210,7 +4210,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		CanaryStages: *canaryStages, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr,
 		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
 		ProjectSlug: *projectSlug, DeployOnly: *deployOnly, DeployExclude: *deployExclude, OverrideFreeze: *overrideFreeze,
-		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
+		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, LocalImages: *localImages,
 	}
 	if preparedIssueSourceMaps != nil {
 		deployIntent.IssueSourceMapsSHA256 = preparedIssueSourceMaps.Digest
@@ -4406,6 +4406,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			approvalToken = approval.ApprovalToken
 		}
+		var stagedLocalImages map[string]string
 		if *localImages {
 			// The reviewed plan named these services; stage their images
 			// for the project, then name each upload on the apply.
@@ -4414,6 +4415,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				return printErr("Could not upload local images; no project apply was submitted", stageErr)
 			}
 			ctx = api.ContextWithProjectLocalImages(ctx, uploads)
+			stagedLocalImages = uploads
 		}
 		// Re-open because the previous reader consumed the body.
 		// openCustomerFile is the same helper used in the scan call
@@ -4445,6 +4447,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		apply, err := client.ApplyProjectPlanWithInitialSecrets(applyCtx, plan.PlanToken, openTarball2, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, approvalToken,
 			projectDeployInitialSecrets(plan.Workloads, deploySecrets, secretOwners), platformTenantRequiredPtr)
+		releaseUnusedLocalImages(ctx, client, plan, stagedLocalImages, apply, err)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) && apiErr.Problem.Code == "project_submission_mismatch" {

@@ -1183,7 +1183,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		// instead of building or pulling (ADR-20261130140000). The staged
 		// source above still carries its gregale.yaml and release command.
 		var localImage projectLocalImage
-		if uploadID := projectLocalImageUpload(ctx, app.WorkloadName); uploadID != "" {
+		if uploadID := projectLocalImageUpload(ctx, projectAppServiceName(app)); uploadID != "" {
 			var refusal string
 			if localImage, refusal = s.acceptProjectLocalImage(ctx, acct, project, app, uploadID); refusal != "" {
 				_ = os.Remove(staged)
@@ -1191,6 +1191,9 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				out = append(out, res)
 				continue
 			}
+			// Held until the apply returns: a service the apply skips
+			// after this point leaves its upload open for a retry.
+			defer localImage.release()
 		}
 		rate, rateErr := state.AccountDeployRateSnapshot{Allowed: true}, error(nil)
 		if !rateReserved {

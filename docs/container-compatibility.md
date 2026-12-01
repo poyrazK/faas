@@ -53,8 +53,10 @@ and also supplies every `image:` service whose tag exists only on this machine
 and datastores such as Postgres or Redis stay managed services. The CLI plans
 the project first and uploads nothing unless the server accepts every local
 image; then it saves, converts and uploads each image, and one apply deploys
-them together with the rest of the project. Each image counts against the app
-layer limit of your plan. `--local-images` cannot be combined with the other
+them together with the rest of the project. One deploy supplies at most 32
+services this way, and each image counts against the app layer limit of your
+plan. Running the deploy again after rebuilding an image deploys the new
+image even when the Compose source did not change. `--local-images` cannot be combined with the other
 image or source flags, with `--diff` or `--dry-run`, or with an atomic release
 (`--atomic`, `--safe`, `--verify`, `--migrate`); deploy those projects through
 a registry. An `image:` service that sets `command:` or `entrypoint:` is

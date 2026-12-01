@@ -254,7 +254,7 @@ func (s *server) openUploadSession(w http.ResponseWriter, r *http.Request, acct,
 	}
 	if openCount >= uploadSessionOpenCap {
 		api.WriteProblem(w, api.ErrUploadSessionTooMany(
-			fmt.Sprintf("Account has %d open upload sessions on app %q (cap %d). Cancel one before opening another.", openCount, sessionKey, uploadSessionOpenCap),
+			fmt.Sprintf("Account has %d open upload sessions on %s (cap %d). Cancel one before opening another.", openCount, uploadSessionKeyLabel(sessionKey), uploadSessionOpenCap),
 			uploadSpoolBudgetBytes(limits, opts != nil && opts.IsImageArchive()), int64(openCount)*maxBytes))
 		return
 	}
