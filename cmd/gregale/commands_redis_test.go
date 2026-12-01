@@ -57,7 +57,7 @@ func TestCmdRedisBindExplainsMissingApp(t *testing.T) {
 		notStderr  string
 	}{
 		{name: "existing app is bound", cacheFound: true, appFound: true, wantCode: 0, wantStdout: "Set REDIS_URL on web"},
-		{name: "missing app names the order", cacheFound: true, wantCode: 4, wantStderr: "Deploy it once with `gregale deploy --name web`, then bind the cache and deploy again."},
+		{name: "missing app names the order", cacheFound: true, wantCode: 4, wantStderr: "run `gregale add redis sessions --app web`: it declares the cache in gregale.yaml"},
 		{name: "missing cache is not blamed on the app", wantCode: 4, notStderr: "does not exist yet"},
 	}
 	for _, tt := range tests {

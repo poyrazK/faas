@@ -307,6 +307,10 @@ func writeEnvListAll(w http.ResponseWriter, rows []state.AppEnv, quota int, with
 func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	slug := r.PathValue("slug")
 	key := r.PathValue("key")
+	if prob := singleSupabaseBindingWriteProblem(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := api.ValidateEnvKey(key); prob != nil {
 		api.WriteProblem(w, prob)
 		return

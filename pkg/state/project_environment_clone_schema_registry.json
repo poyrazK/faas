@@ -14090,12 +14090,20 @@
   },
   {
     "table": "object_lifecycle_multipart_releases",
-    "columns": ["released_part_bytes", "upload_id"],
+    "columns": [
+      "released_part_bytes",
+      "upload_id"
+    ],
     "kind": "operational"
   },
   {
     "table": "object_lifecycle_protection_deferrals",
-    "columns": ["deletion_id", "observed_at", "reason", "retain_until"],
+    "columns": [
+      "deletion_id",
+      "observed_at",
+      "reason",
+      "retain_until"
+    ],
     "kind": "operational"
   },
   {
@@ -19200,6 +19208,7 @@
       "placed_node_id",
       "preset",
       "ram_mb",
+      "record",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19276,6 +19285,7 @@
     "columns": [
       "account_id",
       "browser_profile_bytes",
+      "browser_recording_bytes",
       "capture_bytes",
       "created_at",
       "hour",
@@ -24136,7 +24146,9 @@
       "account_id",
       "app_id",
       "cache_app_id",
-      "created_at"
+      "created_at",
+      "env_key",
+      "source"
     ],
     "kind": "operational"
   },
@@ -24432,6 +24444,44 @@
       "profile_id",
       "reserved_bytes",
       "sandbox_id",
+      "state",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recordings",
+    "columns": [
+      "account_id",
+      "bytes",
+      "delete_requested_at",
+      "duration_ms",
+      "ended_at",
+      "expires_at",
+      "frames",
+      "id",
+      "max_bytes",
+      "retention_days",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "truncated"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recording_segments",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "end_ms",
+      "frames",
+      "n",
+      "recording_id",
+      "reserved_bytes",
+      "sha256",
+      "start_ms",
       "state",
       "storage_key"
     ],

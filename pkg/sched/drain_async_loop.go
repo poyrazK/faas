@@ -23,7 +23,7 @@ func (d *Drain) deadLetterAsyncLoop(ctx context.Context, inv state.Invocation) b
 	if hop <= api.AsyncHopLimit {
 		return false
 	}
-	message := fmt.Sprintf("%s: this delivery is %d async enqueues deep, past the limit of %d; a handler is probably re-enqueueing its own work (queue send, event publish or invoke/async)",
+	message := fmt.Sprintf("%s: this delivery is %d async enqueues deep, past the limit of %d; a handler is probably re-enqueueing its own work (queue send, event publish, invoke/async or a function send())",
 		api.AsyncLoopDetectedError, hop, api.AsyncHopLimit)
 	budget := max(inv.Attempts, 1)
 	if err := d.store.FailInvocation(ctx, inv.ID, message, asyncLoopRetryAfter, budget, state.WithInvocationClaim(inv)); err != nil {

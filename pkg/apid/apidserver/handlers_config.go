@@ -95,6 +95,7 @@ func (s *server) listConfigRevisions(w http.ResponseWriter, r *http.Request, acc
 	if guard, err := store.LatestConfigGuard(r.Context(), app.ID, scope); err == nil {
 		out.Guard = configGuardDTO(guard)
 	}
+	s.setSupabasePreviewCapabilityHeaders(w, r, app)
 	writeJSON(w, http.StatusOK, out)
 }
 

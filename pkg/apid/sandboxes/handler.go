@@ -82,6 +82,11 @@ type Handler struct {
 	// loads and saves profiles and agentd reserves their saves. Off, they
 	// are sandbox_unsupported.
 	BrowserProfiles bool
+	// BrowserRecording is FAAS_SANDBOX_BROWSER_RECORDING: record at create
+	// and the recording routes (ADR-20261201081510), once vmmd uploads
+	// recordings and agentd reserves their segments. Off, they are
+	// sandbox_unsupported.
+	BrowserRecording bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
