@@ -69,7 +69,7 @@ type ProjectImageUploadRequest struct {
 	ReuseImageBase bool `json:"reuse_image_base,omitempty"`
 }
 
-const projectImageUploadsPath = "/v1/projects/image-uploads"
+const projectImageUploadsPath = "/v1/projects/_image-uploads"
 
 // ErrProjectImageUploadsUnsupported means the API server has no staged
 // project image uploads.

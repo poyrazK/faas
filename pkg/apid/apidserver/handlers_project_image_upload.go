@@ -65,7 +65,7 @@ func uploadRequestID(r *http.Request) string {
 // projectImageUploadRoute reports whether r arrived on a staged project
 // image upload route rather than an app upload route.
 func projectImageUploadRoute(r *http.Request) bool {
-	return strings.Contains(r.Pattern, "/projects/image-uploads")
+	return strings.Contains(r.Pattern, "/projects/_image-uploads")
 }
 
 // stagedUploadOwner authorizes a staged session on a project route. acct is
@@ -78,7 +78,7 @@ func stagedUploadOwner(acct state.Account, row sqlc.UploadSession) (state.Accoun
 	return acct, nil
 }
 
-// handleStartProjectImageUpload is POST /v1/projects/image-uploads.
+// handleStartProjectImageUpload is POST /v1/projects/_image-uploads.
 func (s *server) handleStartProjectImageUpload(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.ProjectImageUploadRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -135,7 +135,9 @@ func parseProjectLocalImages(part io.Reader) (map[string]string, *api.Problem) {
 		return nil, api.ErrValidation("local_images must be a JSON object of service names to upload IDs")
 	}
 	if len(uploads) > api.MaxProjectLocalImages {
-		return nil, api.ErrValidation(fmt.Sprintf("local_images names %d services; at most %d may use local images", len(uploads), api.MaxProjectLocalImages))
+		return nil, api.ErrValidation(fmt.Sprintf("local_images names %d services; at most %d may use local images", len(uploads), api.MaxProjectLocalImages)).
+			WithLimit(api.MaxProjectLocalImages, int64(len(uploads))).
+			WithDocs("https://gregale.dev/docs/container-compatibility#compose-projects-from-local-images")
 	}
 	out := make(map[string]string, len(uploads))
 	ids := make(map[string]bool, len(uploads))

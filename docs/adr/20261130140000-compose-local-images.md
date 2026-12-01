@@ -54,7 +54,7 @@ that app on its own.
    local-image service, the CLI converts and uploads the image as
    `--local-image` does (`pkg/ociarchive`, an `oci_image_archive` upload
    session). The session is opened on a project route,
-   `POST /v1/projects/image-uploads` (and its `/v1/orgs/{org}/projects/...`
+   `POST /v1/projects/_image-uploads` (and its `/v1/orgs/{org}/projects/...`
    form), naming `project_slug` and `workload` instead of an app, because the
    service's app may not exist until the apply creates it. Chunks, status and
    cancel use the same path with `?upload_id=`, which keeps the path literal

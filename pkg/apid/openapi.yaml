@@ -45655,7 +45655,7 @@ paths:
   # lets the CLI pass back the dry-run token to skip the second
   # extract on the interactive flow.
 
-  /v1/projects/image-uploads:
+  /v1/projects/_image-uploads:
     post:
       tags: [projects]
       operationId: startProjectImageUpload
@@ -77626,7 +77626,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
-  /v1/orgs/{organization}/projects/image-uploads:
+  /v1/orgs/{organization}/projects/_image-uploads:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
     post:
@@ -116842,7 +116842,7 @@ components:
     # PR-2 wires the CLI; PR-3 deprecates the legacy single-shot
     # source-tarball endpoint with RFC 9745/RFC 8594 lifecycle headers.
     ProjectImageUploadRequest:
-      description: "Body of POST /v1/projects/image-uploads: a local image staged for one Compose service of a project apply. `total_size` must be within the plan's image cap."
+      description: "Body of POST /v1/projects/_image-uploads: a local image staged for one Compose service of a project apply. `total_size` must be within the plan's image cap."
       type: object
       required: [project_slug, workload, total_size]
       properties:
@@ -131441,7 +131441,7 @@ components:
         local_images:
           type: object
           additionalProperties: { type: string }
-          description: "Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON."
+          description: "Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/_image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON."
         app_slugs:
           type: object
           additionalProperties: { type: string }

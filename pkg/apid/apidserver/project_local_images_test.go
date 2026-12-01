@@ -98,7 +98,7 @@ func stageProjectImageWith(t *testing.T, e apidserver.TestEnv, start api.Project
 	t.Helper()
 	workload := start.Workload
 	start.TotalSize, start.ImageName = int64(len(body)), "local/"+workload+":dev"
-	rec := e.Do(t, "POST", "/v1/projects/image-uploads", start, nil)
+	rec := e.Do(t, "POST", "/v1/projects/_image-uploads", start, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("stage %s: %d %s", workload, rec.Code, rec.Body.String())
 	}
@@ -106,7 +106,7 @@ func stageProjectImageWith(t *testing.T, e apidserver.TestEnv, start api.Project
 	if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPatch, "/v1/projects/image-uploads?upload_id="+started.UploadID, bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPatch, "/v1/projects/_image-uploads?upload_id="+started.UploadID, bytes.NewReader(body))
 	req.Header.Set("Upload-Offset", strconv.Itoa(0))
 	req.Header.Set("Content-Type", "application/offset+octet-stream")
 	if rec := serveAs(e, req); rec.Code != http.StatusOK {
@@ -205,7 +205,7 @@ func TestProjectLocalImages_ScanMarksAndApplyDeploysUploadedImages(t *testing.T)
 		if want := map[string]int{"api": 8080, "web": 3000}[slug]; profile.Port != want {
 			t.Fatalf("%s port = %d, want %d", slug, profile.Port, want)
 		}
-		status := serveAs(e, httptest.NewRequest(http.MethodGet, "/v1/projects/image-uploads?upload_id="+upload, nil))
+		status := serveAs(e, httptest.NewRequest(http.MethodGet, "/v1/projects/_image-uploads?upload_id="+upload, nil))
 		if !strings.Contains(status.Body.String(), `"status":"committed"`) {
 			t.Fatalf("%s session after apply: %d %s", slug, status.Code, status.Body.String())
 		}
@@ -224,7 +224,7 @@ func TestProjectLocalImages_StagedSessionIsNotAnAppUpload(t *testing.T) {
 	if rec := serveAs(e, httptest.NewRequest(http.MethodGet, "/v1/uploads/"+upload, nil)); rec.Code != http.StatusNotFound {
 		t.Fatalf("get on app route: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := serveAs(e, httptest.NewRequest(http.MethodDelete, "/v1/projects/image-uploads?upload_id="+upload, nil)); rec.Code != http.StatusNoContent {
+	if rec := serveAs(e, httptest.NewRequest(http.MethodDelete, "/v1/projects/_image-uploads?upload_id="+upload, nil)); rec.Code != http.StatusNoContent {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
 	}
 }

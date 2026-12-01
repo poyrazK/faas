@@ -49,7 +49,10 @@ gregale deploy --local-images --only api,web     # a subset of services
 
 The CLI runs `docker compose build` for every selected service with `build:`,
 and also supplies every `image:` service whose tag exists only on this machine
-(it has no registry digest). Registry images are pulled by Gregale as before,
+(it has no registry digest; Podman's `localhost/` digests count as local).
+Docker's containerd image store records a digest for images you build too, so
+there an `image:` tag looks pulled and Gregale pulls it from its registry;
+give such a service `build:` instead. Registry images are pulled by Gregale as before,
 and datastores such as Postgres or Redis stay managed services. The CLI plans
 the project first and uploads nothing unless the server accepts every local
 image; then it saves, converts and uploads each image, and one apply deploys

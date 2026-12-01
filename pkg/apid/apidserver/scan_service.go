@@ -2371,7 +2371,7 @@ func (s *server) scanService(
 		}
 		respWorkloads[i] = pw
 	}
-	if prob := s.markProjectLocalImages(acct, req, filteredW, respWorkloads, planToken != ""); prob != nil {
+	if prob := s.markProjectLocalImages(acct, req, filteredW, respWorkloads, apply); prob != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, prob
 	}
 	if shortfall := s.projectDeployRateShortfall(r.Context(), acct, len(filteredW), timeNow().UTC()); shortfall != "" {

@@ -67,6 +67,22 @@ func dockerClient() (string, error) {
 
 // runDocker runs the Docker CLI in dir and returns its stdout.
 func runDocker(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runDockerEnv(ctx, dir, nil, args...)
+}
+
+// composeBuildEnv builds for linux/amd64, the only platform Gregale runs:
+// on an Apple Silicon Mac Docker otherwise builds arm64 images the upload
+// refuses. A service's own `platform:` and a DOCKER_DEFAULT_PLATFORM the
+// user set still win.
+func composeBuildEnv() []string {
+	if os.Getenv("DOCKER_DEFAULT_PLATFORM") != "" {
+		return nil
+	}
+	return []string{"DOCKER_DEFAULT_PLATFORM=linux/amd64"}
+}
+
+// runDockerEnv is runDocker with extra environment variables.
+func runDockerEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	bin, err := dockerClient()
 	if err != nil {
 		return nil, err
@@ -74,6 +90,9 @@ func runDocker(ctx context.Context, dir string, args ...string) ([]byte, error) 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // argv only, no shell; the binary is the customer's Docker client.
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		detail := strings.TrimSpace(stderr.String())
@@ -119,7 +138,22 @@ var localImageInspector = func(ctx context.Context, dir, image string) bool {
 		return false // not present locally: imaged pulls it as before
 	}
 	var digests []string
-	return json.Unmarshal(bytes.TrimSpace(out), &digests) == nil && len(digests) == 0
+	if json.Unmarshal(bytes.TrimSpace(out), &digests) != nil {
+		return false
+	}
+	return localOnlyRepoDigests(digests)
+}
+
+// localOnlyRepoDigests reports whether an image's repo digests show it was
+// never pulled from or pushed to a registry: Docker lists none, and Podman
+// lists only localhost/ ones for images it built.
+func localOnlyRepoDigests(digests []string) bool {
+	for _, d := range digests {
+		if !strings.HasPrefix(d, "localhost/") {
+			return false
+		}
+	}
+	return true
 }
 
 // planComposeLocalImages lists the services --local-images supplies: every
@@ -182,7 +216,7 @@ func prepareComposeLocalImages(ctx context.Context, dir string, only, exclude []
 		if !jsonOutput {
 			PrintProgress(osStderr, "building %s with docker compose", strings.Join(build, ", "))
 		}
-		if _, err := runDocker(ctx, dir, append([]string{"compose", "-f", file, "build"}, build...)...); err != nil {
+		if _, err := runDockerEnv(ctx, dir, composeBuildEnv(), append([]string{"compose", "-f", file, "build"}, build...)...); err != nil {
 			return nil, err
 		}
 	}
@@ -263,9 +297,7 @@ func releaseUnusedLocalImages(ctx context.Context, client *Client, plan api.Plan
 	if applyErr != nil {
 		var apiErr *APIError
 		if errors.As(applyErr, &apiErr) {
-			for _, id := range uploads {
-				cancel(id)
-			}
+			cancelStagedLocalImages(ctx, client, uploads)
 		}
 		return
 	}
@@ -282,14 +314,21 @@ func releaseUnusedLocalImages(ctx context.Context, client *Client, plan api.Plan
 	}
 }
 
+// cancelStagedLocalImages cancels every staged upload, best effort.
+func cancelStagedLocalImages(ctx context.Context, client *Client, uploads map[string]string) {
+	for _, id := range uploads {
+		_ = client.CancelProjectImageUpload(context.WithoutCancel(ctx), id)
+	}
+}
+
 // stageComposeLocalImage uploads one service's image. When the service's app
 // already exists, it first leaves out the layers the app's previous uploaded
 // image has (as `--local-image` does); the apply rebuilds the full archive.
 func stageComposeLocalImage(ctx context.Context, client *Client, project, appSlug string, image composeLocalImage) (string, error) {
-	img, code := planLocalImageDeploy(image.image, "", nil)
-	if code != 0 || img == nil {
-		return "", fmt.Errorf("invalid image name %q", image.image)
+	if err := localImageFlagProblem(image.image, "", nil); err != nil {
+		return "", fmt.Errorf("image %q: %w", image.image, err)
 	}
+	img := newLocalImageDeploy(image.image, "")
 	dir, err := os.MkdirTemp("", "gregale-local-images-")
 	if err != nil {
 		return "", err

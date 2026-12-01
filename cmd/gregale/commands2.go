@@ -4417,6 +4417,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			ctx = api.ContextWithProjectLocalImages(ctx, uploads)
 			stagedLocalImages = uploads
 		}
+		// Returning before the apply is sent leaves nothing to deploy the
+		// staged uploads; cancel them so they stop holding the account's
+		// open-upload budget.
+		applySent := false
+		defer func() {
+			if !applySent {
+				cancelStagedLocalImages(ctx, client, stagedLocalImages)
+			}
+		}()
 		// Re-open because the previous reader consumed the body.
 		// openCustomerFile is the same helper used in the scan call
 		// above; it's the documented path for any CLI-supplied tarball
@@ -4444,6 +4453,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		projectSession.addWarning(localSourceWarning)
 		applyCtx = api.ContextWithDeploymentAttempt(applyCtx, projectSession.record.Project.AttemptID)
+		applySent = true
 		apply, err := client.ApplyProjectPlanWithInitialSecrets(applyCtx, plan.PlanToken, openTarball2, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, approvalToken,
 			projectDeployInitialSecrets(plan.Workloads, deploySecrets, secretOwners), platformTenantRequiredPtr)
