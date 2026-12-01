@@ -15751,18 +15751,14 @@ paths:
       tags: [projects]
       operationId: startProjectImageUpload
       summary: Stage a local image for one service of a project apply.
-      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      description: "Opens a resumable image-archive upload session for a Compose service of a project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ProjectImageUploadRequest'}
       responses:
-        '201':
-          description: Session opened.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UploadStartResponse'}
+        '201': {$ref: '#/components/responses/ProjectImageUploadOpened'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
@@ -15770,39 +15766,26 @@ paths:
     get:
       tags: [projects]
       operationId: getProjectImageUpload
-      summary: Read a staged project image upload's offset and state.
+      summary: Read the offset and state of a staged image upload for a project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
+        - $ref: '#/components/parameters/ProjectImageUploadID'
       responses:
-        '200':
-          description: Current session state.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UploadSessionResponse'}
+        '200': {$ref: '#/components/responses/ProjectImageUploadState'}
         '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [projects]
       operationId: appendProjectImageUpload
-      summary: Append a chunk to a staged project image upload.
+      summary: Append a chunk to a staged image upload for a project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
-        - name: Upload-Offset
-          in: header
-          required: true
-          schema: {type: integer, minimum: 0}
-          description: Absolute byte offset the client claims the server is at.
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+        - $ref: '#/components/parameters/ProjectImageUploadOffset'
       requestBody:
         required: true
         content:
           application/offset+octet-stream:
             schema: {type: string, format: binary}
       responses:
-        '200':
-          description: Bytes accepted.
-          headers:
-            Upload-Offset:
-              schema: {type: integer, minimum: 0}
-              description: New absolute offset after the append.
+        '200': {$ref: '#/components/responses/ProjectImageUploadAppended'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
@@ -15811,12 +15794,11 @@ paths:
     delete:
       tags: [projects]
       operationId: cancelProjectImageUpload
-      summary: Cancel a staged project image upload.
+      summary: Cancel a staged image upload for a project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
+        - $ref: '#/components/parameters/ProjectImageUploadID'
       responses:
-        '204':
-          description: Session cancelled.
+        '204': {$ref: '#/components/responses/ProjectImageUploadCancelled'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /v1/projects/scan:
@@ -28163,19 +28145,15 @@ paths:
     post:
       tags: [projects]
       operationId: startOrgProjectImageUpload
-      summary: Stage a local image for one service of a project apply.
-      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      summary: Stage a local image for one service of an organization project apply.
+      description: "Opens a resumable image-archive upload session for a Compose service of an organization project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ProjectImageUploadRequest'}
       responses:
-        '201':
-          description: Session opened.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UploadStartResponse'}
+        '201': {$ref: '#/components/responses/ProjectImageUploadOpened'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
@@ -28183,39 +28161,26 @@ paths:
     get:
       tags: [projects]
       operationId: getOrgProjectImageUpload
-      summary: Read a staged project image upload's offset and state.
+      summary: Read the offset and state of a staged image upload for an organization project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
+        - $ref: '#/components/parameters/ProjectImageUploadID'
       responses:
-        '200':
-          description: Current session state.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UploadSessionResponse'}
+        '200': {$ref: '#/components/responses/ProjectImageUploadState'}
         '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [projects]
       operationId: appendOrgProjectImageUpload
-      summary: Append a chunk to a staged project image upload.
+      summary: Append a chunk to a staged image upload for an organization project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
-        - name: Upload-Offset
-          in: header
-          required: true
-          schema: {type: integer, minimum: 0}
-          description: Absolute byte offset the client claims the server is at.
+        - $ref: '#/components/parameters/ProjectImageUploadID'
+        - $ref: '#/components/parameters/ProjectImageUploadOffset'
       requestBody:
         required: true
         content:
           application/offset+octet-stream:
             schema: {type: string, format: binary}
       responses:
-        '200':
-          description: Bytes accepted.
-          headers:
-            Upload-Offset:
-              schema: {type: integer, minimum: 0}
-              description: New absolute offset after the append.
+        '200': {$ref: '#/components/responses/ProjectImageUploadAppended'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
@@ -28224,12 +28189,11 @@ paths:
     delete:
       tags: [projects]
       operationId: cancelOrgProjectImageUpload
-      summary: Cancel a staged project image upload.
+      summary: Cancel a staged image upload for an organization project.
       parameters:
-        - {name: upload_id, in: query, required: true, schema: {type: string}, description: "Upload session id returned when the session was opened."}
+        - $ref: '#/components/parameters/ProjectImageUploadID'
       responses:
-        '204':
-          description: Session cancelled.
+        '204': {$ref: '#/components/responses/ProjectImageUploadCancelled'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /v1/orgs/{organization}/projects/scan:
@@ -29686,6 +29650,18 @@ components:
         type: string
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
   parameters:
+    ProjectImageUploadID:
+      name: upload_id
+      in: query
+      required: true
+      schema: {type: string}
+      description: The staged image upload's id, from the response that opened it.
+    ProjectImageUploadOffset:
+      name: Upload-Offset
+      in: header
+      required: true
+      schema: {type: integer, minimum: 0}
+      description: Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -67507,6 +67483,24 @@ components:
         grant_token: {type: string, writeOnly: true}
         path: {type: string, minLength: 1, maxLength: 256}
   responses:
+    ProjectImageUploadOpened:
+      description: Staged image upload opened.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UploadStartResponse'}
+    ProjectImageUploadState:
+      description: The staged image upload's state and offset.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UploadSessionResponse'}
+    ProjectImageUploadAppended:
+      description: Chunk appended to the staged image upload.
+      headers:
+        Upload-Offset:
+          schema: {type: integer, minimum: 0}
+          description: The staged image archive's offset after this chunk.
+    ProjectImageUploadCancelled:
+      description: Staged image upload cancelled and its bytes removed.
     APISandboxProblem:
       description: The sandbox operation returned an HTTP problem.
       content:
