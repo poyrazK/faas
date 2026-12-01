@@ -5662,8 +5662,12 @@ type InstanceStats struct {
 	// connections (idle_inbound_flows_only_enabled). Absent on older nodes
 	// and when the reader cannot split directions; zero is a real value.
 	OpenInboundConns *wrapperspb.Int64Value `protobuf:"bytes,32,opt,name=open_inbound_conns,json=openInboundConns,proto3" json:"open_inbound_conns,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// True when vmmd could not read conntrack for this sample: open_conns is
+	// then 0 but not a real zero, and open_inbound_conns is unset. False on
+	// older nodes, whose open_conns keeps its old meaning.
+	OpenConnsUnavailable bool `protobuf:"varint,33,opt,name=open_conns_unavailable,json=openConnsUnavailable,proto3" json:"open_conns_unavailable,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InstanceStats) Reset() {
@@ -5918,6 +5922,13 @@ func (x *InstanceStats) GetOpenInboundConns() *wrapperspb.Int64Value {
 		return x.OpenInboundConns
 	}
 	return nil
+}
+
+func (x *InstanceStats) GetOpenConnsUnavailable() bool {
+	if x != nil {
+		return x.OpenConnsUnavailable
+	}
+	return false
 }
 
 type HTTPAdmissionEnforcement struct {
@@ -26839,7 +26850,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\tinstances\x18\x04 \x03(\v2\".onebox.faas.vmmd.v1.InstanceStatsR\tinstances\x12`\n" +
 	"\x1einstance_bridge_resident_bytes\x18\x05 \x01(\v2\x1b.google.protobuf.Int64ValueR\x1binstanceBridgeResidentBytes\x12`\n" +
 	"\x1etenant_cpu_pressure_some_avg10\x18\x06 \x01(\v2\x1c.google.protobuf.DoubleValueR\x1atenantCpuPressureSomeAvg10\x12O\n" +
-	"\x15host_cpu_busy_percent\x18\a \x01(\v2\x1c.google.protobuf.DoubleValueR\x12hostCpuBusyPercent\"\xd5\x10\n" +
+	"\x15host_cpu_busy_percent\x18\a \x01(\v2\x1c.google.protobuf.DoubleValueR\x12hostCpuBusyPercent\"\x8b\x11\n" +
 	"\rInstanceStats\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1b\n" +
 	"\tlease_uid\x18\x02 \x01(\x05R\bleaseUid\x12\x17\n" +
@@ -26877,7 +26888,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x1ahttp_admission_enforcement\x18\x1d \x01(\v2-.onebox.faas.vmmd.v1.HTTPAdmissionEnforcementR\x18httpAdmissionEnforcement\x12*\n" +
 	"\x11idle_ladder_level\x18\x1e \x01(\x05R\x0fidleLadderLevel\x12G\n" +
 	"\x11internal_tx_bytes\x18\x1f \x01(\v2\x1b.google.protobuf.Int64ValueR\x0finternalTxBytes\x12I\n" +
-	"\x12open_inbound_conns\x18  \x01(\v2\x1b.google.protobuf.Int64ValueR\x10openInboundConns\"\xb6\x01\n" +
+	"\x12open_inbound_conns\x18  \x01(\v2\x1b.google.protobuf.Int64ValueR\x10openInboundConns\x124\n" +
+	"\x16open_conns_unavailable\x18! \x01(\bR\x14openConnsUnavailable\"\xb6\x01\n" +
 	"\x18HTTPAdmissionEnforcement\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x1a\n" +
