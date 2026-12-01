@@ -1,0 +1,207 @@
+package vmmdgrpc
+
+// Browser session recordings (ADR-20261201081510): a session whose start
+// carries recording turns the guest's recorder on before booted, and vmmd
+// uploads its closed segments while the session runs and once more at
+// close. Each segment is reserved by agentd (a browser_recording persist
+// carrying the segment), archived from the guest's recording area into the
+// sandbox store unsealed, recorded, and then acknowledged so the guest
+// frees it.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+const (
+	persistKindBrowserRecording = "browser_recording"
+	// browserRecordingUploadEvery is how often closed segments go up while
+	// the session runs; the recorder closes one every
+	// SandboxBrowserRecordingSegmentSec.
+	browserRecordingUploadEvery = 15 * time.Second
+	// browserRecordingCommandOutput bounds recording-take's list of closed
+	// segments (about 120 bytes each).
+	browserRecordingCommandOutput  = 256 << 10
+	browserRecordingCommandTimeout = 30 * time.Second
+	// browserRecordingCloseTimeout bounds the last upload at close.
+	browserRecordingCloseTimeout = 2 * time.Minute
+)
+
+// recordingSegmentMeta is one closed segment, as recording-take prints it.
+type recordingSegmentMeta struct {
+	N         int   `json:"n"`
+	StartMS   int64 `json:"start_ms"`
+	EndMS     int64 `json:"end_ms"`
+	Frames    int   `json:"frames"`
+	Bytes     int64 `json:"bytes"`
+	Truncated bool  `json:"truncated"`
+}
+
+// recordingTake is recording-take's output.
+type recordingTake struct {
+	Recording bool                   `json:"recording"`
+	Segments  []recordingSegmentMeta `json:"segments"`
+}
+
+// recordOnArgs is the record-on command for a start's recording.
+func recordOnArgs(r *vmmdpb.RunSandboxRecording) []string {
+	argv := []string{sandboxBrowserCmd, "record-on", "--max-bytes", strconv.FormatInt(max(0, r.GetMaxBytes()), 10),
+		"--fps", strconv.Itoa(api.SandboxBrowserRecordingFPS), "--segment-sec", strconv.Itoa(api.SandboxBrowserRecordingSegmentSec)}
+	if n := r.GetFirstSegment(); n > 1 {
+		argv = append(argv, "--first-segment", strconv.Itoa(int(n)))
+	}
+	if ms := r.GetOffsetMs(); ms > 0 {
+		argv = append(argv, "--offset-ms", strconv.FormatInt(ms, 10))
+	}
+	return argv
+}
+
+// startBrowserRecording turns the guest's recorder on. Its problem fails
+// the session's start: a session asked to record never runs unrecorded. A
+// session restored from a capture keeps the recording its guest has.
+func (s *Server) startBrowserRecording(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, r *vmmdpb.RunSandboxRecording) *api.Problem {
+	unavailable := func(detail string) *api.Problem {
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxUnsupported, "Browser recording unavailable", detail)
+	}
+	if s.sandboxStorage == nil || runner == nil || !wake.Browser {
+		return unavailable("this node cannot record browser sessions")
+	}
+	s.beginActivity(wake.Instance)
+	defer s.endActivity(wake.Instance)
+	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
+		return unavailable("the session's VM is not running")
+	}
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, recordOnArgs(r), browserRecordingCommandTimeout, browserProfileCommandOutput)
+	if err != nil || res.ExitCode != 0 {
+		s.log.Warn("sandbox: browser recording start failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err,
+			"output", string(res.Output))
+		return unavailable("the browser recorder did not start; this session's VM image may be too old to record, start a new session")
+	}
+	return nil
+}
+
+// uploadRecording uploads the guest's closed segments; final first closes
+// the open one. A segment that fails stays in the guest for the next
+// upload; one agentd refuses (the account's quota is full, the recording
+// is being deleted) is dropped, since the guest keeps it in memory.
+func (s *Server) uploadRecording(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity, final bool) error {
+	act.recordingMu.Lock()
+	defer act.recordingMu.Unlock()
+	s.beginActivity(wake.Instance)
+	defer s.endActivity(wake.Instance)
+	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
+		return fmt.Errorf("prepare guest: %w", err)
+	}
+	argv := []string{sandboxBrowserCmd, "recording-take"}
+	if final {
+		argv = append(argv, "--final")
+	}
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, browserRecordingCommandTimeout, browserRecordingCommandOutput)
+	if err != nil || res.ExitCode != 0 {
+		return fmt.Errorf("recording-take: exit %d: %w", res.ExitCode, err)
+	}
+	var take recordingTake
+	if err := json.Unmarshal(res.Output, &take); err != nil {
+		return fmt.Errorf("read recording-take: %w", err)
+	}
+	var done []string
+	var firstErr error
+	for _, seg := range take.Segments {
+		stored, err := s.uploadRecordingSegment(ctx, wake, act, seg)
+		if stored {
+			done = append(done, strconv.Itoa(seg.N))
+		}
+		if err != nil {
+			firstErr = err
+			break
+		}
+	}
+	if len(done) > 0 {
+		ack := append([]string{sandboxBrowserCmd, "recording-ack"}, done...)
+		if res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, ack, browserRecordingCommandTimeout,
+			browserProfileCommandOutput); err != nil || res.ExitCode != 0 {
+			s.log.Warn("sandbox: recording-ack failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err)
+		}
+	}
+	return firstErr
+}
+
+// uploadRecordingSegment stores one segment. stored reports whether the
+// guest may free it: it was recorded, or agentd refused it for good.
+func (s *Server) uploadRecordingSegment(ctx context.Context, wake fcvm.SandboxWakeRequest, act *sandboxActivity, seg recordingSegmentMeta) (bool, error) {
+	if seg.N < 1 || seg.N > 999_999 || seg.Bytes < 0 {
+		return true, nil
+	}
+	requestID := uuid.NewString()
+	msg, err := act.exchange(ctx, requestID, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistRequested{
+		PersistRequested: &vmmdpb.RunSandboxPersistRequested{RequestId: requestID, Kind: persistKindBrowserRecording,
+			Segment: &vmmdpb.RunSandboxRecordingSegment{N: int32(seg.N), StartMs: seg.StartMS, EndMs: seg.EndMS, Frames: int32(seg.Frames), //nolint:gosec // G115: bounded above.
+				Bytes: seg.Bytes, Truncated: seg.Truncated}}}}, sandboxGrantTimeout)
+	if err != nil {
+		return false, sandboxExchangeStatus(err)
+	}
+	grant, err := checkPersistGrant(msg, requestID)
+	if err != nil {
+		if st, ok := status.FromError(err); ok && st.Code() != codes.Internal && st.Code() != codes.Unavailable {
+			s.log.Warn("sandbox: recording segment refused; dropped", "instance", wake.Instance, "segment", seg.N, "err", err)
+			return true, nil
+		}
+		return false, err
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserRecording,
+		Path: fmt.Sprintf("segments/%06d", seg.N), MaxBytes: grant.GetMaxBytes()}
+	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	if err != nil {
+		s.persistFailed(ctx, act, grant)
+		return false, err
+	}
+	if err := s.persistRecord(ctx, act, grant, result); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// watchRecording uploads closed segments every browserRecordingUploadEvery
+// while the session runs. It never wakes a quiet-paused VM, nor runs
+// during a pause or close; the close uploads the rest.
+func (s *Server) watchRecording(ctx context.Context, wake fcvm.SandboxWakeRequest, act *sandboxActivity) {
+	tick := time.NewTicker(browserRecordingUploadEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-act.done:
+			return
+		case <-tick.C:
+		}
+		if act.closing.Load() || act.gone.Load() {
+			continue
+		}
+		if q, ok := s.vmm.(quietReporter); ok && q.QuietPauseReport(wake.Instance).Paused {
+			continue
+		}
+		if !act.tryBegin() {
+			continue
+		}
+		upCtx, cancel := context.WithTimeout(ctx, browserRecordingCloseTimeout)
+		if err := act.uploadRecording(upCtx, false); err != nil {
+			s.log.Warn("sandbox: browser recording upload failed", "instance", wake.Instance, "err", err)
+		}
+		cancel()
+		act.end(time.Now())
+	}
+}

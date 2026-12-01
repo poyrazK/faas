@@ -41,7 +41,7 @@ The live view (ADR-20261128180713 §1) already turns the active tab into a strea
 - **Upload.** vmmd takes closed segments every 15 s while the VM runs (it never wakes a frozen one) and all of them when the session closes, with an archive op on a new area `browser_recording` (a guest older than this ADR refuses the field, see #8322). Each upload reserves through agentd on the session's `RunSandbox` stream (`persist_requested` → `persist_grant`, kind `browser_recording`) and is written to `agents/browser-recordings/<account>/<session>/<segment>.seg`. A failed upload keeps the segment in the guest for the next pass; segments still in the guest when the VM is lost are lost.
 - **Size cap.** A recording stops writing frames at `SandboxBrowserRecordingMaxMB`; the timeline gets `truncated` and keeps recording events, so a customer still sees what happened after the cap.
 - **Retention.** A recording is kept `SandboxBrowserRecordingRetentionDays` after its session ends, then deleted by agentd's sweep. `DELETE …/recording` deletes it earlier. A plan downgrade keeps existing recordings for their original retention.
-- **Billing.** Stored recording bytes are metered hourly in `sandbox_storage_hours.browser_recording_bytes`, recorded by agentd's sweep, shown by `GET /v1/sandbox-storage` and counted in its GB-hours, billed per GB-month at the stored-bytes price (still open, ADR-20261122132055 §6); until then metered, not billed. Recordings do not count toward `SandboxSnapshotBytesPerAccount` (they are not restorable state); `SandboxBrowserRecordingBytesPerAccount` caps them per account, and a recording that would pass it starts `truncated`.
+- **Billing.** Stored recording bytes are metered hourly in `sandbox_storage_hours.browser_recording_bytes`, recorded by agentd's sweep, shown by `GET /v1/sandbox-storage` and counted in its GB-hours, billed per GB-month at the stored-bytes price (still open, ADR-20261122132055 §6); until then metered, not billed. Recordings do not count toward `SandboxSnapshotBytesPerAccount` (they are not restorable state); `SandboxBrowserRecordingGBPerAccount` caps them per account: a segment past it is refused and dropped (frames lost, the session runs on), while a recording past its own `SandboxBrowserRecordingMaxMB` is `truncated` and keeps its action log.
 
 ### 5. Reading and replay
 
@@ -58,7 +58,7 @@ The live view (ADR-20261128180713 §1) already turns the active tab into a strea
 |---|---:|---:|---:|---:|
 | `SandboxBrowserRecordingMaxMB` (per recording) | 0 | 100 | 250 | 500 |
 | `SandboxBrowserRecordingRetentionDays` | — | 7 | 30 | 90 |
-| `SandboxBrowserRecordingBytesPerAccount` (GB) | 0 | 5 | 50 | 200 |
+| `SandboxBrowserRecordingGBPerAccount` (GB) | 0 | 5 | 50 | 200 |
 | `SandboxBrowserRecordingFPS` | — | 2 | 2 | 2 |
 | `SandboxBrowserRecordingSegmentSec` | — | 10 | 10 | 10 |
 

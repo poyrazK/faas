@@ -254,3 +254,107 @@ test('the live view takes only gateway connections', () => {
   assert.equal(liveMode({ 'gregale-preview-mode': 'control' }), 'control');
   assert.equal(liveMode({ 'gregale-preview-mode': 'CONTROL' }), 'view');
 });
+
+// Session recording (ADR-20261201081510).
+const rec = await import('./gregale-browser.mjs');
+const { readFileSync: readRec, existsSync: existsRec } = await import('node:fs');
+const jpeg = (s) => Buffer.from(s).toString('base64');
+
+test('record-on flags are bounded', () => {
+  assert.deepEqual(rec.recordArgs(['--max-mb', '250', '--fps', '2', '--segment-sec', '10']), { maxMB: 250, fps: 2, segmentSec: 10,
+    firstSegment: 1, offsetMs: 0 });
+  assert.equal(rec.recordArgs(['--max-bytes', '0']).maxBytes, 0);
+  assert.throws(() => rec.recordArgs(['--first-segment', '0']), /--first-segment/);
+  assert.throws(() => rec.recordArgs(['--fps', '0']), /--fps needs an integer 1-10/);
+  assert.throws(() => rec.recordArgs(['--max-mb', '1.5']), /--max-mb/);
+  assert.throws(() => rec.recordArgs(['--loud', '1']), /unknown flag/);
+});
+
+test('record-on writes its config once and needs the area', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  const first = rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 1000);
+  const again = rec.recordOn({ maxMB: 9, fps: 5, segmentSec: 30 }, area, 5000);
+  assert.deepEqual(again, first);
+  assert.equal(first.started_at, 1000);
+  assert.throws(() => rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, join(area, 'missing')), /no browser recording area/);
+});
+
+test('record-on continues a recording a new VM boots into', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 100_000;
+  rec.recordOn({ maxBytes: 0, fps: 2, segmentSec: 10, firstSegment: 7, offsetMs: 60_000 }, area, now);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(r.t(), 60_000, 'the clock continues');
+  assert.equal(r.frame(jpeg('a')), false, 'no bytes left: the action log only');
+  assert.equal(r.truncated, true);
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, now);
+  now += 10_000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area).map((s) => [s.n, s.start_ms, s.frames, s.truncated]), [[7, 60_000, 0, true]]);
+});
+
+test('the recorder keeps distinct frames at its rate, pauses for a person and truncates at its size', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  let human = false;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => human });
+  assert.equal(r.frame(jpeg('a')), true);
+  now = 100;
+  assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  now = 600;
+  assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
+  assert.equal(r.frame(jpeg('c')), true);
+  human = true;
+  now = 1200;
+  assert.equal(r.frame(jpeg('d')), false, 'a person holds control');
+  human = false;
+  now = 1800;
+  assert.equal(r.frame(jpeg('e')), true);
+  r.cfg.max_bytes = r.bytes + 1;
+  now = 2400;
+  assert.equal(r.frame(jpeg('ff')), false, 'past the size');
+  assert.equal(r.truncated, true);
+  const types = readRec(join(area, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(types, ['paused', 'resumed', 'truncated']);
+  assert.equal(readdirSync(join(area, 'current')).length, 3);
+});
+
+test('segments close on age, carry the events, and are taken and acknowledged', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  r.frame(jpeg('a'));
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, 500);
+  now = 5000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area), [], 'not old enough');
+  now = 10_000;
+  r.tick();
+  const [seg] = rec.closedSegments(area);
+  assert.equal(seg.n, 1);
+  assert.equal(seg.frames, 1);
+  assert.equal(seg.end_ms, 10_000);
+  assert.match(readRec(join(area, 'segments', '000001', 'events.jsonl'), 'utf8'), /"t":500,"type":"navigate"/);
+  now = 25_000;
+  r.tick();
+  assert.equal(rec.closedSegments(area).length, 1, 'an empty segment is not closed');
+  writeFileSync(join(area, 'flush'), '');
+  r.frame(jpeg('b'));
+  r.tick();
+  assert.equal(existsRec(join(area, 'flush')), false);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [1, 2]);
+  const restarted = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(restarted.next, 3, 'a restored recorder keeps numbering');
+  rec.recordingAck(['1'], area);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [2]);
+  assert.throws(() => rec.recordingAck(['x1'], area), /segment numbers/);
+});
+
+test('an action carries its seq to the timeline', () => {
+  assert.equal(rec.actArgs(['snapshot', '--seq', '7']).seq, 7);
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  rec.recordEvent('action', { seq: 1 }, area, 0);
+  assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
+});

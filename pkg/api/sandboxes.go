@@ -510,6 +510,9 @@ type SandboxStorageHour struct {
 	VolumeBytes    int64     `json:"volume_bytes"`
 	// BrowserProfileBytes: saved browser profiles (ADR-20261128180713 §2).
 	BrowserProfileBytes int64 `json:"browser_profile_bytes,omitempty"`
+	// BrowserRecordingBytes: stored browser recordings
+	// (ADR-20261201081510 §4).
+	BrowserRecordingBytes int64 `json:"browser_recording_bytes,omitempty"`
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a

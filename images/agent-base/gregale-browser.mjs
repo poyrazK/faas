@@ -26,6 +26,12 @@
 //                                            in the profile area's load/
 //   gregale-browser profile-handback         print and clear whether a person
 //                                            handed back control since
+//   gregale-browser record-on [--max-mb N] [--fps N] [--segment-sec N]
+//                                            turn on the session recording
+//                                            (ADR-20261201081510 §1)
+//   gregale-browser recording-take [--final] print closed segments for vmmd;
+//                                            --final closes the open one
+//   gregale-browser recording-ack N...       remove segments vmmd stored
 //   gregale-browser --prewarm                start Chromium, wait for it,
 //                                            stop it and delete its profile
 //                                            (a warm snapshot's capture,
@@ -52,7 +58,7 @@
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
-import { accessSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -257,6 +263,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
   if (live.viewers > 0) {
     liveServer(LIVE_PORT, live);
   }
+  recordLoop();
   console.log(`gregale-browser: CDP at http://127.0.0.1:${RELAY_PORT}`);
 }
 
@@ -526,6 +533,9 @@ export function actArgs(argv) {
       out.ms = value;
     } else if (flag === '--tab') {
       out.tab = value;
+    } else if (flag === '--seq') {
+      // The action's number, for the session recording's timeline only.
+      out.seq = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
@@ -1588,8 +1598,11 @@ open();status();
 async function actMain(argv) {
   let timer;
   let code = 0;
+  let began = false;
+  let seq;
   try {
     const args = actArgs(argv);
+    seq = args.seq;
     if (!(await waitFor(CDP_PORT, 2))) {
       throw new Error('the session browser is not running');
     }
@@ -1600,6 +1613,8 @@ async function actMain(argv) {
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
     });
+    recordEvent('action', { seq: args.seq, kind: args.kind });
+    began = true;
     const page = await Promise.race([actOn(CDP_PORT, args), late]);
     process.stdout.write(JSON.stringify(page) + '\n');
   } catch (err) {
@@ -1608,7 +1623,349 @@ async function actMain(argv) {
   } finally {
     clearTimeout(timer);
   }
+  if (began) {
+    recordEvent('action_end', { seq: seq, exit_code: code });
+  }
   process.exit(code);
+}
+
+// --- Session recording (ADR-20261201081510) ---------------------------------
+//
+// The recording area holds:
+//   config.json        what record-on asked for; its presence turns recording on
+//   state.json         the next segment number, bytes written, truncated
+//   events.jsonl       timeline lines not yet in a segment (act appends too)
+//   current/           the open segment's frames, <ms>.jpg
+//   segments/NNNNNN/   closed segments: frames, events.jsonl, meta.json
+//   flush              recording-take --final asks for the open segment
+// vmmd archives a closed segment (sandboxproto.AreaBrowserRecording) and
+// then removes it with recording-ack.
+
+export const RECORDING_SEGMENT_MAX_BYTES = 4 << 20;
+
+// recordingArea is where a recording's segments are written.
+export function recordingArea() {
+  return process.env.GREGALE_BROWSER_RECORDING_AREA || '/run/faas/browser-recording';
+}
+
+// recordArgs reads record-on's flags: --max-mb N, --fps N, --segment-sec N.
+export function recordArgs(argv) {
+  const out = { maxMB: 100, fps: 2, segmentSec: 10, firstSegment: 1, offsetMs: 0 };
+  // --max-bytes (what the recording may still store; 0 keeps the action
+  // log only) wins over --max-mb. A session that boots a new VM into a
+  // recording it already has continues it: --first-segment numbers its next
+  // segment and --offset-ms continues its clock.
+  const bounds = { '--max-mb': [1, 4096, 'maxMB'], '--max-bytes': [0, 4096 * 1024 * 1024, 'maxBytes'], '--fps': [1, 10, 'fps'],
+    '--segment-sec': [1, 60, 'segmentSec'], '--first-segment': [1, 999_999, 'firstSegment'],
+    '--offset-ms': [0, 3650 * 86_400_000, 'offsetMs'] };
+  for (let i = 0; i < argv.length; i += 2) {
+    const b = bounds[argv[i]];
+    if (!b) {
+      throw new Error(`gregale-browser record-on: unknown flag ${argv[i]}`);
+    }
+    const n = Number(argv[i + 1]);
+    if (!Number.isInteger(n) || n < b[0] || n > b[1]) {
+      throw new Error(`gregale-browser record-on: ${argv[i]} needs an integer ${b[0]}-${b[1]}`);
+    }
+    out[b[2]] = n;
+  }
+  return out;
+}
+
+// segmentName is a segment's directory name: its number, six digits.
+export function segmentName(n) {
+  return String(n).padStart(6, '0');
+}
+
+function readJSON(path, fallback) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSONAtomic(path, v) {
+  const tmp = `${path}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+// recordOn turns recording on: it writes config.json once, so a session
+// restored from a capture keeps its recording's clock and settings.
+export function recordOn(opts, area = recordingArea(), now = Date.now()) {
+  if (!existsSync(area)) {
+    throw new Error('this guest has no browser recording area');
+  }
+  const path = join(area, 'config.json');
+  const have = readJSON(path, null);
+  if (have) {
+    return have;
+  }
+  const maxBytes = opts.maxBytes ?? opts.maxMB * 1024 * 1024;
+  const cfg = { max_bytes: maxBytes, fps: opts.fps, segment_ms: opts.segmentSec * 1000, started_at: now - (opts.offsetMs || 0) };
+  writeJSONAtomic(join(area, 'state.json'), { next: opts.firstSegment || 1, bytes: 0, truncated: maxBytes === 0 });
+  writeJSONAtomic(path, cfg);
+  return cfg;
+}
+
+// recordingConfig reads config.json, or null while recording is off.
+export function recordingConfig(area = recordingArea()) {
+  const c = readJSON(join(area, 'config.json'), null);
+  if (!c || !Number.isInteger(c.started_at) || !(c.max_bytes >= 0) || !(c.fps > 0) || !(c.segment_ms > 0)) {
+    return null;
+  }
+  return c;
+}
+
+// recordEvent appends one timeline line, stamped with milliseconds since
+// the recording started. It does nothing while recording is off; a failure
+// to write loses the line, never the action.
+export function recordEvent(type, fields = {}, area = recordingArea(), now = Date.now()) {
+  const cfg = recordingConfig(area);
+  if (!cfg) {
+    return;
+  }
+  try {
+    appendFileSync(join(area, 'events.jsonl'), JSON.stringify({ t: Math.max(0, now - cfg.started_at), type, ...fields }) + '\n', { mode: 0o600 });
+  } catch {
+    // The timeline is best effort.
+  }
+}
+
+// Recorder writes a recording's frames and closes its segments. Its clock
+// and control check are injected so tests drive it.
+export class Recorder {
+  constructor(area = recordingArea(), { now = Date.now, humanControl = () => heldControl() } = {}) {
+    this.area = area;
+    this.now = now;
+    this.humanControl = humanControl;
+    this.cfg = recordingConfig(area);
+    const s = readJSON(join(area, 'state.json'), {});
+    this.next = Number.isInteger(s.next) && s.next > 0 ? s.next : 1;
+    this.bytes = Number.isInteger(s.bytes) && s.bytes >= 0 ? s.bytes : 0;
+    this.truncated = s.truncated === true;
+    this.paused = false;
+    this.lastFrameAt = -Infinity;
+    this.lastHash = '';
+    this.openedAt = this.cfg ? this.t() : 0;
+    this.openBytes = 0;
+    this.openFrames = 0;
+    mkdirSync(join(area, 'current'), { recursive: true, mode: 0o700 });
+    mkdirSync(join(area, 'segments'), { recursive: true, mode: 0o700 });
+  }
+
+  t() {
+    return Math.max(0, this.now() - this.cfg.started_at);
+  }
+
+  saveState() {
+    writeJSONAtomic(join(this.area, 'state.json'), { next: this.next, bytes: this.bytes, truncated: this.truncated });
+  }
+
+  // frame writes one screencast frame (base64 JPEG) unless a person holds
+  // control, the recording is past its size, it comes sooner than fps
+  // allows, or it repeats the last frame. It reports whether it was kept.
+  frame(data) {
+    const t = this.t();
+    if (this.humanControl()) {
+      if (!this.paused) {
+        this.paused = true;
+        recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
+      }
+      return false;
+    }
+    if (this.paused) {
+      this.paused = false;
+      recordEvent('resumed', {}, this.area, this.now());
+    }
+    if (this.truncated || t - this.lastFrameAt < 1000 / this.cfg.fps) {
+      return false;
+    }
+    const hash = createHash('sha256').update(data).digest('hex');
+    if (hash === this.lastHash) {
+      return false;
+    }
+    const body = Buffer.from(data, 'base64');
+    if (this.bytes + body.length > this.cfg.max_bytes) {
+      this.truncated = true;
+      this.saveState();
+      recordEvent('truncated', { reason: 'max_bytes', bytes: this.bytes }, this.area, this.now());
+      return false;
+    }
+    writeFileSync(join(this.area, 'current', `${String(t).padStart(10, '0')}.jpg`), body, { mode: 0o600 });
+    this.lastFrameAt = t;
+    this.lastHash = hash;
+    this.bytes += body.length;
+    this.openBytes += body.length;
+    this.openFrames++;
+    return true;
+  }
+
+  // tick closes the open segment when it is old or large enough, or when
+  // recording-take --final asked (the flush file); a segment with neither
+  // frames nor events is not closed.
+  tick() {
+    const flush = existsSync(join(this.area, 'flush'));
+    const t = this.t();
+    if (flush || t - this.openedAt >= this.cfg.segment_ms || this.openBytes >= RECORDING_SEGMENT_MAX_BYTES) {
+      this.close(t);
+    }
+    if (flush) {
+      rmSync(join(this.area, 'flush'), { force: true });
+    }
+  }
+
+  close(t = this.t()) {
+    const events = join(this.area, 'events.jsonl');
+    const hasEvents = existsSync(events) && statSync(events).size > 0;
+    if (this.openFrames === 0 && !hasEvents) {
+      this.openedAt = t;
+      return null;
+    }
+    const n = this.next;
+    const dir = join(this.area, 'segments', segmentName(n));
+    renameSync(join(this.area, 'current'), dir);
+    if (hasEvents) {
+      renameSync(events, join(dir, 'events.jsonl'));
+    }
+    const meta = { n, start_ms: this.openedAt, end_ms: t, frames: this.openFrames, bytes: this.openBytes, truncated: this.truncated };
+    writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta), { mode: 0o600 });
+    mkdirSync(join(this.area, 'current'), { recursive: true, mode: 0o700 });
+    this.next = n + 1;
+    this.openedAt = t;
+    this.openBytes = 0;
+    this.openFrames = 0;
+    this.saveState();
+    return meta;
+  }
+}
+
+// closedSegments lists the closed segments' meta, oldest first.
+export function closedSegments(area = recordingArea()) {
+  let names = [];
+  try {
+    names = readdirSync(join(area, 'segments')).filter((n) => /^\d{6}$/.test(n)).sort();
+  } catch {
+    return [];
+  }
+  return names.map((n) => readJSON(join(area, 'segments', n, 'meta.json'), null)).filter((m) => m && Number.isInteger(m.n));
+}
+
+// recordingTake prints the closed segments for vmmd to archive. With
+// --final it first asks the recorder to close the open segment and waits
+// for it, up to waitMs.
+async function recordingTake(argv, area = recordingArea(), waitMs = 5000) {
+  const cfg = recordingConfig(area);
+  if (!cfg) {
+    console.log(JSON.stringify({ recording: false, segments: [] }));
+    return;
+  }
+  if (argv.includes('--final')) {
+    writeFileSync(join(area, 'flush'), '', { mode: 0o600 });
+    const until = Date.now() + waitMs;
+    while (existsSync(join(area, 'flush')) && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  const s = readJSON(join(area, 'state.json'), {});
+  console.log(JSON.stringify({ recording: true, started_at: cfg.started_at, bytes: s.bytes || 0, truncated: s.truncated === true,
+    segments: closedSegments(area) }));
+}
+
+// recordingAck removes segments vmmd has stored.
+export function recordingAck(argv, area = recordingArea()) {
+  for (const raw of argv) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 999_999) {
+      throw new Error('gregale-browser recording-ack: segment numbers are integers 1-999999');
+    }
+    rmSync(join(area, 'segments', segmentName(n)), { recursive: true, force: true });
+  }
+}
+
+// recordLoop runs in the browser's own process: once record-on wrote
+// config.json it keeps a screencast on the active tab, writes frames,
+// records navigations and tab changes, and closes segments.
+function recordLoop(area = recordingArea()) {
+  let rec = null;
+  let cast = null;
+  let tabsSeen = '';
+  const stopCast = () => {
+    if (cast) {
+      cast.ws.close();
+      cast = null;
+    }
+  };
+  const step = async () => {
+    if (!rec) {
+      if (!recordingConfig(area)) {
+        return;
+      }
+      rec = new Recorder(area);
+      recordEvent('started', {}, area);
+    }
+    rec.tick();
+    let synced;
+    try {
+      synced = await syncTabs(CDP_PORT);
+    } catch {
+      return;
+    }
+    const tabs = tabsView(synced.state, synced.pages);
+    const key = JSON.stringify(tabs.map((t) => [t.tab, t.active]));
+    if (key !== tabsSeen) {
+      tabsSeen = key;
+      recordEvent('tabs', { tabs: tabs.map((t) => ({ tab: t.tab, url: t.url, active: t.active })) }, area);
+    }
+    const active = synced.pages.find((p) => p.id === synced.state.active);
+    if (!active || (cast && cast.target === active.id)) {
+      return;
+    }
+    stopCast();
+    const ws = await connect(active).catch(() => null);
+    if (!ws) {
+      return;
+    }
+    const cdp = cdpSession(ws);
+    const mine = { target: active.id, ws };
+    cast = mine;
+    cdp.on('Page.screencastFrame', (p) => {
+      // Acknowledging after a frame interval is how Chromium is kept from
+      // encoding frames the recorder would drop.
+      setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {}), 1000 / rec.cfg.fps);
+      if (cast === mine) {
+        try {
+          rec.frame(p.data);
+        } catch {
+          // A full area loses frames, never the browser.
+        }
+      }
+    });
+    cdp.on('Page.frameNavigated', (p) => {
+      if (cast === mine && p.frame && !p.frame.parentId) {
+        recordEvent('navigate', { url: String(p.frame.url || '').slice(0, 2048) }, area);
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (cast === mine) {
+        cast = null;
+      }
+    });
+    await cdp.send('Page.enable').catch(() => {});
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }).catch(() => {});
+  };
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    step().catch(() => {}).finally(() => {
+      busy = false;
+    });
+  }, 1000);
+  timer.unref();
 }
 
 // PROFILE_SKIP are what a saved profile leaves out (ADR-20261128180713 §2):
@@ -1799,6 +2156,18 @@ async function main(argv) {
   }
   if (argv[0] === 'profile-handback') {
     profileHandback();
+    return;
+  }
+  if (argv[0] === 'record-on') {
+    console.log(JSON.stringify(recordOn(recordArgs(argv.slice(1)))));
+    return;
+  }
+  if (argv[0] === 'recording-take') {
+    await recordingTake(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'recording-ack') {
+    recordingAck(argv.slice(1));
     return;
   }
   const dash = argv.indexOf('--');
