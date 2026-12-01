@@ -5,6 +5,7 @@ import httpx
 from faas_sdk import (
     GREGALE_ASYNC_HOP_HEADER,
     GregaleReleaseMiddleware,
+    GregaleReleaseTransport,
     current_gregale_async_hop,
     with_gregale_request_context,
 )
@@ -66,3 +67,17 @@ def test_async_transport_and_asgi_middleware_forward_the_hop():
     asyncio.run(run())
     assert sorted(seen, key=str) == ["4", None]
     assert current_gregale_async_hop() is None
+
+
+def test_managed_service_calls_forward_the_hop_and_external_calls_do_not():
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, request.headers.get(GREGALE_ASYNC_HOP_HEADER)))
+        return httpx.Response(202)
+
+    client = httpx.Client(transport=GregaleReleaseTransport(httpx.MockTransport(handler)))
+    with with_gregale_request_context({GREGALE_ASYNC_HOP_HEADER: "7"}):
+        client.post("http://mailer.internal:10081/", json={}, headers={"X-Gregale-Invoke": "async"})
+        client.post("https://payments.example.test/", json={})
+    assert seen == [("mailer.internal", "7"), ("payments.example.test", None)]

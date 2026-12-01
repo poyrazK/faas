@@ -602,15 +602,16 @@ later steps would read it.
 
 Every async delivery carries `X-Gregale-Async-Hop`: how many async enqueues
 led to it. Work enqueued from outside a delivery (the CLI, a cron, a public
-async route) is hop 1. When a handler sends to a queue, publishes an event or
-calls `invoke/async` and forwards the header of the delivery it is handling,
-the new work is one hop further. A delivery past hop 16 is not run. It moves
+async route) is hop 1. When a handler sends to a queue, publishes an event,
+calls `invoke/async` or `send()`s to a function, the new work is one hop past
+the delivery it is handling. A delivery past hop 16 is not run. It moves
 to the dead-letter queue with an error that starts `async_loop_detected`, so a
 function that `send()`s to itself, or that publishes the event it handles,
 stops after 16 turns instead of running and billing until a plan limit stops
 it.
 
-- Forward the header on calls you make from a handler:
+- The Node and Python SDKs forward the hop for you on the calls a handler
+  makes. Without the SDK, forward the header yourself:
   `X-Gregale-Async-Hop: <the value your handler received>`. A call that does
   not forward it starts again at hop 1, so the guard cannot see the loop.
 - Gregale drops the header from public requests, so a caller cannot set it.

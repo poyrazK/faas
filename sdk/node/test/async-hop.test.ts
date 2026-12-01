@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createHttpTransport } from '../src/http-transport.js';
-import { currentGregaleAsyncHop, GREGALE_ASYNC_HOP_HEADER, withGregaleRequestContext } from '../src/index.js';
+import { createGregaleFetch, currentGregaleAsyncHop, GREGALE_ASYNC_HOP_HEADER, withGregaleRequestContext } from '../src/index.js';
 
 function recordingTransport() {
   const seen: Array<string | null> = [];
@@ -43,4 +43,18 @@ test('an invalid inbound hop is not forwarded and concurrent handlers stay isola
     return currentGregaleAsyncHop();
   })));
   assert.deepEqual(hops, ['1', '2', '16']);
+});
+
+test('managed service calls forward the hop; external calls do not', async () => {
+  const seen: Array<[string, string | null]> = [];
+  const fetchImpl = createGregaleFetch(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    seen.push([new URL(url).hostname, new Headers(init?.headers).get(GREGALE_ASYNC_HOP_HEADER)]);
+    return new Response(null, { status: 202 });
+  });
+  await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: '7' }, async () => {
+    await fetchImpl('http://mailer.internal:10081/', { method: 'POST', headers: { 'X-Gregale-Invoke': 'async' }, body: '{}' });
+    await fetchImpl('https://payments.example.test/', { method: 'POST', body: '{}' });
+  });
+  assert.deepEqual(seen, [['mailer.internal', '7'], ['payments.example.test', null]]);
 });

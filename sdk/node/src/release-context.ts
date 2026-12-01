@@ -276,6 +276,10 @@ export function createGregaleFetch(
     // The time left bounds the call at the service proxy; it only shortens.
     const deadlineAt = deadlineAtContext.getStore();
     if (deadlineAt !== undefined) headers.set(GREGALE_DEADLINE_MS_HEADER, deadlineMsFor(deadlineAt, headers.get(GREGALE_DEADLINE_MS_HEADER)));
+    // A send() to another function is enqueued by the gateway, which counts
+    // it one hop past the delivery being handled. An explicit header wins.
+    const hop = currentGregaleAsyncHop();
+    if (hop && !headers.has(GREGALE_ASYNC_HOP_HEADER)) headers.set(GREGALE_ASYNC_HOP_HEADER, hop);
 
     const flagContext = options.flags?.propagationHeader();
     if (flagContext) {

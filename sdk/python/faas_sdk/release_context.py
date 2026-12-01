@@ -190,6 +190,12 @@ def _apply_release_context(request: httpx.Request) -> None:
     else:
         request.headers[GREGALE_RELEASE_HEADER] = release
 
+    # A send() to another function is enqueued by the gateway, which counts it
+    # one hop past the delivery being handled. An explicit header wins.
+    hop = current_gregale_async_hop()
+    if hop is not None and GREGALE_ASYNC_HOP_HEADER not in request.headers:
+        request.headers[GREGALE_ASYNC_HOP_HEADER] = hop
+
     deadline = current_gregale_request_deadline() or _clean_deadline(
         request.headers.get(GREGALE_REQUEST_DEADLINE_HEADER)
     )
