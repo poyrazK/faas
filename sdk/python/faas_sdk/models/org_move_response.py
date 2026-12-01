@@ -16,9 +16,8 @@ T = TypeVar("T", bound="OrgMoveResponse")
 
 @_attrs_define
 class OrgMoveResponse:
-    """A committed move, or what a dry run would move."""
+    """A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at."""
 
-    id: UUID
     kind: OrgMoveResponseKind
     name: str
     from_org: str
@@ -26,7 +25,8 @@ class OrgMoveResponse:
     app_ids: list[UUID]
     database_ids: list[UUID]
     """Managed PostgreSQL databases that moved with the apps."""
-    created_at: datetime.datetime
+    id: UUID | Unset = UNSET
+    created_at: datetime.datetime | Unset = UNSET
     apps: list[str] | Unset = UNSET
     """Slugs of the apps that moved, in `app_ids` order."""
     databases: list[str] | Unset = UNSET
@@ -36,8 +36,6 @@ class OrgMoveResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        id = str(self.id)
-
         kind: str = self.kind
 
         name = self.name
@@ -56,7 +54,13 @@ class OrgMoveResponse:
             database_ids_item = str(database_ids_item_data)
             database_ids.append(database_ids_item)
 
-        created_at = self.created_at.isoformat()
+        id: str | Unset = UNSET
+        if not isinstance(self.id, Unset):
+            id = str(self.id)
+
+        created_at: str | Unset = UNSET
+        if not isinstance(self.created_at, Unset):
+            created_at = self.created_at.isoformat()
 
         apps: list[str] | Unset = UNSET
         if not isinstance(self.apps, Unset):
@@ -72,16 +76,18 @@ class OrgMoveResponse:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "id": id,
                 "kind": kind,
                 "name": name,
                 "from_org": from_org,
                 "to_org": to_org,
                 "app_ids": app_ids,
                 "database_ids": database_ids,
-                "created_at": created_at,
             }
         )
+        if id is not UNSET:
+            field_dict["id"] = id
+        if created_at is not UNSET:
+            field_dict["created_at"] = created_at
         if apps is not UNSET:
             field_dict["apps"] = apps
         if databases is not UNSET:
@@ -94,8 +100,6 @@ class OrgMoveResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        id = UUID(d.pop("id"))
-
         kind = check_org_move_response_kind(d.pop("kind"))
 
         name = d.pop("name")
@@ -118,7 +122,19 @@ class OrgMoveResponse:
 
             database_ids.append(database_ids_item)
 
-        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+        _id = d.pop("id", UNSET)
+        id: UUID | Unset
+        if isinstance(_id, Unset):
+            id = UNSET
+        else:
+            id = UUID(_id)
+
+        _created_at = d.pop("created_at", UNSET)
+        created_at: datetime.datetime | Unset
+        if isinstance(_created_at, Unset):
+            created_at = UNSET
+        else:
+            created_at = datetime.datetime.fromisoformat(_created_at)
 
         apps = cast(list[str], d.pop("apps", UNSET))
 
@@ -127,13 +143,13 @@ class OrgMoveResponse:
         dry_run = d.pop("dry_run", UNSET)
 
         org_move_response = cls(
-            id=id,
             kind=kind,
             name=name,
             from_org=from_org,
             to_org=to_org,
             app_ids=app_ids,
             database_ids=database_ids,
+            id=id,
             created_at=created_at,
             apps=apps,
             databases=databases,

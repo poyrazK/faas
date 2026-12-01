@@ -62,6 +62,9 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 	if !m.orgResourceMoveSourceActiveLocked(req.FromOrgID) {
 		return OrgResourceMove{}, ErrOrgResourceMoveSourceUnavailable
 	}
+	if !m.orgResourceMoveActorAdministersLocked(req) {
+		return OrgResourceMove{}, ErrOrgResourceMoveNotAdmin
+	}
 	probe := App{OrgID: req.ToOrgID, AccountID: namespace}
 	limits, personal, err := m.resolveAppQuotaLocked(&probe, req.PersonalLimits)
 	if err != nil {
@@ -105,13 +108,14 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		return OrgResourceMove{}, err
 	}
 	move := OrgResourceMove{
-		ID: uuid.NewString(), Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID,
-		ToOrgID: req.ToOrgID, ActorAccountID: req.ActorAccountID, AppIDs: ids, CreatedAt: time.Now().UTC(),
+		Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID,
+		ToOrgID: req.ToOrgID, ActorAccountID: req.ActorAccountID, AppIDs: ids,
 		AppSlugs: slugs, DatabaseIDs: []string{}, DatabaseNames: []string{}, DryRun: req.DryRun,
 	}
 	if req.DryRun {
 		return move, nil
 	}
+	move.ID, move.CreatedAt = uuid.NewString(), time.Now().UTC()
 	if project != nil {
 		project.OrgID = req.ToOrgID
 		m.projects[project.ID] = *project
@@ -154,6 +158,20 @@ func (m *MemStore) orgResourceMoveSourceActiveLocked(orgID string) bool {
 	}
 	owner, ok := m.accounts[*from.PersonalOwnerAccountID]
 	return ok && owner.Status == AccountActive
+}
+
+// orgResourceMoveActorAdministersLocked mirrors checkOrgResourceMoveActorTx.
+func (m *MemStore) orgResourceMoveActorAdministersLocked(req OrgResourceMoveRequest) bool {
+	from := m.orgs[req.FromOrgID]
+	if from.Personal {
+		return from.PersonalOwnerAccountID != nil && *from.PersonalOwnerAccountID == req.ActorAccountID
+	}
+	for _, mem := range m.memberships {
+		if mem.OrgID == req.FromOrgID && mem.AccountID == req.ActorAccountID && mem.RemovedAt == nil {
+			return mem.Role == OrgRoleOwner || mem.Role == OrgRoleAdmin
+		}
+	}
+	return false
 }
 
 // orgResourceMoveBlockersLocked mirrors org_resource_move_blockers.

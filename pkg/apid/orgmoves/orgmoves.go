@@ -219,7 +219,7 @@ func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api
 	case errors.Is(err, state.ErrOrgResourceMoveSameOrg):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Already there",
 			fmt.Sprintf("%s %s is already in %s.", kind, name, target.Slug))
-	case errors.Is(err, state.ErrNotFound):
+	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrOrgResourceMoveNotAdmin):
 		return notFound(fmt.Sprintf("%s %s", kind, name))
 	case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot take apps",
@@ -266,6 +266,7 @@ var blockerLabels = map[string]string{
 	"database_org":      "managed PostgreSQL database held by another organization",
 	"shared_database":   "managed PostgreSQL database also bound to an app that is not moving",
 	"database_restore":  "managed PostgreSQL database restored from, or restored into, one that is not moving",
+	"database_export":   "export still running for managed PostgreSQL database",
 	"restore_drill":     "running restore drill on database",
 	"backup_bucket":     "backup schedule writing to a bucket that is not moving, for database",
 	"cache_grant":       "cache grant between a moving and a staying app:",

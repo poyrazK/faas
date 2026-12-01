@@ -3,10 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A committed move, or what a dry run would move.
+ * A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at.
  */
 export type OrgMoveResponse = {
-  id: string;
+  id?: string;
   kind: 'project' | 'app';
   name: string;
   from_org: string;
@@ -16,7 +16,7 @@ export type OrgMoveResponse = {
    * Managed PostgreSQL databases that moved with the apps.
    */
   database_ids: Array<string>;
-  created_at: string;
+  created_at?: string;
   /**
    * Slugs of the apps that moved, in `app_ids` order.
    */

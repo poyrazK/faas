@@ -58094,9 +58094,9 @@ components:
           type: boolean
           description: Run every check and list what would move without moving it.
     OrgMoveResponse:
-      description: A committed move, or what a dry run would move.
+      description: A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at.
       type: object
-      required: [id, kind, name, from_org, to_org, app_ids, database_ids, created_at]
+      required: [kind, name, from_org, to_org, app_ids, database_ids]
       properties:
         id: {type: string, format: uuid}
         kind: {type: string, enum: [project, app]}

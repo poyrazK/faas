@@ -24973,6 +24973,7 @@ DECLARE
     project uuid;
     moving uuid[];
     databases uuid[];
+    live uuid[];
     blocked text;
 BEGIN
     IF p_from = p_to THEN
@@ -25005,8 +25006,11 @@ BEGIN
     ELSE
         RAISE EXCEPTION 'unknown move kind %', p_kind USING ERRCODE = '22023';
     END IF;
-    SELECT string_agg(b.kind || ':' || b.name, ',' ORDER BY b.kind, b.name) INTO blocked
-    FROM org_resource_move_blockers(p_from, p_to, project, moving) b;
+    SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO live FROM apps WHERE id = ANY (moving) AND status <> 'deleted';
+    -- One blocker per item, kind and name split at the first ':'; items are
+    -- joined by the unit separator, which no name holds.
+    SELECT string_agg(b.kind || ':' || b.name, chr(31) ORDER BY b.kind, b.name) INTO blocked
+    FROM org_resource_move_blockers(p_from, p_to, project, live) b;
     IF blocked IS NOT NULL THEN
         RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
     END IF;
@@ -25037,6 +25041,9 @@ BEGIN
         EXIT WHEN NOT FOUND;
     END LOOP;
     UPDATE native_postgres_backup_schedules SET org_id = p_to WHERE database_id = ANY (databases);
+    -- Finished exports stay readable from the database's new organization;
+    -- one still queued or running blocks the move.
+    UPDATE native_postgres_exports SET org_id = p_to::text WHERE database_id = ANY (databases) AND org_id = p_from::text;
     PERFORM set_config('gregale.org_resource_move', '', true);
     RETURN moving;
 END $$;
@@ -25075,6 +25082,10 @@ CREATE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to uuid, p_proj
  UNION ALL
  SELECT 'database_restore', d.name FROM managed_postgres_databases d
   WHERE d.restore_source_database_id IN (SELECT id FROM dbs) AND d.id NOT IN (SELECT id FROM dbs) AND d.state <> 'deleted'
+ UNION ALL
+ SELECT DISTINCT 'database_export', d.name FROM native_postgres_exports e JOIN dbs ON dbs.id = e.database_id
+  JOIN managed_postgres_databases d ON d.id = e.database_id
+  WHERE e.state IN ('queued', 'running')
  UNION ALL
  SELECT DISTINCT 'restore_drill', d.name FROM managed_postgres_restore_drills r
   JOIN managed_postgres_databases d ON d.id = r.source_database_id

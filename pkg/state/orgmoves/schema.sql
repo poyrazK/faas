@@ -25,6 +25,8 @@ CREATE FUNCTION org_resource_move_apply(p_move_id uuid, p_kind text, p_subject u
     RETURNS uuid[] LANGUAGE sql AS $$ SELECT '{}'::uuid[] $$;
 CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL);
-CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, resource_ownership_enabled boolean NOT NULL, plan text NOT NULL);
+CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, resource_ownership_enabled boolean NOT NULL, plan text NOT NULL,
+    personal_owner_account_id uuid);
+CREATE TABLE org_memberships (org_id uuid NOT NULL, account_id uuid NOT NULL, role text NOT NULL, removed_at timestamptz);
 CREATE TABLE crons (id uuid PRIMARY KEY, app_id uuid NOT NULL, org_id uuid);
 CREATE TABLE alert_rules (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid, org_id uuid);

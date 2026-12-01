@@ -159,7 +159,8 @@ type OrgMoveRequest struct {
 // OrgMoveResponse records a committed move. Moving back is the undo: send
 // the same request with the organizations swapped.
 type OrgMoveResponse struct {
-	ID      string   `json:"id"`
+	// ID and CreatedAt are absent on a dry run, which records nothing.
+	ID      string   `json:"id,omitempty"`
 	Kind    string   `json:"kind"`
 	Name    string   `json:"name"`
 	FromOrg string   `json:"from_org"`
@@ -168,7 +169,7 @@ type OrgMoveResponse struct {
 	// DatabaseIDs are the managed PostgreSQL databases that moved with the
 	// apps.
 	DatabaseIDs []string  `json:"database_ids"`
-	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt   time.Time `json:"created_at,omitzero"`
 	// Apps and Databases name what moved (or would move), in AppIDs and
 	// DatabaseIDs order.
 	Apps      []string `json:"apps,omitempty"`

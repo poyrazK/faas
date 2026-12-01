@@ -133,6 +133,10 @@ type OrgResourceMovePlanError struct {
 func (e *OrgResourceMovePlanError) Error() string { return e.Err.Error() }
 func (e *OrgResourceMovePlanError) Unwrap() error { return e.Err }
 
+// ErrOrgResourceMoveNotAdmin refuses a move whose actor is no longer an
+// owner or admin of the source organization when the move takes its locks.
+var ErrOrgResourceMoveNotAdmin = errors.New("state: not an owner or admin of the source organization")
+
 // ErrOrgResourceMoveSourceUnavailable refuses a move out of an organization
 // that is suspended, past due or being deleted: it keeps what it holds.
 var ErrOrgResourceMoveSourceUnavailable = errors.New("state: the source organization is not active")
@@ -181,8 +185,9 @@ func (s *PgStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveReque
 		return OrgResourceMove{}, err
 	}
 	if req.DryRun {
-		// The deferred rollback undoes every write the checks made.
-		move.DryRun = true
+		// The deferred rollback undoes every write the checks made; no move
+		// was recorded, so it has no id or time.
+		move.DryRun, move.ID, move.CreatedAt = true, "", time.Time{}
 		return move, nil
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -223,7 +228,7 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
-	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.FromOrgID, req.ToOrgID, namespace, rows, databases)
+	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req, namespace, rows, databases)
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
@@ -235,7 +240,7 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 		return OrgResourceMove{}, err
 	}
 	moveID := uuid.NewString()
-	moved, err := q.ApplyMove(ctx, tx, movesql.ApplyMoveParams{
+	_, err = q.ApplyMove(ctx, tx, movesql.ApplyMoveParams{
 		MoveID: mustPgUUID(moveID), Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID),
 		FromOrgID: mustPgUUID(req.FromOrgID), ToOrgID: mustPgUUID(req.ToOrgID), ActorAccountID: mustPgUUID(req.ActorAccountID),
 	})
@@ -267,7 +272,12 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}); err != nil {
 		return OrgResourceMove{}, err
 	}
-	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, req.ToOrgID, subjects, moved); err != nil {
+	live := liveOrgResourceMoveRows(rows)
+	liveIDs := make([]pgtype.UUID, 0, len(live))
+	for _, row := range live {
+		liveIDs = append(liveIDs, row.ID)
+	}
+	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, req.ToOrgID, subjects, liveIDs); err != nil {
 		return OrgResourceMove{}, err
 	}
 	if err := checkOrgResourceMoveDatabaseFitTx(ctx, tx, req, subjects, databases); err != nil {
@@ -277,7 +287,6 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	for _, d := range databases {
 		databaseIDs, databaseNames = append(databaseIDs, d.ID), append(databaseNames, d.Name)
 	}
-	live := liveOrgResourceMoveRows(rows)
 	ids, appSlugs := make([]string, 0, len(live)), make([]string, 0, len(live))
 	for _, row := range live {
 		ids = append(ids, pgUUIDString(row.ID))
@@ -344,9 +353,12 @@ func (s orgResourceMoveSubjects) limits(subject string) api.Limits {
 // take, in their order: the moving apps' and databases' namespaces, then both
 // organizations in id order (two moves in opposite directions queue rather
 // than deadlock), then each namespace's account when the target has not
-// adopted billing.
-func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, fromOrgID, toOrgID, namespace string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) (orgResourceMoveSubjects, error) {
+// adopted billing. With the source locked it checks again that the actor
+// administers it: the request checked before the transaction, and the
+// request's membership fence covers only the target.
+func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, namespace string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) (orgResourceMoveSubjects, error) {
 	q := movesql.New()
+	fromOrgID, toOrgID := req.FromOrgID, req.ToOrgID
 	appSubjects := map[string]bool{namespace: true}
 	for _, row := range rows {
 		appSubjects[pgUUIDString(row.AccountID)] = true
@@ -386,6 +398,9 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, fromOrgID, to
 	if target == nil || source == nil {
 		return orgResourceMoveSubjects{}, ErrNotFound
 	}
+	if err := checkOrgResourceMoveActorTx(ctx, tx, req, source); err != nil {
+		return orgResourceMoveSubjects{}, err
+	}
 	out := orgResourceMoveSubjects{adopted: target.Adopted, changes: target.Adopted || source.Adopted}
 	if target.Adopted {
 		out.billing, out.plans = []string{toOrgID}, map[string]api.Plan{toOrgID: api.Plan(target.Plan)}
@@ -403,6 +418,31 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, fromOrgID, to
 		}
 	}
 	return out, nil
+}
+
+// checkOrgResourceMoveActorTx refuses a move whose actor no longer
+// administers the locked source: the owner of a personal organization, or a
+// live owner or admin member, whose membership row stays locked to commit.
+func checkOrgResourceMoveActorTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, source *movesql.LockMoveOrgsRow) error {
+	if source.PersonalOrg {
+		if pgUUIDString(source.PersonalOwnerAccountID) != req.ActorAccountID {
+			return ErrOrgResourceMoveNotAdmin
+		}
+		return nil
+	}
+	role, err := movesql.New().LockMoveActorRole(ctx, tx, movesql.LockMoveActorRoleParams{
+		OrgID: mustPgUUID(req.FromOrgID), AccountID: mustPgUUID(req.ActorAccountID),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrOrgResourceMoveNotAdmin
+	}
+	if err != nil {
+		return fmt.Errorf("state: lock actor membership: %w", err)
+	}
+	if OrgRole(role) != OrgRoleOwner && OrgRole(role) != OrgRoleAdmin {
+		return ErrOrgResourceMoveNotAdmin
+	}
+	return nil
 }
 
 // checkOrgResourceMoveSchedulesTx refuses a move whose crons or alert rules
@@ -638,7 +678,7 @@ func mapOrgResourceMoveErr(err error) error {
 		return ErrOrgResourceMoveSourceUnavailable
 	case "org_resource_move_blocked":
 		blocked := &OrgResourceMoveBlockedError{}
-		for _, part := range strings.Split(pgErr.Detail, ",") {
+		for _, part := range strings.Split(pgErr.Detail, "\x1f") {
 			kind, name, _ := strings.Cut(part, ":")
 			blocked.Blockers = append(blocked.Blockers, OrgResourceMoveBlocker{Kind: kind, Name: name})
 		}

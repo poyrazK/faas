@@ -71,6 +71,10 @@ func newOrgResourceMoveFixture(t *testing.T, store state.Store, prefix string) o
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Alice administers the company, so moves out of it are hers to make.
+	if err := store.AddOrgMember(ctx, company.ID, alice.Account.ID, state.OrgRoleOwner, nil); err != nil {
+		t.Fatal(err)
+	}
 	return orgResourceMoveFixture{alice: alice.Account, bob: bob.Account, alicePersonal: alice.PersonalOrg.ID, company: company}
 }
 
@@ -126,7 +130,7 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !got.DryRun || len(got.AppSlugs) != 1 || got.AppSlugs[0] != "shop-api" {
+		if !got.DryRun || got.ID != "" || !got.CreatedAt.IsZero() || len(got.AppSlugs) != 1 || got.AppSlugs[0] != "shop-api" {
 			t.Fatalf("dry run = %+v", got)
 		}
 		if org := appOrg("shop-api"); org != f.alicePersonal {
@@ -159,6 +163,16 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 		listed, err := moves.ListOrgResourceMoves(ctx, f.company.ID, 10)
 		if err != nil || len(listed) != 1 || listed[0].FromOrgID != f.alicePersonal {
 			t.Fatalf("moves = %+v, %v", listed, err)
+		}
+	})
+
+	t.Run("only an admin of the source moves out of it", func(t *testing.T) {
+		_, err := moves.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
+			Kind: state.OrgResourceMoveProject, SubjectID: project.ID, FromOrgID: f.company.ID, ToOrgID: f.alicePersonal,
+			ActorAccountID: f.bob.ID, PersonalLimits: pro,
+		})
+		if !errors.Is(err, state.ErrOrgResourceMoveNotAdmin) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 
@@ -466,6 +480,45 @@ restore_point_in_time = now() WHERE id = $2`, source, orders, source); err != ni
 	}
 	if databaseOrg(source) != f.company.ID || databaseOrg(orders) != f.company.ID || !slices.Contains(move.DatabaseIDs, source) {
 		t.Fatalf("held source org %s, copy org %s, moved %v", databaseOrg(source), databaseOrg(orders), move.DatabaseIDs)
+	}
+
+	// A finished export follows its database; one still running blocks.
+	export := func(state string) string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO native_postgres_exports(id,database_id,owner_id,org_id,generation,state,expires_at,manifest,artifact_token)
+VALUES($1,$2,$3,$4,1,$5,now()+interval '1 hour',
+ CASE WHEN $5='ready' THEN '{}'::jsonb END, CASE WHEN $5='ready' THEN gen_random_uuid() END)`,
+			id, orders, f.alice.ID, databaseOrg(orders), state); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	exportOrg := func(id string) string {
+		t.Helper()
+		var org string
+		if err := pool.QueryRow(ctx, `SELECT org_id FROM native_postgres_exports WHERE id = $1`, id).Scan(&org); err != nil {
+			t.Fatal(err)
+		}
+		return org
+	}
+	if _, err := store.MoveOrgResources(ctx, back); err != nil {
+		t.Fatal(err)
+	}
+	ready := export("ready")
+	running := export("queued")
+	_, err = store.MoveOrgResources(ctx, req)
+	if !errors.As(err, &blocked) || blocked.Blockers[0].Kind != "database_export" {
+		t.Fatalf("move with a queued export = %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_exports SET state = 'failed' WHERE id = $1`, running); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MoveOrgResources(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if exportOrg(ready) != f.company.ID {
+		t.Fatalf("ready export org = %s, want %s", exportOrg(ready), f.company.ID)
 	}
 
 	// A suspended organization keeps what it holds.

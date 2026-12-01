@@ -129,6 +129,14 @@ resources.
   restore finds them there) but block nothing and are not listed.
 - An app from before organizations (org_id NULL) is in its creator's
   personal organization.
+- **The actor is checked again under lock.** With the source locked, the
+  move re-reads the actor's source membership FOR SHARE (or the personal
+  owner), so a removal or demotion either waits for the move or refuses it.
+  The organizations are locked FOR NO KEY UPDATE, which leaves the key-share
+  locks a deploy's foreign keys take free.
+- **Exports.** Finished managed PostgreSQL exports follow their database;
+  one still queued or running blocks the move until it finishes.
+- A dry run records nothing, so it answers without an id or time.
 - **Checked rows are the moved rows.** If an app joins or leaves the
   project, or a database binding changes, between the checks and the
   procedure's row locks, the move is refused and nothing moves; trying

@@ -94,6 +94,26 @@ func (q *Queries) LockMoveAccount(ctx context.Context, db DBTX, id pgtype.UUID) 
 	return plan, err
 }
 
+const lockMoveActorRole = `-- name: LockMoveActorRole :one
+SELECT role FROM org_memberships
+WHERE org_id = $1::uuid AND account_id = $2::uuid AND removed_at IS NULL
+FOR SHARE
+`
+
+type LockMoveActorRoleParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// The actor's live membership of an organization, held until the move
+// commits so a removal or demotion waits for it, or is seen first.
+func (q *Queries) LockMoveActorRole(ctx context.Context, db DBTX, arg LockMoveActorRoleParams) (string, error) {
+	row := db.QueryRow(ctx, lockMoveActorRole, arg.OrgID, arg.AccountID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const lockMoveNamespaces = `-- name: LockMoveNamespaces :many
 SELECT id FROM resource_namespaces WHERE id = ANY ($1::uuid[]) ORDER BY id FOR UPDATE
 `
@@ -121,20 +141,25 @@ func (q *Queries) LockMoveNamespaces(ctx context.Context, db DBTX, ids []pgtype.
 }
 
 const lockMoveOrgs = `-- name: LockMoveOrgs :many
-SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan
-FROM orgs WHERE id = ANY ($1::uuid[]) ORDER BY id FOR UPDATE
+SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan,
+       personal_org, personal_owner_account_id
+FROM orgs WHERE id = ANY ($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
 
 type LockMoveOrgsRow struct {
-	ID      pgtype.UUID
-	Adopted bool
-	Plan    string
+	ID                     pgtype.UUID
+	Adopted                bool
+	Plan                   string
+	PersonalOrg            bool
+	PersonalOwnerAccountID pgtype.UUID
 }
 
 // The source and target organizations, locked in id order as alert rule
 // admission locks an app's organization (lockQuotaSubjectTx), so two moves
-// in opposite directions queue instead of deadlocking. Adopted means the
-// organization is its apps' billing subject; otherwise the namespace is.
+// in opposite directions queue instead of deadlocking. NO KEY UPDATE leaves
+// the key-share locks app creation's foreign keys take free, so a deploy
+// into either organization is not blocked behind the move. Adopted means
+// the organization is its apps' billing subject; otherwise the namespace is.
 func (q *Queries) LockMoveOrgs(ctx context.Context, db DBTX, ids []pgtype.UUID) ([]LockMoveOrgsRow, error) {
 	rows, err := db.Query(ctx, lockMoveOrgs, ids)
 	if err != nil {
@@ -144,7 +169,13 @@ func (q *Queries) LockMoveOrgs(ctx context.Context, db DBTX, ids []pgtype.UUID) 
 	var items []LockMoveOrgsRow
 	for rows.Next() {
 		var i LockMoveOrgsRow
-		if err := rows.Scan(&i.ID, &i.Adopted, &i.Plan); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Adopted,
+			&i.Plan,
+			&i.PersonalOrg,
+			&i.PersonalOwnerAccountID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

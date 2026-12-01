@@ -49,10 +49,20 @@ SELECT id FROM resource_namespaces WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER 
 -- name: LockMoveOrgs :many
 -- The source and target organizations, locked in id order as alert rule
 -- admission locks an app's organization (lockQuotaSubjectTx), so two moves
--- in opposite directions queue instead of deadlocking. Adopted means the
--- organization is its apps' billing subject; otherwise the namespace is.
-SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan
-FROM orgs WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR UPDATE;
+-- in opposite directions queue instead of deadlocking. NO KEY UPDATE leaves
+-- the key-share locks app creation's foreign keys take free, so a deploy
+-- into either organization is not blocked behind the move. Adopted means
+-- the organization is its apps' billing subject; otherwise the namespace is.
+SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan,
+       personal_org, personal_owner_account_id
+FROM orgs WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR NO KEY UPDATE;
+
+-- name: LockMoveActorRole :one
+-- The actor's live membership of an organization, held until the move
+-- commits so a removal or demotion waits for it, or is seen first.
+SELECT role FROM org_memberships
+WHERE org_id = sqlc.arg(org_id)::uuid AND account_id = sqlc.arg(account_id)::uuid AND removed_at IS NULL
+FOR SHARE;
 
 -- name: LockMoveAccount :one
 SELECT plan FROM accounts WHERE id = $1 FOR UPDATE;
