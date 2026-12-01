@@ -2,6 +2,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"regexp"
@@ -144,6 +145,7 @@ func (m *MemStore) DeleteSecretGroup(_ context.Context, accountID, name string) 
 			delete(m.secretGroupValues, id)
 		}
 	}
+	m.deleteSecretGroupVersionsLocked(group.ID)
 	delete(m.secretGroups, group.ID)
 	return nil
 }
@@ -169,6 +171,9 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	now := time.Now().UTC()
 	if previous, exists := m.secretGroupValues[id]; exists {
 		value.SecretVersion, value.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
+		if !bytes.Equal(previous.Ciphertext, value.Ciphertext) && previous.ValueHash != value.ValueHash {
+			m.recordSecretGroupVersionLocked(previous, "set")
+		}
 	} else {
 		if len(m.secretGroupValuesLocked(group.ID)) >= max {
 			return SecretGroupValue{}, ErrSecretGroupKeyLimit
@@ -196,9 +201,11 @@ func (m *MemStore) DeleteSecretGroupValue(_ context.Context, accountID, name, ke
 		return ErrNotFound
 	}
 	id := secretGroupValueKey(group.ID, key)
-	if _, ok := m.secretGroupValues[id]; !ok {
+	previous, ok := m.secretGroupValues[id]
+	if !ok {
 		return ErrNotFound
 	}
+	m.recordSecretGroupVersionLocked(previous, "delete")
 	delete(m.secretGroupValues, id)
 	group.UpdatedAt = time.Now().UTC()
 	m.secretGroups[group.ID] = group

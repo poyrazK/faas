@@ -185,3 +185,21 @@ LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm
 GROUP BY r.app_id, r.slug, r.scope
 HAVING count(i.id) > 0 OR r.scope <> 'production'
 ORDER BY r.slug, r.scope;
+
+-- name: ListSecretGroupValueVersions :many
+-- Retained previous sealed values of one key, newest first.
+SELECT v.id, v.key, v.ciphertext, v.kid, v.value_hash, v.secret_version, v.replaced_by, v.replaced_at
+FROM secret_group_value_versions v
+JOIN secret_groups g ON g.id = v.group_id
+WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text AND v.key = sqlc.arg(key)::text
+  AND v.replaced_at > clock_timestamp() - interval '30 days'
+ORDER BY v.id DESC;
+
+-- name: PurgeSecretGroupValueVersions :execrows
+DELETE FROM secret_group_value_versions v USING secret_groups g
+WHERE g.id = v.group_id AND g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text
+  AND v.key = sqlc.arg(key)::text;
+
+-- name: SweepSecretGroupValueVersions :execrows
+DELETE FROM secret_group_value_versions WHERE id IN (
+  SELECT id FROM secret_group_value_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);
