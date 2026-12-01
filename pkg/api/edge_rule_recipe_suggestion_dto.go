@@ -32,4 +32,8 @@ type EdgeRuleRecipeSuggestionsResponse struct {
 	Window      string                     `json:"window"`
 	Since       time.Time                  `json:"since"`
 	Suggestions []EdgeRuleRecipeSuggestion `json:"suggestions"`
+	// WAFPromotions offers to switch WAF rules whose review is clean to
+	// block (ADR-20261020105000 amendment 2). Absent when there is none or
+	// WAF blocking is not released to the account.
+	WAFPromotions []EdgeWAFPromotion `json:"waf_promotions,omitempty"`
 }

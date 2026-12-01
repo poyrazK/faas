@@ -89,6 +89,7 @@ func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app
 	for _, rule := range rules {
 		signals.Rules = append(signals.Rules, api.EdgeRuleRecipeSuggestionRule{Kind: string(rule.Kind), MatchPath: rule.MatchPath, Description: rule.Description, Enabled: rule.Enabled})
 	}
+	signals.WAFAllowed = api.MustLimitsFor(acct.Plan).EdgeRulesWAFPerApp > 0
 	suggestions := api.SuggestEdgeRuleRecipes(signals)
 	if suggestions == nil {
 		suggestions = []api.EdgeRuleRecipeSuggestion{}
@@ -100,7 +101,37 @@ func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app
 			}
 		}
 	}
-	return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: suggestions}, nil
+	return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: suggestions,
+		WAFPromotions: s.wafPromotions(ctx, acct, app, rules, until)}, nil
+}
+
+// wafPromotions offers block for WAF rules whose false-positive review over
+// the plan's event window is clean (ADR-20261020105000 amendment 2). Without
+// WAF blocking released to acct, or when the detections cannot be read, it
+// offers nothing rather than failing the suggestions.
+func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app state.App, rules []state.EdgeRule, now time.Time) []api.EdgeWAFPromotion {
+	var candidates []api.EdgeWAFPromotionRule
+	for _, rule := range rules {
+		if rule.Kind != state.EdgeRuleKindWAF || rule.Action.WAF == nil {
+			continue
+		}
+		candidates = append(candidates, api.EdgeWAFPromotionRule{ID: rule.ID, Name: rule.Name, Enabled: rule.Enabled, RuleMode: rule.Mode,
+			Action:    api.EdgeRuleWAFAction{Mode: rule.Action.WAF.Mode, ParanoiaLevel: rule.Action.WAF.ParanoiaLevel},
+			CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt})
+	}
+	if len(candidates) == 0 || !s.FeatureReleased(acct, api.EdgeFeatureWAFBlocking) {
+		return nil
+	}
+	events, ok := s.Host.Store().(state.EdgeRuleEventStore)
+	if !ok {
+		return nil
+	}
+	review, err := ReviewWAFDetections(ctx, events, DefaultWAFReviewQuery(acct.Plan, app.ID, now), rules)
+	if err != nil {
+		s.Host.Logger().Warn("edge-rule suggestions: waf review", "app_id", app.ID, "err", err)
+		return nil
+	}
+	return api.SuggestEdgeWAFPromotions(candidates, review, now)
 }
 
 func pgUUID(id string) pgtype.UUID {

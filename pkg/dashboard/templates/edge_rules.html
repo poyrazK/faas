@@ -62,6 +62,8 @@
     {{if eq .Data.Action "list_deleted"}}<div class="flash ok" role="status">Rule list deleted.</div>{{end}}
     {{if eq .Data.Action "security_headers_enabled"}}<div class="flash ok" role="status">Security headers preset is enabled.</div>{{end}}
     {{if eq .Data.Action "mode_enforce"}}<div class="flash ok" role="status">Rule is now enforced.</div>{{end}}
+    {{if or (eq .Data.Action "recipe_waf_observe") (eq .Data.Action "recipe_waf_observe_alert")}}<div class="flash ok" role="status">WAF added in observe mode. It records what it detects without blocking; read the detections in the WAF review below.</div>{{end}}
+    {{if eq .Data.Action "waf_blocking"}}<div class="flash ok" role="status">WAF rule switched to block. Requests it detects are now answered 403.</div>{{end}}
     {{if eq .Data.Action "waf_excluded"}}<div class="flash ok" role="status">CRS rule excluded. It no longer counts toward that WAF rule's score.</div>{{end}}
     {{if eq .Data.Action "mode_log"}}<div class="flash ok" role="status">Rule is now in log mode: it is matched and counted but never acts.</div>{{end}}
     {{if eq .Data.Action "recipe_log"}}<div class="flash ok" role="status">Recipe added in log mode. Watch its matches in the rules table, then choose Start enforcing.</div>{{end}}
@@ -116,7 +118,7 @@
               {{range .Inputs}}
                 <label>{{.Label}} (required) <input type="text" name="{{.Name}}" placeholder="{{.Placeholder}}" required></label>
               {{end}}
-              <button type="submit">Add in log mode</button>
+              <button type="submit">{{if eq .Recipe "inspect-attacks"}}Add in observe mode{{else}}Add in log mode{{end}}</button>
             </form>
           {{end}}
           {{with .Alternative}}
@@ -131,6 +133,22 @@
               </form>
             {{end}}
           {{end}}
+        </div>
+      {{end}}
+    </section>
+    {{end}}
+
+    {{if .Data.WAFPromotions}}
+    <section class="card" id="waf-ready-to-block" aria-labelledby="waf-ready-to-block-heading">
+      <h2 id="waf-ready-to-block-heading">WAF rules ready to block</h2>
+      <p class="muted">The WAF review found no likely false positive for these rules. Block answers 403 to the requests they detect.</p>
+      {{range .Data.WAFPromotions}}
+        <div class="suggestion">
+          <p><strong>{{.Name}}</strong> ({{.Mode}} mode) — {{.Reason}}</p>
+          <form method="POST" action="/dashboard/apps/{{$.Data.App.Slug}}/edge-rules/{{.RuleID}}/waf-block">
+            <input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}">
+            <button type="submit">Switch to block{{if .LowersParanoia}} at paranoia level 1{{end}}{{if .Enforces}} and enforce{{end}}</button>
+          </form>
         </div>
       {{end}}
     </section>

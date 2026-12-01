@@ -456,6 +456,7 @@ export type { EdgeRuleValidateAction } from './EdgeRuleValidateAction.js';
 export type { EdgeRuleValidateParameters } from './EdgeRuleValidateParameters.js';
 export type { EdgeRuleWAFAction } from './EdgeRuleWAFAction.js';
 export type { EdgeWAFExclusionsRequest } from './EdgeWAFExclusionsRequest.js';
+export type { EdgeWAFPromotion } from './EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './EdgeWAFReviewResponse.js';
 export type { EgressOverageRequest } from './EgressOverageRequest.js';

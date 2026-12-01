@@ -167,3 +167,45 @@ func TestDashboardEdgeWAFReview(t *testing.T) {
 		t.Fatalf("rule after exclude = %+v, %v", updated.Action.WAF, err)
 	}
 }
+
+// adr: 20261020105000 — amendment 2 on the dashboard: "Switch to block"
+// re-reads the WAF rule and changes only its mode, at paranoia level 1,
+// keeping the exclusions it has.
+func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
+	ctx := context.Background()
+	h, cookie, store, sessions := apidserver.NewAuthedDashboardServerFull(t)
+	acct, err := store.AccountByEmail(ctx, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "edge-waf-block", Type: state.AppTypeApp, Runtime: "node22", Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := wafReviewRuleParams(acct.ID, app.ID)
+	params.Action.WAF.ParanoiaLevel = 2
+	rule, err := store.CreateEdgeRule(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/dashboard/apps/edge-waf-block/edge-rules/" + rule.ID + "/waf-block"
+	if rec := apidserver.DashboardPOST(t, h, cookie, path, map[string]string{}); rec.Code == http.StatusSeeOther {
+		t.Fatal("switch to block without a CSRF token must be refused")
+	}
+	token, err := middleware.IssueForAuthenticatedNamed(sessions, apidserver.DashboardEdgeRulesAction, acct.ID, apidserver.DashboardEdgeRulesCSRFCookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := apidserver.DashboardPOST(t, h, cookie, path, map[string]string{middleware.FormFieldName: token},
+		&http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "action=waf_blocking") {
+		t.Fatalf("switch to block = %d %q\n%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	updated, err := store.GetEdgeRuleByID(ctx, rule.ID)
+	if err != nil || updated.Action.WAF == nil {
+		t.Fatalf("rule after switch: %v", err)
+	}
+	if w := updated.Action.WAF; w.Mode != api.EdgeWAFModeBlock || w.ParanoiaLevel != 1 || !slices.Equal(w.ExcludeRuleIDs, []int{920350}) {
+		t.Fatalf("waf action after switch = %+v, want block at level 1 with the exclusion kept", w)
+	}
+}

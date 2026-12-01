@@ -1015,6 +1015,7 @@ export type { EdgeRuleValidateAction } from './models/EdgeRuleValidateAction.js'
 export type { EdgeRuleValidateParameters } from './models/EdgeRuleValidateParameters.js';
 export type { EdgeRuleWAFAction } from './models/EdgeRuleWAFAction.js';
 export type { EdgeWAFExclusionsRequest } from './models/EdgeWAFExclusionsRequest.js';
+export type { EdgeWAFPromotion } from './models/EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './models/EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './models/EdgeWAFReviewResponse.js';
 export type { EgressCircuitBreakerPolicy } from './models/EgressCircuitBreakerPolicy.js';

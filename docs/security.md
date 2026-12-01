@@ -307,6 +307,20 @@ launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
 
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf-review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
 Strict inspection reaches accounts one by one too. It covers the in-path
 PHP, Node.js, Java, prototype pollution, session fixation and method checks,
 and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
