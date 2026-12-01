@@ -3436,6 +3436,7 @@ func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
 		return "", err
 	}
 	return renderDataAPIHistory(spec)
+}
 
 // MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
 var MCPListingRunChecks = mcpListingRunChecks
