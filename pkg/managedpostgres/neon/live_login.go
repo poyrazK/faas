@@ -341,10 +341,16 @@ func grantLiveSet(ctx context.Context, tx pgx.Tx, binding, live string) error {
 	if err := tx.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&version); err != nil {
 		return err
 	}
+	_, err := tx.Exec(ctx, liveSetGrantStatement(binding, live, version))
+	return err
+}
+
+// liveSetGrantStatement lets the live login SET ROLE to the binding's login
+// without inheriting its privileges (PostgreSQL 16+ grant options).
+func liveSetGrantStatement(binding, live string, version int) string {
 	grant := "GRANT " + roleIdentifier(binding) + " TO " + roleIdentifier(live)
 	if version >= 160000 {
 		grant += " WITH INHERIT FALSE, SET TRUE"
 	}
-	_, err := tx.Exec(ctx, grant)
-	return err
+	return grant
 }
