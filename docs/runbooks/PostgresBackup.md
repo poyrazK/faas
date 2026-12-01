@@ -339,8 +339,16 @@ push.
    [lifecycle policy](#remote-retention) expires them. Through `offhostbox`
    rclone reads only `.bin` objects and skips the older plaintext files, but
    directory names pass through: an old plaintext basebackup directory still
-   lists, and looks empty. `pg-restore-verify.sh` therefore restores from the
-   newest directory whose `base.tar.gz` is readable through the remote.
+   lists, and looks empty. `pg-restore-verify.sh` always restores the newest
+   directory, which is encrypted once step 4's push has run; until then it
+   fails with "no base.tar.gz" rather than testing an older backup.
+
+   `cryptcheck` opens every object it verifies to read its nonce (a ranged
+   GET each). On OVHcloud that is ordinary request volume. On the old GCS
+   bucket it would trip `deploy/gcp/backup-bulk-read-alert.json` (more than
+   100 reads in five minutes) on every push and prune; do not put a crypt
+   remote in front of GCS without first deciding how that alert should treat
+   the writer identity's verification reads.
 
 3. **Install it**: seal the new `rclone.conf` to the host's `host.age`
    recipient, copy it to `/root/rclone.conf.age` and run
@@ -363,8 +371,12 @@ push.
 
 5. **Require it**: set `off_host_backup_require_encryption: true`, converge,
    and run `sudo /usr/local/lib/faas/faas-pg-backup-contract-preflight.sh`.
-   From then on the push and the prune refuse a non-crypt remote. When the
-   runtime copy `/var/lib/pgsql/backup-rclone.conf` is not crypt, the
+   The converge refuses the requirement while the installed
+   `/etc/faas/secrets/storage-box/rclone.conf` is not crypt, because
+   withheld WAL would then grow the local archive (~20 GiB a day) until the
+   disk fills. From then on the push and the prune refuse a non-crypt
+   remote. When the runtime copy `/var/lib/pgsql/backup-rclone.conf` is
+   still not crypt (a refresh that failed), the
    `postgres_backup` role writes `/var/lib/pgsql/offhost-wal-withheld` and
    `archive_command` keeps WAL local instead of uploading plaintext.
    `PgWalOffHostPushStale` fires within 15 minutes, the prune fails its

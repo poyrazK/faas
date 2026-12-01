@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/apid/pgbackup"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -58,7 +59,7 @@ func (s *pgBackupPushedSampler) tick() {
 	pruneStamp, pruneOK := readRFC3339Marker(pgBackupStateRoot + "/wal-prune-success")
 	setTimestampGauge(s.ops.PgWalPruneLastSuccessful(), pruneStamp, pruneOK)
 	if gauge := s.ops.PgBackupOffHostEncrypted(); gauge != nil {
-		gauge.Set(readEncryptionMarker(pgBackupStateRoot + "/basebackup-push-encryption"))
+		gauge.Set(pgbackup.ReadEncryptionMarker(pgBackupStateRoot + "/basebackup-push-encryption"))
 	}
 
 	bytes, oldest, newest, ok := readWalArchiveStats(pgBackupStateRoot + "/wal-archive-stats")
@@ -91,24 +92,6 @@ func readRFC3339Marker(path string) (time.Time, bool) {
 	}
 	stamp, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 	return stamp, err == nil
-}
-
-// readEncryptionMarker maps the push's marker to 1 (encrypted) or 0
-// (plaintext). A missing or unrecognised marker is -1: no push has recorded
-// what it sends, for example because the push is disabled or refused.
-func readEncryptionMarker(path string) float64 {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return -1
-	}
-	switch strings.TrimSpace(string(raw)) {
-	case "encrypted":
-		return 1
-	case "plaintext":
-		return 0
-	default:
-		return -1
-	}
 }
 
 func readWalArchiveStats(path string) (bytes int64, oldest, newest time.Time, ok bool) {

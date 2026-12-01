@@ -44,6 +44,8 @@ run_pusher() {
     MOCK_RCLONE_FAIL="${MOCK_RCLONE_FAIL:-0}" \
     MOCK_RCLONE_LOG="$ROOT/rclone.log" \
     FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION="${REQUIRE_ENCRYPTION:-0}" \
+    FAAS_PG_WAL_RCLONE_CONFIG="${WAL_CONF:-$ROOT/no-wal.conf}" \
+    FAAS_PG_WAL_WITHHELD_MARKER="$ROOT/offhost-wal-withheld" \
     "$PUSHER"
 }
 
@@ -112,6 +114,17 @@ if grep -q '^check ' "$ROOT/rclone.log"; then
   exit 1
 fi
 [[ "$(cat "$STATE/basebackup-push-encryption")" == encrypted ]]
+
+# Encrypted basebackups, but archive_command's WAL config is a stale
+# plaintext copy: the off-host copy is reported as plaintext...
+printf '[offhostbox]\ntype = s3\n' >"$ROOT/wal.conf"
+WAL_CONF="$ROOT/wal.conf" REQUIRE_ENCRYPTION=1 run_pusher >/dev/null 2>&1
+[[ "$(cat "$STATE/basebackup-push-encryption")" == plaintext ]]
+# ...unless WAL is withheld from that copy.
+: >"$ROOT/offhost-wal-withheld"
+WAL_CONF="$ROOT/wal.conf" REQUIRE_ENCRYPTION=1 run_pusher >/dev/null 2>&1
+[[ "$(cat "$STATE/basebackup-push-encryption")" == encrypted ]]
+rm -f "$ROOT/offhost-wal-withheld"
 
 # A disabled push (no remote configured) clears the encrypted marker.
 printf '[elsewhere]\ntype = crypt\n' >"$CONF"

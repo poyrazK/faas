@@ -245,6 +245,42 @@
   failed_when: false
   when: pg_rclone_conf.stat.exists | default(false)
 
+# Requiring encryption while the installed remote is plaintext would withhold
+# WAL and block the prune, so the local archive grows ~20 GiB a day until the
+# disk fills and PostgreSQL stops. Refuse the converge instead: install the
+# crypt rclone.conf first (runbook step 3), then set the requirement.
+- name: postgres_backup — read the installed offhostbox remote type
+  ansible.builtin.command:
+    argv:
+      - awk
+      - -v
+      - "want=[{{ off_host_backup_remote }}]"
+      - >-
+        /^[[:space:]]*\[/ { s = ($0 == want); next }
+        s && /^[[:space:]]*type[[:space:]]*=/ { sub(/^[[:space:]]*type[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit }
+      - /etc/faas/secrets/storage-box/rclone.conf
+  register: pg_rclone_remote_type
+  changed_when: false
+  failed_when: false
+  when:
+    - off_host_backup_require_encryption | default(false) | bool
+    - (pg_rclone_remote.rc | default(1)) == 0
+
+- name: postgres_backup — refuse required encryption on a plaintext remote
+  ansible.builtin.assert:
+    that:
+      - (pg_rclone_remote_type.stdout | default('') | trim) == 'crypt'
+    fail_msg: >-
+      off_host_backup_require_encryption is true but [{{ off_host_backup_remote }}] in
+      /etc/faas/secrets/storage-box/rclone.conf is type
+      '{{ pg_rclone_remote_type.stdout | default('unknown') | trim }}', not crypt.
+      Install the crypt rclone.conf first (docs/runbooks/PostgresBackup.md,
+      "Encrypting the off-host copy"), or leave the requirement off.
+    quiet: true
+  when:
+    - off_host_backup_require_encryption | default(false) | bool
+    - (pg_rclone_remote.rc | default(1)) == 0
+
 - name: postgres_backup — install postgres-readable rclone runtime config
   ansible.builtin.copy:
     src: /etc/faas/secrets/storage-box/rclone.conf

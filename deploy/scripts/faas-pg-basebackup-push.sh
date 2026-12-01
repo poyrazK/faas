@@ -57,6 +57,20 @@ else
   fi
   echo "faas-pg-basebackup-push: WARNING: remote [$remote] is type '${type:-unknown}', not crypt; basebackups leave the host unencrypted" >&2
 fi
+# WAL leaves through archive_command and the postgres-readable copy of the
+# config, which Ansible refreshes separately and can lag. If that copy is not
+# crypt and WAL is not withheld, part of the off-host copy is plaintext even
+# when this push encrypts, so the marker says so.
+wal_config="${FAAS_PG_WAL_RCLONE_CONFIG:-/var/lib/pgsql/backup-rclone.conf}"
+wal_withheld="${FAAS_PG_WAL_WITHHELD_MARKER:-/var/lib/pgsql/offhost-wal-withheld}"
+if [[ -r "$wal_config" && ! -e "$wal_withheld" ]] && grep -Fqx "[$remote]" "$wal_config"; then
+  wal_type="$(remote_type "$wal_config" "$remote")"
+  if [[ "$wal_type" != crypt ]]; then
+    encryption=plaintext
+    echo "faas-pg-basebackup-push: WARNING: archive_command sends WAL through $wal_config, where [$remote] is type '${wal_type:-unknown}', not crypt; WAL leaves the host unencrypted" >&2
+  fi
+fi
+
 # Record what is about to leave the host before uploading, so a copy that
 # lands but fails verification still reports its encryption truthfully.
 mkdir -p "$state_root"

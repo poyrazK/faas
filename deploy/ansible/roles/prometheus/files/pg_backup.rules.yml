@@ -153,8 +153,8 @@ groups:
 
       - alert: PgBackupOffHostPlaintext
         # Basebackups and WAL are a full copy of the control-plane database.
-        # The push records what it sends before uploading: 1 = crypt remote,
-        # 0 = plaintext, -1 = unknown (disabled, refused, or no push yet;
+        # The push records, before uploading, whether its own remote and
+        # archive_command's WAL config are crypt: 1 = both, 0 = plaintext, -1 = unknown (disabled, refused, or no push yet;
         # PgBackupStale covers a push that stopped).
         expr: apid_pg_backup_offhost_encrypted == 0
         for: 1h
