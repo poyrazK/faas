@@ -6,6 +6,11 @@ const fs = require("node:fs");
 const http = require("node:http");
 const ms = require("ms");
 
+// Built at runtime so the trace cannot read it as a file the app uses: a
+// literal path to typescript's package.json would keep typescript's entry
+// point, as the trace keeps the entry points of every package it touches.
+const typescriptPackage = ["/app/node_modules", "typescript", "package.json"].slice(0, process.pid > 0 ? 3 : 0).join("/");
+
 http
   .createServer((req, res) => {
     res.setHeader("content-type", "application/json");
@@ -14,7 +19,7 @@ http
       JSON.stringify({
         exec: process.execPath,
         dep: ms("2 days"),
-        typescript: fs.existsSync("/app/node_modules/typescript/package.json"),
+        typescript: fs.existsSync(typescriptPackage),
         app: fs.existsSync("/app/notes/kept.txt"),
       }),
     );
