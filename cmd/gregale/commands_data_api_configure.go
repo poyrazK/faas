@@ -340,7 +340,7 @@ func cmdDataAPIConfigure(args []string) int {
 	if *publicRPC != "" {
 		_, _ = fmt.Fprintln(osStdout, "Public RPCs answer GET and HEAD only. Each function must be approved (@gregale:rpc) and STABLE or IMMUTABLE, or the runtime refuses to start.")
 	}
-	printDataAPIMCPNote(mcp, app)
+	printDataAPIMCPNote(mcp, app, receipt.Restarted || receipt.Parked)
 	if *aggregates == "on" {
 		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api#sql-deadlines-across-transaction-retries).")
 	}

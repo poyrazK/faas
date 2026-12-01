@@ -1429,7 +1429,10 @@ permissions, usage caps and request logs (`server_key_slot: m`).
 - `--mcp-subject SUB` sends `X-Gregale-Subject`, so the agent acts as that
   user and owner-only policies work. Without it the agent has no subject and
   such policies return no rows.
-- `--mcp-read-only` stores a read-only key; write tools are refused.
+- `--mcp-read-only` refuses write tools in Gregale's API, before any request
+  reaches the Data API. Reads use `GET`, which PostgREST runs in a read-only
+  transaction, so read functions and `data-api insights` index advice still
+  work.
 - `--mcp off` removes Gregale's copy of the key and then the key itself.
 - `--mcp` works on the API's default scope only.
 

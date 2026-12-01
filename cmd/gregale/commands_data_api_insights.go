@@ -59,7 +59,7 @@ func parseDataAPIInsightsFlags(args []string) (string, dataAPIInsightsFlags, boo
 		return "", f, false
 	}
 	ok := f.limit >= 1 && f.limit <= 100 && f.minMS >= 0 && dataAPIDiagnosticAllowed(f.sort, dataapiinsights.SortTime, dataapiinsights.SortP95, dataapiinsights.SortRequests) &&
-		(f.alertOver == "" || !f.alertOff) &&(!f.alerting() || (f.writeMigration == "" && !f.compare)) && (f.alertOver == "" || f.alertChannels != "") &&
+		(f.alertOver == "" || !f.alertOff) && (!f.alerting() || (f.writeMigration == "" && !f.compare)) && (f.alertOver == "" || f.alertChannels != "") &&
 		f.alertCount >= 1 && f.alertCount <= 100000 && dataAPIDiagnosticAllowed(f.alertWindow, api.LogSearchAlertWindowSpecs...)
 	return fs.Arg(0), f, ok
 }

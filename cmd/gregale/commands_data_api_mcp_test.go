@@ -64,8 +64,10 @@ func (s *mcpSettingsAPI) joined() string {
 	return strings.Join(s.calls, "|")
 }
 
-// --mcp on stores the slot's permissions, then its hash, then hands the key
-// to apid (ADR-20261129150000); the key is never printed.
+// --mcp on clears the slot's permissions, stores its hash, then hands the
+// key to apid (ADR-20261129150000); the key is never printed. Read-only is
+// apid's to enforce: slot permissions would refuse read-only functions and
+// the index inventory.
 func TestDataAPIConfigureMCPOnHandsTheKeyToTheAPI(t *testing.T) {
 	main.ResetJSONOut(t)
 	s := newMCPSettingsAPI(t)
@@ -74,15 +76,11 @@ func TestDataAPIConfigureMCPOnHandsTheKeyToTheAPI(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"configure", "shop-data", "--mcp", "on", "--mcp-subject", "agent-7", "--mcp-read-only", "--no-restart"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
-	want := "PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_PERMISSIONS|PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256|PUT /v1/apps/shop-data/data-api/mcp"
+	want := "DELETE /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_PERMISSIONS|PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256|PUT /v1/apps/shop-data/data-api/mcp"
 	if got := s.joined(); got != want {
 		t.Fatalf("calls = %s", got)
 	}
 	var stored struct{ Value string }
-	_ = json.Unmarshal([]byte(s.bodies["PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_PERMISSIONS"]), &stored)
-	if stored.Value != `{"version":1,"access":"read"}` {
-		t.Fatalf("permissions = %s", stored.Value)
-	}
 	var handed api.DataAPIMCPSettingsRequest
 	_ = json.Unmarshal([]byte(s.bodies["PUT /v1/apps/shop-data/data-api/mcp"]), &handed)
 	_ = json.Unmarshal([]byte(s.bodies["PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256"]), &stored)
@@ -94,7 +92,9 @@ func TestDataAPIConfigureMCPOnHandsTheKeyToTheAPI(t *testing.T) {
 	}
 }
 
-func TestDataAPIConfigureMCPRefusedHandOffRemovesTheHash(t *testing.T) {
+// A refused hand-off turns MCP off in apid too: a previous key there no
+// longer matches the stored hash.
+func TestDataAPIConfigureMCPRefusedHandOffTurnsMCPOff(t *testing.T) {
 	main.ResetJSONOut(t)
 	s := newMCPSettingsAPI(t)
 	s.refusePut = true
@@ -103,7 +103,7 @@ func TestDataAPIConfigureMCPRefusedHandOffRemovesTheHash(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"configure", "shop-data", "--mcp", "on", "--no-restart"}); code == 0 {
 		t.Fatal("refused hand-off reported success")
 	}
-	if got := s.joined(); !strings.HasSuffix(got, "PUT /v1/apps/shop-data/data-api/mcp|DELETE /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256") {
+	if got := s.joined(); !strings.HasSuffix(got, "PUT /v1/apps/shop-data/data-api/mcp|DELETE /v1/apps/shop-data/data-api/mcp|DELETE /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256") {
 		t.Fatalf("calls = %s", got)
 	}
 }

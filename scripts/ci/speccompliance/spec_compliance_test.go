@@ -1879,9 +1879,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_contract_tasks.go"), // ADR-20261027123814 Data API contract tasks.
 		filepath.Join(root, "pkg", "api", "data_api_runtime.go"),        // ADR-20261031095954 runtime served by apid.
 		filepath.Join(root, "pkg", "api", "data_api_status.go"),         // ADR-20261022121642 amd 1: Data API status and change hook reports.
-		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),          // ADR-20261129170000 Data API embedding progress reports.
-		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),            // ADR-20261129210000 Data API change rules on app webhooks.
-		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),                 // ADR-20261129150000 MCP data tools.
+		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),     // ADR-20261129170000 Data API embedding progress reports.
+		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),       // ADR-20261129210000 Data API change rules on app webhooks.
+		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),            // ADR-20261129150000 MCP data tools.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
 		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
 		filepath.Join(root, "pkg", "api", "compose_process.go"),      // ADR-1337 Compose process overrides for prebuilt images.

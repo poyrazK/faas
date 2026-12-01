@@ -13,12 +13,18 @@ const codes = new Set(['storage_commit_unknown','storage_sessions_unavailable','
   'storage_not_found', 'storage_bucket_not_found', 'storage_invalid_name', 'storage_invalid_content_type', 'storage_invalid_length', 'storage_length_required',
   'storage_object_too_large', 'storage_range_not_satisfiable',
   'data_api_job_unknown', 'data_api_job_mismatch', 'data_api_job_function_unknown', 'data_api_job_failed',
-  'data_api_indexes_owner_required', 'data_api_indexes_unavailable'])
+  'data_api_indexes_owner_required', 'data_api_indexes_unavailable', 'storage_maintenance_unavailable',
+  'data_api_query_too_long', 'data_api_embeddings_unavailable', 'data_api_embeddings_unreachable', 'data_api_embeddings_unconfigured',
+  'data_api_embeddings_response_too_large', 'embedding_dimensions_mismatch'])
+// A provider refusal is logged by its HTTP status; the provider's own code is
+// not, because it is the provider's text.
+const embeddingRefused = /^embedding_refused_\d{3}$/
 
 // Unavailable codes say the runtime or a backend could not serve; busy codes
 // say it shed load.
 const unavailableCodes = new Set(['storage_commit_unknown','storage_sessions_unavailable','change_hooks_unavailable','change_hooks_observation_unavailable','data_api_shared_budget_unavailable','data_api_unavailable', 'data_api_refresh_unavailable', 'serving_contract_unavailable', 'data_api_change_hooks_unavailable',
-  'storage_unavailable', 'storage_backend_unavailable', 'storage_commit_failed'])
+  'storage_unavailable', 'storage_backend_unavailable', 'storage_commit_failed',
+  'storage_maintenance_unavailable', 'data_api_embeddings_unavailable', 'data_api_embeddings_unreachable', 'data_api_embeddings_unconfigured'])
 const overloadedCodes = new Set(['change_hooks_busy','data_api_overloaded', 'storage_busy', 'storage_client_busy'])
 
 function route(url) {
@@ -86,7 +92,7 @@ export function traceRequest(req, res, emit = writeLog) {
 }
 
 export function markRequest(res, code) {
-  if (res[trace] && codes.has(code)) res[trace].code = code
+  if (res[trace] && (codes.has(code) || embeddingRefused.test(code))) res[trace].code = code
 }
 
 // Access kind and server-key slot only: never subjects, client addresses or keys.

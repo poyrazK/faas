@@ -1,12 +1,8 @@
 package apidserver
 
 import (
-	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
-
-	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
@@ -50,8 +46,7 @@ func updatedAppWebhookDataChange(existing state.AppWebhook, req api.UpdateAppWeb
 }
 
 // testAppWebhookDataChange queues a sample data_api.change delivery to one
-// webhook (ADR-20261130140000), signed and retried like a real one, so an
-// owner can check the receiver before data changes.
+// webhook (ADR-20261130140000); dataapievents.QueueTestDelivery owns it.
 func (s *server) testAppWebhookDataChange(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.DataAPIChangeWebhookTestRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -67,45 +62,10 @@ func (s *server) testAppWebhookDataChange(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	// A malformed id is not found; parsing first keeps the database from
-	// answering it with an error that would read as an outage.
-	if _, err := uuid.Parse(r.PathValue("id")); err != nil {
-		s.notFound(w, "webhook not found")
-		return
-	}
-	hook, err := s.store.AppWebhookByID(r.Context(), r.PathValue("id"))
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		s.log.WarnContext(r.Context(), "load webhook for data change test", slog.String("err", err.Error()))
-		api.WriteProblem(w, api.ErrCapacity("could not load the webhook"))
-		return
-	}
-	if err != nil || hook.AppID != app.ID || hook.AccountID != acct.ID {
-		s.notFound(w, "webhook not found")
-		return
-	}
-	// A disabled webhook never sends, so a queued test would sit pending.
-	if !hook.Enabled {
-		api.WriteProblem(w, api.ErrAppWebhookInvalid("webhook is disabled; enable it to send a test delivery"))
-		return
-	}
-	id := uuid.NewString()
-	now := timeNow().UTC()
-	payload, err := dataapievents.SamplePayload(hook, req, id, now)
-	if err != nil {
-		api.WriteProblem(w, api.ErrAppWebhookInvalid(err.Error()))
-		return
-	}
-	delivery, err := s.store.RecordAppWebhookDelivery(r.Context(), state.AppWebhookDelivery{WebhookID: hook.ID, AppID: app.ID, AccountID: acct.ID,
-		Event: state.AppWebhookEventDataAPIChange, Payload: payload, Status: state.AppWebhookDeliveryPending, NextAttemptAt: now, CreatedAt: now,
-		AdmissionMaxPending: limits.WebhookOutboxMaxPending, AdmissionMaxBacklogBytes: limits.WebhookOutboxMaxBacklogBytes})
-	var full *state.AppWebhookOutboxFullError
-	if errors.As(err, &full) {
-		api.WriteProblem(w, appWebhookOutboxFullProblem(full))
-		return
-	}
-	if err != nil {
-		s.log.WarnContext(r.Context(), "enqueue data change test delivery", slog.String("err", err.Error()))
-		api.WriteProblem(w, api.ErrCapacity("could not enqueue the test delivery"))
+	delivery, hook, prob := dataapievents.QueueTestDelivery(r.Context(), s.store, s.log, dataapievents.TestDelivery{
+		Account: acct, Limits: limits, App: app, HookID: r.PathValue("id"), Request: req, Now: timeNow()})
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, api.DeliverAppEventResponse{ID: delivery.ID, WebhookID: hook.ID, Destination: api.RedactURLUserinfo(hook.TargetURL),
