@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,8 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
@@ -536,6 +539,13 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -652,6 +662,7 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
 
 // AppScalePlanWarnings returns the checks `app scale --plan` prints.
@@ -2112,7 +2123,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -2153,6 +2164,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -2247,6 +2259,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -3330,6 +3343,9 @@ var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
 
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
 // gregale auth init (ADR-1190 amendment "Quickstart").
 type AuthProject = authProject
 type AuthFile = authFile
@@ -3350,3 +3366,19 @@ var (
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
 )
+
+// MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
+var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines

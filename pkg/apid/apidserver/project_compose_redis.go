@@ -224,7 +224,7 @@ func (s *server) applyComposeRedis(r *http.Request, acct state.Account, scope st
 				return api.NewProblem(http.StatusConflict, "managed_redis_binding_target_missing", "Cache binding target missing",
 					fmt.Sprintf("Compose service %q: no app for workload %q", service, binding.Workload))
 			}
-			if problem := s.grantRedisCache(r.Context(), acct, cacheApp, app); problem != nil {
+			if problem := s.grantRedisCache(r.Context(), acct, cacheApp, app, binding.EnvKey, api.RedisBindingSourceCompose); problem != nil {
 				return problem
 			}
 			if problem := s.sealAndPersist(r.Context(), acct, app, scope, binding.EnvKey, binding.Value, api.SecretClassPersistent, limits); problem != nil {

@@ -19,9 +19,15 @@ gregale env list --app my-api
 gregale env unset --app my-api STRIPE_SECRET_KEY
 ```
 
-Secret names are uppercase (`^[A-Z][A-Z0-9_]*$`); [environment variables](env.md)
-may also use lowercase letters. Rotate a value by writing the same key; the
-operation is audited without recording the value.
+Secret names start with a letter and contain letters, digits and underscores
+(`^[A-Za-z][A-Za-z0-9_]*$`), like [environment variables](env.md). Until a
+platform has rolled out lower-case sealed names, a sealed name with lower-case
+letters is refused with `secret_invalid_key`; use upper case, or store the
+value with `--plain`. Rotate a
+value by writing the same key; the operation is audited without recording the
+value. The replaced value stays sealed for 30 days, so
+`gregale env rotate --undo KEY` puts it back; see
+[config history](env.md#config-history).
 
 Use stdin or an environment variable when setting a value in automation, and
 grant CI only `secrets:write` plus the scopes it needs to deploy.

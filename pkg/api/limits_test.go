@@ -259,7 +259,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			MaxAsyncResultRetentionSeconds:    86400,
 			// Cron (spec §4.4 paid-only): Free has no crons at all. Handler
 			// returns 402 ErrPlanCronsNotAllowed before the store is touched.
-			CronLimitPerApp: 0, CronLimitPerAccount: 0, AppTaskConcurrency: 2,
+			CronLimitPerApp: 1, CronLimitPerAccount: 1, CronMaxRunsPerHour: 1, AppTaskConcurrency: 2, AppTaskQueueDepth: 10, AppTaskRetentionDays: 7,
 			EventSubscriptionsPerApp: 0, EventSubscriptionsPerAccount: 0,
 			// Issue #475: Free is gated off the reserved eviction tier.
 			// Fail-closed at 0/0 mirrors the cron 0/0 posture above.
@@ -405,7 +405,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			TrustedSignerCountMax: 4,
 			// Issue #395 / ADR-045: Hobby gets 32 keys / 8 KB per value.
 			EnvVarsMax: 32, EnvValueMaxBytes: 8192,
-			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 5, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 10_000, MaxDelayedTasksPerApp: 100, MaxSourceBytesPerInvocation: 64 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 100 MiB of pending queue messages per account, kept 1 day.
 			MaxQueueBacklogBytesPerAccount: 100 << 20, QueueMessageRetentionSeconds: 86_400,
 			// Issue #394: Hobby gets 3 retries before dead-letter — a
@@ -435,7 +435,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// on Pro+ for cost reasons.
 			ScaleUpTargetRPSAllowed: false, ScaleUpTargetCPUAllowed: false,
 			// Cron: Hobby gets 5 per-app and 10 per-account.
-			CronLimitPerApp: 5, CronLimitPerAccount: 10, AppTaskConcurrency: 4,
+			CronLimitPerApp: 5, CronLimitPerAccount: 10, AppTaskConcurrency: 4, AppTaskQueueDepth: 25, AppTaskRetentionDays: 30,
 			EventSubscriptionsPerApp: 5, EventSubscriptionsPerAccount: 10,
 			// M-2 / ADR-137+138: Hobby's 30 s stop-grace, 30 s
 			// startup-deadline, 5-retry caps. Hobby unlocks worker
@@ -577,7 +577,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #462 / ADR-058: Pro unlocks warm-floor + max-instances
 			// ceiling (was min-instances only at the pre-#462 contract).
 			MinInstancesAllowed: true, CustomMetricsAllowed: true, CustomMetricsPerApp: 50, CustomMetricSeriesPerApp: 500, MaxInstancesAllowed: true,
-			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 50, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
+			MaxQueueDepth: 100_000, MaxDelayedTasksPerApp: 1000, MaxSourceBytesPerInvocation: 256 * 1024, AsyncInvokeAllowed: true,
 			// ADR-20261022105723: 1 GiB of pending queue messages per account, kept 4 days.
 			MaxQueueBacklogBytesPerAccount: 1 << 30, QueueMessageRetentionSeconds: 4 * 86_400,
 			// Issue #394: Pro gets 10 retries — 5× Hobby's budget.
@@ -600,7 +600,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #169 / #172: Pro unlocks both RPS and CPU targets.
 			ScaleUpTargetRPSAllowed: true, ScaleUpTargetCPUAllowed: true,
 			// Cron: Pro gets 20 per-app and 50 per-account.
-			CronLimitPerApp: 20, CronLimitPerAccount: 50, AppTaskConcurrency: 10,
+			CronLimitPerApp: 20, CronLimitPerAccount: 50, AppTaskConcurrency: 10, AppTaskQueueDepth: 100, AppTaskRetentionDays: 90,
 			EventSubscriptionsPerApp: 20, EventSubscriptionsPerAccount: 50,
 			// M-2 / ADR-137+138: Pro doubles Hobby (60 s grace,
 			// 10 retries); the startup deadline is the 30 s cold-boot
@@ -768,7 +768,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// Issue #169 / #172: Scale unlocks both targets (same rationale as Pro).
 			ScaleUpTargetRPSAllowed: true, ScaleUpTargetCPUAllowed: true,
 			// Cron: Scale gets 100 per-app and 500 per-account.
-			CronLimitPerApp: 100, CronLimitPerAccount: 500, AppTaskConcurrency: 25,
+			CronLimitPerApp: 100, CronLimitPerAccount: 500, AppTaskConcurrency: 25, AppTaskQueueDepth: 250, AppTaskRetentionDays: 180,
 			EventSubscriptionsPerApp: 100, EventSubscriptionsPerAccount: 500,
 			// M-2 / ADR-137+138: Scale doubles Pro (120 s grace,
 			// 20 retries); the startup deadline is the 30 s cold-boot
@@ -1079,6 +1079,8 @@ func TestPlansAreMonotonic(t *testing.T) {
 			{"CronLimitPerApp", lo.CronLimitPerApp, hi.CronLimitPerApp},
 			{"CronLimitPerAccount", lo.CronLimitPerAccount, hi.CronLimitPerAccount},
 			{"AppTaskConcurrency", lo.AppTaskConcurrency, hi.AppTaskConcurrency},
+			{"AppTaskQueueDepth", lo.AppTaskQueueDepth, hi.AppTaskQueueDepth},
+			{"AppTaskRetentionDays", lo.AppTaskRetentionDays, hi.AppTaskRetentionDays},
 			{"EdgeRulesWAFPerApp", lo.EdgeRulesWAFPerApp, hi.EdgeRulesWAFPerApp},
 			{"EdgeRulesChallengePerApp", lo.EdgeRulesChallengePerApp, hi.EdgeRulesChallengePerApp},
 			// Issue #475: per-account reserved-tier cap must be
@@ -1625,7 +1627,7 @@ func TestPlanCronLimits(t *testing.T) {
 		plan                    Plan
 		wantPerApp, wantPerAcct int
 	}{
-		{PlanFree, 0, 0},
+		{PlanFree, 1, 1},
 		{PlanHobby, 5, 10},
 		{PlanPro, 20, 50},
 		{PlanScale, 100, 500},

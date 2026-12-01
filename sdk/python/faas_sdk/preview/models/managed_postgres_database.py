@@ -25,7 +25,10 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.managed_postgres_health import ManagedPostgresHealth
+    from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
     from ..models.managed_postgres_restore_range import ManagedPostgresRestoreRange
+    from ..models.managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+    from ..models.managed_postgres_restore_verification import ManagedPostgresRestoreVerification
 
 
 T = TypeVar("T", bound="ManagedPostgresDatabase")
@@ -44,6 +47,7 @@ class ManagedPostgresDatabase:
     scale_to_zero: bool
     storage_limit_bytes: int
     restore_window_seconds: int
+    """Configured point-in-time restore window in seconds."""
     state: ManagedPostgresDatabaseState
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -82,8 +86,18 @@ class ManagedPostgresDatabase:
     preview for a PR preview database once the account used 80% of its compute. Its data is kept. Omitted while
     nothing holds it; the platform applies a change within a few minutes."""
     restore_range: ManagedPostgresRestoreRange | Unset = UNSET
-    """The span a point-in-time restore from this database can target now. Absent while the database cannot be
-    restored from."""
+    """Retention-based time bounds for a restore from the source database."""
+    restore_readiness: ManagedPostgresRestoreReadiness | Unset = UNSET
+    """Evidence about restore bounds from the single-database metadata read. Provider retention settings establish
+    a time limit. Recovering data at a given point is verified by restoring a copy."""
+    latest_restore_verification: ManagedPostgresRestoreVerification | Unset = UNSET
+    """Latest recorded provider lineage verification for a visible restore of the selected source's current data
+    resource. Included in single-database reads. A verified result describes provider lineage. SQL checks are
+    performed separately."""
+    latest_restore_drill: ManagedPostgresRestoreDrillRun | Unset = UNSET
+    """Recorded progress and outcome of one restore drill."""
+    latest_restore_drill_attempt: ManagedPostgresRestoreDrillRun | Unset = UNSET
+    """Recorded progress and outcome of one restore drill."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -175,6 +189,22 @@ class ManagedPostgresDatabase:
         if not isinstance(self.restore_range, Unset):
             restore_range = self.restore_range.to_dict()
 
+        restore_readiness: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.restore_readiness, Unset):
+            restore_readiness = self.restore_readiness.to_dict()
+
+        latest_restore_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_verification, Unset):
+            latest_restore_verification = self.latest_restore_verification.to_dict()
+
+        latest_restore_drill: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_drill, Unset):
+            latest_restore_drill = self.latest_restore_drill.to_dict()
+
+        latest_restore_drill_attempt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.latest_restore_drill_attempt, Unset):
+            latest_restore_drill_attempt = self.latest_restore_drill_attempt.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -223,13 +253,24 @@ class ManagedPostgresDatabase:
             field_dict["hold"] = hold
         if restore_range is not UNSET:
             field_dict["restore_range"] = restore_range
+        if restore_readiness is not UNSET:
+            field_dict["restore_readiness"] = restore_readiness
+        if latest_restore_verification is not UNSET:
+            field_dict["latest_restore_verification"] = latest_restore_verification
+        if latest_restore_drill is not UNSET:
+            field_dict["latest_restore_drill"] = latest_restore_drill
+        if latest_restore_drill_attempt is not UNSET:
+            field_dict["latest_restore_drill_attempt"] = latest_restore_drill_attempt
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.managed_postgres_health import ManagedPostgresHealth
+        from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
         from ..models.managed_postgres_restore_range import ManagedPostgresRestoreRange
+        from ..models.managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
+        from ..models.managed_postgres_restore_verification import ManagedPostgresRestoreVerification
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -365,6 +406,34 @@ class ManagedPostgresDatabase:
         else:
             restore_range = ManagedPostgresRestoreRange.from_dict(_restore_range)
 
+        _restore_readiness = d.pop("restore_readiness", UNSET)
+        restore_readiness: ManagedPostgresRestoreReadiness | Unset
+        if isinstance(_restore_readiness, Unset):
+            restore_readiness = UNSET
+        else:
+            restore_readiness = ManagedPostgresRestoreReadiness.from_dict(_restore_readiness)
+
+        _latest_restore_verification = d.pop("latest_restore_verification", UNSET)
+        latest_restore_verification: ManagedPostgresRestoreVerification | Unset
+        if isinstance(_latest_restore_verification, Unset):
+            latest_restore_verification = UNSET
+        else:
+            latest_restore_verification = ManagedPostgresRestoreVerification.from_dict(_latest_restore_verification)
+
+        _latest_restore_drill = d.pop("latest_restore_drill", UNSET)
+        latest_restore_drill: ManagedPostgresRestoreDrillRun | Unset
+        if isinstance(_latest_restore_drill, Unset):
+            latest_restore_drill = UNSET
+        else:
+            latest_restore_drill = ManagedPostgresRestoreDrillRun.from_dict(_latest_restore_drill)
+
+        _latest_restore_drill_attempt = d.pop("latest_restore_drill_attempt", UNSET)
+        latest_restore_drill_attempt: ManagedPostgresRestoreDrillRun | Unset
+        if isinstance(_latest_restore_drill_attempt, Unset):
+            latest_restore_drill_attempt = UNSET
+        else:
+            latest_restore_drill_attempt = ManagedPostgresRestoreDrillRun.from_dict(_latest_restore_drill_attempt)
+
         managed_postgres_database = cls(
             id=id,
             name=name,
@@ -393,6 +462,10 @@ class ManagedPostgresDatabase:
             plan_excess=plan_excess,
             hold=hold,
             restore_range=restore_range,
+            restore_readiness=restore_readiness,
+            latest_restore_verification=latest_restore_verification,
+            latest_restore_drill=latest_restore_drill,
+            latest_restore_drill_attempt=latest_restore_drill_attempt,
         )
 
         managed_postgres_database.additional_properties = d

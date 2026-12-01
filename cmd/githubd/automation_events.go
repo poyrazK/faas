@@ -13,8 +13,8 @@ import (
 )
 
 // automationEventsEnv turns on forwarding pull_request deliveries to apid as
-// gregale.github events (ADR-20261027090010 §9). apid publishes them only for accounts
-// the agents capability is released to.
+// gregale.github events (ADR-20261027090010 §9). apid routes them to
+// enabled capabilities, including managed PostgreSQL rehearsals.
 const automationEventsEnv = "FAAS_GITHUBD_AUTOMATION_EVENTS"
 
 // apidAutomationEvents forwards deliveries over the apid bridge.

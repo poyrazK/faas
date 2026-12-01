@@ -59,7 +59,7 @@ func postgresUsableConnections(ctx context.Context, client postgresConnectionBud
 	if err != nil {
 		return nil, err
 	}
-	if budget.DatabaseID != resolved.ID || !validDataAPIConnectionBudget(budget, time.Now()) || budget.Capacity.State != "verified" {
+	if budget.DatabaseID != resolved.ID || !api.ValidManagedPostgresConnectionBudget(budget, time.Now()) || budget.Capacity.State != "verified" {
 		return nil, nil
 	}
 	return budget.Capacity.UsableConnections, nil

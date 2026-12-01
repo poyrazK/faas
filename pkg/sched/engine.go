@@ -466,6 +466,10 @@ type Engine struct {
 	// idleLadderRelease decides quiet_pause_unbilled for an app's account
 	// when idle_ladder_idle_out is on (ADR-20261107122928); nil holds none.
 	idleLadderRelease func(platformflags.Subject) bool
+	// quietPauseAfterMS overrides api.QuietPauseAfterMillis for the quiet
+	// pause delay schedd asks vmmd for (runtime config quiet_pause_after_ms,
+	// ADR-20261107122928 amendment 6); 0 keeps the default.
+	quietPauseAfterMS atomic.Int64
 	// profileCaptureMetrics records on-demand captures (ADR-1155); nil records nothing.
 	profileCaptureMetrics *wire.ProfileCaptureMetrics
 	capabilitySubjects    capabilitySubjects
@@ -716,6 +720,9 @@ type Engine struct {
 	// the app lock (deploy-path review P12), so a customer park leaves them
 	// to finish and park themselves.
 	primeBoots sync.Map
+	// snapshotGrace tracks, per deployment and node, when wakes started
+	// cold-booting for want of a usable snapshot (wake_snapshot_grace.go).
+	snapshotGrace snapshotGraceTracker
 	// frozenTier (ADR-1151, schedd `frozen_tier`) freezes idle eligible
 	// instances in place instead of parking them. Thaw and frozen parks run
 	// either way.
@@ -1944,6 +1951,11 @@ type WakeResult struct {
 	// (vmmd WakeResponse.startup_oom). Gateways keep such a wake out of the
 	// platform wake SLO. False on the already-running fast path.
 	StartupOOM bool
+	// SnapshotGrace: the wake cold-booted inside the first
+	// api.PlatformWakeSnapshotGrace after its deployment's snapshot on the
+	// node stopped being usable. Gateways keep it out of the platform wake
+	// SLO while the platform makes the snapshot again.
+	SnapshotGrace bool
 	// WakeID is the per-wake-attempt correlation handle (gaps analysis
 	// 2026-07-23). UUIDv7 minted at Phase 2 before CreateInstance;
 	// gatewayd-internal propagates it back to the client as x-faas-wake-id and
@@ -4265,7 +4277,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		ImageHealthcheckRequired: imageHealthcheckRequiredFromDep(dep),
 		ReadinessProbeJSON:       string(dep.OverrideReadinessProbe),
 		LivenessProbeJSON:        string(dep.OverrideLivenessProbe),
-		QuietPauseAfterMS:        quietPauseAfterMS(app, mode, privateNetwork.NetworkID),
+		QuietPauseAfterMS:        e.quietPauseAfterMSFor(app, mode, privateNetwork.NetworkID),
 		IdleLadderEligible:       pauseTierWorkload(app, mode, privateNetwork.NetworkID),
 		IdleLadderGuardedPause:   idleLadderGuardedPause(app, mode, privateNetwork.NetworkID),
 		// Issue #470 / PR #470-FU-B: per-deployment runner id
@@ -4932,7 +4944,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 
 	bootInput.identity.InstanceID = fresh.ID
 	bootInput.identity.NodeID = fresh.NodeID
-	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
+	// A request wake's place in the snapshot grace (api.PlatformWakeSnapshotGrace):
+	// the gateway keeps a cold boot inside it out of the platform wake SLO.
+	snapshotGrace := mode == string(state.InstanceModeNormal) &&
+		e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, coldBootAwaitsSnapshot(bootInput.coldReason, out),
+			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now())
+	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, SnapshotGrace: snapshotGrace, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
 }
 
 // recordBootCharacterization persists the workload class a cold boot's
@@ -5539,6 +5556,9 @@ func (e *Engine) loadPlacementSnapshotFresh(ctx context.Context, r Request) (pla
 	if r.Kind == KindAgentRun {
 		// ADR-20261027090014 §2: agent runs are admitted only on the agent pool.
 		nodes = agentPoolNodes(nodes, r.agentPool)
+		if r.basePool != nil {
+			nodes = agentPoolNodes(nodes, r.basePool)
+		}
 	}
 	// ADR-20261029085904: a node this scheduler's boots keep failing on is
 	// placed like a degraded one.
@@ -6448,7 +6468,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 		ImageHealthcheckRequired: imageHealthcheckRequiredFromDep(dep),
 		ReadinessProbeJSON:       string(dep.OverrideReadinessProbe),
 		LivenessProbeJSON:        string(dep.OverrideLivenessProbe),
-		QuietPauseAfterMS:        quietPauseAfterMS(app, ins.Mode, privateNetwork.NetworkID),
+		QuietPauseAfterMS:        e.quietPauseAfterMSFor(app, ins.Mode, privateNetwork.NetworkID),
 		IdleLadderEligible:       pauseTierWorkload(app, ins.Mode, privateNetwork.NetworkID),
 		IdleLadderGuardedPause:   idleLadderGuardedPause(app, ins.Mode, privateNetwork.NetworkID),
 		// Issue #470 / PR #470-FU-B: per-deployment runner id

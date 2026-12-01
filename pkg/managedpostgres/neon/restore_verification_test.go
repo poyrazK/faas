@@ -38,7 +38,7 @@ func TestRestoreVerificationRecordsTheProvenTarget(t *testing.T) {
 	}))
 	provider.historicalPoints = fakeHistoricalPointReader{read: func(context.Context, string) (string, error) { return "0/1E25788", nil }}
 	request := managedpostgres.RestoreRequest{SourceResourceID: "project-source/br-source", PointInTime: point}
-	observed, err := provider.observeRestoredBranch(t.Context(), "project-source", "br-source", "restore", target, request)
+	observed, err := provider.observeRestoredBranch(t.Context(), "project-source", "br-source", "restore", target, request, "")
 	v := observed.RestoreVerification
 	if err != nil || v == nil || v.ProviderResourceID != "project-source/br-target" || v.SourceResourceID != request.SourceResourceID || !v.PointInTime.Equal(point) ||
 		v.Evidence != "neon-branch-v1|project-source|br-target|br-source|0/1E25788|2026-10-14T12:20:59Z|parent-data" {

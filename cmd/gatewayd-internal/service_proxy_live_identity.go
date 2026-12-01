@@ -91,24 +91,42 @@ func serviceProxyLiveIdentity(ctx context.Context, store serviceProxyLiveIdentit
 // here without its app-task flag, but its id names no instance row, so it
 // still has no service identity before publication.
 func bootingServiceCaller(ctx context.Context, store serviceProxyLiveIdentityStore, live *vmmdpb.ResolveServiceCallerResponse, nodeName, nodeID, hostIP string) ([]state.Instance, error) {
+	instance, ok, err := bootingInstance(ctx, store, live, nodeID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []state.Instance{{ID: instance.ID, AppID: instance.AppID, DeploymentID: instance.DeploymentID,
+		NodeID: nodeName, HostIP: hostIP, State: string(state.StateRunning)}}, nil
+}
+
+// bootingInstance returns the instance row vmmd attributed a booting guest
+// to, when that row is still cold_booting or waking and names the same app
+// and deployment on nodeID. Service DNS uses it too, so a name resolved at
+// boot and the call made with it accept the same caller.
+func bootingInstance(ctx context.Context, store interface {
+	InstanceByID(context.Context, string) (state.Instance, error)
+}, live *vmmdpb.ResolveServiceCallerResponse, nodeID string) (state.Instance, bool, error) {
+	if !live.GetMatched() || live.GetInstanceId() == "" || live.GetAppTask() || live.GetJobTask() ||
+		live.GetAppId() == "" || live.GetDeploymentId() == "" {
+		return state.Instance{}, false, nil
+	}
 	instance, err := store.InstanceByID(ctx, live.GetInstanceId())
 	if errors.Is(err, state.ErrNotFound) {
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return state.Instance{}, false, err
 	}
 	switch state.State(instance.State) {
 	case state.StateColdBooting, state.StateWaking:
 	default:
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
 	if instance.AppID != live.GetAppId() || instance.DeploymentID != live.GetDeploymentId() ||
 		nodeID == "" || instance.NodeID != nodeID {
-		return nil, nil
+		return state.Instance{}, false, nil
 	}
-	return []state.Instance{{ID: instance.ID, AppID: instance.AppID, DeploymentID: instance.DeploymentID,
-		NodeID: nodeName, HostIP: hostIP, State: string(state.StateRunning)}}, nil
+	return instance, true, nil
 }
 
 func managedProbeCaller(ctx context.Context, store serviceProxyLiveIdentityStore, live *vmmdpb.ResolveServiceCallerResponse, nodeName, hostIP string) ([]state.Instance, error) {

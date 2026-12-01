@@ -89,6 +89,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.ErrCapacity("could not resolve environment deployment availability"))
 			return
 		}
+		w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -109,6 +110,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if stats := reads.buildCache; stats.Eligible > 0 {
 		resp.BuildCacheHitRatePct = float64(stats.Hits) * 100 / float64(stats.Eligible)
 	}
+	w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 	writeJSON(w, http.StatusOK, withParkedDeployment(resp, reads.parked))
 }
 
@@ -2253,6 +2255,14 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
+	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
+		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.Warn("read early canary cache check", "deployment", d.ID, "err", err)
+		}
+		response.CanaryCachePreflight = preflight
+	}
 	if store, ok := s.store.(state.DeploymentConfigurationStore); ok {
 		configuration, err := store.DeploymentConfiguration(r.Context(), acct.ID, d.ID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -4893,6 +4903,12 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
@@ -5705,6 +5721,9 @@ func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.A
 	if !plan.Valid() {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Bad plan", "plan must be free|hobby|pro|scale"))
+		return
+	}
+	if s.refuseOrgPlanThatDoesNotFit(w, r, acct, plan) {
 		return
 	}
 	if !s.prepareSalesCheckout(w, r, acct, plan, req.SalespersonCode) {
@@ -8129,6 +8148,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	reason := strings.TrimPrefix(err.Error(), cronexpr.ErrInvalidSchedule.Error())
 	reason = strings.ReplaceAll(strings.TrimLeft(reason, ":\n "), "\n", "; ")
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
+}
+
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
 }
 
 // streamDeploymentLogs serves the build log for a deployment as a

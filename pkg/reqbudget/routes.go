@@ -30,6 +30,22 @@ func IsDeploymentResponseCheckRequest(r *http.Request) bool {
 	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path)
 }
 
+// IsDeploymentCachePreflightRequest identifies the bounded check of the saved route group.
+func IsDeploymentCachePreflightRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && (pathMatches("/v1/apps/*/deployments/*/cache-preflight", r.URL.Path) ||
+		pathMatches("/v1/apps/*/deployments/*/cache-preflight/prepare", r.URL.Path))
+}
+
+// IsPreparedCachePromotionRequest identifies the bounded prepare and promote action.
+func IsPreparedCachePromotionRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/deployments/*/promote-with-prepared-cache", r.URL.Path)
+}
+
+// IsDeploymentCacheCandidateStartRequest identifies the explicit, bounded candidate start.
+func IsDeploymentCacheCandidateStartRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/cache-preflight/start", r.URL.Path)
+}
+
 // deploySubmissionRoutes are the apid routes that receive deploy source or
 // submit a deployment. A commit unpacks and scans the whole source archive
 // several times before it records the deployment; on production-us that

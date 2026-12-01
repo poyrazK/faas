@@ -183,7 +183,7 @@
       {{if $d.Members}}
         <table>
           <thead>
-            <tr><th>Email</th><th>Role</th><th>Joined</th></tr>
+            <tr><th>Email</th><th>Role</th><th>Joined</th>{{if eq $d.CallersRole "owner"}}<th></th>{{end}}</tr>
           </thead>
           <tbody>
             {{range $d.Members}}
@@ -191,6 +191,7 @@
                 <td>{{.Email}}</td>
                 <td>{{.Role}}</td>
                 <td>{{.JoinedAt}}</td>
+                {{if eq $d.CallersRole "owner"}}<td>{{if ne .Role "owner"}}<a href="/dashboard/orgs/{{$d.Org.Slug}}/transfer?to={{.AccountID}}">Make owner</a>{{end}}</td>{{end}}
               </tr>
             {{end}}
           </tbody>
@@ -226,7 +227,7 @@
       {{end}}
 
       {{if eq $d.CallersRole "owner"}}
-        <p class="muted">As an owner you can transfer ownership via <code>POST /v1/orgs/{{$d.Org.Slug}}/transfer_ownership</code>. SSO settings (when enabled) will appear here in a later PR.</p>
+        <p class="muted">As the owner you can hand the organization to a member (<strong>Make owner</strong> above, or <code>gregale org owner set --org {{$d.Org.Slug}} --to USER_ID</code>) or <a href="/dashboard/orgs/{{$d.Org.Slug}}/delete">delete the organization</a> once its apps are gone.</p>
       {{end}}
     {{end}}
   </main>

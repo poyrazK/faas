@@ -27,7 +27,7 @@ import (
 // flow on the hosted pages and the Auth URL to the project. It never
 // overwrites a file: one that exists is skipped and reported.
 
-const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write]"
+const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write] [--local [--port N]]"
 
 // authProject is what init found in the project directory.
 type authProject struct {
@@ -92,13 +92,17 @@ type authInitResult struct {
 	NextSteps  []string         `json:"next_steps"`
 	// redirectStep asks to allow the sign-in return URL on a reused app.
 	redirectStep string
+	// local wires the project to gregale auth dev; devCommand starts it
+	// with the port and site URL the project was wired for.
+	local      bool
+	devCommand string
 }
 
 type authInitOptions struct {
 	name, database, framework, dir, siteURL, region string
 	yes, dryRun, noWrite, typescript, src, fastapi  bool
-	esm                                             bool
-	nextMajor                                       int
+	esm, local                                      bool
+	nextMajor, port                                 int
 }
 
 func cmdAuthInit(args []string) int {
@@ -120,6 +124,9 @@ func cmdAuthInit(args []string) int {
 	if !api.ValidAppSlug(opts.name) || !authRedirectURL(opts.siteURL) {
 		PrintUsage(os.Stderr, authInitUsage, "auth")
 		return 1
+	}
+	if opts.local {
+		return localAuthInit(opts, project)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -160,18 +167,50 @@ func parseAuthInitFlags(args []string) (authInitOptions, bool) {
 	nextMajor := fs.Int("next-major", 0, "Next.js major version (default: from package.json); 16 and later get proxy instead of middleware")
 	fastapi := fs.Bool("fastapi", false, "add the FastAPI dependency to the Python verifier (default: when FastAPI is a dependency)")
 	esm := fs.Bool("esm", false, "the Node project is an ES module package (default: from package.json)")
+	local := fs.Bool("local", false, "wire the project to gregale auth dev on localhost instead of creating anything")
+	port := fs.Int("port", 0, fmt.Sprintf("with --local: the port gregale auth dev listens on (default %d)", authDevDefaultPort))
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {
 		if err == nil {
 			PrintUsage(os.Stderr, authInitUsage, "auth")
 		}
 		return authInitOptions{}, false
 	}
-	opts := authInitOptions{name: fs.Arg(0), database: strings.TrimSpace(*database), framework: *framework, dir: *dir, siteURL: *siteURL, region: strings.TrimSpace(*region), yes: *yes, dryRun: *dryRun, noWrite: *noWrite, typescript: *typescript, src: *src, nextMajor: *nextMajor, fastapi: *fastapi, esm: *esm}
-	if (opts.framework != "" && !authFrameworks[opts.framework]) || opts.nextMajor < 0 {
+	opts := authInitOptions{name: fs.Arg(0), database: strings.TrimSpace(*database), framework: *framework, dir: *dir, siteURL: *siteURL, region: strings.TrimSpace(*region), yes: *yes, dryRun: *dryRun, noWrite: *noWrite, typescript: *typescript, src: *src, nextMajor: *nextMajor, fastapi: *fastapi, esm: *esm, local: *local, port: *port}
+	if opts.local && opts.port == 0 {
+		opts.port = authDevDefaultPort
+	}
+	if (opts.framework != "" && !authFrameworks[opts.framework]) || opts.nextMajor < 0 || (opts.local && (opts.database != "" || opts.region != "" || opts.yes)) ||
+		(!opts.local && opts.port != 0) || opts.port < 0 || opts.port > 65535 {
 		PrintUsage(os.Stderr, authInitUsage, "auth")
 		return authInitOptions{}, false
 	}
 	return opts, true
+}
+
+// localAuthInit wires the project to the local Auth app (gregale auth dev,
+// ADR-20261129091127) without an account or any resource.
+func localAuthInit(opts authInitOptions, project authProject) int {
+	origin := fmt.Sprintf("http://localhost:%d", opts.port)
+	// auth dev must listen where the project points, and send sign-ins back
+	// to the site URL init used; both default to the same values there.
+	dev := "gregale auth dev"
+	if opts.port != authDevDefaultPort {
+		dev += fmt.Sprintf(" --port %d", opts.port)
+	}
+	// auth dev detects the project again without --framework, so the site
+	// URL and directory init used are always named.
+	if opts.dir != "" && opts.dir != "." {
+		dev += " --dir " + authDevArg(opts.dir)
+	}
+	dev += " --site-url " + authDevArg(opts.siteURL)
+	result := authInitResult{
+		App: authInitResource{Name: "gregale auth dev", Action: "local"}, Database: authInitResource{Action: "none"},
+		URL: origin, Issuer: origin + "/auth/v1", Framework: project.Framework, SiteURL: opts.siteURL, DryRun: opts.dryRun, local: true, devCommand: dev,
+	}
+	if err := wireAuthProject(opts.dir, project, &result, !opts.noWrite && !opts.dryRun); err != nil {
+		return printErr("Wiring the project failed", err)
+	}
+	return printAuthInit(result)
 }
 
 var authFrameworks = map[string]bool{"next": true, "react": true, "html": true, "node": true, "python": true}
@@ -775,11 +814,26 @@ func authNextSteps(project authProject, result *authInitResult) []string {
 	case "python":
 		steps = append(steps, "Call verify_header (or current_user with FastAPI) from gregale_auth on your API routes", "Load the Auth URL from .env when you run it locally (uvicorn --env-file .env, which needs python-dotenv), or export GREGALE_AUTH_URL")
 	}
+	if result.local {
+		deploy := "When you are ready to deploy, run gregale auth init again without --local: it creates the Auth app and gives the URL to put in " + authFirstNonEmpty(authEnvFileName(result), "your env file")
+		if project.Framework == "html" {
+			// The script holds the URL itself, and init never overwrites it.
+			deploy = "Before you deploy, delete gregale-auth.js and run gregale auth init again without --local: the script points at " + result.URL + " until it is rewritten with the Auth app's URL"
+		}
+		return append([]string{"Start the local Auth app in another terminal: " + authFirstNonEmpty(result.devCommand, "gregale auth dev") + " (sign in as anyone@app.test with code " + authDevTestCode + ")"}, append(steps, deploy)...)
+	}
 	if key := authEnvKeys[project.Framework]; key != "" {
 		steps = append(steps, fmt.Sprintf("When you deploy the app to Gregale: gregale env set --app APP --plain %s=%s", key, result.URL))
 	}
 	steps = append(steps, fmt.Sprintf("Before going live, set the site URL: gregale auth config %s --site-url https://your.app", result.App.Name))
 	return steps
+}
+
+func authEnvFileName(result *authInitResult) string {
+	if result.Env == nil {
+		return ""
+	}
+	return result.Env.File
 }
 
 // authEdgeFile is the Next.js middleware or proxy file among files.
@@ -842,3 +896,19 @@ func printAuthInit(result authInitResult) int {
 }
 
 var authFrameworkNames = map[string]string{"next": "Next.js", "react": "React (Vite)", "html": "HTML", "node": "Node.js", "python": "Python"}
+
+// authDevArg quotes an argument for a POSIX shell when it needs it: in
+// single quotes, where nothing expands; an embedded quote closes the string,
+// adds an escaped quote and reopens it.
+func authDevArg(arg string) string {
+	if arg != "" && strings.IndexFunc(arg, shellUnsafe) < 0 {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+// shellUnsafe reports a rune a POSIX shell may treat specially unquoted.
+func shellUnsafe(r rune) bool {
+	safe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@%+=,", r)
+	return !safe
+}

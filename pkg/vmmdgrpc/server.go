@@ -1726,6 +1726,14 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 			}
 		}
 		row.OpenConns = openConns[inst]
+		if _, measured := openConns[inst]; flowTelemetry.wired && !measured {
+			// conntrack could not be read for this instance: tell schedd the
+			// zero is not real rather than let it look idle.
+			row.OpenConnsUnavailable = true
+		}
+		if inbound, ok := flowTelemetry.inboundConns[inst]; ok {
+			row.OpenInboundConns = wrapperspb.Int64(inbound)
+		}
 		row.EgressCircuitEnforcement = s.egressCircuitEnforcement(inst)
 		row.HttpAdmissionEnforcement = s.httpAdmissionEnforcement(inst)
 		row.FlowSummaries = flowSummariesToProto(flowTelemetry.summaries[inst])
@@ -1748,8 +1756,16 @@ func (s *Server) openConns(ctx context.Context) map[string]int64 {
 }
 
 type flowTelemetrySnapshot struct {
+	// wired reports that this vmmd has a conntrack reader and host IPs, so
+	// an instance missing from openConns was not measured (the read or its
+	// lookup failed, or it has no host IP yet) rather than idle.
+	wired     bool
 	openConns map[string]int64
-	summaries map[string][]flowcount.FlowSummary
+	// inboundConns holds the flows a peer opened toward each instance. An
+	// instance is absent when the reader cannot split directions or its
+	// lookup failed, so Stats leaves open_inbound_conns unset.
+	inboundConns map[string]int64
+	summaries    map[string][]flowcount.FlowSummary
 }
 
 // flowTelemetry performs one conntrack warm and serves both the legacy
@@ -1766,7 +1782,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	hosts := provider.SnapshotLiveHostIPs()
 	if len(hosts) == 0 {
-		return flowTelemetrySnapshot{openConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
+		return flowTelemetrySnapshot{wired: true, openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
 	}
 	instances := make([]state.Instance, 0, len(hosts))
 	for id, hostIP := range hosts {
@@ -1774,9 +1790,9 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	if err := s.flowCounter.Warm(ctx, instances); err != nil {
 		if s.log != nil {
-			s.log.Warn("vmmd: conntrack snapshot failed; open connections omitted", "err", err)
+			s.log.Warn("vmmd: conntrack snapshot failed; open connections reported unavailable", "err", err)
 		}
-		return flowTelemetrySnapshot{}
+		return flowTelemetrySnapshot{wired: true}
 	}
 	counts := make(map[string]int64, len(hosts))
 	for id := range hosts {
@@ -1788,6 +1804,19 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			continue
 		}
 		counts[id] = value
+	}
+	inbound := make(map[string]int64)
+	if counter, ok := s.flowCounter.(flowcount.InboundCounter); ok {
+		for id := range counts {
+			value, err := counter.OpenInbound(ctx, id)
+			if err != nil {
+				if s.log != nil {
+					s.log.Warn("vmmd: conntrack inbound lookup failed", "instance", id, "err", err)
+				}
+				continue
+			}
+			inbound[id] = value
+		}
 	}
 
 	summaries := make(map[string][]flowcount.FlowSummary)
@@ -1805,7 +1834,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			}
 		}
 	}
-	return flowTelemetrySnapshot{openConns: counts, summaries: summaries}
+	return flowTelemetrySnapshot{wired: true, openConns: counts, inboundConns: inbound, summaries: summaries}
 }
 
 // buildInstanceStatsRow assembles one wire row from the per-instance

@@ -296,11 +296,17 @@ func restartAuthApp(ctx context.Context, client *api.Client, app string) {
 }
 
 type authImportResult struct {
-	Created int                  `json:"created"`
-	Skipped []authImportSkipped  `json:"skipped"`
-	Records int                  `json:"records"`
-	DryRun  bool                 `json:"dry_run,omitempty"`
-	Failed  *authImportBatchFail `json:"failed,omitempty"`
+	Created      int                  `json:"created"`
+	Skipped      []authImportSkipped  `json:"skipped"`
+	Records      int                  `json:"records"`
+	DryRun       bool                 `json:"dry_run,omitempty"`
+	Failed       *authImportBatchFail `json:"failed,omitempty"`
+	Provider     string               `json:"provider,omitempty"`
+	WithPassword *int                 `json:"with_password,omitempty"`
+	AtProvider   *int                 `json:"password_at_provider,omitempty"`
+	Dropped      []authImportDropped  `json:"dropped,omitempty"`
+	MapFile      string               `json:"map_file,omitempty"`
+	converted    []authImportConverted
 }
 
 type authImportSkipped struct {
@@ -315,24 +321,30 @@ type authImportBatchFail struct {
 
 func cmdAuthImport(args []string) int {
 	fs := newFlagSet("auth import", flag.ContinueOnError)
-	file := fs.String("file", "", "JSON array or JSON Lines file of users")
+	file := fs.String("file", "", "JSON array or JSON Lines file of users, or the --from provider's export")
+	from := fs.String("from", "", "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)")
+	hashes := fs.String("hashes", "", "Auth0's password hash export, with --from auth0")
+	mapOut := fs.String("map-out", "", "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)")
 	dryRun := fs.Bool("dry-run", false, "validate the file without importing")
 	keyStdin := fs.Bool("admin-key-stdin", false, "read the admin key from stdin (prompted on a terminal)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *file == "" || *file == "-" {
-		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--dry-run] [--admin-key-stdin]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--from auth0|clerk|cognito] [--hashes FILE] [--map-out FILE] [--dry-run] [--admin-key-stdin]", "auth")
 		return 1
 	}
-	records, err := readAuthImportFile(*file)
+	records, result, err := loadAuthImport(*file, *from, *hashes)
 	if err != nil {
 		return printErr("Invalid import file", err)
 	}
-	result := authImportResult{Records: len(records), DryRun: *dryRun, Skipped: []authImportSkipped{}}
+	result.DryRun = *dryRun
 	valid := make([]int, 0, len(records))
 	seen := map[string]bool{}
 	for i, record := range records {
+		if record == nil {
+			continue // skipped while converting
+		}
 		if code := validateAuthImportRecord(record, seen); code != "" {
 			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: code})
 			continue
@@ -340,37 +352,87 @@ func cmdAuthImport(args []string) int {
 		valid = append(valid, i)
 	}
 	if !*dryRun && len(valid) > 0 {
-		key, _, err := readRealtimeEndpointSecret("", *keyStdin, "admin-key", "Auth admin key: ", 128, true)
-		if err != nil {
-			return printErr("Could not read the admin key", err)
+		if code := sendAuthImport(fs.Arg(0), *keyStdin, records, valid, &result); code != 0 {
+			return code
 		}
-		if !authAdminKeyFormat.MatchString(key) {
-			return printErr("Invalid admin key", errors.New("expected a key from `gregale auth admin-key create`"))
+	}
+	// The mapping lists the users Gregale holds after the import (or, in a
+	// dry run, would): a skipped record's ID names no one.
+	if *from != "" && (*mapOut != "" || !*dryRun) {
+		if *mapOut == "" {
+			*mapOut = *file + ".gregale-ids.csv"
 		}
-		client, err := authedClient()
-		if err != nil {
-			return printErr("Not logged in", err)
+		if err := writeAuthImportMap(*mapOut, authImportMapped(result)); err != nil {
+			return printErr("Could not write the ID mapping", err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		app, err := client.GetApp(ctx, fs.Arg(0))
-		cancel()
-		if err != nil {
-			return printErr("Could not find the Auth app", err)
-		}
-		origin, err := authExternalOrigin(app)
-		if err != nil {
-			return printErr("Could not resolve the Auth app", err)
-		}
-		importAuthBatches(origin, key, records, valid, &result)
+		result.MapFile = *mapOut
 	}
 	return renderAuthImport(result)
 }
 
+// loadAuthImport reads Gregale's own format, or converts a provider's export
+// into it. A record skipped while converting is nil in records.
+func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportResult, error) {
+	result := authImportResult{Skipped: []authImportSkipped{}, Provider: from}
+	if from == "" {
+		if hashes != "" {
+			return nil, result, errors.New("--hashes needs --from auth0")
+		}
+		records, err := readAuthImportFile(file)
+		result.Records = len(records)
+		return records, result, err
+	}
+	converted, err := convertAuthImport(from, file, hashes)
+	if err != nil {
+		return nil, result, err
+	}
+	records := make([]json.RawMessage, len(converted))
+	withPassword, atProvider := 0, 0
+	for i, c := range converted {
+		records[i] = c.Record
+		result.Dropped = append(result.Dropped, c.Dropped...)
+		if c.Skip != "" {
+			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: c.Skip})
+		} else if authImportHasPassword(c.Record) {
+			withPassword++
+		} else if authImportAtProvider(c.Record) {
+			atProvider++
+		}
+	}
+	result.Records, result.WithPassword, result.AtProvider, result.converted = len(records), &withPassword, &atProvider, converted
+	return records, result, nil
+}
+
+func sendAuthImport(name string, keyStdin bool, records []json.RawMessage, valid []int, result *authImportResult) int {
+	key, _, err := readRealtimeEndpointSecret("", keyStdin, "admin-key", "Auth admin key: ", 128, true)
+	if err != nil {
+		return printErr("Could not read the admin key", err)
+	}
+	if !authAdminKeyFormat.MatchString(key) {
+		return printErr("Invalid admin key", errors.New("expected a key from `gregale auth admin-key create`"))
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	app, err := client.GetApp(ctx, name)
+	cancel()
+	if err != nil {
+		return printErr("Could not find the Auth app", err)
+	}
+	origin, err := authExternalOrigin(app)
+	if err != nil {
+		return printErr("Could not resolve the Auth app", err)
+	}
+	importAuthBatches(origin, key, records, valid, result)
+	return 0
+}
+
 // importAuthBatches stops at the first failed request. Re-running the same
-// file is safe: users created earlier come back as email_exists.
+// file is safe: users created earlier come back as already_imported.
 func importAuthBatches(origin, key string, records []json.RawMessage, valid []int, result *authImportResult) {
-	for start := 0; start < len(valid); start += api.AuthImportBatch {
-		batch := valid[start:min(start+api.AuthImportBatch, len(valid))]
+	for _, batch := range authImportUserBatches(records, valid) {
 		users := make([]json.RawMessage, len(batch))
 		for i, index := range batch {
 			users[i] = records[index]
@@ -395,6 +457,27 @@ func importAuthBatches(origin, key string, records []json.RawMessage, valid []in
 	}
 }
 
+// authImportUserBatches splits the records to send by count and by size,
+// under the Auth app's body limit (with room for the envelope).
+func authImportUserBatches(records []json.RawMessage, valid []int) [][]int {
+	const envelope = 4096
+	var batches [][]int
+	var batch []int
+	size := 0
+	for _, index := range valid {
+		if len(batch) > 0 && (len(batch) == api.AuthImportBatch || size+len(records[index]) > api.AuthAdminBodyBytes-envelope) {
+			batches = append(batches, batch)
+			batch, size = nil, 0
+		}
+		batch = append(batch, index)
+		size += len(records[index]) + 1
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches
+}
+
 func authAdminRequest(origin, key, path string, body, out any) error {
 	return authAdminCall(http.MethodPost, origin, key, path, body, out)
 }
@@ -416,11 +499,15 @@ func authAdminCall(method, origin, key, path string, body, out any) error {
 func authAdminDo(method, origin, key, path string, body any) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
+		// Unescaped, so a batch is as large as authImportUserBatches counted
+		// (json.Marshal would turn <, > and & into six bytes each).
+		var payload bytes.Buffer
+		encoder := json.NewEncoder(&payload)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(body); err != nil {
 			return 0, nil, err
 		}
-		reader = bytes.NewReader(payload)
+		reader = bytes.NewReader(payload.Bytes())
 	}
 	request, err := http.NewRequest(method, origin+path, reader)
 	if err != nil {
@@ -453,11 +540,35 @@ func authAdminError(status int, raw []byte) error {
 	return fmt.Errorf("the Auth app answered %d %s", status, problem.Code)
 }
 
+// authImportSkipsOK are the skips that do not fail an import: the user is
+// already here, or the export marks them blocked or disabled.
+var authImportSkipsOK = map[string]bool{"email_exists": true, "phone_exists": true, "already_imported": true, "blocked_user": true, "disabled_user": true}
+
+// authImportMapped picks the converted records Gregale holds a user for:
+// those not skipped (except already_imported) and not after a batch that
+// stopped the import.
+func authImportMapped(result authImportResult) []authImportConverted {
+	skipped := map[int]bool{}
+	for _, s := range result.Skipped {
+		if s.Code != "already_imported" {
+			skipped[s.Record] = true
+		}
+	}
+	var mapped []authImportConverted
+	for i, c := range result.converted {
+		if skipped[i+1] || (result.Failed != nil && i+1 >= result.Failed.FirstRecord) {
+			continue
+		}
+		mapped = append(mapped, c)
+	}
+	return mapped
+}
+
 func renderAuthImport(result authImportResult) int {
 	sort.Slice(result.Skipped, func(i, j int) bool { return result.Skipped[i].Record < result.Skipped[j].Record })
 	failed := result.Failed != nil
 	for _, skipped := range result.Skipped {
-		if skipped.Code != "email_exists" {
+		if !authImportSkipsOK[skipped.Code] {
 			failed = true
 		}
 	}
@@ -474,6 +585,7 @@ func renderAuthImport(result authImportResult) int {
 		for _, skipped := range result.Skipped {
 			_, _ = fmt.Fprintf(osStdout, "  record %d: %s\n", skipped.Record, skipped.Code)
 		}
+		renderAuthImportConversion(result)
 		if result.Failed != nil {
 			PrintWarn(osStderr, "stopped at record %d: %s; re-run the same file to continue", result.Failed.FirstRecord, result.Failed.Error)
 		}
@@ -482,6 +594,34 @@ func renderAuthImport(result authImportResult) int {
 		return 1
 	}
 	return 0
+}
+
+// renderAuthImportConversion summarizes what a --from conversion kept and
+// left out, one line per kind of dropped field.
+func renderAuthImportConversion(result authImportResult) {
+	if result.WithPassword != nil {
+		_, _ = fmt.Fprintf(osStdout, "  %d users with a password from %s\n", *result.WithPassword, result.Provider)
+	}
+	if result.AtProvider != nil && *result.AtProvider > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  %d users whose password stays with %s: they sign in with it once `gregale auth legacy set` is on\n", *result.AtProvider, result.Provider)
+	}
+	var codes []string
+	records := map[string][]int{}
+	for _, d := range result.Dropped {
+		key := d.Field + " (" + d.Code + ")"
+		if records[key] == nil {
+			codes = append(codes, key)
+		}
+		records[key] = append(records[key], d.Record)
+	}
+	sort.Strings(codes)
+	for _, key := range codes {
+		first := records[key][:min(5, len(records[key]))]
+		_, _ = fmt.Fprintf(osStdout, "  left out %s: %d records, first %s\n", key, len(records[key]), strings.Trim(fmt.Sprint(first), "[]"))
+	}
+	if result.MapFile != "" {
+		_, _ = fmt.Fprintf(osStdout, "  ID mapping: %s\n", result.MapFile)
+	}
 }
 
 // readAuthImportFile accepts a JSON array or JSON Lines.
@@ -535,6 +675,166 @@ func supportedAuthPasswordHash(hash string) bool {
 	return false
 }
 
+// authLegacyHashers are the digest formats the Auth app verifies at a
+// user's first sign-in (ADR-20261130090000 slice 2, legacy.mjs).
+var authLegacyHashers = []string{"pbkdf2_sha256", "pbkdf2_sha256_django", "pbkdf2_sha512", "sha256", "sha512", "sha256_salted", "sha512_salted", "md5", "scrypt"}
+
+// validateAuthLegacyPassword checks a legacy_password's shape; the Auth app
+// checks the digest's format.
+func validateAuthLegacyPassword(raw json.RawMessage) string {
+	var legacy map[string]json.RawMessage
+	if json.Unmarshal(raw, &legacy) != nil || len(legacy) != 2 {
+		return "invalid_legacy_password"
+	}
+	var hasher, digest string
+	if json.Unmarshal(legacy["hasher"], &hasher) != nil || json.Unmarshal(legacy["digest"], &digest) != nil {
+		return "invalid_legacy_password"
+	}
+	return authLegacyDigestError(hasher, digest)
+}
+
+// Formats of the digests the Auth app verifies at first sign-in
+// (legacy.mjs legacyDigestError, which this mirrors so a dry run finds the
+// digests it would refuse).
+var (
+	authLegacyPBKDF2 = regexp.MustCompile(`^pbkdf2_sha(256|512)\$([1-9][0-9]{0,7})\$([^$]{1,256})\$([A-Za-z0-9+/=_-]{16,256})$`)
+	authLegacyPlain  = regexp.MustCompile(`^([0-9a-fA-F]{32,128}|[A-Za-z0-9+/]{22,88}={0,2})$`)
+	authLegacySalted = regexp.MustCompile(`^([^$]{1,256})\$([0-9a-fA-F]{64,128})$`)
+	authLegacyScrypt = regexp.MustCompile(`^\$scrypt\$n=([1-9][0-9]{0,9}),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/]{2,344}={0,2})\$([A-Za-z0-9+/]{22,344}={0,2})$`)
+	authLegacyHex    = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+	authLegacyBase64 = regexp.MustCompile(`^[A-Za-z0-9+/_-]+={0,2}$`)
+)
+
+// authLegacyDigestError returns why the Auth app would refuse a legacy
+// digest, or "".
+func authLegacyDigestError(hasher, digest string) string {
+	if !slices.Contains(authLegacyHashers, hasher) {
+		return "unsupported_legacy_hasher"
+	}
+	if digest == "" || len(digest) > api.AuthLegacyDigestMaxBytes {
+		return "invalid_legacy_digest"
+	}
+	ok := false
+	switch {
+	case strings.HasPrefix(hasher, "pbkdf2_"):
+		m := authLegacyPBKDF2.FindStringSubmatch(digest)
+		family, size := "256", 32
+		if hasher == "pbkdf2_sha512" {
+			family, size = "512", 64
+		}
+		if m != nil && m[1] == family {
+			iterations, _ := strconv.Atoi(m[2])
+			salts := 1
+			if hasher != "pbkdf2_sha256_django" {
+				for _, d := range authLegacyDecodings(m[3]) {
+					if !bytes.Equal(d, []byte(m[3])) {
+						salts++
+					}
+				}
+			}
+			ok = iterations*salts <= api.AuthLegacyPBKDF2MaxIterations && slices.ContainsFunc(authLegacyDecodings(m[4]), func(d []byte) bool { return len(d) >= 16 && len(d) <= size })
+		}
+	case hasher == "md5" || hasher == "sha256" || hasher == "sha512":
+		want := map[string]int{"md5": 16, "sha256": 32, "sha512": 64}[hasher]
+		ok = authLegacyPlain.MatchString(digest) && slices.ContainsFunc(authLegacyDecodings(digest), func(d []byte) bool { return len(d) == want })
+	case strings.HasSuffix(hasher, "_salted"):
+		m := authLegacySalted.FindStringSubmatch(digest)
+		ok = m != nil && len(m[2]) == map[bool]int{true: 64, false: 128}[hasher == "sha256_salted"]
+	default:
+		if m := authLegacyScrypt.FindStringSubmatch(digest); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			r, _ := strconv.Atoi(m[2])
+			p, _ := strconv.Atoi(m[3])
+			ok = n > 1 && n&(n-1) == 0 && 128*n*r*p <= api.AuthLegacyScryptMaxBytes
+		}
+	}
+	if !ok {
+		return "invalid_legacy_digest"
+	}
+	return ""
+}
+
+// authLegacyDecodings are the readings of a digest part the Auth app tries:
+// hex, and base64 (standard or URL alphabet, padding optional).
+func authLegacyDecodings(text string) [][]byte {
+	var out [][]byte
+	if authLegacyHex.MatchString(text) && len(text)%2 == 0 {
+		if b, err := hex.DecodeString(text); err == nil && len(b) > 0 {
+			out = append(out, b)
+		}
+	}
+	if authLegacyBase64.MatchString(text) {
+		s := strings.TrimRight(strings.NewReplacer("-", "+", "_", "/").Replace(text), "=")
+		if len(s)%4 == 1 {
+			s = s[:len(s)-1]
+		}
+		if b, err := base64.RawStdEncoding.DecodeString(s); err == nil && len(b) > 0 {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// authImportHasPassword reports a record that brings a password: a key of
+// the record itself, not of its metadata.
+func authImportHasPassword(raw json.RawMessage) bool {
+	var record map[string]json.RawMessage
+	if json.Unmarshal(raw, &record) != nil {
+		return false
+	}
+	_, hash := record["password_hash"]
+	_, legacy := record["legacy_password"]
+	return hash || legacy
+}
+
+// authImportAtProvider reports a record whose password stays with the old
+// provider (checked there once `gregale auth legacy set` is on).
+func authImportAtProvider(raw json.RawMessage) bool {
+	var record struct {
+		PasswordAtProvider bool `json:"password_at_provider"`
+	}
+	return json.Unmarshal(raw, &record) == nil && record.PasswordAtProvider
+}
+
+// validateAuthImportExtras mirrors the Auth app's checks of an
+// authenticator secret and social identities (admin.mjs importExtras).
+func validateAuthImportExtras(record map[string]json.RawMessage) string {
+	if value, ok := record["totp_secret"]; ok {
+		var secret string
+		if json.Unmarshal(value, &secret) != nil || normalizeTOTPSecret(secret) == "" {
+			return "invalid_totp_secret"
+		}
+	}
+	value, ok := record["identities"]
+	if !ok {
+		return ""
+	}
+	var identities []map[string]string
+	if json.Unmarshal(value, &identities) != nil || len(identities) > api.AuthImportIdentitiesMax {
+		return "invalid_identities"
+	}
+	seen := map[string]bool{}
+	for _, identity := range identities {
+		for field := range identity {
+			if field != "provider" && field != "provider_id" && field != "email" {
+				return "invalid_identities"
+			}
+		}
+		if !slices.Contains(authImportIdentityProviders, identity["provider"]) {
+			return "unsupported_identity_provider"
+		}
+		key := identity["provider"] + ":" + identity["provider_id"]
+		if !authImportProviderID.MatchString(identity["provider_id"]) || seen[key] {
+			return "invalid_identities"
+		}
+		if email, ok := identity["email"]; ok && (len(email) > 320 || !authImportEmail.MatchString(email)) {
+			return "invalid_identities"
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
 var (
 	authImportEmail = regexp.MustCompile(`^[^\s@]+@[^\s@]+$`)
 	authImportUUID  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -549,14 +849,22 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 	}
 	for field := range record {
 		switch field {
-		case "id", "email", "password_hash", "email_confirmed", "user_metadata", "app_metadata":
+		case "id", "email", "phone", "password_hash", "legacy_password", "password_at_provider", "totp_secret", "identities", "email_confirmed", "phone_confirmed", "user_metadata", "app_metadata":
 		default:
 			return "unknown_field"
 		}
 	}
-	var email, id, hash string
-	if json.Unmarshal(record["email"], &email) != nil || len(email) > 320 || !authImportEmail.MatchString(email) {
+	var email, phone, id, hash string
+	_, hasEmail := record["email"]
+	_, hasPhone := record["phone"]
+	if !hasEmail && !hasPhone {
+		return "missing_email_or_phone"
+	}
+	if hasEmail && (json.Unmarshal(record["email"], &email) != nil || len(email) > 320 || !authImportEmail.MatchString(email)) {
 		return "invalid_email"
+	}
+	if hasPhone && (json.Unmarshal(record["phone"], &phone) != nil || !authImportPhone.MatchString(phone)) {
+		return "invalid_phone"
 	}
 	if value, ok := record["id"]; ok && (json.Unmarshal(value, &id) != nil || !authImportUUID.MatchString(id)) {
 		return "invalid_id"
@@ -566,10 +874,37 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 			return "unsupported_password_hash"
 		}
 	}
-	if value, ok := record["email_confirmed"]; ok {
-		var confirmed bool
-		if json.Unmarshal(value, &confirmed) != nil {
-			return "invalid_email_confirmed"
+	if value, ok := record["password_at_provider"]; ok {
+		if string(value) != "true" {
+			return "invalid_password_at_provider"
+		}
+		if _, legacy := record["legacy_password"]; legacy || hash != "" {
+			return "conflicting_password"
+		}
+		var meta struct {
+			LegacyProvider *string `json:"legacy_provider"`
+		}
+		if json.Unmarshal(record["app_metadata"], &meta) != nil || meta.LegacyProvider == nil {
+			return "missing_legacy_provider"
+		}
+	}
+	if value, ok := record["legacy_password"]; ok {
+		if hash != "" {
+			return "conflicting_password"
+		}
+		if code := validateAuthLegacyPassword(value); code != "" {
+			return code
+		}
+	}
+	if code := validateAuthImportExtras(record); code != "" {
+		return code
+	}
+	for _, field := range []string{"email_confirmed", "phone_confirmed"} {
+		if value, ok := record[field]; ok {
+			var confirmed bool
+			if json.Unmarshal(value, &confirmed) != nil {
+				return "invalid_" + field
+			}
 		}
 	}
 	for _, field := range []string{"user_metadata", "app_metadata"} {
@@ -580,9 +915,22 @@ func validateAuthImportRecord(raw json.RawMessage, seen map[string]bool) string 
 			}
 		}
 	}
-	keys := []string{"email:" + strings.ToLower(email)}
+	var keys []string
+	if email != "" {
+		keys = append(keys, "email:"+strings.ToLower(email))
+	}
+	if phone != "" {
+		keys = append(keys, "phone:"+phone)
+	}
 	if id != "" {
 		keys = append(keys, "id:"+strings.ToLower(id))
+	}
+	// A social sign-in belongs to one user, as the Auth app checks.
+	var identities []map[string]string
+	if json.Unmarshal(record["identities"], &identities) == nil {
+		for _, identity := range identities {
+			keys = append(keys, "identity:"+identity["provider"]+":"+identity["provider_id"])
+		}
 	}
 	for _, key := range keys {
 		if seen[key] {
@@ -619,7 +967,7 @@ type authSecurityEvent struct {
 }
 
 // authSecurityKinds are the security event kinds the Auth app records.
-var authSecurityKinds = []string{"password_failed", "code_failed", "held", "captcha_pass", "trusted_pass", "message_limited", "new_device_alert", "released"}
+var authSecurityKinds = []string{"password_failed", "code_failed", "held", "captcha_pass", "trusted_pass", "message_limited", "new_device_alert", "released", "test_user_signed_in"}
 
 // cmdAuthActivity lists GoTrue's audit log through the owner's admin key:
 // sign-ins, sign-ups, password and account changes, newest first. With

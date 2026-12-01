@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -33,9 +32,10 @@ const (
 	browserResultElements = 40
 )
 
-// BrowserOpener admits a gregale_browser session; the sandboxes handler's
-// AdmitBrowserSession is one.
-type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int,
+// BrowserOpener admits a gregale_browser session, recorded when record
+// (ADR-20261201081510 §2); the sandboxes handler's AdmitBrowserSession is
+// one.
+type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
 	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem)
 
 // BrowserSessionStore records gregale_browser actions and settles ended
@@ -54,11 +54,13 @@ var errBrowserNeedsCaller = api.NewProblem(http.StatusUnauthorized, api.CodeUnau
 
 // browserActions are gregale_browser's actions besides open and close, as
 // agentd runs them.
-var browserActions = map[string]bool{"navigate": true, "click": true, "type": true, "press": true, "scroll": true, "back": true, "snapshot": true}
+// upload is not one: an agent thread has no workspace to put files in
+// (ADR-20261128180713 §3).
+var browserActions = map[string]bool{"navigate": true, "click": true, "type": true, "press": true, "scroll": true, "back": true, "snapshot": true,
+	"select": true, "hover": true, "wait": true, "tab_open": true, "tab_switch": true, "tab_close": true}
 
 // browserKeys are the keys press takes, as gregale-browser's ACT_KEYS.
-var browserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
-	"Home", "End"}
+var browserKeys = api.SandboxBrowserKeys
 
 type browserArguments struct {
 	Action    string  `json:"action"`
@@ -72,31 +74,49 @@ type browserArguments struct {
 	MaxChars  int     `json:"max_chars"`
 	// Screenshot also keeps the viewport as a JPEG (ADR-20261117065818 §5).
 	Screenshot bool `json:"screenshot"`
+	// ADR-20261128180713 §3: select's values, wait's wait_for and
+	// wait_ms, and the tab kinds' tab.
+	Values  []string `json:"values"`
+	WaitFor string   `json:"wait_for"`
+	WaitMS  int64    `json:"wait_ms"`
+	Tab     int      `json:"tab"`
+	// Record records an opened session (ADR-20261201081510 §2).
+	Record bool `json:"record"`
 }
 
 func browserTool() rapTool {
 	return rapTool{
 		Name: toolBrowser,
 		Description: "Drive a headless browser on public web pages, one action per call; each result is the page's snapshot: " +
-			"url, title, its visible interactive elements with refs, and its text. open starts a session on a url and returns " +
-			"its session_id; navigate, click (ref), type (ref, text, optional submit), press (key), scroll (direction), back " +
-			"and snapshot act on that session; close ends it. A ref is valid until the next action. Results are shortened; " +
+			"url, title, its visible interactive elements with refs, its tabs and its text. open starts a session on a url and " +
+			"returns its session_id; navigate, click (ref), hover (ref), type (ref, text, optional submit), select (ref, values), " +
+			"press (key), scroll (direction), wait (wait_for: text or url_contains with text, ref_gone with ref, load, or ms with " +
+			"wait_ms), back, snapshot, tab_open (url), tab_switch (tab) and tab_close (tab) act on that session; close ends it. " +
+			"A page that opens a new tab makes it the active one. A ref is valid until the next action. Results are shortened; " +
 			"result_url reads one in full. The session closes by itself when idle. The invocation needs the app's credential.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action": map[string]any{"type": "string", "enum": []string{"open", "navigate", "click", "type", "press", "scroll", "back",
-					"snapshot", "close"}},
+				"action": map[string]any{"type": "string", "enum": []string{"open", "navigate", "click", "hover", "type", "select", "press",
+					"scroll", "wait", "back", "snapshot", "tab_open", "tab_switch", "tab_close", "close"}},
 				"session_id": map[string]any{"type": "string", "description": "The session open returned; every action but open needs it"},
-				"url":        map[string]any{"type": "string", "format": "uri", "description": "open's and navigate's http or https URL"},
-				"ref":        map[string]any{"type": "integer", "minimum": 1, "description": "click's and type's element, from the last snapshot"},
+				"url":        map[string]any{"type": "string", "format": "uri", "description": "open's, navigate's and tab_open's http or https URL"},
+				"ref": map[string]any{"type": "integer", "minimum": 1,
+					"description": "click's, hover's, type's, select's and wait ref_gone's element, from the last snapshot"},
 				"text": map[string]any{"type": "string", "maxLength": api.SandboxBrowserTypeMaxChars,
-					"description": "What type enters, replacing the element's value"},
+					"description": "What type enters, replacing the element's value; or what wait looks for (text, url_contains)"},
+				"values": map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": api.SandboxBrowserValueMaxChars},
+					"minItems": 1, "maxItems": api.SandboxBrowserSelectValuesMax, "description": "select's options, by value or visible label"},
+				"wait_for":  map[string]any{"type": "string", "enum": api.SandboxBrowserWaitFor, "description": "wait's condition"},
+				"wait_ms":   map[string]any{"type": "integer", "minimum": 1, "description": "wait ms's milliseconds, within the action's timeout"},
+				"tab":       map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowserTabsMax, "description": "tab_switch's and tab_close's tab, from the snapshot's tabs"},
 				"submit":    map[string]any{"type": "boolean", "description": "type presses Enter after the text"},
 				"key":       map[string]any{"type": "string", "enum": browserKeys, "description": "press's key"},
 				"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "scroll's direction"},
 				"screenshot": map[string]any{"type": "boolean",
 					"description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends"},
+				"record": map[string]any{"type": "boolean",
+					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -117,7 +137,7 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 		return args, agentstore.SandboxActionArgs{}, "arguments must be an object with an action and that action's fields"
 	}
 	act := agentstore.SandboxActionArgs{URL: args.URL, Ref: args.Ref, Submit: args.Submit, Key: args.Key, Direction: args.Direction,
-		MaxChars: args.MaxChars, Screenshot: args.Screenshot}
+		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab}
 	if args.Text != nil {
 		act.Text = *args.Text
 	}
@@ -128,34 +148,28 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 		return args, act, fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
 	}
 	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] {
-		return args, act, "action must be open, navigate, click, type, press, scroll, back, snapshot or close"
+		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
+			"tab_switch, tab_close or close"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
 	}
 	switch args.Action {
-	case "open", "navigate":
+	case "open":
 		if !api.ValidSandboxBrowseURL(args.URL) {
 			return args, act, "url must be an http or https URL of a public host on port 80 or 443"
 		}
-	case "click":
-		if args.Ref < 1 {
-			return args, act, "click needs the ref of an element from the last snapshot"
-		}
+	case "close":
 	case "type":
-		if args.Ref < 1 || args.Text == nil {
+		if args.Text == nil {
 			return args, act, "type needs a ref from the last snapshot and the text to enter"
 		}
-		if len([]rune(act.Text)) > api.SandboxBrowserTypeMaxChars {
-			return args, act, fmt.Sprintf("text is longer than %d characters", api.SandboxBrowserTypeMaxChars)
-		}
-	case "press":
-		if !slices.Contains(browserKeys, args.Key) {
-			return args, act, "key must be one of the keys press takes"
-		}
-	case "scroll":
-		if args.Direction != "up" && args.Direction != "down" {
-			return args, act, "direction must be up or down"
+		fallthrough
+	default:
+		// gregale_browser sessions are web mode; the plan's timeout bounds a
+		// wait, checked again by vmmd.
+		if refusal := agentstore.ValidateSandboxAction(args.Action, act, api.SandboxNetworkWeb, api.SandboxBrowserActionTimeoutSec[api.PlanScale.PlanIndex()]); refusal != "" {
+			return args, act, refusal
 		}
 	}
 	return args, act, ""
@@ -176,7 +190,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, call)
+		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -203,7 +217,11 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		if _, err := h.BrowserSessions.CloseSandbox(ctx, caller.Account.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 			return h.problem(caller.Account, "close browser session", err)
 		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
+		out := map[string]any{"session_id": args.SessionID, "action": "close", "closed": true}
+		if th.Record {
+			out["recording_url"] = "/v1/sandboxes/" + args.SessionID + "/recording/player"
+		}
+		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
 	if limit := api.SandboxBrowserActionsMax[caller.Account.Plan.PlanIndex()]; th.Actions >= limit {
@@ -282,7 +300,11 @@ type browserToolResult struct {
 	MoreElements bool              `json:"more_elements,omitempty"`
 	Text         string            `json:"text,omitempty"`
 	Truncated    bool              `json:"truncated,omitempty"`
-	ResultURL    string            `json:"result_url,omitempty"`
+	// Tabs, WaitMet and PopupsBlocked come from ADR-20261128180713 §3.
+	Tabs          []json.RawMessage `json:"tabs,omitempty"`
+	WaitMet       *bool             `json:"wait_met,omitempty"`
+	PopupsBlocked int               `json:"popups_blocked,omitempty"`
+	ResultURL     string            `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -292,13 +314,16 @@ type browserToolResult struct {
 
 // browserSnapshot is gregale-browser act's output.
 type browserSnapshot struct {
-	URL          string            `json:"url"`
-	Title        string            `json:"title"`
-	Status       int               `json:"status"`
-	Elements     []json.RawMessage `json:"elements"`
-	MoreElements bool              `json:"more_elements"`
-	Text         string            `json:"text"`
-	Truncated    bool              `json:"truncated"`
+	URL           string            `json:"url"`
+	Title         string            `json:"title"`
+	Status        int               `json:"status"`
+	Elements      []json.RawMessage `json:"elements"`
+	MoreElements  bool              `json:"more_elements"`
+	Text          string            `json:"text"`
+	Truncated     bool              `json:"truncated"`
+	Tabs          []json.RawMessage `json:"tabs"`
+	WaitMet       *bool             `json:"wait_met"`
+	PopupsBlocked int               `json:"popups_blocked"`
 }
 
 // browserEndResult reads what the action left: the snapshot when the
@@ -314,6 +339,7 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 	case end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &snap) == nil:
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
+		result.Tabs, result.WaitMet, result.PopupsBlocked = snap.Tabs, snap.WaitMet, snap.PopupsBlocked
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {
@@ -353,8 +379,14 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 			result.Elements, result.MoreElements = result.Elements[:browserResultElements], true
 		case len(result.Elements) > 0:
 			result.Elements, result.MoreElements = result.Elements[:len(result.Elements)/2], true
+		case len(result.Tabs) > 0:
+			// result_url still lists them.
+			result.Tabs = nil
 		case result.Title != "" || result.Error != "":
 			result.Title, result.Error = shorten(result.Title), shorten(result.Error)
+		case len(result.URL) > 256:
+			// A page can make its own URL as long as it likes.
+			result.URL = shortenTo(result.URL, 256)
 		default:
 			return post
 		}

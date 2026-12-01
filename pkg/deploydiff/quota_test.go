@@ -131,14 +131,21 @@ func TestQuota_ScalingPolicyBounds(t *testing.T) {
 	}
 }
 
-// TestQuota_CronsPerApp_Free — Free = crons disabled entirely.
+// TestQuota_CronsPerApp_Free — Free allows one cron that runs at most
+// hourly (ADR-20261130160000).
 func TestQuota_CronsPerApp_Free(t *testing.T) {
 	limits := api.MustLimitsFor(api.PlanFree)
-	got := Quota(api.PlanFree, Baseline{}, Pending{
-		Crons: []api.CreateCronRequest{{Schedule: "* * * * *", Path: "/x"}},
-	}, QuotaConfig{Limits: limits})
-	if !hasCode(got, api.CodePlanCronsNotAllowed) {
-		t.Fatalf("Free crons should fire plan_crons_not_allowed; got %+v", got)
+	quota := func(crons ...api.CreateCronRequest) []Break {
+		return Quota(api.PlanFree, Baseline{}, Pending{Crons: crons}, QuotaConfig{Limits: limits})
+	}
+	if got := quota(api.CreateCronRequest{Schedule: "0 * * * *", Path: "/x"}); len(got) != 0 {
+		t.Fatalf("one hourly Free cron should pass; got %+v", got)
+	}
+	if got := quota(api.CreateCronRequest{Schedule: "*/5 * * * *", Path: "/x"}); !hasCode(got, api.CodePlanCronTooFrequent) {
+		t.Fatalf("a Free cron every 5 minutes should fire plan_cron_too_frequent; got %+v", got)
+	}
+	if got := quota(api.CreateCronRequest{Schedule: "0 * * * *", Path: "/x"}, api.CreateCronRequest{Schedule: "30 * * * *", Path: "/y"}); !hasCode(got, api.CodePlanCronQuota) {
+		t.Fatalf("two Free crons should fire plan_cron_quota; got %+v", got)
 	}
 }
 

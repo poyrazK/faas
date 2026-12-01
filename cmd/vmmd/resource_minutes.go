@@ -46,7 +46,7 @@ func (w resourceSlotWire) valid() bool {
 		w.CPUUsec >= 0 && w.CPUUsec <= 2*slotMS*1000*resourceSlotMaxMillicores/1000 &&
 		w.CPUPeakMillicores >= 0 && w.CPUPeakMillicores <= resourceSlotMaxMillicores &&
 		w.CPULimitMillis >= 0 && w.CPULimitMillis <= resourceSlotMaxMillicores &&
-		w.PeakAgeMS >= 0 && w.PeakAgeMS <= 2*slotMS
+		w.PeakAgeMS >= 0 && w.PeakAgeMS <= api.RouteResourceSlotPeakAgeMax.Milliseconds()
 }
 
 // resourceIdentity is the host-owned identity of a serving instance.
@@ -74,8 +74,15 @@ type resourceMinutes struct {
 	log     *slog.Logger
 	now     func() time.Time
 
-	mu       sync.Mutex
-	pending  map[resourceMinuteKey]*apidpb.InstanceResourceMinute
+	// awake is why the idle ladder sees an instance awake (fcvm
+	// AwakeReason*), sampled with each slot; nil leaves the minutes
+	// untagged (ADR-20261107122928 amendment 9).
+	awake func(instance string) string
+
+	mu      sync.Mutex
+	pending map[resourceMinuteKey]*apidpb.InstanceResourceMinute
+	// reasons counts the awake reasons sampled into each pending minute.
+	reasons  map[resourceMinuteKey]map[string]int
 	disabled map[string]time.Time // app id → forward again after
 	// dropped counts minutes lost to the pending bound and undelivered
 	// rows counts rows of batches apid did not take; flush reports both
@@ -92,11 +99,21 @@ func newResourceMinutes(resolve func(string) (resourceIdentity, bool), client re
 	return &resourceMinutes{
 		resolve: resolve, client: client, log: log, now: time.Now,
 		pending:  map[resourceMinuteKey]*apidpb.InstanceResourceMinute{},
+		reasons:  map[resourceMinuteKey]map[string]int{},
 		disabled: map[string]time.Time{},
 	}
 }
 
 // observe folds one slot received at recv.
+// sampleAwake is the idle ladder's awake reason for instance, or "" without
+// a sampler.
+func (m *resourceMinutes) sampleAwake(instance string) string {
+	if m.awake == nil {
+		return ""
+	}
+	return m.awake(instance)
+}
+
 func (m *resourceMinutes) observe(instance string, w resourceSlotWire, recv time.Time) {
 	if m == nil || !w.valid() {
 		return
@@ -134,6 +151,26 @@ func (m *resourceMinutes) observe(instance string, w resourceSlotWire, recv time
 	row.CpuMs += w.CPUUsec / 1000
 	row.CpuPeakMillicores = max(row.CpuPeakMillicores, int32(w.CPUPeakMillicores))
 	row.CpuLimitMillicores = max(row.CpuLimitMillicores, int32(w.CPULimitMillis))
+	// Sampled only for a slot that is kept; idleMu is a leaf lock, so
+	// taking it under m.mu is safe. A slot weighs by its samples.
+	if reason := m.sampleAwake(instance); reason != "" {
+		if m.reasons[k] == nil {
+			m.reasons[k] = map[string]int{}
+		}
+		m.reasons[k][reason] += w.Samples
+	}
+}
+
+// dominantReason is the most sampled reason, ties to the alphabetically
+// first so a minute's tag does not depend on map order.
+func dominantReason(counts map[string]int) string {
+	best, n := "", 0
+	for r, c := range counts {
+		if c > n || (c == n && r < best) {
+			best, n = r, c
+		}
+	}
+	return best
 }
 
 // take removes the minutes closed at least RouteResourceMinuteGrace ago,
@@ -144,8 +181,10 @@ func (m *resourceMinutes) take(now time.Time, all bool) []*apidpb.InstanceResour
 	var out []*apidpb.InstanceResourceMinute
 	for k, row := range m.pending {
 		if all || k.minute <= ready {
+			row.AwakeReason = dominantReason(m.reasons[k])
 			out = append(out, row)
 			delete(m.pending, k)
+			delete(m.reasons, k)
 		}
 	}
 	m.mu.Unlock()
@@ -253,6 +292,7 @@ func startResourceMinutes(ctx context.Context, log *slog.Logger, mgr *fcvm.Manag
 		}
 		return resourceIdentity{AccountID: id.AccountID, AppID: id.AppID, DeploymentID: id.DeploymentID}, true
 	}, client, log)
+	minutes.awake = mgr.IdleAwakeReason // ADR-20261107122928 amendment 9
 	recv.WithResourceSlots(minutes)
 	go func() {
 		defer func() { _ = client.Close() }()

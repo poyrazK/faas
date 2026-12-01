@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.egress_flow_log_entry_protocol import EgressFlowLogEntryProtocol, check_egress_flow_log_entry_protocol
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="EgressFlowLogEntry")
 
@@ -26,6 +27,8 @@ class EgressFlowLogEntry:
     protocol: EgressFlowLogEntryProtocol
     blocked: bool
     """The egress policy dropped this attempt."""
+    source_ip: str | Unset = UNSET
+    """The static egress address the flow left from; absent for the node's shared egress address."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,6 +50,8 @@ class EgressFlowLogEntry:
 
         blocked = self.blocked
 
+        source_ip = self.source_ip
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -62,6 +67,8 @@ class EgressFlowLogEntry:
                 "blocked": blocked,
             }
         )
+        if source_ip is not UNSET:
+            field_dict["source_ip"] = source_ip
 
         return field_dict
 
@@ -86,6 +93,8 @@ class EgressFlowLogEntry:
 
         blocked = d.pop("blocked")
 
+        source_ip = d.pop("source_ip", UNSET)
+
         egress_flow_log_entry = cls(
             observed_at=observed_at,
             node=node,
@@ -96,6 +105,7 @@ class EgressFlowLogEntry:
             remote_port=remote_port,
             protocol=protocol,
             blocked=blocked,
+            source_ip=source_ip,
         )
 
         egress_flow_log_entry.additional_properties = d

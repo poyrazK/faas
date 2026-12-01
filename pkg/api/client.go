@@ -116,7 +116,7 @@ var cookieOnlyPathRE = lazyregexp.New(`^(/v1/auth/capabilities(/.*)?|/dashboard/
 // Path and query parameters are passed verbatim to net/http. The
 // OpenAPI spec constrains every path param to a regex that excludes
 // URL-unsafe characters (slug = ^[a-z0-9-]+$, id = ^[a-f0-9]{32}$,
-// key = ^[A-Z][A-Z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
+// key = ^[A-Za-z][A-Za-z0-9_]*$, domain = ^[a-z0-9.\-]+$); apid validates
 // input with these patterns, so malformed input surfaces as a 4xx
 // Problem rather than a URL-mangled 404. SDK callers that compose
 // slugs from user input should validate against the spec pattern
@@ -145,6 +145,14 @@ type Client struct {
 	// noConfigGuard sends `guard=false` on env and secret writes, so they
 	// open no config guard (ADR-1451, CLI --no-guard).
 	noConfigGuard bool
+	// replaceKind adds replace_kind=true to env and secret writes.
+	replaceKind bool
+	// purgeHistory makes secret deletes purge retained versions
+	// (WithPurgeHistory).
+	purgeHistory bool
+	// kindChangeNotice, when set, retries a kind conflict (see
+	// WithKindChangeNotice in client_env_kind.go).
+	kindChangeNotice KindChangeNotice
 
 	// approvalWait makes a call answered approval_required wait for a
 	// person's decision and retry once (WaitForApproval).
@@ -162,6 +170,23 @@ func (c *Client) WithoutConfigGuard() *Client {
 	return &cp
 }
 
+// WithPurgeHistory returns a client whose secret deletes also delete every
+// retained earlier value of the key (ADR-20261128195037 §2.5).
+func (c *Client) WithPurgeHistory() *Client {
+	cp := *c
+	cp.purgeHistory = true
+	return &cp
+}
+
+// WithReplaceKind returns a client whose env and secret writes replace a key
+// that exists as the other kind (sealed vs plain) instead of answering 409
+// env_key_kind_conflict (ADR-20261128195037 §1.3).
+func (c *Client) WithReplaceKind() *Client {
+	cp := *c
+	cp.replaceKind = true
+	return &cp
+}
+
 // configWriteQuery is scopeQuery for env and secret writes: it also carries
 // the config guard opt-out.
 func (c *Client) configWriteQuery(path, scope string) string {
@@ -171,6 +196,9 @@ func (c *Client) configWriteQuery(path, scope string) string {
 	}
 	if c.noConfigGuard {
 		v.Set("guard", "false")
+	}
+	if c.replaceKind {
+		v.Set("replace_kind", "true")
 	}
 	if len(v) == 0 {
 		return path
@@ -574,6 +602,12 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 			if err := json.Unmarshal(data, out); err != nil {
 				return result, fmt.Errorf("decode response: %w", err)
 			}
+			if app, ok := out.(*AppResponse); ok {
+				app.ResourcePlan = Plan(resp.Header.Get(AppResourcePlanHeader))
+			}
+			if rule, ok := out.(*EdgeRuleResponse); ok {
+				rule.SetETag = resp.Header.Get("ETag")
+			}
 		}
 	}
 	return result, nil
@@ -969,8 +1003,30 @@ func (c *Client) PostAccountLogout(ctx context.Context) error {
 
 // ListApps returns the account's apps.
 func (c *Client) ListApps(ctx context.Context) ([]AppResponse, error) {
+	if c.projectOrg != "" {
+		return c.listOrgAppsAsApps(ctx)
+	}
 	var out []AppResponse
 	return out, c.do(ctx, "GET", "/v1/apps", nil, &out)
+}
+
+// listOrgAppsAsApps is ListApps under --org: GET /v1/apps lists only the apps
+// the caller created, so a teammate saw none of the company's other apps
+// (ADR-20261128120000). The organization's inventory carries fewer fields
+// than an app; the rest stay empty.
+func (c *Client) listOrgAppsAsApps(ctx context.Context) ([]AppResponse, error) {
+	listed, err := c.ListOrgApps(ctx, c.projectOrg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AppResponse, 0, len(listed.Apps))
+	for _, app := range listed.Apps {
+		out = append(out, AppResponse{
+			ID: app.ID, Slug: app.Slug, Type: app.Type, Runtime: app.Runtime,
+			ProjectID: app.ProjectID, Status: app.Status, URL: app.URL,
+		})
+	}
+	return out, nil
 }
 
 // ListAppsSelected lists the apps a label selector picks
@@ -1888,6 +1944,14 @@ func (c *Client) Diff(ctx context.Context, slug string, req DiffRequest) (DiffRe
 func (c *Client) GetApp(ctx context.Context, slug string) (AppResponse, error) {
 	var out AppResponse
 	err := c.do(ctx, "GET", "/v1/apps/"+slug, nil, &out)
+	return out, err
+}
+
+// GetAppImageBase returns the app's image base: the layers a local-image
+// redeploy may leave out of its upload (ADR-20261127120000 amendment 1).
+func (c *Client) GetAppImageBase(ctx context.Context, slug string) (ImageBase, error) {
+	var out ImageBase
+	err := c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/image-base", nil, &out)
 	return out, err
 }
 
@@ -4077,6 +4141,18 @@ func (c *Client) UpdateEdgeRule(ctx context.Context, id string, req UpdateEdgeRu
 	return out, c.do(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out)
 }
 
+// UpdateEdgeRuleIfMatch is UpdateEdgeRule with an If-Match precondition
+// (ADR-961): ifMatch is the SetETag of an earlier read, and the update is
+// refused with CodeEdgeRulesVersionMismatch when the app's rules changed
+// since. An empty ifMatch sends no precondition.
+func (c *Client) UpdateEdgeRuleIfMatch(ctx context.Context, id string, req UpdateEdgeRuleRequest, ifMatch string) (EdgeRuleResponse, error) {
+	if ifMatch == "" {
+		return c.UpdateEdgeRule(ctx, id, req)
+	}
+	var out EdgeRuleResponse
+	return out, c.doWithHeaders(ctx, "PATCH", "/v1/edge-rules/"+id, req, &out, http.Header{"If-Match": {ifMatch}})
+}
+
 // DeleteEdgeRule removes the rule and returns nil on 204.
 func (c *Client) DeleteEdgeRule(ctx context.Context, id string) error {
 	return c.do(ctx, "DELETE", "/v1/edge-rules/"+id, nil, nil)
@@ -5395,8 +5471,8 @@ func (c *Client) SetSecretWithScope(ctx context.Context, slug, key, value, scope
 // its snapshot-retention class. Empty class preserves an existing class and
 // defaults a new row to persistent.
 func (c *Client) SetSecretWithScopeAndClass(ctx context.Context, slug, key, value, scope, secretClass string) error {
-	return c.do(ctx, "PUT", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope),
-		PutAppSecretRequest{Value: value, SecretClass: secretClass}, nil)
+	return c.putVariable(ctx, "/v1/apps/"+slug+"/secrets/"+key, scope, key, false,
+		PutAppSecretRequest{Value: value, SecretClass: secretClass})
 }
 func (c *Client) UnsetSecret(ctx context.Context, slug, key string) error {
 	return c.UnsetSecretWithScope(ctx, slug, key, "")
@@ -5414,7 +5490,15 @@ func (c *Client) UnsetSecretWithScopeAndStatus(ctx context.Context, slug, key, s
 	var out AppSecretRevocationResponse
 	headers := make(http.Header)
 	headers.Set("Prefer", "return=representation")
-	err := c.doWithHeaders(ctx, "DELETE", c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope), nil, &out, headers)
+	path := c.configWriteQuery("/v1/apps/"+slug+"/secrets/"+key, scope)
+	if c.purgeHistory {
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		path += sep + "purge_history=true"
+	}
+	err := c.doWithHeaders(ctx, "DELETE", path, nil, &out, headers)
 	return out, err
 }
 
@@ -5804,6 +5888,61 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// AppRequestExecutionPathsOptions selects a retained analytics window and
+// optional route/method pair and deployment UUID. The budget defaults to 500 milliseconds.
+type AppRequestExecutionPathsOptions struct {
+	Since          string
+	Until          string
+	Route          string
+	Method         string
+	DeploymentID   string
+	BudgetMS       int
+	MatchedMinutes []time.Time
+}
+
+func (c *Client) GetAppRequestExecutionPaths(ctx context.Context, slug string, opts AppRequestExecutionPathsOptions) (RequestExecutionPathsResponse, error) {
+	var out RequestExecutionPathsResponse
+	path := "/v1/apps/" + slug + "/analytics/execution-paths"
+	q := url.Values{}
+	if opts.DeploymentID != "" {
+		q.Set("deployment_id", opts.DeploymentID)
+	}
+	for key, value := range map[string]string{"since": opts.Since, "until": opts.Until, "route": opts.Route, "method": opts.Method} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
+	}
+	for _, minute := range opts.MatchedMinutes {
+		q.Add("matched_minute", minute.UTC().Format(time.RFC3339))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// GetSlowRoutes returns the workspace ranking from retained request telemetry.
+func (c *Client) GetSlowRoutes(ctx context.Context, opts SlowRoutesOptions) (SlowRoutesResponse, error) {
+	var out SlowRoutesResponse
+	path := "/v1/analytics/slow-routes"
+	q := url.Values{}
+	for key, value := range map[string]string{"view": opts.View, "since": opts.Since, "until": opts.Until, "project": opts.Project, "org": opts.Org} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if opts.BudgetMS != 0 {
+		q.Set("budget_ms", strconv.Itoa(opts.BudgetMS))
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -6610,6 +6749,25 @@ func (c *Client) ClearAppStaticEgressIP(ctx context.Context, slug string) error 
 func (c *Client) GetAppPrivateNetworkAttachment(ctx context.Context, slug string) (AppPrivateNetworkAttachmentResponse, error) {
 	var out AppPrivateNetworkAttachmentResponse
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/network/private", nil, &out)
+}
+
+// GetAppBlockedEgress lists the destinations the app tried to reach and the
+// egress policy blocked. since is a duration such as "24h" or "7d" ("" for
+// the server default); limit <= 0 uses the server default.
+func (c *Client) GetAppBlockedEgress(ctx context.Context, slug, since string, limit int) (AppBlockedEgressResponse, error) {
+	q := url.Values{}
+	if since != "" {
+		q.Set("since", since)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/apps/" + url.PathEscape(slug) + "/egress/blocked"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AppBlockedEgressResponse
+	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
 // SetAppPrivateNetworkAttachment replaces the app's private-network intent.
@@ -7835,6 +7993,18 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
 	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
+	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
@@ -7922,6 +8092,18 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	q := url.Values{}
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
+	}
+	if opts.From != "" {
+		q.Set("from", opts.From)
+	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
+	if opts.Method != "" {
+		q.Set("method", opts.Method)
+	}
+	if opts.MinStatus != 0 {
+		q.Set("min_status", strconv.Itoa(opts.MinStatus))
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)

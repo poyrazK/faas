@@ -1981,6 +1981,12 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		return branchResult, branchErr
 	}
 	target.branchFallback = fallback
+	if fallback != "" && s.Log != nil {
+		// The reason also goes into the PR comment, which an installation
+		// without issue write permission cannot post.
+		s.Log.Info("githubd: pull request on branch previews gets an app preview", "repo", ev.Repository.FullName,
+			"pr", ev.Number, "action", ev.Action, "reason", fallback)
+	}
 	binding, install, parentApp, policy := target.binding, target.install, target.parent, target.policy
 
 	// 5. Derive the preview slug + provision the preview apps row.
@@ -2204,6 +2210,7 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 			RepoFullName:   ev.Repository.FullName,
 			PRNumber:       ev.Number,
 			CommitSHA:      ev.PullRequest.HeadSHA,
+			BranchFallback: target.branchFallback,
 		}, batch, previewLimits)
 		if reserveErr != nil {
 			var quota *state.QuotaError

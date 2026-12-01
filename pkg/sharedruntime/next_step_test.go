@@ -81,3 +81,91 @@ func TestNextStandaloneStepRuns(t *testing.T) {
 		})
 	}
 }
+
+// ADR-20261124160000 amendment 3: the adapter sets output "standalone" for
+// Next 16's production build and for Next 15's calls, which carry no phase,
+// and leaves an app's own output and every other Next 16 phase alone.
+func TestNextAdapterRuns(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	dir := t.TempDir()
+	flag := filepath.Join(dir, "set")
+	adapter := filepath.Join(dir, "adapter.cjs")
+	if err := os.WriteFile(adapter, []byte(strings.ReplaceAll(nextAdapter, nextAdapterSetFlag, flag)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, config, ctx, want string
+		set                     bool
+	}{
+		{name: "next 15 call", config: `{}`, ctx: `undefined`, want: "standalone", set: true},
+		{name: "next 16 build", config: `{}`, ctx: `{phase: "phase-production-build"}`, want: "standalone", set: true},
+		{name: "next 16 dev", config: `{}`, ctx: `{phase: "phase-development-server"}`, want: ""},
+		{name: "next 16 server", config: `{}`, ctx: `{phase: "phase-production-server"}`, want: ""},
+		{name: "app's own output", config: `{output: "export"}`, ctx: `undefined`, want: "export"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_ = os.Remove(flag)
+			script := `const a = require(process.argv[1]); const c = a.modifyConfig(` + tt.config + `, ` + tt.ctx + `); process.stdout.write(c.output || "")`
+			cmd := exec.Command(node, "-e", script, adapter)
+			cmd.Dir = t.TempDir()
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v", err)
+			}
+			if string(out) != tt.want {
+				t.Fatalf("output = %q, want %q", out, tt.want)
+			}
+			if _, err := os.Stat(flag); (err == nil) != tt.set {
+				t.Fatalf("flag written = %v, want %v", err == nil, tt.set)
+			}
+		})
+	}
+}
+
+// ADR-20261124160000 amendment 4: on Next 16.3.0 to 16.3.4, whose build
+// fails when an adapter asks for a standalone server, the adapter leaves the
+// config alone; other releases get the standalone output.
+func TestNextAdapterSkipsBrokenNext(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	dir := t.TempDir()
+	flag := filepath.Join(dir, "set")
+	adapter := filepath.Join(dir, "adapter.cjs")
+	if err := os.WriteFile(adapter, []byte(strings.ReplaceAll(nextAdapter, nextAdapterSetFlag, flag)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for version, want := range map[string]string{
+		"16.3.0": "", "16.3.4": "", "16.3.0-canary.12": "",
+		"16.3.5": "standalone", "16.2.12": "standalone", "16.4.6": "standalone", "15.5.29": "standalone", "16.30.1": "standalone",
+	} {
+		t.Run(version, func(t *testing.T) {
+			_ = os.Remove(flag)
+			app := t.TempDir()
+			pkg := filepath.Join(app, "node_modules", "next", "package.json")
+			if err := os.MkdirAll(filepath.Dir(pkg), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pkg, []byte(`{"name":"next","version":"`+version+`"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(node, "-e", `const a = require(process.argv[1]); process.stdout.write(a.modifyConfig({}, {phase: "phase-production-build"}).output || "")`, adapter)
+			cmd.Dir = app
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node: %v", err)
+			}
+			if string(out) != want {
+				t.Fatalf("output = %q, want %q", out, want)
+			}
+			if _, err := os.Stat(flag); (err == nil) != (want != "") {
+				t.Fatalf("flag written = %v, want %v", err == nil, want != "")
+			}
+		})
+	}
+}

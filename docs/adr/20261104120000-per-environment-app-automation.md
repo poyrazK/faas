@@ -536,3 +536,162 @@ app-wide indexes and full clones copy consumers, keys and plan assignments.
   per-environment identity in that release, which also lets a full clone
   copy workflows disabled.
 
+
+## Amendment 2026-11-28: the contract release for consumers and alert rules
+
+Status: accepted.
+
+### Problem
+
+Release step 3 above drops the app-wide consumer, key and alert rule
+indexes and lets a full clone copy them. Three questions were open: what a
+copy carries, what keeps a copied credential from outliving production's,
+and what a clone does with rules that point at production's own objects.
+
+### Decision
+
+- **Contract.** `20261129110136100_stage_identity_contract` drops
+  `api_consumers_app_external_ref_uniq`, `consumer_keys_app_prefix_idx`,
+  `consumer_keys_unique_name` and `alert_rules_app_name_uniq`
+  concurrently. Every writer since rc.385 targets the per-environment
+  indexes, and gateway key lookups filter by environment, so N-1 runs
+  beside it. A stage may now reuse production's external reference, key
+  names and rule names.
+- **Consumers.** A full clone copies the source environment's active
+  consumers that no platform tenant manages, with their active, unexpired
+  keys (same name, prefix, scopes, expiry and secret) and their plan
+  assignments (plans stay app-wide and shared). The capture holds no
+  secret: the copy reads the hash from the source key in the clone's
+  transaction, holding the source consumer and key `FOR SHARE`, and skips
+  a consumer or key revoked since capture. Usage, statements,
+  credits, trials and identity links stay with the source. Tenant-managed
+  consumers stay in production, where the tenant's lifecycle governs
+  them.
+- **Revocation follows the copy.** Each copy records its source
+  (`api_consumers.source_consumer_id`, `consumer_keys.source_key_id`).
+  Revoking a consumer or key revokes its copies, and theirs in turn
+  (`api_consumer_revocation_cascade`, `consumer_key_revocation_cascade`),
+  whatever environment the source is in, so a stage-to-stage clone is
+  covered. These are triggers, so every revoke path (API, self-service
+  close, identity link, N-1 apid) cascades, and the link survives a rename
+  of the source (an identity link or a Stripe attach rewrites
+  `external_ref`). A stage consumer that only reuses a production
+  reference or prefix is not a copy and is left alone; a copy's own
+  revocation never reaches its source.
+- **Alert rules.** A full clone copies the source's app rules paused
+  (disabled, observation off, state `ok`, no history), with their
+  notification channels. A rule that names an SLO, a synthetic check, an
+  edge rule or an event subscription, or reads an environment's anomaly
+  baseline, stays with the source, because the stage has none of those to
+  point at; so does a rule a stage could never enable (a rollback action,
+  a non-threshold comparison or a metric stages do not count), which would
+  only take quota. The clone result counts the rules it left behind.
+- **Quotas.** Copied keys and rules count against the plan's caps
+  (`ConsumerKeysPerApp`/`PerAccount`, `AlertRuleLimitPerApp`/`PerAccount`)
+  under the billing subject's quota lock, as a cron copy does. A copy that
+  would pass one refuses the clone.
+- **Admission and publication.** `api_consumers`, `consumer_keys`,
+  `api_consumer_plan_assignments`, `alert_rules` and `alert_rule_channels`
+  declare capture and materialize; `api_consumer_plans` is shared. A source
+  with consumers or rules on a project app outside the captured workloads
+  is refused. Publication proves that the stage holds exactly the captured
+  consumers, plans and rules (every rule paused). A key may be missing, or a
+  copy revoked, only when its source has been revoked since.
+- **Stored workflows (expand).** This release keeps
+  `stored_workflows_pkey (app_id, name)` but readies its writers for a
+  stage that reuses a production workflow name. A save conflicts on
+  `(app_id, name, environment)`, a delete matches the environment, and a
+  revision is written with its environment;
+  `20261129110136400_stored_workflow_revision_environment` keeps that
+  value and fills it only for an N-1 writer that leaves it out, preferring
+  production's workflow of the name. A stage's runs no longer count
+  toward production's failure policy of the same name. Readers stay
+  name-keyed, and side tables (failure policies, schedules, signals) stay
+  production's, because the next release lets a stage reuse a name only
+  after it drops the key, behind a runtime key that N-1 never sees.
+- Consumer billing policies, rate cards and sign-up settings still have no
+  clone strategy, so a monetized source stays refused until a later slice.
+
+### Consequences
+
+- A client's production key works on a full clone's stage host from the
+  start, and stops working there when production revokes it.
+- The next release drops `stored_workflows_pkey`, moves the side tables to
+  the per-environment identity, and lets a clone copy workflows disabled.
+
+
+## Amendment 2026-11-29: stored workflows contract, name reuse and clone copies
+
+Status: accepted.
+
+### Problem
+
+The 2026-11-28 release readied stored-workflow writers for a stage that
+reuses a production name but kept `stored_workflows_pkey (app_id, name)`,
+the side tables' keys onto it, and name-keyed readers. A stage therefore
+could not take production's names, and a full clone could not copy
+workflows without renaming them.
+
+### Decision
+
+- **Identity.** A stored workflow is identified by (app, name,
+  environment). `environment_key` (the environment id, or the zero UUID for
+  production; trigger-maintained, so N-1 writers fill it too) joins
+  `stored_workflows` and `stored_workflow_revisions`, and the four live
+  tables (suites, verifications, baseline promotions and retirements) carry
+  it at its production default. Migrations, each re-runnable:
+  `…100` adds and backfills the column, `…200` builds
+  `(app_id, name, environment_key[, version])` unique indexes concurrently,
+  `…300` moves the live tables' keys onto them (add `NOT VALID`, validate,
+  drop the old key), and `…400` (contract) makes them the primary keys.
+  Every writer since the 2026-11-28 release targets the per-environment
+  name index and names its revision's environment, so N-1 runs beside it.
+- **Readers.** Production's readers (live verification and suites,
+  publish checks, test reports, event recovery) filter
+  `environment_id IS NULL`. A revision needs no filter: versions come from
+  one global sequence, and apid checks the revision's environment.
+  `StoredWorkflowEnvironments` lists every environment holding a name.
+- **Side effects stay in their environment.** Publishing, disabling or
+  deleting a production workflow clears production's schedule cursor,
+  re-arms tenant schedules and clears live data; a stage's clears only the
+  stage's cursor (`DeleteStageWorkflowScheduleCursor` is keyed by
+  environment and name).
+- **Name reuse waits for a runtime key.** N-1 readers that pick a workflow
+  by name alone would see either row once two environments share a name,
+  so creating a workflow under a name another environment holds waits for
+  `stage_workflow_name_reuse_enabled` (apid, global, default off), turned
+  on once every apid and schedd runs this release. A read through the
+  wrong environment stays 404; a write is 409 while the key is off.
+- **Runs stay in their environment.** `workflow_runs` has no environment
+  column; a run's environment is its pinned deployment's scope (none,
+  `default` or `production` is production). Schedule overlap,
+  `max_concurrent_runs` at dispatch, queue health and run diagnostics
+  count only runs of the same environment, and a workflow's health reads
+  production's runs, so a stage running a reused name never holds or skips
+  production's runs. Failure policies and their pauses stay production's.
+- **Quota.** `WorkflowMaxPerApp` counts each environment's workflow on its
+  own, so a reused name counts once per environment.
+- **Clone copies.** While the key is on, a full clone captures the source
+  environment's stored workflows and copies them into the stage disabled
+  under the same names: draft and published definition, and for a
+  published one a stage revision attributed to the clone's account. Test
+  suites, reports, live verification, failure history and publish receipts
+  stay with the source; a stage's workflow cannot be tested yet. The
+  capture reads the key under a share lock and records the decision in the
+  snapshot; the source-change and configuration-fence re-captures reuse
+  that decision, so turning the key on or off never fails a clone in
+  flight. Copies count against `WorkflowMaxPerApp` under each app's
+  workflow admission lock, at admission (the plan-limit problem `plan_workflows_quota`
+  with limit and observed values) and again when the clone is built. A
+  source with workflows on a project app outside the captured workloads is
+  refused (`source.stored_workflows`, `workload_not_deployed`), and
+  publication
+  proves that the stage holds exactly the captured workflows, each
+  disabled.
+
+### Consequences
+
+- Rolling back past `…400` fails while a stage holds a reused name; delete
+  or rename the stage's workflow first.
+- A cloned stage has production's workflows ready to enable; owners turn
+  on the manual and schedule ones they want to run there.

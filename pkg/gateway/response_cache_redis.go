@@ -18,7 +18,7 @@ import (
 
 const (
 	redisResponseCachePrefix       = "gregale:response-cache:v1"
-	redisResponseCacheVersion      = 1
+	redisResponseCacheVersion      = state.CachePublicationRecordVersion
 	redisResponseCacheIOTimeout    = 100 * time.Millisecond
 	redisResponseCacheAdminTimeout = 2 * time.Second
 )
@@ -30,7 +30,11 @@ type RedisResponseCache struct {
 	client redis.UniversalClient
 }
 
+const redisPreparedResponseCacheVersion = state.CachePublicationProductionRecordVersion
+
 type redisResponseCacheRecord struct {
+	WakeRefillID       string                     `json:"wake_refill_id,omitempty"`
+	ProductionHost     string                     `json:"production_host,omitempty"`
 	ServedDeploymentID string                     `json:"served_deployment_id,omitempty"`
 	Version            int                        `json:"version"`
 	Key                CacheKey                   `json:"key"`
@@ -38,6 +42,7 @@ type redisResponseCacheRecord struct {
 	Header             map[string][]string        `json:"header"`
 	Body               []byte                     `json:"body"`
 	Tags               []string                   `json:"tags,omitempty"`
+	StoredAt           time.Time                  `json:"stored_at,omitzero"`
 	FreshUntil         time.Time                  `json:"fresh_until"`
 	RevalidateUntil    time.Time                  `json:"revalidate_until"`
 	ErrorUntil         time.Time                  `json:"error_until"`
@@ -107,7 +112,7 @@ func (c *RedisResponseCache) GetContext(parent context.Context, key CacheKey) (*
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return nil, fmt.Errorf("decode response-cache record: %w", err)
 	}
-	if record.Version != redisResponseCacheVersion || record.Key != key {
+	if !record.validVersion() || record.Key != key {
 		return nil, errors.New("response-cache record identity mismatch")
 	}
 	return record.cacheEntry(), nil
@@ -129,10 +134,17 @@ func (c *RedisResponseCache) Put(entry *cacheEntry) error {
 		ServedDeploymentID: entry.servedDeploymentID,
 		Body:               append([]byte(nil), entry.body...),
 		Tags:               append([]string(nil), entry.tags...),
+		StoredAt:           entry.storedAt,
 		FreshUntil:         entry.freshUntil,
 		RevalidateUntil:    entry.revalidateUntil,
 		ErrorUntil:         entry.errorUntil,
 		RuleAction:         copyCacheRuleAction(entry.ruleAction),
+	}
+	if entry.wakeRefillUse != nil {
+		record.WakeRefillID = entry.wakeRefillUse.wakeID
+	}
+	if entry.productionHost != "" {
+		record.Version, record.ProductionHost = redisPreparedResponseCacheVersion, entry.productionHost
 	}
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -268,24 +280,39 @@ func redisResponseCacheAppToken(appID string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(appID))
 }
 
+func (r redisResponseCacheRecord) validVersion() bool {
+	if r.Version == redisResponseCacheVersion {
+		return r.ProductionHost == ""
+	}
+	return r.Version == redisPreparedResponseCacheVersion && r.ProductionHost != "" &&
+		r.Key.DeploymentID != "" && r.Key.DeploymentID == r.ServedDeploymentID &&
+		r.FreshUntil.Equal(r.RevalidateUntil) && r.FreshUntil.Equal(r.ErrorUntil)
+}
+
 func (r redisResponseCacheRecord) cacheEntry() *cacheEntry {
 	staleUntil := r.ErrorUntil
 	if r.RevalidateUntil.After(staleUntil) {
 		staleUntil = r.RevalidateUntil
 	}
-	return &cacheEntry{
+	entry := &cacheEntry{
 		key:                r.Key,
 		servedDeploymentID: r.ServedDeploymentID,
+		productionHost:     r.ProductionHost,
 		statusCode:         r.StatusCode,
 		header:             copyHeader(r.Header),
 		body:               append([]byte(nil), r.Body...),
 		tags:               append([]string(nil), r.Tags...),
+		storedAt:           r.StoredAt,
 		freshUntil:         r.FreshUntil,
 		revalidateUntil:    r.RevalidateUntil,
 		errorUntil:         r.ErrorUntil,
 		staleUntil:         staleUntil,
 		ruleAction:         copyCacheRuleAction(r.RuleAction),
 	}
+	if r.WakeRefillID != "" {
+		entry.wakeRefillUse = &cacheWakeRefillUse{wakeID: r.WakeRefillID}
+	}
+	return entry
 }
 
 func copyCacheRuleAction(in *state.EdgeRuleCacheAction) *state.EdgeRuleCacheAction {

@@ -30,6 +30,34 @@ var invocationTerminalStates = map[InvocationState]bool{
 	InvocationCancelled: true, InvocationSuperseded: true, InvocationExpired: true,
 }
 
+// invocationRetentionDue reports whether the reaper may delete a finished
+// row at now. Producers that set a horizon stamp it when they enqueue:
+// scheduled_at (delayed tasks) or created_at, plus the window. The docs count
+// retention from when the work finished, so the window is re-anchored to
+// completed_at, and failed or dead-lettered rows keep at least the failure
+// floor for DLQ replay and execution recovery. PgStore's
+// ListExpiredInvocationsForReaper applies the same rule in SQL.
+func invocationRetentionDue(inv Invocation, now time.Time) bool {
+	if inv.ResultRetentionUntil == nil || !invocationTerminalStates[inv.State] || inv.ResultRetentionUntil.After(now) {
+		return false
+	}
+	settled := inv.CreatedAt
+	if inv.CompletedAt != nil {
+		settled = *inv.CompletedAt
+	}
+	enqueued := inv.CreatedAt
+	if inv.ScheduledAt != nil {
+		enqueued = *inv.ScheduledAt
+	}
+	if settled.Add(inv.ResultRetentionUntil.Sub(enqueued)).After(now) {
+		return false
+	}
+	if inv.State == InvocationFailed || inv.State == InvocationDeadLetter {
+		return !settled.Add(InvocationRetentionFailureFloor).After(now)
+	}
+	return true
+}
+
 func defaultInvocationRetention(plan api.Plan, state InvocationState) (time.Duration, bool) {
 	limits, ok := api.LimitsFor(plan)
 	if !ok {

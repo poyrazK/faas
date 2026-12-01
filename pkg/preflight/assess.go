@@ -20,5 +20,20 @@ func Assess(fsys fs.FS) (Verdict, error) {
 		verdict.Findings = append(verdict.Findings, finding)
 		verdict.Level = worst(verdict.Level, finding.Level)
 	}
+	verdict.Findings = append(verdict.Findings, InspectSupabase(fsys)...)
 	return verdict, nil
+}
+
+// InspectSupabase returns informational findings only. These are migration
+// planning signals, not container blockers or runtime authorization evidence.
+func InspectSupabase(fsys fs.FS) []Finding {
+	var findings []Finding
+	for _, signal := range scanSupabase(fsys) {
+		title, detail, remedy := supabaseRecommendation(signal.kind)
+		findings = append(findings, Finding{
+			Code: "supabase_" + signal.kind, Level: LevelGreen,
+			Title: title, Detail: detail, Remedy: remedy, Sources: signal.sources,
+		})
+	}
+	return findings
 }

@@ -193,6 +193,20 @@ Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
    connector reported `inactive (dead)` with an unmet condition has no token
    at `/etc/faas/secrets/cloudflared/s3-tunnel-token`.
 
+### Bucket placement headroom
+
+Run `gregalectl object-storage headroom --db-env /etc/faas/sealed.env --json`
+on the control plane using the same registry and DB connection as
+`object-storage reconcile`. It reads the catalog and shows the configured limit,
+used slots and remaining slots for each backend that receives new buckets.
+A null limit means the registry has no cap. Compare the configured limit with
+the provider quota before adding capacity. The provider can include buckets
+outside Gregale's catalog. See [the restore and reconciliation runbook](ObjectStorageRestoreReconcile.md)
+if the counts disagree.
+
+For a provider loss or accidental deletion exercise, see the
+[object backup and recovery pilot](S3BucketRecovery.md).
+
 ## Recover
 
 0. Provider refusal: fix the account (credentials, billing link, project),
@@ -262,3 +276,25 @@ Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
    not need that: its capacity still bounds admitted writes, and only its
    bill lags by up to a day. Leave the switch `on` while you find the writer,
    and step back to `shadow` at a quiet hour only for widespread drift.
+
+
+## Enroll a backend for guarded dashboard multipart uploads
+
+Apply the fixed multipart conditions migration and upgrade the management API
+and recovery workers. Before enabling `conditional_multipart` in a backend
+entry of the object-storage registry, run the provider checks against an
+isolated account for that backend. The qualification fixture creates and
+cleans up disposable buckets.
+
+```sh
+FAAS_OBJECT_STORAGE_LIVE_TEST=1 \
+FAAS_OBJECT_STORAGE_CONFIG=/path/to/qualification-object-storage.json \
+go test ./pkg/objectstorage \
+  -run '^TestLiveProviderQualification$/^conditional_writes$/^multipart_completion$' -count=1 -v
+```
+
+Check that the multipart subtest ran and passed. It verifies that existing data
+survives create collisions and stale replacements, and that an absent key and
+a matching ETag accept their respective guarded writes. Enroll the backend
+only after those checks pass. Verify that its buckets report
+`conditional_multipart: true` in the management bucket catalog.

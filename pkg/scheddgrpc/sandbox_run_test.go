@@ -56,7 +56,7 @@ func (f *fakeSandboxRunner) RunSandbox(ctx context.Context, a sched.SandboxAdmis
 	_ = hooks.Booted(ctx, sched.SandboxBooted{Method: "WAKE_COLD_BOOT", BootMs: 700})
 	_ = hooks.Activity(ctx, sched.SandboxActivity{LastCallEnded: time.UnixMilli(1_800_000_000_000)})
 	if f.persist {
-		_ = hooks.PersistRequested(ctx, "req-1")
+		_ = hooks.PersistRequested(ctx, sched.SandboxPersistRequest{RequestID: "req-1"})
 	}
 	for {
 		select {

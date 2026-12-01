@@ -8,7 +8,7 @@ every framework shares is on [Deploy a web framework](frameworks.md).
 The app runs as a server, so server components, route handlers, server
 actions and middleware all work.
 
-A Next.js 16 app runs on every plan, Free included. When the `start` script
+A Next.js 16 or 15.4+ app runs on every plan, Free included. When the `start` script
 is `next start`, Gregale builds the app with `output: "standalone"`,
 so `next build` also copies the files the server needs into
 `.next/standalone`. With its full `node_modules`, a small app needs about
@@ -91,8 +91,14 @@ copied into it, when the app's full `/app` (without the build cache) is
 larger than the plan's app layer, as a Next.js app with its `node_modules` is
 on Free and Hobby, and all of these hold:
 
-- `next` 16 or later is in `dependencies`;
-- the `build` script runs `next build`;
+- `next` 15.4 or later is in `dependencies`. Next 15.0 to 15.3 cannot
+  turn on the standalone build for Gregale, so those apps ship
+  `node_modules` and need a plan whose app layer fits it; upgrading to
+  15.5 or 16 is enough. Next 16.3.0 to 16.3.4 also ship `node_modules`:
+  their build fails when asked for a standalone server, which 16.3.5 fixed;
+- the `build` script runs `next build`, either directly or through one
+  script it runs by name, such as `run-s db:migrate build:next` or
+  `npm run build:app`;
 - the `start` script is `next start`, with no `prestart` or `poststart`
   script. It may set `-p`/`--port`, `-H`/`--hostname` and
   `--keepAliveTimeout`, each with a plain value such as `3000`, `$PORT` or
@@ -190,3 +196,17 @@ The filesystem is ephemeral, and each instance has its own. Pages Next.js
 regenerates (ISR) and optimized images are cached on that instance's disk and
 built again on a new one. Serve large static assets from
 [object storage](storage.md) instead of `public/`.
+
+## Example repository
+
+[gregale-dev/nextjs-postgres-starter](https://github.com/gregale-dev/nextjs-postgres-starter)
+is a Next.js App Router app built with `output: 'standalone'` from a
+multi-stage `Dockerfile`, with PostgreSQL migrations that run as a release
+command and a `/healthz` route that never touches the database. Use it as a
+template, or deploy it as it is:
+
+```bash
+git clone https://github.com/gregale-dev/nextjs-postgres-starter
+cd nextjs-postgres-starter
+gregale deploy --name my-next-app
+```

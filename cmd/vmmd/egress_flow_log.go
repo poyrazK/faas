@@ -144,6 +144,7 @@ func (l *egressFlowLogger) collect(ctx context.Context, now time.Time, instance 
 		poll.records = append(poll.records, state.EgressFlowRecord{
 			ObservedAt: now, NodeName: l.nodeName, AccountID: meta.AccountID, AppID: meta.AppID,
 			InstanceID: instance, RemoteIP: f.Addr, RemotePort: f.Port, Protocol: f.Protocol, Blocked: blocked,
+			SourceIP: meta.StaticEgressIP,
 		})
 	}
 	poll.next[instance] = next

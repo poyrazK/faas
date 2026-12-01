@@ -124,6 +124,9 @@ type Handler struct {
 	layerReuseMetric *prometheus.CounterVec
 	guestInitDigests fileDigests
 	log              *slog.Logger
+	// ubuntuBaseRetryFirst is the first wait before a failed Ubuntu sandbox
+	// base staging is retried; zero is sandboxUbuntuBaseRetryFirst.
+	ubuntuBaseRetryFirst time.Duration
 	// profilingOnDemand stamps dormant guest collectors into manifests for
 	// plans that include profiling (ADR-1155, FAAS_PROFILING_ON_DEMAND).
 	profilingOnDemand bool
@@ -4935,7 +4938,12 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	var hint, why, fix string
 	if p := api.AsProblem(err); code == "" && p != nil && p.Code != "" {
 		code, detail = p.Code, p.Detail
-		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, nil)
+		// An app layer over the cap names what fills it (ADR-20261130120000).
+		var observed any
+		if breakdown, ok := rootfs.AppLayerBreakdownOf(err); ok {
+			observed = breakdown
+		}
+		explained := whycopy.Decorate(&api.Problem{Code: p.Code, Hint: p.Hint, Why: p.Why, Fix: p.Fix}, p.Code, observed)
 		hint, why, fix = explained.Hint, explained.Why, explained.Fix
 		workload, attributed := workloadOf(err)
 		if attributed {

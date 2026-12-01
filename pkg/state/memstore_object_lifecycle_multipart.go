@@ -23,6 +23,42 @@ func (m *MemStore) lifecycleMultipartUploadsLocked(j ObjectLifecycleScan) []Obje
 	return rows
 }
 
+func (m *MemStore) ListObjectLifecycleMultipartPreview(ctx context.Context, b ObjectBucket, asOf time.Time) ([]ObjectLifecycleMultipartPreviewCandidate, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return nil, false, err
+	}
+	rows := []ObjectLifecycleMultipartPreviewCandidate{}
+	for _, u := range m.objectMultipartUploads {
+		if lifecycleMultipartOwnedActive(u, b.AccountID, b.AppID, b.ID, asOf) {
+			rows = append(rows, ObjectLifecycleMultipartPreviewCandidate{ID: u.ID, Key: u.Key, CreatedAt: u.CreatedAt, LeaseUntil: u.LeaseUntil})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	limit := int(api.ObjectLifecycleMultipartPageSize)
+	partial := len(rows) > limit
+	if partial {
+		rows = rows[:limit]
+	}
+	for i := range rows {
+		u := m.objectMultipartUploads[rows[i].ID]
+		rows[i].PartsBusy = u.PartURLUnsafeUntil.After(asOf) || m.multipartTransfersPendingLocked(u.ID)
+		rows[i].ReservedPartBytes = m.trackedMultipartPartBytesLocked(u.ID)
+	}
+	return rows, partial, nil
+}
+
+func (m *MemStore) trackedMultipartPartBytesLocked(id string) int64 {
+	var bytes int64
+	for part, transfer := range m.objectMultipartTransfers[id] {
+		if transfer.tracked {
+			bytes += m.objectMultipartPartGrants[id][part]
+		}
+	}
+	return bytes
+}
+
 func (m *MemStore) ListObjectLifecycleMultipartUploads(ctx context.Context, id, token string) ([]ObjectMultipartUpload, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

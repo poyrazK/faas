@@ -21,13 +21,17 @@ import type { ObjectBucketNotifications } from '../models/ObjectBucketNotificati
 import type { ObjectBucketNotificationsRequest } from '../models/ObjectBucketNotificationsRequest.js';
 import type { ObjectBucketObjectLock } from '../models/ObjectBucketObjectLock.js';
 import type { ObjectBucketObjectLockRequest } from '../models/ObjectBucketObjectLockRequest.js';
+import type { ObjectBucketUploadCapacity } from '../models/ObjectBucketUploadCapacity.js';
 import type { ObjectBucketVersioning } from '../models/ObjectBucketVersioning.js';
 import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersioningRequest.js';
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
+import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
+import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
 import type { ObjectLifecycleScan } from '../models/ObjectLifecycleScan.js';
+import type { ObjectLifecycleScanList } from '../models/ObjectLifecycleScanList.js';
 import type { ObjectLockCapabilities } from '../models/ObjectLockCapabilities.js';
 import type { ObjectMultipartPartList } from '../models/ObjectMultipartPartList.js';
 import type { ObjectMultipartPartSignRequest } from '../models/ObjectMultipartPartSignRequest.js';
@@ -694,6 +698,35 @@ export class StorageService {
     });
   }
   /**
+   * Read the available upload capacity for a bucket
+   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
+   * @returns Problem Bucket unavailable or access denied
+   * @throws ApiError
+   */
+  public static getObjectBucketUploadCapacity({
+    slug,
+    bucket,
+  }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects with opaque cursor pagination
    * Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket. An environment branch's bucket lists as the branch reads it, its own objects over its parent bucket's, keys it deleted hidden; each parent object has from_parent.
    * @returns any One page, not a bucket-wide usage or billing total
@@ -732,6 +765,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
       /**
        * In an environment branch's bucket, the object is read from the parent environment's bucket.
        */
@@ -1901,6 +1935,82 @@ export class StorageService {
     });
   }
   /**
+   * Preview expiration and incomplete multipart cleanup for draft bucket rules
+   * Requires storage manage scope and bucket read and write grants. Evaluates enabled expiration rules against a bounded provider listing and multipart abort rules against a bounded page of owned active uploads. Abort-only previews do not contact the provider. Changes no bucket data, uploads, reservations, policy, cleanup journals or version references. Observations may change before cleanup runs.
+   * @returns ObjectLifecyclePreview Object expiration and multipart abort eligibility and preview completeness
+   * @returns Problem Invalid draft, denied access, unavailable provider metadata or unsettled versioning
+   * @throws ApiError
+   */
+  public static previewObjectBucketLifecycle({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * Slug of the application whose bucket rules are being previewed.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket used to evaluate the draft rules.
+     */
+    bucket: string,
+    requestBody: ObjectBucketLifecycleRequest,
+  }): CancelablePromise<ObjectLifecyclePreview | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/preview',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List recent lifecycle scans and cleanup outcomes
+   * Requires storage manage scope and the bucket write grant. Returns retained history newest first without contacting the storage provider. Discovery progress, object deletion outcomes, and verified multipart aborts update independently. Available while ingress is disabled.
+   * @returns ObjectLifecycleScanList Lifecycle scan history
+   * @returns Problem History access denied or invalid pagination
+   * @throws ApiError
+   */
+  public static listObjectLifecycleScans({
+    slug,
+    bucket,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * App requesting lifecycle discovery.
+     */
+    slug: string,
+    /**
+     * Bucket requesting due lifecycle discovery.
+     */
+    bucket: string,
+    /**
+     * Maximum number of scan summaries in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from this bucket's previous page.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleScanList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+      },
+    });
+  }
+  /**
    * Start or resume due lifecycle discovery
    * Requires storage manage scope and the bucket write grant. Creates a due scan or returns existing active discovery. Requires ingress enabled and an enabled policy; the hourly scan interval still applies. Conflict means the next scan is not due. Completed discovery does not prove that admitted deletions or aborts have finished.
    * @returns Problem Discovery disabled, active policy missing or next scan not due
@@ -1961,6 +2071,67 @@ export class StorageService {
         'slug': slug,
         'bucket': bucket,
         'scan': scan,
+      },
+    });
+  }
+  /**
+   * List recorded object and version deletions for a lifecycle scan
+   * Requires storage manage scope and both bucket read and write grants. Returns retained receipts in object key and receipt ID order without contacting the storage provider. Available while ingress is disabled.
+   * @returns ObjectLifecycleDeletionList Recorded lifecycle deletion receipts
+   * @returns Problem Scan access denied, scan not found, or invalid pagination or filters
+   * @throws ApiError
+   */
+  public static listObjectLifecycleDeletions({
+    slug,
+    bucket,
+    scan,
+    prefix,
+    outcome,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * Slug of the application that owns the recorded lifecycle scan.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket whose deletion receipts are requested.
+     */
+    bucket: string,
+    /**
+     * Identifier of the scan that recorded the deletion receipts.
+     */
+    scan: string,
+    /**
+     * Literal key prefix of at most 1024 UTF-8 bytes.
+     */
+    prefix?: string,
+    /**
+     * Return only deletion receipts in the specified state.
+     */
+    outcome?: 'pending' | 'deferred' | 'completed' | 'failed',
+    /**
+     * Maximum number of deletion receipts in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from the previous page with the same scan and filters.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleDeletionList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'scan': scan,
+      },
+      query: {
+        'prefix': prefix,
+        'outcome': outcome,
+        'limit': limit,
+        'cursor': cursor,
       },
     });
   }
@@ -2234,9 +2405,10 @@ export class StorageService {
    * Start or recover a resumable multipart upload
    * Requires storage:write or admin and a matching bucket grant. Gregale
    * reserves the complete declared size before creating billable provider
-   * parts. A retry with the same live bucket/key, size, and content type
-   * returns the existing session; conflicting parameters return 409. The
-   * provider upload ID remains private. Sessions expire after 24 hours.
+   * parts. A retry with the same live bucket/key, size, content type and
+   * optional resume fingerprint returns the existing session. A different
+   * or missing fingerprint on a bound upload returns 409. The provider
+   * upload ID remains private. Sessions expire after 24 hours.
    *
    * @returns ObjectMultipartUpload Existing compatible live session returned
    * @returns Problem Invalid request, stale accounting, capacity limit, access denial, or provider failure
@@ -2443,9 +2615,10 @@ export class StorageService {
    * Assemble all uploaded parts into the final object
    * Requires storage:write or admin and a matching bucket grant. Supply one
    * ETag for every part in ascending order. Completion intent is persisted
-   * before contacting the provider and recovered after crashes. An identical
-   * retry after completion returns the completed session without repeating
-   * the provider operation.
+   * before contacting the provider and recovered after crashes. The same
+   * destination condition supplied at initiation applies on every attempt.
+   * An identical retry returns the stored receipt or the same terminal
+   * failure without repeating the provider operation.
    *
    * @returns ObjectMultipartUpload Object completed; Cache-Control no-store
    * @returns Problem Invalid/missing parts, expired or conflicting session, access denial, or provider failure
@@ -2528,7 +2701,9 @@ export class StorageService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -3045,6 +3220,41 @@ export class StorageService {
     });
   }
   /**
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
+   * @throws ApiError
+   */
+  public static getOrgObjectBucketUploadCapacity({
+    organization,
+    slug,
+    bucket,
+  }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
+    organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects in an organization bucket
    * Owners, admins, developers and viewers can inspect bucket metadata. Requires the corresponding storage scope and current organization membership. Mutations require organization billing adoption. Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket.
    * @returns any List objects in an organization bucket. One page, not a bucket-wide usage or billing total
@@ -3088,6 +3298,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
     }>;
     next_cursor?: string;
   } | Problem> {

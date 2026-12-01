@@ -228,6 +228,11 @@ type Request struct {
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// Area names where an archive operation's path is: empty is the
+	// workspace; AreaBrowserProfile is the browser profile's staging
+	// directory (ADR-20261128180713 §2), outside the workspace so a
+	// workspace persist never carries a profile. Only vmmd sets it.
+	Area string `json:"area,omitempty"`
 
 	// port_connect
 	Port int `json:"port,omitempty"`
@@ -310,11 +315,36 @@ func (r Request) Validate() error {
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
+	if err == nil {
+		err = r.validateArea()
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	return nil
 }
+
+// AreaBrowserProfile is the browser profile's staging area.
+const AreaBrowserProfile = "browser_profile"
+
+// AreaBrowserRecording is where gregale-browser writes a session
+// recording's segments for vmmd to take (ADR-20261201081510 §4).
+const AreaBrowserRecording = "browser_recording"
+
+func (r Request) validateArea() error {
+	switch {
+	case r.Area == "":
+		return nil
+	case r.Area != AreaBrowserProfile && r.Area != AreaBrowserRecording:
+		return fmt.Errorf("unknown area %q", r.Area)
+	case r.Op != OpArchiveCreate && r.Op != OpArchiveExtract:
+		return errors.New("only archive operations take an area")
+	}
+	return nil
+}
+
+// HostOnlyFields reports whether r sets a field only vmmd may set.
+func (r Request) HostOnlyFields() bool { return r.Area != "" }
 
 // Code context actions (code_context).
 const (

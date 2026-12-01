@@ -39,9 +39,17 @@ const (
 	ManagedValkeyMemoryStepMB = 32
 	// ManagedValkeyDefaultMemoryMB is the size when none is requested.
 	ManagedValkeyDefaultMemoryMB = 128
-	// ManagedValkeyVMOverheadMB is added to maxmemory for the VM: guest
-	// kernel, guest-init, Valkey's buffers and fragmentation headroom.
+	// ManagedValkeyVMOverheadMB is the fixed part of the VM's RAM above
+	// maxmemory: guest kernel, guest-init and Valkey's own buffers.
+	// ManagedValkeyVMRAMMB adds fragmentation headroom that grows with the
+	// size.
 	ManagedValkeyVMOverheadMB = 64
+	// ManagedValkeyFragmentationDivisor sizes the headroom for allocator
+	// fragmentation: maxmemory/8. Valkey's RSS runs ~14% above its data
+	// with large values; a 128 MB cache with 1 MB values was OOM-killed in
+	// its 192 MB VM at 138 MB RSS and came back empty (prod hunt
+	// 2026-11-28).
+	ManagedValkeyFragmentationDivisor = 8
 
 	// ManagedValkeyDefaultIdleTimeoutS parks an idle cache after 15 minutes.
 	ManagedValkeyDefaultIdleTimeoutS = 15 * 60
@@ -142,14 +150,17 @@ func ManagedValkeyMaxMemoryFor(plan Plan) int {
 	if !ok {
 		return 0
 	}
-	room := limits.RAMMB - ManagedValkeyVMOverheadMB
-	room -= room % ManagedValkeyMemoryStepMB
-	return min(ManagedValkeyMaxMemoryMB, room)
+	for size := ManagedValkeyMaxMemoryMB; size >= ManagedValkeyMinMemoryMB; size -= ManagedValkeyMemoryStepMB {
+		if ManagedValkeyVMRAMMB(size) <= limits.RAMMB {
+			return size
+		}
+	}
+	return 0
 }
 
 // ManagedValkeyVMRAMMB is the instance RAM for a cache of memoryMB.
 func ManagedValkeyVMRAMMB(memoryMB int) int {
-	return memoryMB + ManagedValkeyVMOverheadMB
+	return memoryMB + ManagedValkeyVMOverheadMB + memoryMB/ManagedValkeyFragmentationDivisor
 }
 
 // ManagedValkeyHost is a cache's private service host name.
@@ -322,6 +333,30 @@ type RedisCache struct {
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
+	// Bindings are the cache's bindings with the variable each set and
+	// what made it. GET /v1/redis and GET /v1/redis/{name} fill it.
+	Bindings []RedisCacheBindingInfo `json:"bindings,omitempty"`
+	// Usage is the cache's latest usage sample. Only GET /v1/redis/{name}
+	// fills it, and only once a client has used the cache: samples are
+	// taken on client connections, at most once a minute
+	// (ADR-20261116192126 amendment 2).
+	Usage *RedisCacheUsage `json:"usage,omitempty"`
+}
+
+// RedisCacheUsage is one usage sample of a cache. The counters run from the
+// cache's last start.
+type RedisCacheUsage struct {
+	SampledAt        time.Time `json:"sampled_at"`
+	UsedMemoryBytes  int64     `json:"used_memory_bytes"`
+	MaxMemoryBytes   int64     `json:"max_memory_bytes"`
+	UsedMemoryPct    float64   `json:"used_memory_pct"`
+	Keys             int64     `json:"keys"`
+	EvictedKeys      int64     `json:"evicted_keys"`
+	ExpiredKeys      int64     `json:"expired_keys"`
+	KeyspaceHits     int64     `json:"keyspace_hits"`
+	KeyspaceMisses   int64     `json:"keyspace_misses"`
+	ConnectedClients int       `json:"connected_clients"`
+	UptimeSeconds    int64     `json:"uptime_seconds"`
 }
 
 // CreateRedisCacheRequest is POST /v1/redis.
@@ -346,6 +381,9 @@ type UpdateRedisCacheRequest struct {
 	// Evict allows shrinking below the data the cache holds; keys are then
 	// evicted by its policy during the copy.
 	Evict bool `json:"evict,omitempty"`
+	// IdleTimeoutS changes how long the cache stays up without traffic. It
+	// needs no new VM.
+	IdleTimeoutS int `json:"idle_timeout_s,omitempty"`
 }
 
 // RedisCacheChange answers a resize, policy change or upgrade.
@@ -358,6 +396,52 @@ type RedisCacheChange struct {
 type BindRedisCacheRequest struct {
 	App    string `json:"app"`
 	EnvKey string `json:"env_key,omitempty"`
+	// Replace lets the binding overwrite a variable the app already has
+	// that an earlier binding to this cache did not set.
+	Replace bool `json:"replace,omitempty"`
+	// Source is what made the binding: empty or "cli" for a binding made
+	// by hand, "manifest" for one a deploy of gregale.yaml `caches:` made.
+	// A deploy removes only manifest bindings (ADR-20261116192126
+	// amendment 3).
+	Source string `json:"source,omitempty"`
+}
+
+// Sources of a cache binding.
+const (
+	RedisBindingSourceCLI      = "cli"
+	RedisBindingSourceCompose  = "compose"
+	RedisBindingSourceManifest = "manifest"
+)
+
+// RedisCacheBindingInfo is one binding of a cache in a cache listing.
+type RedisCacheBindingInfo struct {
+	App    string `json:"app"`
+	EnvKey string `json:"env_key,omitempty"`
+	// Source is cli, compose or manifest.
+	Source string `json:"source"`
+}
+
+// managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
+// the language runtime reads. A binding writes a redis:// URL into the
+// variable, so binding one of these broke the app (prod hunt 2026-11-28:
+// --env PATH was accepted and the app could no longer start).
+var managedValkeyBindingDeniedEnvKeys = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "SHELL": true, "PWD": true, "HOSTNAME": true,
+	"TERM": true, "TZ": true, "LANG": true, "TMPDIR": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "NODE_OPTIONS": true, "NODE_PATH": true,
+	"PYTHONPATH": true, "PYTHONHOME": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+}
+
+// ValidateManagedValkeyBindingEnvKey checks the variable a binding writes.
+func ValidateManagedValkeyBindingEnvKey(key string) *Problem {
+	if p := ValidateEnvKey(key); p != nil {
+		return p
+	}
+	upper := strings.ToUpper(key)
+	if managedValkeyBindingDeniedEnvKeys[upper] || strings.HasPrefix(upper, "LC_") || PlatformProvidedEnvKey(upper) {
+		return ErrEnvVarInvalidKey(fmt.Sprintf("%s is a system or platform variable; a binding sets a redis:// URL, so choose a name like REDIS_URL or CACHE_URL", key))
+	}
+	return nil
 }
 
 // RedisCacheBinding is the result of a binding. Binding also grants the app
@@ -369,8 +453,23 @@ type RedisCacheBinding struct {
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
-// app may no longer call the cache. Its connection variable stays set.
+// app may no longer call the cache. Its connection variable stays set
+// unless the request asked to unset it (?unset_env=true); EnvUnset names
+// the variable removed then.
 type RedisCacheUnbinding struct {
-	Cache string `json:"cache"`
-	App   string `json:"app"`
+	Cache    string `json:"cache"`
+	App      string `json:"app"`
+	EnvUnset string `json:"env_unset,omitempty"`
+}
+
+// ManagedValkeyEffectiveIdleTimeoutS is a cache's idle timeout: the default
+// unless the cache configured one, clamped to the cache bounds. Plan idle
+// timeouts for apps do not apply (ADR-20261116192126); applying them parked
+// a cache asked for 7200 s after 1200 s on Scale and every Hobby cache after
+// 120 s (prod hunt 2026-11-28).
+func ManagedValkeyEffectiveIdleTimeoutS(configured int) int {
+	if configured <= 0 {
+		return ManagedValkeyDefaultIdleTimeoutS
+	}
+	return min(max(configured, ManagedValkeyMinIdleTimeoutS), ManagedValkeyMaxIdleTimeoutS)
 }

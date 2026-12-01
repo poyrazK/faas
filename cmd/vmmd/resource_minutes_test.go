@@ -48,12 +48,26 @@ func TestResourceSlotValid(t *testing.T) {
 		"peak below end":   slot(100, 120, 150, 0, 0),
 		"peak below start": slot(200, 120, 100, 0, 0),
 		"negative cpu":     slot(1, 2, 1, -1, 0),
-		"old peak":         slot(1, 2, 1, 0, 60_000),
+		"old peak":         slot(1, 2, 1, 0, api.RouteResourceSlotPeakAgeMax.Milliseconds()+1),
 		"huge memory":      slot(1, 1<<21, 1, 0, 0),
 	} {
 		if w.valid() {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// The idle ladder pauses an app about a second after each request, so a
+// slot opened in one request goes out on the next resume, a minute or more
+// later. It still counts, in the minute its peak was sampled in.
+func TestResourceSlotSentAfterAQuietPause(t *testing.T) {
+	client := &fakeResourceMinutesClient{}
+	m := testResourceMinutes(client)
+	base := time.Date(2026, 11, 28, 19, 3, 0, 0, time.UTC)
+	m.observe("i1", slot(70, 330, 330, 400_000, 62_000), base.Add(67*time.Second))
+	rows := m.take(base.Add(3*time.Minute), false)
+	if len(rows) != 1 || rows[0].GetMinuteUnix() != base.Unix() || rows[0].GetMemPeakMb() != 330 {
+		t.Fatalf("rows = %+v, want the peak in %s", rows, base)
 	}
 }
 
@@ -80,6 +94,59 @@ func TestResourceMinutesFoldByHostClock(t *testing.T) {
 	}
 	if rows[1].GetMemPeakMb() != 500 || rows[1].GetMemStartMb() != 220 {
 		t.Fatalf("second minute = %+v", rows[1])
+	}
+}
+
+// adr: 20261107122928 — amendment 9: each minute carries the awake reason
+// sampled most often with its slots; without a sampler it stays untagged.
+func TestResourceMinutesTagAwakeReason(t *testing.T) {
+	client := &fakeResourceMinutesClient{}
+	m := testResourceMinutes(client)
+	reasons := map[string][]string{"i1": {"cpu", "requests", "cpu"}, "i2": {"net", "cpu"}}
+	m.awake = func(instance string) string {
+		r := reasons[instance][0]
+		reasons[instance] = reasons[instance][1:]
+		return r
+	}
+	base := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+	for _, at := range []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second} {
+		m.observe("i1", slot(100, 120, 110, 0, 0), base.Add(at))
+	}
+	m.observe("i2", slot(100, 120, 110, 0, 0), base.Add(10*time.Second))
+	m.observe("i2", slot(100, 120, 110, 0, 0), base.Add(20*time.Second))
+	rows := m.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.GetInstanceId()] = r.GetAwakeReason()
+	}
+	// i1: cpu twice beats requests; i2: a 1-1 tie goes to "cpu" (alphabetical).
+	if got["i1"] != "cpu" || got["i2"] != "cpu" {
+		t.Fatalf("awake reasons = %v, want i1 cpu, i2 cpu", got)
+	}
+	// A slot weighs by its samples: one long pausable slot outweighs two
+	// short cpu ones.
+	weighed := testResourceMinutes(client)
+	order := []string{"pausable", "cpu", "cpu"}
+	weighed.awake = func(string) string { r := order[0]; order = order[1:]; return r }
+	long, short := slot(100, 120, 110, 0, 0), slot(100, 120, 110, 0, 0)
+	long.Samples, short.Samples = 10, 1
+	weighed.observe("i1", long, base.Add(10*time.Second))
+	weighed.observe("i1", short, base.Add(20*time.Second))
+	weighed.observe("i1", short, base.Add(30*time.Second))
+	if rows := weighed.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false); len(rows) != 1 || rows[0].GetAwakeReason() != "pausable" {
+		t.Fatalf("weighed rows = %+v, want pausable", rows)
+	}
+	if len(m.reasons) != 0 {
+		t.Fatalf("reason tallies left after take: %v", m.reasons)
+	}
+
+	plain := testResourceMinutes(client)
+	plain.observe("i1", slot(100, 120, 110, 0, 0), base.Add(10*time.Second))
+	if rows := plain.take(base.Add(2*time.Minute+api.RouteResourceMinuteGrace), false); len(rows) != 1 || rows[0].GetAwakeReason() != "" {
+		t.Fatalf("untagged rows = %+v", rows)
 	}
 }
 
