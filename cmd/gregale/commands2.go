@@ -3792,11 +3792,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		// is best effort with a short timeout: a first deploy has no app
 		// yet, and an unreadable app only keeps the local-files warning, not
 		// a "not checked" note.
+		// A project deploy's slug names the project, not an app: reading its
+		// env asked apid for /v1/apps/<project>/secrets of an app that need
+		// not exist. The project plan checks each service.
 		var appEnv *doctorAppEnv
-		if *doctorStrict {
+		switch {
+		case projectRequested:
+		case *doctorStrict:
 			loaded := loadDoctorAppEnv(ctx, slug, sourceDir)
 			appEnv = &loaded
-		} else {
+		default:
 			quick, cancel := context.WithTimeout(ctx, doctorAppEnvQuickTimeout)
 			if loaded := loadDoctorAppEnv(quick, slug, sourceDir); loaded.Reason == "" {
 				appEnv = &loaded

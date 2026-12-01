@@ -3343,7 +3343,7 @@ var cliCommands = []cliCommand{
 			{Name: "plan", Group: "Preview and checks", Short: "alias of --preview"},
 			{Name: "dry-run", Group: "Preview and checks", Common: true, Short: "check against remote state without deploying"},
 			{Name: "postgres-capacity", Group: "Preview and checks", Bool: true, Short: "check PostgreSQL rollout overlap in an authenticated single-app dry run"},
-			{Name: "postgres-pool-max", Group: "Preview and checks", Value: "N", Short: "assume N candidate connections per replica per bound database (1–1000) and enable --postgres-capacity"},
+			{Name: "postgres-pool-max", Group: "Preview and checks", Value: "N", Short: "pool size per replica per database (1–1000); enables --postgres-capacity"},
 			{Name: "explain-files", Group: "Preview and checks", Bool: true, Short: "with --dry-run, inspect local payload files and exclusion rules without login or remote calls"},
 			{Name: "yes", Group: "Confirmation and waiting", Common: true, Short: "skip the apply confirmation prompt"},
 			{Name: "strict", Group: "Preview and checks", Short: "fail on schema/quota/env breaks (default with --dry-run, --diff, or --server-diff)"},
