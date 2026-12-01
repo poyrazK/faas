@@ -153,7 +153,7 @@ func cmdPostgresSQL(args []string) int {
 	}
 	binding, slug, err := choosePostgresBinding(bindings.Items, apps, *appSlug, *envKey, *access, order)
 	if err != nil {
-		return printErr("No usable binding", fmt.Errorf("%w; attach one with `gregale postgres attach %s <app>`", err, positionals[0]))
+		return printErr("No usable binding", postgresBindingChoiceError(err, positionals[0]))
 	}
 	key := binding.EnvironmentKey
 	if !jsonOutput {
