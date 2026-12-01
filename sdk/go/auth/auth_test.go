@@ -312,6 +312,24 @@ func TestVerifyDoesNotQueueBehindAKeyFetchAfterAFailure(t *testing.T) {
 	}
 }
 
+func TestVerifyANewKeyAfterAFailedFetchIsUnavailable(t *testing.T) {
+	old, rotated := newKey(t, "0A1B2C3D"), newKey(t, "1F2E3D4C")
+	app := newAuthApp(t, old)
+	c, clk := newClient(t, app)
+	ctx := context.Background()
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	app.jwksFails.Store(true)
+	clk.advance(jwksTTL)
+	if _, err := c.Verify(ctx, old.sign(t, header(old.kid), userClaims(c, clk))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Verify(ctx, rotated.sign(t, header(rotated.kid), userClaims(c, clk))); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("new key while the Auth app is down: %v, want ErrUnavailable", err)
+	}
+}
+
 func TestFetchKeysSkipsKeysItCannotUse(t *testing.T) {
 	good := newKey(t, "0A1B2C3D")
 	app := newAuthApp(t)

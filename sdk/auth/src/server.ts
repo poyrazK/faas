@@ -175,7 +175,9 @@ export function createVerifier(options: VerifierOptions) {
     await refresh()
     const found = cached?.keys.get(kid)
     if (found) return found
-    if (!cached && lastError) throw new AuthError(lastError.status, lastError.code)
+    // The last fetch failed, so the key may be new: 503, as when no keys are
+    // cached, rather than calling a token we could not check invalid.
+    if (lastError) throw new AuthError(lastError.status, lastError.code)
     throw invalid(`unknown signing key ${kid}`)
   }
 

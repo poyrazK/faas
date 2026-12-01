@@ -187,15 +187,17 @@ export default function SignInPage() {
     void (async () => {
       const fresh = await auth.sessionFromUrl().catch(() => null)
       if (await syncSession()) {
-        // A stored session the server refused moments ago is not sent back
-        // again, so the two pages cannot redirect each other in a loop. One
-        // just returned by the hosted pages is new and always goes through.
-        if (!fresh && Date.now() - Number(sessionStorage.getItem(bounceKey)) < 10_000) {
+        // A session the server refused moments ago is not sent back again, so
+        // the two pages cannot redirect each other in a loop. One just
+        // returned by the hosted pages is new and goes through, but only once
+        // in that window: if the server refuses it too, the Sign in link shows.
+        const [at, wasFresh] = (sessionStorage.getItem(bounceKey) ?? '').split(':')
+        if (Date.now() - Number(at) < 10_000 && (!fresh || wasFresh === '1')) {
           sessionStorage.removeItem(bounceKey)
         } else {
           const target = sessionStorage.getItem(nextKey) ?? '/dashboard'
           sessionStorage.removeItem(nextKey)
-          sessionStorage.setItem(bounceKey, String(Date.now()))
+          sessionStorage.setItem(bounceKey, Date.now() + (fresh ? ':1' : ':0'))
           location.replace(target)
           return
         }
@@ -323,7 +325,7 @@ const nodeVerifier = `// Verifies Gregale Auth access tokens (written by gregale
 import { AuthError, bearerToken, createVerifier«, type VerifiedClaims» } from '@gregale/auth/server'
 
 const authURL = process.env.GREGALE_AUTH_URL
-if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load .env (node --env-file=.env on Node 20.6+, tsx --env-file=.env, or dotenv) or set it in the environment')
+if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import 'dotenv/config' first in your entry file) or set it in the environment')
 
 export const verifier = createVerifier({ url: authURL })
 
@@ -358,7 +360,7 @@ import os
 from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
 
 if not os.environ.get("GREGALE_AUTH_URL"):
-    raise RuntimeError("GREGALE_AUTH_URL is not set: load .env (python-dotenv, or uvicorn --env-file .env for FastAPI) or set it in the environment")
+    raise RuntimeError("GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (python-dotenv's load_dotenv(), or uvicorn --env-file for FastAPI) or set it in the environment")
 auth = AuthClient(os.environ["GREGALE_AUTH_URL"])
 
 

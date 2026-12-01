@@ -191,6 +191,17 @@ test('times the five-second retry from the end of the failed fetch', async () =>
   assert.equal(app.jwksHits, 2)
 })
 
+test('a new key after a failed fetch is a 503, not an invalid token', async () => {
+  const old = newKey('gregale-0a1b2c3d'), rotated = newKey('gregale-1f2e3d4c')
+  const app = authApp(old)
+  const { auth, clock } = verifier(app)
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  app.jwksStatus = 502
+  clock.now += 300_000
+  await auth.verify(signToken(old, claimsAt(clock.now)))
+  await assert.rejects(auth.verify(signToken(rotated, claimsAt(clock.now))), { status: 503, code: 'auth_unavailable' })
+})
+
 test('skips keys it cannot use', async () => {
   const good = newKey('gregale-0a1b2c3d')
   const app = authApp()

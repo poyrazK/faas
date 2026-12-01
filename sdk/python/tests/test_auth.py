@@ -304,6 +304,18 @@ def test_verify_does_not_wait_for_a_key_fetch_after_a_failed_one():
     assert app.jwks_hits == 2
 
 
+def test_a_new_key_after_a_failed_fetch_is_unavailable_not_invalid():
+    old, rotated, clock = Key("0A1B2C3D"), Key("1F2E3D4C"), Clock()
+    app = AuthApp(old)
+    auth = app.client(clock)
+    auth.verify(old.sign(user_claims(clock)))
+    app.jwks_status = 502
+    clock.now += 300
+    auth.verify(old.sign(user_claims(clock)))
+    with pytest.raises(AuthUnavailableError):
+        auth.verify(rotated.sign(user_claims(clock), {"alg": "ES256", "kid": rotated.kid}))
+
+
 def test_unusable_keys_are_skipped():
     good, clock = Key("0A1B2C3D"), Clock()
     off_curve = {**good.jwk(), "kid": "BAD00001", "y": b64(bytes(32))}

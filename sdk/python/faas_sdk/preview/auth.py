@@ -366,8 +366,9 @@ class AuthClient:
             key = self._keys.get(kid)
             if key is not None:
                 return key
-            # No key at all: report why the refresh failed, if it did.
-            error = self._fetch_error if not self._keys else None
+            # The last refresh failed, so kid may be new: report the failure
+            # rather than call a token we could not check invalid.
+            error = self._fetch_error
         if error is not None:
             raise AuthUnavailableError(str(error), status=error.status, code=error.code)
         raise InvalidTokenError(f"unknown signing key {kid!r}")

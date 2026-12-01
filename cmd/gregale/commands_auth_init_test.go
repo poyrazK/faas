@@ -120,8 +120,8 @@ func TestAuthProjectFilesRenderForTheLanguage(t *testing.T) {
 	if node := main.AuthProjectFiles(main.AuthProject{Framework: "node"}, url); !strings.Contains(node[0].Content, "GREGALE_AUTH_URL is not set") {
 		t.Error("the Node helper explains a missing GREGALE_AUTH_URL")
 	}
-	if !strings.Contains(next15[4].Content, "const fresh = await auth.sessionFromUrl()") || !strings.Contains(next15[4].Content, "if (!fresh && Date.now()") {
-		t.Errorf("%s: a fresh hosted sign-in must skip the bounce guard", next15[4].Path)
+	if !strings.Contains(next15[4].Content, "const fresh = await auth.sessionFromUrl()") || !strings.Contains(next15[4].Content, "(!fresh || wasFresh === '1')") {
+		t.Errorf("%s: a fresh hosted sign-in must skip the bounce guard once", next15[4].Path)
 	}
 }
 
