@@ -29,8 +29,8 @@ class ScopedRouteBudgetReport:
     scope: str
     budget_source: ScopedRouteBudgetReportBudgetSource
     report: RouteMonitorReport
-    """Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited
-    to stored telemetry."""
+    """Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored
+    telemetry."""
     project_id: str | Unset = UNSET
     environment_id: str | Unset = UNSET
     budget_revision: int | Unset = UNSET

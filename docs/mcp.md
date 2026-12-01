@@ -55,7 +55,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
-| PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access) |
+| PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access), plus `gregale_diagnose_postgres` and `gregale_list_postgres_restore_drills` with `postgres:read` |
 | Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
 
 Write access also covers running a command in the app
@@ -506,7 +506,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_operational_summary` | Monitoring and recovery observations, separate from build success. |
 | `gregale_get_rollback` | Checked rollback operation status and stable error code. |
 | `gregale_plan_source_deploy` | Connected GitHub source review: exact commit, repository/install identities and target configuration. |
-| `gregale_plan_deploy` | Preview a digest-pinned image release; creates no deployment. |
+| `gregale_plan_deploy` | Preview a digest-pinned image release, with advisory PostgreSQL rollout capacity when available. |
 | `gregale_plan_rollback` | Preview rollback to an exact retained release; changes no traffic. |
 | `gregale_plan_promotion` | Preview sending 100% traffic to a deployment already staged at 0%; changes no traffic. |
 | `gregale_find_tools` | Listed only above 128 tools: find unlisted tools and add them to the connection. |
@@ -527,6 +527,14 @@ All operations use the ordinary authenticated customer API and its existing
 account ownership, scopes, and plan checks. Each call has a 30-second deadline;
 `--timeout 15s` changes it, up to a maximum of one minute. Cancelling a call
 cancels its API request. Local tool discovery makes no API calls.
+
+`gregale_plan_deploy` accepts `postgres_pool_max` from 1 to 1000 as the
+assumed total connections per candidate replica per bound database. With
+managed PostgreSQL read access, the plan can include `postgres_capacity`
+for one extra replica alongside the exact serving release. The finding
+identifies the candidate digest and environment and includes reason codes
+and budget expiry when available. Ambiguous overlap or missing evidence
+yields `unknown`. The check leaves sleeping databases idle.
 
 App responses exclude manifests and environment values; account responses
 exclude email and billing details. Known API keys, bearer credentials, and the
@@ -4203,6 +4211,15 @@ their native approval workflow.
 | `gregale_apply_operation` | Apply one reviewed restart, scale, config rollback or resource-lifecycle plan |
 | `gregale_get_plan`, `gregale_list_plans` | Recover unexpired plan status and completed receipts without repeating writes |
 | `gregale_get_costs` | Native app-attributed costs for an optional UTC `month` (`YYYY-MM`); requires `usage:read`, including for app-bound credentials. No local CLI is required. |
+
+For a higher `max_concurrency`, `gregale_plan_scale` can return an advisory
+`operation.postgres_capacity` finding with managed PostgreSQL read access.
+For a managed Data API pool it uses matching cached reports from the serving
+replicas. `pool_evidence` includes the exact deployment and binding, the pool
+cap, and evidence expiry. Pass `postgres_pool_max` from 1 to 1000 to supply an
+explicit assumption per replica per bound database. The preview compares the
+estimated demand with each current database-wide budget. Missing or conflicting
+evidence yields `unknown` with a reason. The check leaves sleeping databases idle.
 
 Cost reads use `GET /v1/apps/{slug}/costs` and preserve exact integer
 millicents. They include only retained compute and interface-egress allocations
@@ -8335,6 +8352,96 @@ commands, release commands and command crons, with status and exit code but no
 output.
 
 ## Query PostgreSQL
+
+`gregale_diagnose_postgres` in the `diagnose` toolset uses `app`, an optional
+`binding_key` (default `DATABASE_URL`), and `project` and `environment` for a
+named scope. It requires `postgres:read` and access to the selected app and
+environment. It reports a missing binding by key, the latest attempted
+release, and the releases still serving. A ready binding and database can
+include a separate connection probe command pinned to a serving release.
+The diagnosis includes `restore_readiness` for the selected database.
+Use its code to detect limited retention or an unknown window, and use
+`range` when provider metadata confirms the effective bounds. The
+`latest_restore_verification` object reports the latest recorded provider
+lineage check for the source's current data resource, including the
+restore point, verification time and current copy state when verified.
+Its status can also be `no_evidence` or `unknown`. The diagnosis reads
+metadata and leaves sleeping databases idle.
+
+The diagnosis includes `latest_restore_drill_attempt` and
+`latest_restore_drill` when the selected database has a recorded attempt or
+successful check for its current data identity.
+
+`gregale_list_postgres_restore_drills` takes `app`, a bound `database` name
+or ID, and optional `project` and `environment`. It requires `postgres:read`
+and consent for the selected app and environment. It lists attempts newest
+recorded first, including failures and pending cleanup. Each item identifies
+whether it matches the current source data. Pass `next_cursor` as `cursor`
+to continue, with a `limit` of 1 to 100 (default 20). The tool reads
+recorded metadata and leaves the database idle.
+
+`gregale_check_postgres_restore_drill` takes `app`, a bound `database`, a
+required `max_age` such as `7d`, and optional `project` and `environment`.
+It requires `postgres:read` and consent for the selected app and environment.
+It returns the same server verdict as `gregale postgres drill check`,
+including `passed`, a stable result code, and the relevant run and cleanup
+details. It reads recorded metadata and leaves the database idle.
+
+`gregale_plan_postgres_restore_drill` takes `app`, a bound `database`, and
+optional `project`, `environment`, `point_in_time` and `expect_table`.
+It requires `postgres:read` and consent for the selected app and environment.
+It returns the same plan as the CLI, including reported restore bounds,
+observed branch capacity, a stable `code` and `next_action`, and
+`command_args` for a ready plan. It reads metadata and leaves the database
+idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+
+`gregale_get_postgres_incident` takes `app`, a bound `database` name or ID,
+optional `project` and `environment`, and a `since` lookback such as `30m`
+(the default). It requires `postgres:read` and access to that app and scope.
+The tool reports scoped serving releases, cached provider health,
+database-wide wake timestamps and app-wide retained PostgreSQL span numbers.
+Its `connection_budget` includes modeled demand or reservations, qualified
+capacity, and expiry. Complete evidence includes signed headroom and
+rollout-related reason codes. App-wide spans require separate per-app
+diagnostic consent on hosted MCP.
+Missing or stale evidence stays explicit and the tool leaves sleeping
+databases idle. The response excludes span labels, SQL, and wake attribution
+details. See [PostgreSQL incident triage](postgres.md#triage-a-postgresql-incident).
+
+`gregale_preview_postgres_capacity` takes `app`, a bound `database` name or
+ID, optional `project` and `environment`, and positive `extra_instances`
+and `pool_max` counts. Extra instances describe peak demand above the current
+budget baseline, including extra rollout overlap. The tool returns
+`within_budget`, `over_budget`, or `unknown`, along with the arithmetic and
+the budget expiry. It requires `postgres:read` and access to the selected app
+and scope. See [rollout connection capacity](postgres.md#preview-rollout-connection-capacity).
+
+`gregale_get_postgres_migration_status` in the `diagnose` toolset reads an
+upgrade rehearsal result. Pass the exact `run_id` from the GitHub job summary
+and the contents of `report.json` as the `report` string. Supply `base_sha`
+and `head_sha` together to check that the result covers the commits you
+intend to release. The tool returns each runtime's verdict, the failing step,
+and the changed schema object names. It reads the supplied artifact without
+opening a database connection. See [PR preview databases](preview-databases.md#check-both-releases-against-a-migration).
+
+`gregale_get_managed_postgres_migration_run` takes `app` and `run_id` to read
+a managed rehearsal directly. It requires `postgres:read` and access to the
+app. It reports the current step, both smoke results, and whether the
+temporary database has been removed. Supply both commit SHAs to check that
+they match the run. See [managed SQL rehearsals](preview-databases.md#run-a-managed-sql-rehearsal).
+
+`gregale_get_postgres_migration_pull_request` takes `app` and `pr` to
+read the current managed rehearsal for a GitHub pull request. Use the
+optional `base_sha` and `head_sha` together to require a particular pair.
+A base update can return `status: "stale"` even when the candidate commit
+stays the same. When GitHub cannot verify the pair, the tool returns
+`status: "unverified"`. A matching managed run includes the smoke outcomes
+and cleanup state. The tool requires `postgres:read` and access to the app.
+Set `require_pass: true` with both full SHAs to receive the same
+`readiness.passed`, `readiness.status`, and `readiness.code` used by the
+CLI gate. Advance only when `readiness.passed` is true. The top-level
+`status` describes the live PR and can be `passed` for a different pair.
+See [rehearsals on GitHub pull requests](preview-databases.md#rehearse-migrations-on-github-pull-requests).
 
 With the "Read my app data" consent, or an agent key with the
 `data:read` scope, two tools in the `diagnose` toolset read a managed

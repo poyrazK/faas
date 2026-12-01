@@ -416,11 +416,12 @@ post-response tail is separate from durable `wait_for_condition` checks.
 
 ### Async invocations, jobs and crons
 
-Each async invocation attempt, including any wake it triggers, must answer
-within 30 seconds (`api.GatewaySynthDispatchTimeout`). A longer attempt is
-recorded as a timeout ("the invocation attempt exceeded the 30s dispatch
-limit") and retried under the invocation's retry policy, so work that needs
-longer belongs in a job.
+Each async, queue or cron invocation attempt may run for the app's request
+timeout (`request_timeout_s`), clamped to its plan's ceiling (Free 30 s,
+Hobby 1 min, Pro 5 min, Scale 15 min) and never less than 30 s. An app
+without its own timeout gets 30 s. A longer attempt is recorded as a timeout
+and retried under the invocation's retry policy, so work that needs longer
+than the plan ceiling belongs in a job.
 
 ```bash
 gregale invocation run --async --payload @payload.json APP_ID
@@ -520,7 +521,8 @@ from when it finished: Free 1 day, Hobby 7 days, Pro 30 days, Scale 90 days.
 This covers async invokes, queue and inbox messages, delayed tasks, cron runs,
 event deliveries, async edge routes and inbound webhooks. Async invokes and
 delayed tasks can ask for a shorter window with `retention_seconds`
-(`--retention` in the CLI).
+(`--retention` in the CLI); it also counts from when the work finished, so
+time spent waiting or retrying does not use it up.
 
 A completed queue message keeps its payload for 24 hours after a worker acks
 it; after that its history entry shows `"payload": null`, and its id, timings,
@@ -556,12 +558,15 @@ worker holds under a lease still counts.
 ### Queue depth
 
 A send to an app whose pending messages are at its plan's limit fails with
-`403 plan_queue_depth`, carrying the limit and the observed count.
+`429 plan_queue_depth` and `Retry-After: 60`, carrying the limit and the
+observed count. The queue drains as workers settle messages, so retry the send
+later. (Before 2026-11-29 this answered `403`.)
 
 ### Queue backlog
 
 A send while the account's pending messages hold its plan's byte limit fails
-with `403 plan_queue_backlog_bytes`, carrying the limit and the observed bytes.
+with `429 plan_queue_backlog_bytes` and `Retry-After: 60`, carrying the limit
+and the observed bytes.
 The limit counts every app of the account, and pending async invocations and
 delayed tasks share it with queue messages. Two sends to different apps at the
 same moment may pass it by their own sizes.
@@ -581,6 +586,27 @@ flight. A function's `send()` is also held to the target app's plan request
 rate (`429 function_send_rate_limited`). Delayed tasks keep their own count
 limit and share the account's byte limit.
 
+### Async results
+
+An async invocation (async invoke, queue message, delayed task, cron run,
+event delivery, async route) keeps at most 1 MiB minus 4 KiB of its handler's
+response as its result. A larger response still completes the invocation with
+its status code, and its result reads
+`{"result_truncated": true, "result_bytes": N, "limit_bytes": L}`; the
+invocation is not run again. Store large outputs in object storage or a
+database and return a reference. A workflow step or operation result above
+1 MiB fails the step or operation with `invocation_result_too_large`, because
+later steps would read it.
+
+### Loops between functions
+
+Gregale does not detect loops between your functions. A function that
+`send()`s to itself, or that handles an event and publishes the same event
+again, runs until a plan limit stops it (the async backlog or the target's
+request rate), and every run is billed. Give such chains
+an end condition, for example a hop counter in the payload that the handler
+checks before sending again.
+
 ### Message expiry
 
 A message that waits longer than its plan allows moves to the dead-letter queue
@@ -593,7 +619,7 @@ wait again. A message a worker holds under a lease does not expire.
 
 A replayed queue message goes back into its app's queue, so it is subject to the
 queue depth and queue backlog limits a send is. Replaying one message into a full
-queue fails with the same `403 plan_queue_depth` or `403 plan_queue_backlog_bytes`
+queue fails with the same `429 plan_queue_depth` or `429 plan_queue_backlog_bytes`
 problem, and the message stays in the dead-letter queue. A replay-all skips such
 messages and replays the rest; when it could replay nothing else, it answers with
 the limit problem.

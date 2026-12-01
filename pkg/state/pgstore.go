@@ -40,6 +40,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/referrals"
 	quotasql "github.com/onebox-faas/faas/pkg/state/appquota/sqlc"
 	ownersql "github.com/onebox-faas/faas/pkg/state/resourceownership/sqlc"
+	publishdb "github.com/onebox-faas/faas/pkg/state/responsecachepublicationdb"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 	"golang.org/x/sync/semaphore"
@@ -509,7 +510,7 @@ func (s *pgCore) apiKeyByStoredHash(ctx context.Context, hash []byte) (APIKey, e
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
 		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
-		        runs_principal_id
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys where key_sha256 = $1`, hash)
 	return scanAPIKeyWithRunsPrincipal(row)
 }
@@ -903,11 +904,14 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 		createdIP     *string
 		parent        *string
 		runsPrincipal pgtype.UUID
+		orgRole       string
+		orgRoleChosen bool
 	)
 	dest := []any{&k.ID, &k.AccountID, &k.OrgID, &hashBytes, &k.Label, &k.Scopes, &k.CreatedAt, &k.LastUsedAt,
 		&expiresAt, &k.Status, &revokedAt, &rotated, &createdIP, &k.CreatedUA, &parent}
 	if withRunsPrincipal {
-		dest = append(dest, &runsPrincipal)
+		// The auth read also loads the organization role (ADR-20261129100000).
+		dest = append(dest, &runsPrincipal, &orgRole, &orgRoleChosen)
 	}
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -931,6 +935,7 @@ func scanAPIKeyProjection(row pgx.Row, withRunsPrincipal bool) (APIKey, error) {
 	k.ParentKeyID = parent
 	if withRunsPrincipal {
 		k.RunsPrincipalID = pgUUIDString(runsPrincipal)
+		k.OrgRole, k.OrgRoleChosen = OrgRole(orgRole), orgRoleChosen
 	}
 	return k, nil
 }
@@ -2146,7 +2151,8 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where org_id = $1
 		   and status in ('active','grace')
@@ -2158,7 +2164,7 @@ func (s *PgStore) ListOrgAPIKeys(ctx context.Context, orgID string) ([]APIKey, e
 	defer rows.Close()
 	var out []APIKey
 	for rows.Next() {
-		k, err := scanAPIKey(rows)
+		k, err := scanAPIKeyWithRunsPrincipal(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -2183,11 +2189,12 @@ func (s *PgStore) GetOrgAPIKey(ctx context.Context, orgID, keyID string) (APIKey
 		`select id, account_id, org_id, key_sha256, coalesce(label,''), scopes, created_at,
 		        last_used_at,
 		        expires_at, status, revoked_at, rotated_from_id,
-		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id
+		        coalesce(host(created_ip),'') as created_ip, coalesce(created_ua,'') as created_ua, parent_key_id,
+		        runs_principal_id, coalesce(org_role, ''), org_role_chosen
 		 from api_keys
 		 where id = $1 and org_id = $2`,
 		keyID, orgID)
-	return scanAPIKey(row)
+	return scanAPIKeyWithRunsPrincipal(row)
 }
 
 // RevokeOrgAPIKey is the org-scoped soft-delete path. Same
@@ -6253,7 +6260,18 @@ func deleteProjectEnvironmentRowsTx(ctx context.Context, tx pgx.Tx, accountID, p
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// Last, so the versions the deletes above recorded go too.
+	return purgeEnvironmentSecretVersionsTx(ctx, tx, projectID, slug)
+}
+
+// purgeEnvironmentSecretVersionsTx removes the retained sealed values of an
+// environment being torn down (ADR-20261128195037 §2.5).
+func purgeEnvironmentSecretVersionsTx(ctx context.Context, tx pgx.Tx, projectID, environment string) error {
+	q := sqlc.New()
+	if err := q.PurgeEnvironmentAppSecretVersions(ctx, tx, sqlc.PurgeEnvironmentAppSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(q.PurgeProjectEnvironmentSecretVersions(ctx, tx, sqlc.PurgeProjectEnvironmentSecretVersionsParams{ProjectID: mustPgUUID(projectID), Environment: environment}))
 }
 
 // ApplyProjectPlan persists a project + its member apps + crons in
@@ -9280,6 +9298,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, mapErr(err)
 	}
 	trafficScope := trafficTarget.Scope
+	start, starting := scheduledStartFrom(ctx, id)
+	if start.Cache != nil || guard != nil && (guard.fence.PreparedCache != nil || guard.fence.UseRegularCacheRefresh) {
+		// Use the same app advisory lock order as preparation and the
+		// publication worker, before acquiring the app and traffic rows.
+		if err := lockPreparedCachePromotion(ctx, tx, trafficTarget.AppID); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if len(reviews) > 0 {
 		if len(reviews) != 1 || reviews[0] == nil || reviews[0].AppID != trafficTarget.AppID || normalizedDeploymentScope(reviews[0].Scope) != trafficScope {
 			return Deployment{}, ErrInvalidArgument
@@ -9357,7 +9383,6 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	}
 	// ADR-20261021152201: a scheduled start is this traffic change plus the
 	// rollout stamp, under the same locks.
-	start, starting := scheduledStartFrom(ctx, id)
 	if starting {
 		if err := checkScheduledStartTx(ctx, tx, start, id); err != nil {
 			return Deployment{}, err
@@ -9374,6 +9399,22 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		  for update`,
 		appID); err != nil {
 		return Deployment{}, fmt.Errorf("state: lock sibling live rows: %w", err)
+	}
+	if start.Cache != nil {
+		// The worker rechecks the serving release after capture. Keep that
+		// supersession check true across the final traffic transaction.
+		var newerServing bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM deployments candidate JOIN deployments newer
+			  ON newer.app_id = candidate.app_id AND newer.scope = candidate.scope
+			WHERE candidate.id = $1 AND newer.status = 'live' AND newer.traffic_percent > 0
+			  AND newer.revision > candidate.revision
+		)`, id).Scan(&newerServing); err != nil {
+			return Deployment{}, fmt.Errorf("state: check scheduled release supersession: %w", err)
+		}
+		if newerServing {
+			return Deployment{}, ErrScheduledReleaseNotParked
+		}
 	}
 	// The generic traffic-split endpoint must not bypass a live canary's
 	// persisted stage and its worker/health gates. Check only after every live
@@ -9414,6 +9455,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		current, err := s.checkBindingTrafficGuard(ctx, tx, guard)
 		if err != nil {
 			return Deployment{}, err
+		}
+		if guard.fence.PreparedCache != nil && currentTrafficPercent != 0 {
+			return Deployment{}, ErrPreparedCachePromotion
 		}
 		if current.TrafficPercent == 100 {
 			if err := appendMCPAdmission(ctx, tx, admission, "accepted", ""); err != nil {
@@ -9576,6 +9620,22 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err := completeTaskRecoveryTraffic(ctx, tx, recovery); err != nil {
 		return Deployment{}, err
 	}
+	if guard != nil {
+		if guard.fence.PreparedCache != nil {
+			if err := publishPreparedCacheWithPromotion(ctx, tx, d, *guard.fence.PreparedCache); err != nil {
+				return Deployment{}, err
+			}
+		} else if guard.fence.UseRegularCacheRefresh {
+			if err := dropPendingCachePreparation(ctx, tx, d); err != nil {
+				return Deployment{}, err
+			}
+		}
+	}
+	if start.Cache != nil && start.Cache.Prepared != nil {
+		if err := publishScheduledCacheWithPromotion(ctx, tx, d, start); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, fmt.Errorf("state: commit update traffic: %w", err)
 	}
@@ -9610,6 +9670,10 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 			}
 			return Deployment{}, 0, fmt.Errorf("%w: lock safe release worker lease: %w", ErrSafeReleaseLeaseUnavailable, err)
 		}
+	}
+
+	if err := lockCanaryCachePromotion(ctx, tx, id, params.ExpectedStep); err != nil {
+		return Deployment{}, 0, err
 	}
 
 	snapshot, err := pgLockCanaryRouteSnapshot(ctx, tx, id)
@@ -9773,6 +9837,28 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err := pgAuthorizeBindingRelease(ctx, tx); err != nil {
 		return Deployment{}, 0, err
 	}
+	var cache publishdb.CanaryCachePreparation
+	if params.CacheRecovery != nil && (!terminal || params.RequireSafeReleaseLease) {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
+	if terminal {
+		cache, err = pgCanaryCacheCutover(ctx, tx, dep, params, now)
+		if errors.Is(err, ErrCanaryCachePreparing) || err == nil && params.CacheRecovery != nil {
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return Deployment{}, 0, commitErr
+			}
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			if params.CacheCutover != nil {
+				*params.CacheCutover = canaryCacheView(cache)
+			}
+			return dep, 0, nil
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	newWeights := RedistributeTraffic(siblings, 100-params.TrafficPercent)
 	if terminal {
 		var manifestJSON []byte
@@ -9847,8 +9933,15 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary readback: %w", err)
 	}
+	cacheCutover, err := s.finishCanaryCacheCutover(ctx, tx, updated, cache, now)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: advance canary commit: %w", err)
+	}
+	if cacheCutover != nil && params.CacheCutover != nil {
+		*params.CacheCutover = *cacheCutover
 	}
 	return updated, auditID, nil
 }
@@ -15854,7 +15947,7 @@ func (s *PgStore) AlertRuleByID(ctx context.Context, id string) (AlertRule, erro
 // display-name prefix "<DisplayName> (<app_slug>)". The query joins
 // alert_presets on name to translate the catalog key into the prefix,
 // then matches rules via LIKE '<prefix>%'. The
-// alert_rules_app_name_uniq index covers the LIKE as a prefix range
+// alert_rules_app_environment_name_uniq index covers the LIKE as a prefix range
 // scan on (app_id, name) (ADR-20261029203000).
 //
 // Returns:
@@ -30976,7 +31069,13 @@ func (s *PgStore) OrgMemberByAccount(ctx context.Context, orgID, accountID strin
 		  from org_memberships
 		 where org_id = $1 and account_id = $2
 	`, orgID, accountID)
-	return scanOrgMembership(row)
+	m, err := scanOrgMembership(row)
+	// An organization-owned key acts with its role, narrowed by its live
+	// minter's (ADR-20261129100000).
+	if p, ok := orgKeyPrincipalFor(ctx, orgID, accountID); ok && (err == nil || errors.Is(err, ErrNotFound)) {
+		return p.actingMembership(m, err == nil), nil
+	}
+	return m, err
 }
 
 // scanOrgMembership reads one membership row.
@@ -31261,7 +31360,7 @@ func (s *PgStore) ConsumeOrgInvitation(ctx context.Context, hash []byte, accepti
 		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, accepting.Email) {
-		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationEmailMismatch
 	}
 	if err := checkInviterTx(ctx, tx, inv); err != nil {
 		return OrgMembership{}, OrgInvitation{}, err
@@ -32586,6 +32685,13 @@ func (s *PgStore) RequestTelemetryAnalyticsByDeployment(ctx context.Context, arg
 func (s *PgStore) RequestTelemetryAnalyticsByRouteDeployment(ctx context.Context, arg sqlc.RequestTelemetryAnalyticsByRouteDeploymentParams) ([]sqlc.RequestTelemetryAnalyticsByRouteDeploymentRow, error) {
 	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetryAnalyticsByRouteDeploymentRow, error) {
 		return s.appErrorsQueries().RequestTelemetryAnalyticsByRouteDeployment(ctx, db, arg)
+	})
+}
+
+// RequestTelemetryExecutionPaths reads the bounded retained execution cohorts.
+func (s *PgStore) RequestTelemetryExecutionPaths(ctx context.Context, arg sqlc.RequestTelemetryExecutionPathsParams) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestTelemetryExecutionPathsRow, error) {
+		return s.appErrorsQueries().RequestTelemetryExecutionPaths(ctx, db, arg)
 	})
 }
 
@@ -35287,6 +35393,12 @@ func (s *PgStore) DecrementAccountAsyncInflight(ctx context.Context, accountID s
 // result_retention_until happens to be in the past. Superseded and
 // expired keyed work is terminal too; invocations_retention_due_idx
 // carries the same state predicate (ADR 20261019104819).
+//
+// The stored horizon is the producer's enqueue-time stamp, so a row is due
+// only once its window has also passed since it finished, and a failed or
+// dead-lettered row only once the failure floor has (invocationRetentionDue).
+// Rows held back by those checks are few: failures on plans whose window is
+// under the floor, and rows that ran for longer than the stamp assumed.
 func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 500
@@ -35298,8 +35410,13 @@ func (s *PgStore) ListExpiredInvocationsForReaper(ctx context.Context, now time.
 		   AND result_retention_until <= $1
            AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=invocations.id)
 		   AND state in ('completed', 'failed', 'dead_letter', 'cancelled', 'superseded', 'expired')
+		   -- invocationRetentionDue: the producer's window counts from
+		   -- completion, and failures keep the failure floor.
+		   AND coalesce(completed_at, created_at) + (result_retention_until - coalesce(scheduled_at, created_at)) <= $1
+		   AND (state not in ('failed', 'dead_letter')
+		        OR coalesce(completed_at, created_at) + make_interval(secs => $3::bigint) <= $1)
 		 order by result_retention_until
-		 limit $2`, now.UTC(), limit)
+		 limit $2`, now.UTC(), limit, int64(InvocationRetentionFailureFloor/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("state: invocations reaper list: %w", err)
 	}

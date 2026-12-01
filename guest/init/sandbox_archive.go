@@ -24,7 +24,7 @@ import (
 
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
 func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
-	root, rel, err := s.openWorkspace("path", req.Path)
+	root, rel, err := s.openArea(req)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 
 // archiveExtract unpacks the uploaded tar.gz into rel, which it creates.
 func (s *sandboxServer) archiveExtract(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
-	root, rel, err := s.openWorkspace("path", req.Path)
+	root, rel, err := s.openArea(req)
 	if err != nil {
 		return nil, err
 	}

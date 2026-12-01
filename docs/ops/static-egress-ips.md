@@ -28,16 +28,29 @@ The customer API is behind the `static_egress_ip` platform flag
 
 ## Move an address to another node
 
-Move the IP at the provider first, then:
+Use this when the address's node is down for longer than the customer can
+wait, or before draining it. The pinned app is unavailable from the moment the
+provider stops routing the address to the old node until it runs on the new
+one, so for a planned drain do both steps back to back.
 
-```bash
-gregalectl static-egress-ips set --ip 203.0.113.42 --node bhs-3 --account-id <same account>
-```
+1. Move the IP at the provider: on OVHcloud, move the Additional IP to the new
+   server in the Control Panel or with the API's `POST /ip/{ip}/move`; it
+   takes about a minute. Other providers: re-route the failover or additional
+   IP to the new server.
+2. Point the inventory at the new node:
 
-The pin follows. Running instances on the old node keep sending from the
-address until they park, after which the provider no longer routes it there;
-park the pinned app (`gregalectl instances force-park`) to move it at once.
-New wakes land on the new node.
+   ```bash
+   gregalectl static-egress-ips move --ip 203.0.113.42 --node bhs-3
+   ```
+
+   It keeps the account and note. vmmd on the new node aliases the address
+   within seconds; the old node drops it. If the pinning app still runs on
+   another node, apid restarts it the way `gregale app restart` does
+   (`restart_requested=true`, audited as `app.restart_requested` with reason
+   `static_egress_address_moved`) and schedd brings it back on the new node.
+   A parked app stays parked; its next wake lands on the new node.
+3. Verify: the app's `/healthz` answers, and an outbound check from the app
+   (see "Verify a real address") reports the address.
 
 ## Unassign or remove
 
@@ -58,10 +71,26 @@ gregalectl static-egress-ips remove --ip 203.0.113.42 --yes
   instances off it.
 - Pinned traffic leaves through the node's public interface, not the tenant
   egress gateway (ADR-372), so abuse reports for it name the node provider's
-  address space.
+  address space. See "Who used an address" to trace one.
 - vmmd restart adoption keeps pinned guests (their SNAT is rebuilt before the
   first host render).
 - A pin on an account that left Scale is inactive; the app uses shared egress.
+
+## Who used an address
+
+An abuse report names a static egress address and a time. The egress flow log
+records the address each pinned flow left from, so the answer survives pin
+changes and app deletion (retention: `EgressFlowLogRetentionDays`):
+
+```bash
+gregalectl accounts egress-flows --source 203.0.113.42 \
+  --from 2026-11-29T07:00:00Z --to 2026-11-29T09:00:00Z
+```
+
+Each row names the account, app, instance, destination and port
+(`source=203.0.113.42`). Add `--remote <ip>` to narrow to the reported
+destination. Flows from apps without a pin carry no `source` and are found
+with `--remote` alone.
 
 ## Verify a real address
 

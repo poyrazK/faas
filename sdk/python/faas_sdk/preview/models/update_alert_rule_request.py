@@ -61,8 +61,8 @@ class UpdateAlertRuleRequest:
     job_name: str | Unset = UNSET
     """Change a job_failures rule's job filter. Omission preserves it and an empty string clears it."""
     cron_id: str | Unset = UNSET
-    """Change the cron filter of a failed_invocations rule with failure_source cron (a cron id). Omission preserves
-    it and an empty string clears it."""
+    """Change the cron filter of a cron_missed_runs rule or a failed_invocations rule with failure_source cron (a
+    cron id). Omission preserves it and an empty string clears it."""
     name: str | Unset = UNSET
     enabled: bool | Unset = UNSET
     metric: UpdateAlertRuleRequestMetric | Unset = UNSET

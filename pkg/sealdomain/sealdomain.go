@@ -117,6 +117,10 @@ var registry = []Spec{
 		cols("app_secrets", "ciphertext"),
 		cols("project_environment_secrets", "ciphertext"),
 		cols("app_config_guard_secrets", "ciphertext"),
+		// ADR-20261128195037 §2: replaced values kept up to 30 days so a
+		// rollback restores them; copied as stored, never opened by apid.
+		cols("app_secret_versions", "ciphertext"),
+		cols("project_environment_secret_versions", "ciphertext"),
 		cols("managed_postgres_cutover_credentials", "ciphertext"),
 		cols("deployment_release_secret_snapshots", "values_json"),
 		cols("project_release_secret_bundles", "values_json"),
@@ -135,6 +139,10 @@ var registry = []Spec{
 		// key, sealed at the source by vmmd exactly as a crash capture's,
 		// opened by vmmd (or secretd by reference) to restore it.
 		cols("snapshots", "sealed_key"),
+		// ADR-20261128180713 §2: a browser profile save's key, sealed at
+		// the source by vmmd to the fleet recipient (no secretd opener
+		// yet), opened by vmmd to load the profile into its next session.
+		cols("sandbox_browser_profiles", "sealed_key"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
@@ -286,6 +294,16 @@ var ProbeColumns = []Column{
 // sealed replacement being rolled out and is dropped in a later release.
 var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
+}
+
+// NonSecretColumns hold binary data that does not require a seal domain.
+var NonSecretColumns = []Column{
+	// Only a SHA-256 digest of the short-lived grant is persisted.
+	{Table: "response_cache_check_grants", Name: "digest"},
+	// These payloads contain anonymous, cache-eligible public responses.
+	{Table: "response_cache_preparations", Name: "payload"},
+	{Table: "response_cache_publication_undo", Name: "payload"},
+	{Table: "response_cache_publications", Name: "payload"},
 }
 
 // All returns every domain in registry order.

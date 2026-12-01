@@ -12,6 +12,7 @@ from ..models.mcp_contract_check_verdict import MCPContractCheckVerdict, check_m
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.mcp_behavior_run import MCPBehaviorRun
     from ..models.mcp_contract_change import MCPContractChange
     from ..models.mcp_tool_scan import MCPToolScan
 
@@ -38,6 +39,10 @@ class MCPContractCheck:
     tool_scan_new_high: int | Unset = UNSET
     """High scan findings the baseline had not reviewed; they need a tool_scan override."""
     tool_scan_overridden: bool | Unset = UNSET
+    behavior: MCPBehaviorRun | Unset = UNSET
+    """One production candidate's run of the listing's behavior checks."""
+    behavior_overridden: bool | Unset = UNSET
+    """A behavior override admitted the failed checks."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +75,12 @@ class MCPContractCheck:
 
         tool_scan_overridden = self.tool_scan_overridden
 
+        behavior: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.behavior, Unset):
+            behavior = self.behavior.to_dict()
+
+        behavior_overridden = self.behavior_overridden
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -92,11 +103,16 @@ class MCPContractCheck:
             field_dict["tool_scan_new_high"] = tool_scan_new_high
         if tool_scan_overridden is not UNSET:
             field_dict["tool_scan_overridden"] = tool_scan_overridden
+        if behavior is not UNSET:
+            field_dict["behavior"] = behavior
+        if behavior_overridden is not UNSET:
+            field_dict["behavior_overridden"] = behavior_overridden
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.mcp_behavior_run import MCPBehaviorRun
         from ..models.mcp_contract_change import MCPContractChange
         from ..models.mcp_tool_scan import MCPToolScan
 
@@ -138,6 +154,15 @@ class MCPContractCheck:
 
         tool_scan_overridden = d.pop("tool_scan_overridden", UNSET)
 
+        _behavior = d.pop("behavior", UNSET)
+        behavior: MCPBehaviorRun | Unset
+        if isinstance(_behavior, Unset):
+            behavior = UNSET
+        else:
+            behavior = MCPBehaviorRun.from_dict(_behavior)
+
+        behavior_overridden = d.pop("behavior_overridden", UNSET)
+
         mcp_contract_check = cls(
             deployment_id=deployment_id,
             verdict=verdict,
@@ -150,6 +175,8 @@ class MCPContractCheck:
             tool_scan=tool_scan,
             tool_scan_new_high=tool_scan_new_high,
             tool_scan_overridden=tool_scan_overridden,
+            behavior=behavior,
+            behavior_overridden=behavior_overridden,
         )
 
         mcp_contract_check.additional_properties = d

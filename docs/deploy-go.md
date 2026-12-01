@@ -105,3 +105,16 @@ gregale postgres attach my-api-postgres my-api --access migration --env MIGRATIO
 ```
 
 See [Managed PostgreSQL](postgres.md#connect-an-app).
+
+## Example repository
+
+[gregale-dev/go-postgres](https://github.com/gregale-dev/go-postgres) is a
+notes API on `net/http` and pgx with its SQL migrations embedded in the
+binary: `./out` serves and `./out migrate` is the release command. Its
+`gregale.yaml` creates the database, so one command deploys both:
+
+```bash
+git clone https://github.com/gregale-dev/go-postgres
+cd go-postgres
+gregale deploy --name my-api
+```

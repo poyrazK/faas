@@ -208,3 +208,32 @@ func TestEgressFlowLoggerCapsBlockedRowsPerInstance(t *testing.T) {
 		t.Fatalf("rows after second poll = %d, want %d", len(rows), len(drops))
 	}
 }
+
+// A pinned instance's flows record the static egress address they left from
+// (ADR-20261128090000); a shared-egress instance's rows carry none.
+func TestEgressFlowLoggerRecordsStaticEgressSource(t *testing.T) {
+	store := state.NewMemStore()
+	pinned := netip.MustParseAddr("192.0.2.42")
+	list := func(context.Context, string) ([]netns.EgressFlow, error) {
+		return []netns.EgressFlow{flow("198.51.100.10", 443)}, nil
+	}
+	l := newEgressFlowLogger(store, list, noDrops, "bhs-2", nil, nil)
+	t0 := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	l.tick(context.Background(), t0, map[string]fcvm.LiveEgressInstance{
+		"i-pinned": {AppID: "app-1", AccountID: "acct-1", Netns: "fc-1", StaticEgressIP: pinned},
+		"i-shared": {AppID: "app-2", AccountID: "acct-2", Netns: "fc-2"},
+	})
+	rows, err := store.ListEgressFlows(context.Background(), state.EgressFlowFilter{From: t0, To: t0.Add(time.Minute), Limit: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %+v, %v; want 2", rows, err)
+	}
+	for _, r := range rows {
+		want := netip.Addr{}
+		if r.InstanceID == "i-pinned" {
+			want = pinned
+		}
+		if r.SourceIP != want {
+			t.Errorf("%s source = %v, want %v", r.InstanceID, r.SourceIP, want)
+		}
+	}
+}

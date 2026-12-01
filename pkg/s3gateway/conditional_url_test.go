@@ -1,11 +1,16 @@
 package s3gateway
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // adr: 955
@@ -43,5 +48,145 @@ func TestConditionalURLHeadersCannotChange(t *testing.T) {
 	}
 	if fixedURLHeaders(httptest.NewRequest("PUT", "https://public.test/assets/key", nil), http.Header{"If-Match": {`"old"`}}) {
 		t.Fatal("missing bound header accepted")
+	}
+}
+
+func TestGatewayVerifiedDownloadPinsETagAndRequiresFullChecksum(t *testing.T) {
+	const checksum = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+	const expected = `"selected"`
+	headers := make(http.Header)
+	headers.Set("ETag", expected)
+	headers.Set("X-Amz-Checksum-Sha256", checksum)
+	calls := 0
+	h, store, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionRead, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get("If-Match") != expected || r.Header.Get("Accept-Encoding") != "identity" {
+			t.Fatalf("verified read did not reach provider with fixed headers: %v", r.Header)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: headers.Clone(), ContentLength: 3, Body: io.NopCloser(strings.NewReader("abc")), Request: r}, nil
+	})
+	req := api.ObjectSignRequest{Method: http.MethodGet, Key: "file.txt", ChecksumMode: "ENABLED", IfMatch: expected, ExpiresIn: 60}
+	store.credential.URL = &state.ObjectURLCapability{Request: req, ExpiresAt: h.now().Add(time.Minute)}
+	signed, err := objectstorage.PresignPublicObject(t.Context(), "https://s3.gregale.dev", "us-east-1", "assets", testAccess, testSecret, objectstorage.SignRequest(req), h.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = "https://console.example.test"
+	preflight := httptest.NewRequest(http.MethodOptions, signed.URL, nil)
+	preflight.Header.Set("Origin", origin)
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	preflight.Header.Set("Access-Control-Request-Headers", "if-match,x-amz-checksum-mode")
+	cors := httptest.NewRecorder()
+	h.ServeHTTP(cors, preflight)
+	if cors.Code != http.StatusNoContent || cors.Header().Get("Access-Control-Allow-Headers") != "if-match,x-amz-checksum-mode" {
+		t.Fatalf("verified browser preflight = %d %v", cors.Code, cors.Header())
+	}
+	send := func(edit func(http.Header)) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(signed.Method, signed.URL, nil)
+		r.Header.Set("Origin", origin)
+		for name, value := range signed.Headers {
+			r.Header.Set(name, value)
+		}
+		if edit != nil {
+			edit(r.Header)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := send(nil); w.Code != http.StatusOK || w.Body.String() != "abc" || w.Header().Get("X-Amz-Checksum-Sha256") != checksum || w.Header().Get("Cache-Control") != "private, no-store, no-transform" {
+		t.Fatalf("verified response = %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
+	for _, edit := range []func(http.Header){
+		func(h http.Header) { h.Del("If-Match") },
+		func(h http.Header) { h.Del("X-Amz-Checksum-Mode") },
+		func(h http.Header) { h.Set("Range", "bytes=0-1") },
+	} {
+		if w := send(edit); w.Code != http.StatusForbidden || calls != 1 {
+			t.Fatalf("modified verified request reached provider: %d %s", w.Code, w.Body.String())
+		}
+	}
+	headers.Set("ETag", `"changed"`)
+	if w := send(nil); w.Code != http.StatusPreconditionFailed {
+		t.Fatalf("changed ETag response = %d %s", w.Code, w.Body.String())
+	}
+	headers.Set("ETag", expected)
+	headers.Set("X-Amz-Checksum-Type", "COMPOSITE")
+	headers.Set("X-Amz-Checksum-Sha256", checksum+"-2")
+	if w := send(nil); w.Code != http.StatusNotImplemented {
+		t.Fatalf("composite checksum response = %d %s", w.Code, w.Body.String())
+	}
+	store.credential.URL.Request.VerifyMultipart = true
+	if w := send(nil); w.Code != http.StatusOK || w.Body.String() != "abc" || w.Header().Get("X-Amz-Checksum-Sha256") != checksum+"-2" {
+		t.Fatalf("multipart verified response = %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestGatewayVerifiedDownloadBindsResumeRange(t *testing.T) {
+	const etag = `"selected"`
+	headers := http.Header{}
+	headers.Set("ETag", etag)
+	headers.Set("Content-Range", "bytes 2-5/6")
+	status, length := http.StatusPartialContent, int64(4)
+	calls := 0
+	h, store, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionRead, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get("If-Match") != etag || r.Header.Get("Range") != "bytes=2-5" || r.Header.Get("Accept-Encoding") != "identity" ||
+			r.Header.Get("X-Amz-Checksum-Mode") != "" {
+			t.Fatalf("incorrect provider range request: %v", r.Header)
+		}
+		return &http.Response{StatusCode: status, Header: headers.Clone(), ContentLength: length, Body: io.NopCloser(strings.NewReader("cdef")), Request: r}, nil
+	})
+	req := api.ObjectSignRequest{
+		Method: http.MethodGet, Key: "file.txt", ChecksumMode: "ENABLED", VerifyMultipart: true, IfMatch: etag, ExpiresIn: 60,
+		ResumeRange: &api.ObjectDownloadResumeRange{Offset: 2, SizeBytes: 6},
+	}
+	store.credential.URL = &state.ObjectURLCapability{Request: req, ExpiresAt: h.now().Add(time.Minute)}
+	signed, err := objectstorage.PresignPublicObject(t.Context(), "https://s3.gregale.dev", "us-east-1", "assets", testAccess, testSecret, objectstorage.SignRequest(req), h.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(edit func(http.Header)) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(signed.Method, signed.URL, nil)
+		for name, value := range signed.Headers {
+			r.Header.Set(name, value)
+		}
+		if edit != nil {
+			edit(r.Header)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := send(nil); w.Code != http.StatusPartialContent || w.Body.String() != "cdef" || w.Header().Get("Content-Range") != "bytes 2-5/6" {
+		t.Fatalf("verified range = %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	for _, mutate := range []func(http.Header){
+		func(h http.Header) { h.Del("Range") },
+		func(h http.Header) { h.Set("Range", "bytes=3-5") },
+		func(h http.Header) { h.Add("Range", "bytes=2-5") },
+		func(h http.Header) { h.Set("If-Range", etag) },
+	} {
+		if w := send(mutate); w.Code != http.StatusForbidden || calls != 1 {
+			t.Fatalf("altered range reached provider: %d %s", w.Code, w.Body)
+		}
+	}
+	status = http.StatusOK
+	if w := send(nil); w.Code != http.StatusBadGateway {
+		t.Fatalf("ignored range = %d %s", w.Code, w.Body)
+	}
+	status = http.StatusPartialContent
+	headers.Set("Content-Range", "bytes 2-5/9")
+	if w := send(nil); w.Code != http.StatusBadGateway {
+		t.Fatalf("different object size = %d %s", w.Code, w.Body)
+	}
+	headers.Set("Content-Range", "bytes 2-5/6")
+	length = 3
+	if w := send(nil); w.Code != http.StatusBadGateway {
+		t.Fatalf("different range length = %d %s", w.Code, w.Body)
+	}
+	headers.Set("ETag", `"replacement"`)
+	if w := send(nil); w.Code != http.StatusPreconditionFailed {
+		t.Fatalf("different ETag = %d %s", w.Code, w.Body)
 	}
 }

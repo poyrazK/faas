@@ -83,13 +83,16 @@
         "/v1/agent-runs",
         "/v1/agent-tools",
         "/v1/agents",
+        "/v1/browser-profiles",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-snapshots",
+        "/v1/sandbox-storage",
         "/v1/sandbox-templates",
         "/v1/sandboxes"
       ],
       "cli": [
         "agents",
+        "sandbox-browser",
         "sandbox-sessions",
         "sandbox-templates"
       ],
@@ -1546,7 +1549,15 @@
       ],
       "routes": [
         "/dashboard/apps/{}/cache",
-        "/v1/apps/{}/cache"
+        "/v1/apps/{}/cache",
+        "/v1/apps/{}/edge-rules/{}/cache-check",
+        "/v1/apps/{}/edge-rules/{}/cache-refresh",
+        "/v1/apps/{}/cache-refresh-plan",
+        "/v1/apps/{}/deployments/{}/cache-refresh",
+        "/v1/apps/{}/deployments/{}/cache-preflight",
+        "/v1/apps/{}/deployments/{}/cache-preflight/start",
+        "/v1/apps/{}/deployments/{}/cache-preflight/prepare",
+        "/v1/apps/{}/deployments/{}/cache-preflight/edge-readiness"
       ],
       "cli": [
         "cache"
@@ -2156,7 +2167,8 @@
         "app.egress_ports"
       ],
       "routes": [
-        "/v1/account/egress_allowlist_extra"
+        "/v1/account/egress_allowlist_extra",
+        "=/v1/apps/{}/egress/blocked"
       ],
       "cli": [
         "app egress-allowlist",
@@ -3172,7 +3184,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/faas_openapi_spec",
+      "docs_url": "/docs/jobs",
       "acceptance_test": "pkg/apid/apidserver/handlers_dashboard_jobs_test.go::TestParseAppJobsPath",
       "parent": "workflows-and-jobs",
       "consumers": [
@@ -3336,8 +3348,10 @@
         "manifest.databases"
       ],
       "routes": [
+        "/dashboard/apps/{}/postgres/rehearsals",
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
+        "/v1/apps/{}/postgres/rehearsals",
         "/v1/postgres/capabilities",
         "=/v1/postgres/databases",
         "=/v1/postgres/databases/{}",
@@ -3627,8 +3641,10 @@
       "routes": [
         "/dashboard/apps/{}/analytics",
         "/dashboard/apps/{}/metrics",
+        "=/v1/analytics/slow-routes",
         "/v1/apps/metrics",
         "/v1/apps/{}/analytics",
+        "=/v1/apps/{}/deployments/{}/efficiency",
         "/v1/apps/{}/metrics"
       ],
       "cli": [
@@ -4544,7 +4560,15 @@
       "acceptance_test": "tests/journeys/postgres_test.go::TestManagedPostgres",
       "parent": "managed-postgres",
       "routes": [
-        "/v1/postgres/databases/{}/restore"
+        "/v1/postgres/databases/{}/restore",
+        "/v1/postgres/databases/{}/restore-drill-runs"
+      ],
+      "cli": [
+        "postgres restore-drill-check",
+        "postgres restore-drill-list",
+        "postgres restore-drill-plan",
+        "postgres restore-drill-run",
+        "postgres restore-drill-status"
       ]
     },
     {
@@ -4757,7 +4781,8 @@
       "acceptance_test": "pkg/routemonitor/monitor_test.go::TestProductionRouteMonitorBudgets",
       "routes": [
         "/dashboard/apps/{}/route-monitor",
-        "/v1/apps/{}/route-monitor"
+        "/v1/apps/{}/route-monitor",
+        "/v1/analytics/route-regressions"
       ],
       "cli": [
         "routes monitor"
@@ -4827,6 +4852,7 @@
         "/v1/deployments/{}/canary/advance",
         "/v1/deployments/{}/promote",
         "/v1/deployments/{}/promote-with-application-ack",
+        "/v1/deployments/{}/promote-with-prepared-cache",
         "/v1/deployments/{}/timeline",
         "/v1/deployments/{}/traffic"
       ],
@@ -6600,7 +6626,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/faas_openapi_spec",
+      "docs_url": "/docs/code-workflows",
       "acceptance_test": "pkg/apid/apidserver/handlers_event_workflow_recovery_test.go::TestWorkflowRecoveryJobHTTP",
       "parent": "workflows-and-jobs",
       "consumers": [

@@ -262,5 +262,16 @@ func (rr *RouteResources) resourceRowFromProto(p *apidpb.InstanceResourceMinute)
 		MemStartMB: int(p.GetMemStartMb()), MemPeakMB: int(p.GetMemPeakMb()), MemEndMB: int(p.GetMemEndMb()),
 		MemLimitMB: int(p.GetMemLimitMb()), CPUMS: p.GetCpuMs(),
 		CPUPeakMillicores: int(p.GetCpuPeakMillicores()), CPULimitMillicores: int(p.GetCpuLimitMillicores()),
+		AwakeReason: awakeReasonFromProto(p.GetAwakeReason()),
 	}}, true
+}
+
+// awakeReasonFromProto keeps a known awake reason; one a newer vmmd sends
+// that this apid does not know is stored as not measured rather than
+// refusing the minute (ADR-20261107122928 amendment 9).
+func awakeReasonFromProto(r string) string {
+	if api.ValidAwakeReason(r) {
+		return r
+	}
+	return ""
 }

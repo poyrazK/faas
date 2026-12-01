@@ -1230,6 +1230,81 @@ shows "no high-severity findings", or how many findings the seller
 reviewed. It never shows the rules that matched, the text or your reason
 ([ADR-20261128135329](adr/20261128135329-mcp-tool-safety-scan.md)).
 
+### Behavior checks
+
+The tool contract catches a deploy that renames a tool or narrows its
+input. It does not catch a deploy that keeps every tool but returns the
+wrong answer. Behavior checks do: example calls with expected results,
+stored with the listing, that every production deploy must still pass,
+whether it comes from a `git push`, `gregale deploy` or
+`gregale mcp server deploy`.
+
+Write them in the `gregale-mcp.tests.json` format, up to 20:
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "finds three results",
+      "kind": "tool",
+      "target": "search",
+      "arguments": {"q": "gregale"},
+      "expected_result": {"structuredContent": {"count": 3}}
+    },
+    {"name": "lists the docs prompt", "kind": "prompt", "target": "summarize", "message_roles": ["user"]}
+  ]
+}
+```
+
+- **Tool checks call only read-only tools.** The tool must declare
+  `readOnlyHint: true` in its annotations. The platform calls it against
+  every production candidate, so a tool that sends email or charges a card
+  can't be a check. Test those on a preview or an environment branch
+  instead.
+- **Results match as a subset.** Every member of `expected_result` must be
+  in the result with the same value. Members you leave out, such as
+  timestamps or IDs, are not compared. Arrays must have the same length,
+  and a result with `isError: true` fails unless you expect it. Set
+  `"match": "exact"` on a check to compare the whole result.
+- **Checks are tool, resource or prompt calls.** `auth` checks aren't
+  allowed: deploy checks reach the new release past the gateway's own
+  authentication, so they can't test it.
+- **Deploys call with the probe secret.** Publishing runs the checks with
+  your credential; production deploys run them with the listing's probe
+  secret as the bearer token, or none. A tool whose answer depends on the
+  caller must give the expected result for that token.
+
+```bash
+gregale mcp server listing publish --app my-mcp --checks gregale-mcp.checks.json
+gregale mcp server listing get --app my-mcp       # the stored checks
+gregale mcp server listing publish --app my-mcp --drop-checks
+```
+
+Publishing runs the checks against the live server first, with your
+credentials, and refuses checks it already fails. A republish without
+`--checks` keeps the stored checks. Every change to the checks is audited.
+
+A production deploy that fails a check is refused with
+`mcp_behavior_failed`, and the previous release keeps serving. The error
+and `gregale mcp server contract show` name each failed check, why it
+failed (`result_mismatch`, `tool_error`, `tool_not_found`,
+`tool_not_read_only`, `operation_failed`, `timeout`, `not_run`) and, for a mismatch, the JSON path of the first difference.
+They never show what the server returned.
+
+When the new results are right, ship them with a `behavior` override and
+then update the checks:
+
+```bash
+gregale mcp server deploy --name my-mcp --accept-behavior-change --reason "search now ranks by date"
+# or, before a git push or gregale deploy:
+gregale mcp server contract allow --app my-mcp --behavior --reason "search now ranks by date"
+```
+
+The checks run through the same candidate session and probe secret as the
+contract check, within 60 seconds, at most 15 seconds each
+([ADR-20261129075023](adr/20261129075023-mcp-listing-behavior-checks.md)).
+
 ### Know when customers sign up or change
 
 Subscribe an app webhook to these events to provision accounts, send

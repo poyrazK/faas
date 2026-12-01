@@ -17,12 +17,15 @@ def _get_kwargs(
     key: str,
     *,
     body: PutAppSecretRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
     params: dict[str, Any] = {}
+
+    params["replace_kind"] = replace_kind
 
     params["guard"] = guard
 
@@ -70,6 +73,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 413:
         response_413 = Problem.from_dict(response.json())
 
@@ -103,6 +111,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppSecretRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> Response[AppSecretResponse | Problem]:
@@ -116,6 +125,7 @@ def sync_detailed(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppSecretRequest): Set a secret: key name and plaintext (sealed at rest
@@ -136,6 +146,7 @@ def sync_detailed(
         slug=slug,
         key=key,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     )
@@ -153,6 +164,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppSecretRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> AppSecretResponse | Problem | None:
@@ -166,6 +178,7 @@ def sync(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppSecretRequest): Set a secret: key name and plaintext (sealed at rest
@@ -187,6 +200,7 @@ def sync(
         key=key,
         client=client,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     ).parsed
@@ -198,6 +212,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppSecretRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> Response[AppSecretResponse | Problem]:
@@ -211,6 +226,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppSecretRequest): Set a secret: key name and plaintext (sealed at rest
@@ -231,6 +247,7 @@ async def asyncio_detailed(
         slug=slug,
         key=key,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     )
@@ -246,6 +263,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppSecretRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> AppSecretResponse | Problem | None:
@@ -259,6 +277,7 @@ async def asyncio(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppSecretRequest): Set a secret: key name and plaintext (sealed at rest
@@ -281,6 +300,7 @@ async def asyncio(
             key=key,
             client=client,
             body=body,
+            replace_kind=replace_kind,
             guard=guard,
             scope=scope,
         )

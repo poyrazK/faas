@@ -390,6 +390,18 @@ message IncrementRequestTelemetryRequest {
   // An apid that predates the field counts it, and its gateway's rollup
   // batches answer Unimplemented, so a request is counted once either way.
   bool analytics_counted = 42;
+  // Request-scoped execution evidence. Empty indicates unknown or legacy.
+  string execution_path = 43;
+  string execution_wake_id = 44;
+  // Per-request admission wait. Collapsed rows carry the bucket upper bound.
+  int32 wake_wait_ms = 45;
+  // The exact latency of the requests this row stands for: their sum and
+  // their maximum. latency_ms on a collapsed row is its bucket's upper
+  // bound, so analytics request time and max latency read from it ran up to
+  // one bucket high per request (prod 2026-11-30: a 4 ms-mean service read
+  // 10 ms). Unset from an older gateway: apid then uses latency_ms.
+  optional int64 latency_sum_ms = 46;
+  optional int32 latency_max_ms = 47;
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway
@@ -423,6 +435,8 @@ message AddRequestAnalyticsRollupsRequest {
   string batch_id = 1;
   string node_id = 2;
   repeated RequestAnalyticsRollupRow rows = 3;
+  // Kept separate so an older apid can still store the ordinary rollups.
+  repeated RequestAnalyticsRollupRow execution_path_rows = 4;
 }
 
 message AddRequestAnalyticsRollupsResponse {

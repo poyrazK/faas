@@ -60,6 +60,7 @@ func (s *server) loadDashboardEdgeWAFReview(r *http.Request, log *slog.Logger, a
 			Category: g.Category, Path: g.Path, Events: g.Events, Clients: g.Clients,
 			Assessment: g.Assessment, AssessmentLabel: dashboardEdgeWAFReviewLabel(g.Assessment), Reason: g.Reason,
 			ExampleRequestID: example, Excluded: g.Excluded,
+			CanExclude: !g.Excluded && g.Assessment == api.EdgeWAFReviewLikelyFalsePositive,
 		})
 	}
 	return data

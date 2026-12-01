@@ -29,7 +29,7 @@ func open(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, deleted_at timestamptz)`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261129150000100_data_api_mcp_keys.sql")
+	raw, err := migrations.FS.ReadFile("20261201081548100_data_api_mcp_keys.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

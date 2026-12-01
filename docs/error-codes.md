@@ -178,7 +178,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Troubleshooting](troubleshooting.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
 
 ### `app_log_drain_invalid`
 
@@ -312,7 +312,7 @@ See [Authentication](auth.md), [Errors](errors.md).
 
 ### `bad_gateway`
 
-HTTP 503 Service Unavailable · App connection failed; Edge rule compile error
+HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
 
 Retry the request; if it still fails, check the app logs.
 
@@ -480,6 +480,26 @@ See [Troubleshooting](troubleshooting.md).
 
 ## C
 
+### `cache_candidate_start_capacity`
+
+HTTP 503 Service Unavailable · Candidate start delayed
+
+### `cache_candidate_start_failed`
+
+HTTP 503 Service Unavailable · Candidate could not start
+
+### `cache_candidate_start_timeout`
+
+HTTP 503 Service Unavailable · Candidate start timed out
+
+### `cache_preparation_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `cache_prepared_promotion_blocked`
+
+HTTP 409 Conflict · Cache preparation paused promotion
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -487,6 +507,20 @@ HTTP 409 Conflict · Shrinking needs --evict
 ### `cache_waking`
 
 HTTP 503 Service Unavailable · Redis cache is waking
+
+### `canary_cache_held`
+
+HTTP 409 Conflict · Canary held for cache preparation
+
+Open the rollout to retry cache preparation or choose regular refresh for this release.
+
+### `canary_cache_hold_changed`
+
+HTTP 409 Conflict · The cache hold changed
+
+### `canary_cache_preparing`
+
+HTTP 409 Conflict · Preparing cache for 100% traffic
 
 ### `canary_step_conflict`
 
@@ -920,6 +954,48 @@ HTTP 409 Conflict · Request ID already used
 
 HTTP 409 Conflict · Configuration changed
 
+### `env_exec_mfa_code_required`
+
+HTTP 403 Forbidden · Authenticator code required
+
+Run `gregale env exec` in a terminal; it asks for the code. Set up an authenticator with `gregale account mfa enroll` first.
+
+See [Environment variables](env.md).
+
+### `env_exec_production_refused`
+
+HTTP 403 Forbidden · Production values stay on the platform
+
+Run against a development or staging environment: `gregale env exec --env staging -- <command>`.
+
+See [Environment variables](env.md).
+
+### `env_exec_rate_limited`
+
+HTTP 429 Too Many Requests · Too many env exec opens
+
+See [Environment variables](env.md).
+
+### `env_exec_session_required`
+
+HTTP 403 Forbidden · Sign in to open values
+
+Run `gregale login` in a terminal, then retry.
+
+See [Environment variables](env.md).
+
+### `env_exec_unavailable`
+
+HTTP 503 Service Unavailable · Env exec is not enabled
+
+See [Environment variables](env.md).
+
+### `env_key_kind_conflict`
+
+HTTP 409 Conflict · Key exists as another kind
+
+See [Environment variables](env.md).
+
 ### `env_scope_invalid`
 
 HTTP 400 Bad Request · Invalid env scope
@@ -1273,6 +1349,12 @@ See [Errors](errors.md).
 The response's `title` and `detail` describe the failure.
 
 See [Security](security.md).
+
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
 
 ### `image_egress_denied`
 
@@ -1732,6 +1814,10 @@ See [Event-driven workloads](event-driven.md).
 
 ## M
 
+### `managed_cache_app`
+
+HTTP 409 Conflict · Managed Redis cache
+
 ### `managed_postgres_ambiguous`
 
 HTTP 409 Conflict · Managed PostgreSQL database reference is ambiguous
@@ -2000,9 +2086,15 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
+HTTP 403 Forbidden · No free seat for another invitation; Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
+
+### `org_invitation_email_mismatch`
+
+HTTP 403 Forbidden · Invitation is for another email
+
+See [Account and organization management](account.md#invitations).
 
 ### `org_invitation_expired`
 
@@ -2662,13 +2754,13 @@ See [Authentication](auth.md#app-access-control).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 
@@ -2984,6 +3076,12 @@ Change it in the source environment and promote, or run `gregale project apply` 
 
 Run `gregale project apply` or `gregale project promote` and approve the plan, or deploy with no traffic to stage the release.
 
+### `project_environment_config_changed`
+
+HTTP 409 Conflict · Environment configuration changed
+
+Retry the command; it reads the latest configuration first.
+
 ### `project_promotion_queue_full`
 
 HTTP 429 Too Many Requests · Promotion queue is full
@@ -3232,9 +3330,21 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
 
 ### `registry_credential_not_found`
 
@@ -3616,6 +3726,14 @@ HTTP 413 Request Entity Too Large · Secret value too large
 
 See [Secrets](secrets.md).
 
+### `secret_version_not_retained`
+
+HTTP 404 Not Found · No earlier value retained
+
+Set the value again with `gregale env set`.
+
+See [Secrets](secrets.md).
+
 ### `security_posture_blocked`
 
 HTTP 403 Forbidden or 409 Conflict or 503 Service Unavailable · App is security quarantined; Security posture blocks this deploy
@@ -3994,7 +4112,7 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to a filtered app list; --org does not apply to personal API keys; --org does not apply to this command
 
 See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 

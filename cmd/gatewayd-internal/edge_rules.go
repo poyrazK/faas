@@ -2063,6 +2063,7 @@ func compileWAFRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleWAFResolved
 			AnomalyThreshold: rule.Action.WAF.AnomalyThreshold,
 			ExcludeRuleIDs:   slices.Clone(rule.Action.WAF.ExcludeRuleIDs),
 			InspectBodyBytes: rule.Action.WAF.InspectBodyBytes,
+			GraphQLPaths:     slices.Clone(rule.Action.WAF.GraphQLPaths),
 		}
 		if prob := action.Validate(); prob != nil {
 			parseErrs = append(parseErrs, gateway.PathGlobError{RuleID: rule.ID, Glob: "action", Err: errors.New(prob.Detail)})
@@ -2082,6 +2083,7 @@ func compileWAFRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleWAFResolved
 			AnomalyThreshold: action.AnomalyThreshold,
 			ExcludeRuleIDs:   action.ExcludeRuleIDs,
 			InspectBodyBytes: action.InspectBodyBytes,
+			GraphQLPaths:     action.GraphQLPaths,
 			Mode:             action.Mode,
 		})
 	}
@@ -2389,7 +2391,7 @@ func compileCacheRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleCacheReso
 			maxAge = api.ResponseCacheMaxAgeMaxSeconds
 		}
 		stale := r.Action.Cache.StaleIfErrorSeconds
-		if stale < 0 {
+		if stale < 0 || r.Action.Cache.RefreshOnlyWhenAwake {
 			stale = 0
 		}
 		if stale > api.ResponseCacheStaleIfErrorMaxSeconds {
@@ -2413,6 +2415,7 @@ func compileCacheRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleCacheReso
 			Methods:                     buildCacheMethodsMap(r.MatchMethods, r.Action.Cache.Methods),
 			MatchHeaders:                buildMatchHeadersMap(r.MatchHeaders),
 			MaxAgeSeconds:               maxAge,
+			RefreshOnlyWhenAwake:        r.Action.Cache.RefreshOnlyWhenAwake,
 			StaleWhileRevalidateSeconds: staleWhileRevalidate,
 			StaleIfErrorSeconds:         stale,
 			VaryOn:                      r.Action.Cache.VaryOn,

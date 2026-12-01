@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
 // ObjectURLCapability freezes the authority behind a branded SigV4 URL.
@@ -29,8 +30,9 @@ type ObjectURLCapability struct {
 // ObjectURLMultipartPart identifies an owned fixed-size session, never a
 // native provider upload ID. Its layout and encryption live on that session.
 type ObjectURLMultipartPart struct {
-	UploadID   string `json:"upload_id"`
-	PartNumber int32  `json:"part_number"`
+	UploadID       string `json:"upload_id"`
+	PartNumber     int32  `json:"part_number"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
 type objectURLRequestEnvelope struct {
@@ -65,6 +67,10 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 	}
 	out.Request.Metadata = maps.Clone(u.Request.Metadata)
 	out.Request.Tags = maps.Clone(u.Request.Tags)
+	if u.Request.ResumeRange != nil {
+		resume := *u.Request.ResumeRange
+		out.Request.ResumeRange = &resume
+	}
 	if u.Request.SizeBytes != nil {
 		size := *u.Request.SizeBytes
 		out.Request.SizeBytes = &size
@@ -82,7 +88,14 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 
 func validObjectURLRequest(r api.ObjectSignRequest) bool {
 	conditions := api.ObjectWriteConditions{IfMatch: r.IfMatch, IfNoneMatch: r.IfNoneMatch}
-	if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
+		if !r.ValidSignedChecksumRead() {
+			return false
+		}
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+		return false
+	}
+	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {
 		return false
 	}
 	if r.VersionID != "" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.VersionID == "null" || !ValidObjectVersionID(r.VersionID)) {
@@ -202,9 +215,12 @@ func validObjectURLMultipartRequest(u *ObjectURLCapability) bool {
 	if u.Multipart == nil || u.ReceiptID != "" || u.Multipart.PartNumber < 1 || u.Multipart.PartNumber > api.MaxMultipartParts {
 		return false
 	}
+	if v := u.Multipart.ChecksumSHA256; v != "" && !objectchecksum.ValidPart("SHA256", v) {
+		return false
+	}
 	id, err := uuid.Parse(u.Multipart.UploadID)
 	r := u.Request
-	return err == nil && id != uuid.Nil && r.Method == http.MethodPut && r.IfMatch == "" && r.IfNoneMatch == "" && r.SizeBytes != nil && *r.SizeBytes > 0 && r.ContentType == "application/octet-stream" && r.Protection == nil && r.Encryption == nil && len(r.Metadata) == 0 && len(r.Tags) == 0 && r.CacheControl == "" && r.ContentDisposition == "" && r.ContentEncoding == "" && r.ContentLanguage == ""
+	return err == nil && id != uuid.Nil && r.Method == http.MethodPut && r.IfMatch == "" && r.IfNoneMatch == "" && r.ChecksumSHA256 == "" && r.SizeBytes != nil && *r.SizeBytes > 0 && r.ContentType == "application/octet-stream" && r.Protection == nil && r.Encryption == nil && len(r.Metadata) == 0 && len(r.Tags) == 0 && r.CacheControl == "" && r.ContentDisposition == "" && r.ContentEncoding == "" && r.ContentLanguage == ""
 }
 
 func validObjectURLMultipartUpload(c ObjectS3Credential, u ObjectMultipartUpload, now time.Time) bool {
@@ -212,12 +228,15 @@ func validObjectURLMultipartUpload(c ObjectS3Credential, u ObjectMultipartUpload
 		return false
 	}
 	part := c.URL.Multipart.PartNumber
+	if u.Checksum.Empty() != (c.URL.Multipart.ChecksumSHA256 == "") || !u.Checksum.Empty() && u.Checksum.Algorithm != "SHA256" {
+		return false
+	}
 	return part <= u.PartCount && *c.URL.Request.SizeBytes == min(u.PartSizeBytes, u.SizeBytes-int64(part-1)*u.PartSizeBytes)
 }
 
 func validObjectURLReceipt(c ObjectS3Credential, receipt ObjectUploadCompletion) bool {
 	u := c.URL
-	if u == nil || u.Request.Method != http.MethodPut || u.Request.SizeBytes == nil || u.ReceiptID != receipt.ID || c.ID != receipt.SubjectID || c.AccountID != receipt.AccountID || c.BucketID != receipt.BucketID || u.Request.Key != receipt.Key || *u.Request.SizeBytes != receipt.Bytes || u.Request.ContentType != receipt.ContentType || receipt.Origin != "" && receipt.Origin != "gateway" || !validGatewayReceiptShape(receipt) {
+	if u == nil || u.Request.Method != http.MethodPut || u.Request.SizeBytes == nil || u.ReceiptID != receipt.ID || c.ID != receipt.SubjectID || c.AccountID != receipt.AccountID || c.BucketID != receipt.BucketID || u.Request.Key != receipt.Key || *u.Request.SizeBytes != receipt.Bytes || u.Request.ContentType != receipt.ContentType || u.Request.ChecksumSHA256 != receipt.ChecksumSHA256 || receipt.Origin != "" && receipt.Origin != "gateway" || !validGatewayReceiptShape(receipt) {
 		return false
 	}
 	e := api.ObjectEncryption{}

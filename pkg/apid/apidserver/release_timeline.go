@@ -43,6 +43,7 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 	in := releasetimeline.Inputs{Deployment: s.withRolloutHold(ctx, s.deploymentResponse(ctx, d, app)), App: app.Slug,
 		AutoRollbackReason: d.LastAutoRollbackReason, Watched: d.RollbackOn5xx, WatchWindow: api.PostReleaseWatchWindow,
 		AuditTruncated: len(rows) > api.ReleaseTimelineAuditRowsMax, Actor: s.releaseActorNamer(ctx), Now: timeNow()}
+	in.Deployment.CanaryCachePreparation = s.canaryCachePreparationView(ctx, d)
 	if in.AuditTruncated {
 		rows = rows[:api.ReleaseTimelineAuditRowsMax]
 	}

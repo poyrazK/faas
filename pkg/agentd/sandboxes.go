@@ -168,6 +168,9 @@ const (
 	// sandboxOutcomeEgressPolicy: the session has a domain policy and the
 	// node's vmmd cannot enforce one (ADR-20261117091026 §3).
 	sandboxOutcomeEgressPolicy = "egress_policy_unsupported"
+	// sandboxOutcomeBase: the session boots a platform base and schedd did
+	// not confirm booting it (ADR-20261128180407 amendment 2).
+	sandboxOutcomeBase = "base_unsupported"
 	// sandboxOutcomeEvacuated: an ephemeral session's node drained or its
 	// vmmd stopped (ADR-20261122132055 §7); a persistent one pauses instead.
 	sandboxOutcomeEvacuated = "node_evacuated"
@@ -277,7 +280,8 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx), s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
+	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
+		s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -314,6 +318,10 @@ type session struct {
 	// persists maps each workspace persist's request to the snapshot
 	// reserved for it, so a report names only this session's reservations.
 	persists map[string]string
+	// profile is the browser profile the session holds, and profileSaves
+	// its saves' requests to their reservations (ADR-20261128180713 §2).
+	profile      *agentstore.SessionBrowserProfile
+	profileSaves map[string]string
 	// usage is the last usage record counted in the metrics; records are
 	// cumulative, so each adds its growth.
 	usage agentstore.SandboxUsage
@@ -336,6 +344,9 @@ type session struct {
 	abandoned []string
 	// placedNode is where schedd placed the VM.
 	placedNode string
+	// claimedAt and placedAt time the session's start for
+	// sandbox_session_start_seconds.
+	claimedAt, placedAt time.Time
 	// evacuate is why the session must leave its node (ADR-20261122132055
 	// §7), once asked: a persistent session pauses and resumes after.
 	evacuate string
@@ -386,9 +397,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	persistent := claim.Kind == agentstore.SandboxPersistent
 	vcpu := api.AgentRunVCPUMax[plan.PlanIndex()]
-	// A fork restores its source's machine, vCPUs included
-	// (ADR-20261122132055 §3).
-	if (persistent || claim.ForkOf != "") && claim.VCPU > 0 {
+	// A session that asked for vCPUs gets them: a persistent one
+	// (ADR-20261122132055 §5), an ephemeral one under the operator's
+	// ephemeral shape (ADR-20261128180407 §3), and a fork, which restores its
+	// source's machine (ADR-20261122132055 §3).
+	if claim.VCPU > 0 {
 		vcpu = claim.VCPU
 	}
 	claimed := s.now()
@@ -411,8 +424,15 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
-		Persistent: persistent,
+		Persistent: persistent, Base: sandboxBase(claim),
 	}
+	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if err != nil {
+		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
+	start.BrowserProfile = profileStart
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -456,7 +476,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]string{}, pauseAsked: claimed,
-		frozen: claim.Frozen}
+		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -556,7 +576,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetPlaced() != nil:
 			placed = ev.GetPlaced()
 			ss.mu.Lock()
-			ss.placedNode = placed.GetNodeId()
+			ss.placedNode, ss.placedAt = placed.GetNodeId(), s.now()
 			ss.mu.Unlock()
 			// ADR-20261117190000: the node reads the session's image and
 			// snapshot through secretd grants before it boots the VM. A
@@ -572,6 +592,14 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetBooted() != nil:
 			if placed == nil {
 				return status.Error(codes.Internal, "schedd booted a session it never placed")
+			}
+			// A session on a platform base runs only where schedd booted
+			// that base: an older schedd boots the agent base (fails closed).
+			if want := sandboxBase(ss.claim); ev.GetBooted().GetBase() != want {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeBase, "the scheduler did not boot the session's "+want+" base") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
 			}
 			// A policy the node cannot enforce must not run (fails closed).
 			if len(ss.claim.EgressAllow)+len(ss.claim.EgressDeny) > 0 && !ev.GetBooted().GetEgressPolicy() {
@@ -597,6 +625,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if ss.claim.ForkOf != "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
+				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
 			}
 			if ss.claim.Reattach == nil {
 				if err := s.markVolumeNode(ctx, ss, placed.GetNodeId()); err != nil {
@@ -643,9 +672,17 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			ss.frozen, ss.lastActivity = false, s.now()
 			ss.mu.Unlock()
 		case ev.GetPersistRequested() != nil:
-			go s.grantPersist(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			if ev.GetPersistRequested().GetKind() == persistKindBrowserProfile {
+				go s.grantProfileSave(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			} else {
+				go s.grantPersist(ctx, ss, ev.GetPersistRequested().GetRequestId(), send)
+			}
 		case ev.GetPersistDone() != nil:
-			go s.recordPersist(ctx, ss, ev.GetPersistDone(), send)
+			go func(done *scheddpb.SandboxRunPersistDone) {
+				if !s.recordProfileSave(ctx, ss, done, send) {
+					s.recordPersist(ctx, ss, done, send)
+				}
+			}(ev.GetPersistDone())
 		case ev.GetUsage() != nil:
 			s.recordUsage(ctx, ss, ev.GetUsage())
 		case ev.GetTaskDone() != nil:
@@ -985,6 +1022,50 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 // vmmdWakeRestore is the booted method of a restored VM, as schedd relays
 // vmmd's WakeMethod name.
 const vmmdWakeRestore = "WAKE_RESTORE"
+
+// startTimes are a fresh session's start instants, booted now.
+func (s *Sandboxes) startTimes(ss *session, bootMs int64) sandboxStartTimes {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return sandboxStartTimes{created: ss.claim.CreatedAt, claimed: ss.claimedAt, placed: ss.placedAt,
+		booted: s.now(), vmm: time.Duration(bootMs) * time.Millisecond}
+}
+
+// sandboxBase is the platform base a session boots in place of the agent
+// base: "ubuntu" for an Ubuntu preset session, empty otherwise
+// (ADR-20261128180407 amendment 2). An Ubuntu session admitted through the
+// image path records preset "image" and boots its image instead.
+func sandboxBase(c agentstore.SandboxClaim) string {
+	if c.Preset == api.SandboxPresetUbuntu && c.ImageKey == "" {
+		return api.SandboxPresetUbuntu
+	}
+	return ""
+}
+
+// sandboxStartSource is the source label of a fresh session's start.
+func sandboxStartSource(c agentstore.SandboxClaim) string {
+	switch {
+	case c.ForkOf != "":
+		return "fork"
+	case c.Browser:
+		return "browser"
+	case c.StartCmd != "":
+		return "template"
+	case c.ImageKey != "":
+		return "image"
+	case sandboxBase(c) != "":
+		return "base"
+	}
+	return "preset"
+}
+
+// sandboxStartMethod is the method label: restore from a snapshot or cold.
+func sandboxStartMethod(method string) string {
+	if method == vmmdWakeRestore {
+		return "restore"
+	}
+	return "cold"
+}
 
 // sweepCaptures deletes the objects of consumed pause captures, then their
 // rows (ADR-20261122132055 §2: a capture restores once). A capture whose

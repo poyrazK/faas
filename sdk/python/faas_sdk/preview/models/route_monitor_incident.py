@@ -40,8 +40,8 @@ class RouteMonitorIncident:
     status: RouteMonitorIncidentStatus
     opened_at: datetime.datetime
     opening_report: RouteMonitorReport
-    """Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited
-    to stored telemetry."""
+    """Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored
+    telemetry."""
     evidence: list[RouteMonitorEvidence]
     evidence_truncated: bool
     closed_at: datetime.datetime | Unset = UNSET
@@ -49,8 +49,8 @@ class RouteMonitorIncident:
     """The last different fully serving deployment with a healthy route-monitor report before this incident opened.
     Provenance values are sanitized declared metadata and do not attest to deployment archive bytes."""
     recovery_report: RouteMonitorReport | Unset = UNSET
-    """Read-only absolute-budget evidence for the sole fully serving default-scope deployment. Coverage is limited
-    to stored telemetry."""
+    """Read-only budget evidence for the fully serving default-scope deployment. Coverage is limited to stored
+    telemetry."""
     timeline: list[RouteMonitorIncidentTimelineEntry] | Unset = UNSET
     """Opening baseline and up to 59 most recent confirmed evaluations. Route indexes refer to
     opening_report.routes."""

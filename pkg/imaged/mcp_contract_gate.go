@@ -5,7 +5,8 @@ package imaged
 // contract, imaged lists the candidate's MCP catalog through the
 // candidate-pinned session and compares it with the contract the seller
 // promised. A breaking change fails the deployment like a failed smoke,
-// unless the seller holds an audited one-shot override.
+// unless the seller holds an audited one-shot override. The same session
+// runs the listing's behavior checks (ADR-20261129075023).
 
 import (
 	"bytes"
@@ -62,7 +63,15 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 		// reads is the platform's problem, not the candidate's.
 		return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, fmt.Errorf("stored MCP contract: %w", err))
 	}
-	candidate, unavailableCode, discoverErr := listCandidateContract(ctx, g, app, dep, baseline, promised.ProtocolVersion)
+	var checks *mcphosting.SmokeSuite
+	if len(baseline.BehaviorChecks) > 0 {
+		suite, _, _, err := mcphosting.LoadBehaviorChecks(baseline.BehaviorChecks)
+		if err != nil {
+			return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, fmt.Errorf("stored MCP behavior checks: %w", err))
+		}
+		checks = &suite
+	}
+	candidate, behavior, unavailableCode, discoverErr := listCandidateContract(ctx, g, app, dep, baseline, promised.ProtocolVersion, checks)
 	if ctx.Err() != nil {
 		return smoke, ctx.Err()
 	}
@@ -88,6 +97,9 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 		if report.ToolScan, err = scanCandidate(&check, candidate, baseline); err != nil {
 			return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, err)
 		}
+		if report.Behavior, err = recordBehavior(&check, behavior, baseline.BehaviorChecksSHA256); err != nil {
+			return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, err)
+		}
 	}
 	report.Verdict, report.ContractSHA256 = check.Verdict, check.CandidateSHA256
 	// The report carries the changes the check stores, so the receipt, the
@@ -102,6 +114,9 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 	claims := state.MCPContractClaims{Contract: contractClaim(ctx, check.Verdict)}
 	if check.ToolScanNewHigh > 0 {
 		claims.ToolScan = state.MCPContractClaimAny
+	}
+	if check.BehaviorFailed > 0 {
+		claims.Behavior = state.MCPContractClaimAny
 	}
 	recorded, err := store.RecordMCPContractCheck(ctx, check, claims)
 	switch {
@@ -124,6 +139,12 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 		smoke.ErrorCode = apihostingreceipt.SmokeErrorMCPToolScanBlocked
 		smoke.Error = toolScanSummary(report.ToolScan)
 		return smoke, nil
+	case errors.Is(err, state.ErrMCPBehaviorOverrideRequired):
+		smoke.MCPContract = report
+		smoke.Status = apihostingreceipt.SmokeFailed
+		smoke.ErrorCode = apihostingreceipt.SmokeErrorMCPBehaviorFailed
+		smoke.Error = behaviorSummary(report.Behavior)
+		return smoke, nil
 	case errors.Is(err, state.ErrConflict):
 		// Already accepted: an earlier attempt promoted this deployment.
 		return smoke, nil
@@ -134,32 +155,95 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 	if report.ToolScan != nil {
 		report.ToolScan.Overridden = recorded.ToolScanOverrideID != ""
 	}
+	if report.Behavior != nil {
+		report.Behavior.Overridden = recorded.BehaviorOverrideID != ""
+	}
 	smoke.MCPContract = report
 	return smoke, nil
 }
 
 // listCandidateContract opens the candidate session and the optional probe
-// secret and lists the candidate's catalog. Any failure is returned as the
-// error (with the smoke code a retry reports), so the caller records the
-// candidate as unverified, which an override admits.
-func listCandidateContract(ctx context.Context, g ToolContractGate, app state.App, dep state.Deployment, baseline state.MCPContractBaseline, version string) (mcphosting.Contract, string, error) {
-	runCtx, cancel := context.WithTimeout(ctx, api.MCPContractGateBudget)
+// secret, lists the candidate's catalog and, when checks is set, runs the
+// listing's behavior checks through the same session. Any failure to list is
+// returned as the error (with the smoke code a retry reports), so the caller
+// records the candidate as unverified, which an override admits.
+func listCandidateContract(ctx context.Context, g ToolContractGate, app state.App, dep state.Deployment, baseline state.MCPContractBaseline,
+	version string, checks *mcphosting.SmokeSuite) (mcphosting.Contract, *mcphosting.BehaviorReport, string, error) {
+	budget := api.MCPContractGateBudget
+	if checks != nil {
+		budget += api.MCPBehaviorChecksBudget
+	}
+	runCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	session, err := g.Verifier.OpenCandidateSession(runCtx, app.Slug, dep.ID, HostingHealthPath(app, dep), api.MCPContractGateBudget+15*time.Second)
+	listCtx, cancelList := context.WithTimeout(runCtx, api.MCPContractGateBudget)
+	defer cancelList()
+	session, err := g.Verifier.OpenCandidateSession(listCtx, app.Slug, dep.ID, HostingHealthPath(app, dep), budget+15*time.Second)
 	if err != nil {
 		var publication *apihostingreceipt.ChallengePublicationError
 		if errors.As(err, &publication) {
-			return mcphosting.Contract{}, apihostingreceipt.SmokeErrorAuthorizationUnavailable, err
+			return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorAuthorizationUnavailable, err
 		}
-		return mcphosting.Contract{}, apihostingreceipt.SmokeErrorGatewayUnavailable, err
+		return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorGatewayUnavailable, err
 	}
-	token, release, err := openProbeSecret(runCtx, g, app, dep, baseline.ProbeSecret)
+	token, release, err := openProbeSecret(runCtx, g, app, dep, baseline.ProbeSecret, budget)
 	if err != nil {
-		return mcphosting.Contract{}, apihostingreceipt.SmokeErrorContractUnavailable, err
+		return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorContractUnavailable, err
 	}
 	defer release()
-	candidate, err := discoverCandidateContract(runCtx, session, baseline.Endpoint, token, version)
-	return candidate, apihostingreceipt.SmokeErrorContractUnavailable, err
+	candidate, client, catalog, err := discoverCandidateContract(listCtx, session, baseline.Endpoint, token, version)
+	if err != nil || checks == nil {
+		return candidate, nil, apihostingreceipt.SmokeErrorContractUnavailable, err
+	}
+	// The checks get their own budget; a check still running when it ends
+	// fails as a timeout, the rest as not run.
+	checkCtx, cancelChecks := context.WithTimeout(runCtx, api.MCPBehaviorChecksBudget)
+	defer cancelChecks()
+	behavior, err := mcphosting.RunBehaviorChecks(checkCtx, client, catalog, *checks)
+	if err != nil {
+		return candidate, nil, apihostingreceipt.SmokeErrorContractUnavailable, err
+	}
+	return candidate, &behavior, apihostingreceipt.SmokeErrorContractUnavailable, nil
+}
+
+// recordBehavior stores a behavior check run on the check
+// (ADR-20261129075023) and returns the receipt's view; nil when none ran.
+func recordBehavior(check *state.MCPContractCheck, run *mcphosting.BehaviorReport, checksSHA string) (*apihostingreceipt.MCPBehaviorReport, error) {
+	if run == nil {
+		return nil, nil
+	}
+	run.ChecksSHA256 = checksSHA
+	raw, err := json.Marshal(run)
+	if err != nil {
+		return nil, fmt.Errorf("encode MCP behavior checks: %w", err)
+	}
+	check.Behavior, check.BehaviorFailed = raw, run.Failed
+	out := &apihostingreceipt.MCPBehaviorReport{ChecksSHA256: checksSHA, Passed: run.Passed, Failed: run.Failed,
+		Results: make([]apihostingreceipt.MCPBehaviorResult, 0, len(run.Results))}
+	for _, r := range run.Results {
+		out.Results = append(out.Results, apihostingreceipt.MCPBehaviorResult(r))
+	}
+	return out, nil
+}
+
+// behaviorSummary names the failed behavior checks, at most
+// api.MCPContractBreakingSummaryMax, for the deployment's failure detail.
+func behaviorSummary(r *apihostingreceipt.MCPBehaviorReport) string {
+	var parts []string
+	for _, res := range r.Results {
+		if res.Status == mcphosting.BehaviorPassed {
+			continue
+		}
+		if len(parts) == api.MCPContractBreakingSummaryMax {
+			parts = append(parts, "…")
+			break
+		}
+		part := fmt.Sprintf("%s: %s", res.Name, res.Code)
+		if res.Path != "" {
+			part += " at " + res.Path
+		}
+		parts = append(parts, part)
+	}
+	return fmt.Sprintf("%d of %d behavior checks paying customers rely on failed: %s", r.Failed, r.Passed+r.Failed, strings.Join(parts, "; "))
 }
 
 // scanCandidate runs the tool safety scan (ADR-20261128135329) over the
@@ -280,33 +364,34 @@ func breakingSummary(diff mcphosting.ContractDiff) string {
 }
 
 // discoverCandidateContract lists the candidate's catalog at the listing
-// endpoint's path, as a stateless client would.
-func discoverCandidateContract(ctx context.Context, session *apihostingreceipt.CandidateSession, endpoint, token, version string) (mcphosting.Contract, error) {
+// endpoint's path, as a stateless client would, and returns the client and
+// catalog for the behavior checks.
+func discoverCandidateContract(ctx context.Context, session *apihostingreceipt.CandidateSession, endpoint, token, version string) (mcphosting.Contract, *mcphosting.Client, mcphosting.Catalog, error) {
 	if version == "" {
 		version = mcphosting.ProtocolVersion
 	}
 	client, err := mcphosting.NewClient(session.URL(endpointPath(endpoint)), token, version)
 	if err != nil {
-		return mcphosting.Contract{}, err
+		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, err
 	}
 	client.HTTP = session.Client()
 	if err := client.OpenStateless(ctx); err != nil {
-		return mcphosting.Contract{}, fmt.Errorf("initialize: %w", err)
+		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, fmt.Errorf("initialize: %w", err)
 	}
 	// Tools the client rejects are left out, as the CLI leaves them out of
 	// the listing's contract; a tool that turns invalid reads as removed.
 	catalog, _, err := client.DiscoverCatalog(ctx)
 	if err != nil {
-		return mcphosting.Contract{}, fmt.Errorf("list catalog: %w", err)
+		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, fmt.Errorf("list catalog: %w", err)
 	}
 	contract, err := mcphosting.NewCatalogContract(client.Version, catalog)
 	if err != nil {
-		return mcphosting.Contract{}, err
+		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, err
 	}
 	if raw, err := mcphosting.MarshalContract(contract); err == nil && len(raw) > api.MCPListingContractMaxBytes {
-		return mcphosting.Contract{}, fmt.Errorf("the catalog takes %d bytes, more than the %d a contract holds", len(raw), api.MCPListingContractMaxBytes)
+		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, fmt.Errorf("the catalog takes %d bytes, more than the %d a contract holds", len(raw), api.MCPListingContractMaxBytes)
 	}
-	return contract, nil
+	return contract, client, catalog, nil
 }
 
 // endpointPath is the listing endpoint's path; apid checked the host.
@@ -319,8 +404,9 @@ func endpointPath(endpoint string) string {
 }
 
 // openProbeSecret opens the listing's probe secret through secretd under the
-// deployment's verification lease. The returned release ends the lease.
-func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep state.Deployment, name string) (string, func(), error) {
+// deployment's verification lease, held for budget. The returned release
+// ends the lease.
+func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep state.Deployment, name string, budget time.Duration) (string, func(), error) {
 	if name == "" {
 		return "", func() {}, nil
 	}
@@ -328,7 +414,7 @@ func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep
 	if g.Secrets == nil || g.NodeName == "" || !ok {
 		return "", nil, errors.New("this node cannot open the MCP probe secret")
 	}
-	until := time.Now().Add(api.MCPContractGateBudget + api.VerificationLeaseGrace)
+	until := time.Now().Add(budget + api.VerificationLeaseGrace)
 	if err := leases.PutDeploymentVerificationLease(ctx, dep.ID, app.ID, g.NodeName, until); err != nil {
 		return "", nil, fmt.Errorf("record verification lease: %w", err)
 	}

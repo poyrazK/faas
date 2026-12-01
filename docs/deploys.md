@@ -84,6 +84,25 @@ Account upload limits, remote configuration and runtime readiness are unchecked;
 `account_limit_checked` is false. Ordinary `--dry-run` without `--explain-files`
 continues to compare authenticated remote state.
 
+### Check PostgreSQL capacity during a rollout
+
+```sh
+gregale deploy --name checkout --dry-run --postgres-pool-max 8 --json
+```
+
+For an existing request app in the default scope, the dry run can compare
+one extra candidate replica with the database's current connection headroom.
+Supply the candidate's total pool cap per replica for each bound database.
+`--postgres-capacity` requests the check without a pool cap and reports the
+missing input when the rest of the rollout evidence is available.
+
+The `preview.postgres_capacity` JSON field identifies the source archive or
+image digest, the serving deployment, and the assumptions. It reports the
+projected headroom or shortfall and the budget expiry for each database. An
+unverified candidate, a stale budget, or overlap already present in the
+database-wide budget yields `unknown`. The estimate covers the additional
+rollout replica. It leaves sleeping databases idle and is advisory.
+
 ### Limits
 
 | Limit | Free | Hobby | Pro | Scale |

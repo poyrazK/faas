@@ -110,6 +110,16 @@ func (s *server) applyProjectDeploySecrets(r *http.Request, acct state.Account, 
 					continue
 				}
 			}
+			// A deploy secret never silently shadows a plain variable of the
+			// same key (ADR-20261128195037 §1.3).
+			plain, err := s.envKeyKindOther(r.Context(), acct.ID, app.ID, scope, key, false)
+			if err != nil {
+				return api.ErrCapacity("could not read project configuration")
+			}
+			if plain {
+				return api.ErrEnvKeyKindConflict(key, false).
+					WithHint("Remove the plain variable with `gregale env unset --plain --app " + app.Slug + " --scope " + scopeOrDefault(scope) + " " + key + "`, then deploy again.")
+			}
 			if !exists {
 				added++
 			}

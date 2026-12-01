@@ -26,6 +26,8 @@
 //   GET  /outbound?integration=ID&route=echo|denied  calls a managed outbound
 //                     integration through GREGALE_OUTBOUND_URL on a fixed path
 //                     (never a caller-chosen target) and reports the answer
+//   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
+//                     fixed what-is-my-IP service reports it
 //   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
 //                     gateway journey: a fixed answer and usage (12 prompt, 30
 //                     completion tokens), the output ceiling it was sent and
@@ -142,6 +144,27 @@ function probeMetadata() {
       ms: Date.now() - started,
     };
   });
+}
+
+// sourceIP asks fixed what-is-my-IP services (never a caller-chosen one) which
+// address the app's outbound traffic leaves from; the first answer wins.
+const sourceIPServices = ["https://api.ipify.org", "https://ifconfig.me/ip"];
+
+async function sourceIP() {
+  const errors = [];
+  for (const service of sourceIPServices) {
+    try {
+      const res = await fetch(service, { signal: AbortSignal.timeout(5000), headers: { accept: "text/plain" } });
+      const text = (await res.text()).trim();
+      if (res.ok && /^\d{1,3}(\.\d{1,3}){3}$/.test(text)) {
+        return { ip: text, service };
+      }
+      errors.push(`${service}: HTTP ${res.status}`);
+    } catch (err) {
+      errors.push(`${service}: ${err.code || err.name || String(err)}`);
+    }
+  }
+  return { ip: null, errors };
 }
 
 function tryConnect(host, port) {
@@ -448,6 +471,9 @@ const server = http.createServer((req, res) => {
       callOutbound(integration, route).then((out) => json(res, 200, out));
       return;
     }
+    case "/source-ip":
+      sourceIP().then((out) => json(res, out.ip ? 200 : 502, out));
+      return;
     case "/ai": {
       const raw = url.searchParams.get("max_tokens");
       const maxTokens = raw === null ? null : Number(raw);

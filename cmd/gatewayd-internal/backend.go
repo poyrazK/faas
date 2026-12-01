@@ -1286,11 +1286,19 @@ func handleDeploymentRouteInvalidation(ctx context.Context, inv invalidator, raw
 	return payload, refreshDeploymentRoute(ctx, inv, payload, log)
 }
 
+func invalidateDeploymentResponseCache(inv invalidator, appID string) {
+	if scoped, ok := inv.(interface{ InvalidateResponseCacheForDeploymentChange(string) }); ok {
+		scoped.InvalidateResponseCacheForDeploymentChange(appID)
+		return
+	}
+	inv.InvalidateResponseCacheByApp(appID)
+}
+
 func refreshDeploymentRoute(ctx context.Context, inv invalidator, payload db.DeploymentRouteChangedPayload, log *slog.Logger) bool {
 	if admission, ok := inv.(interface{ InvalidateWorkloadAdmission(string) }); ok {
 		admission.InvalidateWorkloadAdmission(payload.AppID)
 	}
-	inv.InvalidateResponseCacheByApp(payload.AppID)
+	invalidateDeploymentResponseCache(inv, payload.AppID)
 	// Load the candidate target before publishing its 100% weight into this
 	// process. Reversing this order creates a small 503 window when the old
 	// cached target is assigned zero but the new target is not cached yet.
@@ -1671,10 +1679,9 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 			// of the gateway process.
 			inv.InvalidateRoutesForApp(p.AppID)
 			inv.ResetApp(p.AppID)
-			// v1 cache lookup happens before target selection, so the
-			// deployment dimension is currently empty. Fence rollout and
-			// traffic changes with an app-wide cache purge.
-			inv.InvalidateResponseCacheByApp(p.AppID)
+			// Clear ordinary cache entries. Prepared groups are fenced by
+			// the exact committed production routing view.
+			invalidateDeploymentResponseCache(inv, p.AppID)
 			// A traffic update can give a previously cold deployment a positive
 			// weight. Re-read running instances before publishing that weight so
 			// a missed instance_changed notification cannot leave the picker

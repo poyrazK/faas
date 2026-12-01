@@ -16,8 +16,8 @@ export type CreateMCPContractOverrideRequest = {
    */
   deployment_id?: string;
   /**
-   * contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings.
+   * contract (the default) admits a breaking or unverified candidate; tool_scan admits unreviewed high tool safety scan findings; behavior admits failed behavior checks.
    */
-  kind?: 'contract' | 'tool_scan';
+  kind?: 'contract' | 'tool_scan' | 'behavior';
 };
 
