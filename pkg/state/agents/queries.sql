@@ -1420,7 +1420,7 @@ UPDATE sandbox_actions a SET state='done', finished_at=now(),
 -- first action's), its state, and how many actions it has had. A session
 -- the HTTP API drives answers no thread: its endpoint and thread are ''.
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 

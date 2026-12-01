@@ -459,6 +459,8 @@ type SandboxThread struct {
 	EndpointID string
 	ThreadID   string
 	Actions    int
+	// Record: the session records its browser (ADR-20261201081510 §2).
+	Record bool
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -474,7 +476,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	if err != nil {
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
-	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions)}, nil
+	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

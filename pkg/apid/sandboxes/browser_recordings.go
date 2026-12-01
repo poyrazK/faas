@@ -11,7 +11,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/browserrecording"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -45,9 +45,6 @@ const (
 	// timelineActionsMax bounds the actions a timeline joins.
 	timelineActionsMax = 10_000
 )
-
-//go:embed recording_player.html
-var recordingPlayerHTML []byte
 
 // validRecord admits record for a browser session within the plan, where
 // the operator turned recordings on. It runs after validBrowser.
@@ -286,12 +283,8 @@ func (h *Handler) RecordingPlayer(w http.ResponseWriter, r *http.Request, acct s
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "private, no-cache")
-	_, _ = w.Write(recordingPlayerHTML)
+	_, _ = w.Write(browserrecording.PlayerHTML())
 }
-
-// RecordingPlayerPage is the replay page, for clients that save a
-// recording to view it offline.
-func RecordingPlayerPage() []byte { return recordingPlayerHTML }
 
 // ListRecordings handles GET /v1/browser-recordings: newest first, before
 // (an RFC 3339 time, a page's next) pages back.

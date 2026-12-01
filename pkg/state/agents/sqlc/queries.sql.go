@@ -6462,7 +6462,7 @@ func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, ar
 
 const sandboxActionThread = `-- name: SandboxActionThread :one
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $1::text::uuid AND sb.account_id = $2::text::uuid
 `
@@ -6477,6 +6477,7 @@ type SandboxActionThreadRow struct {
 	EndpointID string
 	ThreadID   string
 	Actions    int32
+	Record     bool
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -6490,6 +6491,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.EndpointID,
 		&i.ThreadID,
 		&i.Actions,
+		&i.Record,
 	)
 	return i, err
 }
