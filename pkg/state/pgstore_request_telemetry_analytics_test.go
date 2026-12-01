@@ -122,8 +122,12 @@ func TestPgRequestTelemetryAnalytics_SummaryIsRequestWeighted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Latencies weighted by count: 5×1, 10×3, 50×2, 100×1 (n=7).
-	want := sqlc.RequestTelemetryAnalyticsSummaryRow{Requests: 7, ErrorRequests: 2, ColdBoots: 2, P50Ms: 10, P95Ms: 100, P99Ms: 100}
+	// Latencies weighted by count: 5×1, 10×3, 50×2, 100×1 (n=7). 5 is off a
+	// bucket edge, so exact; the others are bucket upper bounds and each
+	// percentile interpolates inside its bucket, as rollup reads do: p50 is
+	// rank 3.5 of 7, 2.5 of the 3 requests into (0, 10] = 9; p95 is 0.65 into
+	// (90, 100] = 97; p99 0.93 into it = 100.
+	want := sqlc.RequestTelemetryAnalyticsSummaryRow{Requests: 7, ErrorRequests: 2, ColdBoots: 2, P50Ms: 9, P95Ms: 97, P99Ms: 100}
 	if got.Requests != want.Requests || got.ErrorRequests != want.ErrorRequests || got.ColdBoots != want.ColdBoots ||
 		got.P50Ms != want.P50Ms || got.P95Ms != want.P95Ms || got.P99Ms != want.P99Ms {
 		t.Fatalf("summary = %+v, want %+v", got, want)
@@ -152,11 +156,11 @@ func TestPgRequestTelemetryAnalytics_ByRouteOrdersAndLimits(t *testing.T) {
 		t.Fatalf("rows = %+v, want the top 2 routes", rows)
 	}
 	a, b := rows[0], rows[1]
-	if a.Route != "/a" || a.Method != "GET" || a.Requests != 4 || a.ErrorRequests != 1 || a.P50Ms != 10 || a.P95Ms != 100 {
-		t.Fatalf("top route = %+v, want GET /a: 4 requests, 1 error, p50 10, p95 100", a)
+	if a.Route != "/a" || a.Method != "GET" || a.Requests != 4 || a.ErrorRequests != 1 || a.P50Ms != 7 || a.P95Ms != 98 {
+		t.Fatalf("top route = %+v, want GET /a: 4 requests, 1 error, p50 7, p95 98", a)
 	}
-	if b.Route != "/b" || b.Method != "POST" || b.Requests != 2 || b.ColdBoots != 2 || b.P50Ms != 50 {
-		t.Fatalf("second route = %+v, want POST /b: 2 requests, 2 cold, p50 50", b)
+	if b.Route != "/b" || b.Method != "POST" || b.Requests != 2 || b.ColdBoots != 2 || b.P50Ms != 45 {
+		t.Fatalf("second route = %+v, want POST /b: 2 requests, 2 cold, p50 45", b)
 	}
 }
 
@@ -172,10 +176,10 @@ func TestPgRequestTelemetryAnalytics_TimeseriesFillsEveryHour(t *testing.T) {
 		t.Fatalf("buckets = %d (%+v), want exactly the 10:00 and 11:00 hours of [10:00, 12:00)", len(rows), rows)
 	}
 	first, second := rows[0], rows[1]
-	if !first.BucketStart.Time.Equal(since) || first.Requests != 4 || first.ErrorRequests != 1 || first.P50Ms != 10 {
+	if !first.BucketStart.Time.Equal(since) || first.Requests != 4 || first.ErrorRequests != 1 || first.P50Ms != 7 {
 		t.Fatalf("10:00 bucket = %+v", first)
 	}
-	if !second.BucketStart.Time.Equal(since.Add(time.Hour)) || second.Requests != 3 || second.ColdBoots != 2 || second.P50Ms != 50 {
+	if !second.BucketStart.Time.Equal(since.Add(time.Hour)) || second.Requests != 3 || second.ColdBoots != 2 || second.P50Ms != 43 {
 		t.Fatalf("11:00 bucket = %+v", second)
 	}
 
@@ -204,11 +208,11 @@ func TestPgRequestTelemetryAnalytics_TimeseriesExactRouteWindowTotals(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 || rows[0].P95Ms != 100 || rows[1].P95Ms != 20 {
-		t.Fatalf("route buckets = %+v, want two hours with p95 100 and 20, then totals", rows)
+	if len(rows) != 3 || rows[0].P95Ms != 98 || rows[1].P95Ms != 20 {
+		t.Fatalf("route buckets = %+v, want two hours with p95 98 and 20, then totals", rows)
 	}
 	total := rows[2]
-	if total.BucketStart.Valid || total.Requests != 24 || total.ErrorRequests != 1 || total.ColdBoots != 20 || total.P95Ms != 20 || total.P99Ms != 100 {
+	if total.BucketStart.Valid || total.Requests != 24 || total.ErrorRequests != 1 || total.ColdBoots != 20 || total.P95Ms != 20 || total.P99Ms != 98 {
 		t.Fatalf("route window totals = %+v", total)
 	}
 	args.Route = "/quiet"
@@ -267,6 +271,39 @@ func TestPgRequestTelemetryAnalytics_TimeseriesGroupedKeepsEveryGroupInEveryBuck
 		if n, ok := got[k]; !ok || n != v {
 			t.Fatalf("%+v = %d (present=%v), want %d; rows = %+v", k, n, ok, v, rows)
 		}
+	}
+}
+
+// Raw-row percentiles interpolate inside the bucket a collapsed row's
+// latency_ms stands for, by the bucket's width, and leave a latency off a
+// bucket edge (a row the gateway kept exact) where it is.
+func TestPgRequestTelemetryAnalytics_SummaryInterpolatesInsideBuckets(t *testing.T) {
+	f := newTelemetryFixture(t)
+	base := time.Date(2026, 9, 26, 10, 0, 0, 0, time.UTC)
+	f.insert(t,
+		telemetryRow{at: base, route: "/wide", method: "GET", status: 200, latency: 1050, count: 2},
+		telemetryRow{at: base.Add(time.Hour), route: "/exact", method: "GET", status: 200, latency: 203, count: 1},
+	)
+	for _, tc := range []struct {
+		name          string
+		from          time.Time
+		p50, p95, p99 int32
+	}{
+		// (1000, 1050], 2 requests: ranks 1, 1.9 and 1.98 of 2.
+		{name: "50 ms bucket", from: base, p50: 1025, p95: 1048, p99: 1050},
+		{name: "exact latency", from: base.Add(time.Hour), p50: 203, p95: 203, p99: 203},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := f.s.RequestTelemetryAnalyticsSummary(f.ctx, sqlc.RequestTelemetryAnalyticsSummaryParams{
+				AppID: f.app, AccountID: f.account, ReceivedAt: ts(tc.from), ReceivedAt_2: ts(tc.from.Add(time.Hour)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.P50Ms != tc.p50 || got.P95Ms != tc.p95 || got.P99Ms != tc.p99 {
+				t.Fatalf("p50/p95/p99 = %d/%d/%d, want %d/%d/%d", got.P50Ms, got.P95Ms, got.P99Ms, tc.p50, tc.p95, tc.p99)
+			}
+		})
 	}
 }
 

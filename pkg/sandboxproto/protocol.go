@@ -327,11 +327,15 @@ func (r Request) Validate() error {
 // AreaBrowserProfile is the browser profile's staging area.
 const AreaBrowserProfile = "browser_profile"
 
+// AreaBrowserRecording is where gregale-browser writes a session
+// recording's segments for vmmd to take (ADR-20261201081510 §4).
+const AreaBrowserRecording = "browser_recording"
+
 func (r Request) validateArea() error {
 	switch {
 	case r.Area == "":
 		return nil
-	case r.Area != AreaBrowserProfile:
+	case r.Area != AreaBrowserProfile && r.Area != AreaBrowserRecording:
 		return fmt.Errorf("unknown area %q", r.Area)
 	case r.Op != OpArchiveCreate && r.Op != OpArchiveExtract:
 		return errors.New("only archive operations take an area")

@@ -3709,6 +3709,9 @@ message RunSandboxStart {
   // browser_profile is the session's browser profile, loaded before booted
   // and saved on a clean close when read_write (ADR-20261128180713 §2).
   RunSandboxBrowserProfile browser_profile = 31;
+  // recording records the session's browser (ADR-20261201081510 §1); vmmd
+  // uploads each closed segment through a browser_recording persist.
+  RunSandboxRecording recording = 32;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3984,11 +3987,38 @@ message RunSandboxBrowserProfile {
   int64 max_bytes = 5;
 }
 
+// A browser session's recording (ADR-20261201081510 §1): max_bytes is what
+// it may still store, 0 once it reached its plan's cap (the recorder then
+// keeps the action log only). A VM booted into a recording the session
+// already has continues it: first_segment numbers its next segment and
+// offset_ms continues its clock.
+message RunSandboxRecording {
+  int64 max_bytes = 1;
+  int32 first_segment = 2;
+  int64 offset_ms = 3;
+}
+
 message RunSandboxPersistRequested {
   string request_id = 1;
   // kind is what the persist writes: empty is a workspace, browser_profile
-  // a browser profile save (ADR-20261128180713 §2).
+  // a browser profile save (ADR-20261128180713 §2), browser_recording a
+  // recording segment (ADR-20261201081510 §4).
   string kind = 2;
+  // segment is the recording segment a browser_recording persist uploads.
+  RunSandboxRecordingSegment segment = 3;
+}
+
+// RunSandboxRecordingSegment is one closed recording segment: its number
+// (from 1), the milliseconds it covers since the recording started, its
+// frames, its size in the guest, and whether the recorder stopped taking
+// frames at the cap.
+message RunSandboxRecordingSegment {
+  int32 n = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  int32 frames = 4;
+  int64 bytes = 5;
+  bool truncated = 6;
 }
 
 // RunSandboxPersistGrant is agentd's answer: a snapshot reserved under

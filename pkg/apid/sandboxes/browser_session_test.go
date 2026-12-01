@@ -58,22 +58,22 @@ func TestAdmitBrowserSession(t *testing.T) {
 	f.h.PreviewDomain = previewDomain
 	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}
 	ctx := context.Background()
-	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call); p == nil || p.Code != api.CodeSandboxUnsupported {
+	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, false, call); p == nil || p.Code != api.CodeSandboxUnsupported {
 		t.Fatalf("with the switches off = %+v", p)
 	}
 	f.h.Browser, f.h.WebNetwork = true, true
 	for name, acct := range map[string]state.Account{"a plan without it": {ID: account, Plan: api.PlanFree}} {
-		if _, _, p := f.h.AdmitBrowserSession(ctx, acct, "https://example.com/", 4000, call); p == nil || p.Status >= 500 {
+		if _, _, p := f.h.AdmitBrowserSession(ctx, acct, "https://example.com/", 4000, false, call); p == nil || p.Status >= 500 {
 			t.Errorf("%s: admitted, or %+v", name, p)
 		}
 	}
-	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "http://10.0.0.1/", 4000, call); p == nil || p.Status >= 500 {
+	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "http://10.0.0.1/", 4000, false, call); p == nil || p.Status >= 500 {
 		t.Fatalf("a private host: %+v", p)
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
 	}
-	sb, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call)
+	sb, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, false, call)
 	a := f.store.admitted
 	idx := api.PlanPro.PlanIndex()
 	if p != nil || existing || !a.Browser || a.NetworkMode != api.SandboxNetworkWeb || len(a.Ports) != 0 || a.Task != nil ||
@@ -83,7 +83,7 @@ func TestAdmitBrowserSession(t *testing.T) {
 	if want := f.now.Add(time.Duration(api.SandboxBrowserLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {
 		t.Fatalf("expires at %v, want %v", a.ExpiresAt, want)
 	}
-	again, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call)
+	again, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, false, call)
 	if p != nil || !existing || again.ID != sb.ID || len(f.store.sessions) != 1 {
 		t.Fatalf("a retried open: %+v, %v, %+v, %d sessions", again, existing, p, len(f.store.sessions))
 	}
