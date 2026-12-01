@@ -2635,8 +2635,11 @@ type InstanceTelemetry struct {
 	// vmmd's InstanceStats.open_inbound_conns: the open flows a peer opened
 	// toward the instance. Absent on older nodes; zero is a real value.
 	OpenInboundConns *wrapperspb.Int64Value `protobuf:"bytes,27,opt,name=open_inbound_conns,json=openInboundConns,proto3" json:"open_inbound_conns,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
+	// so open_conns is not a real zero.
+	OpenConnsUnavailable bool `protobuf:"varint,28,opt,name=open_conns_unavailable,json=openConnsUnavailable,proto3" json:"open_conns_unavailable,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InstanceTelemetry) Reset() {
@@ -2856,6 +2859,13 @@ func (x *InstanceTelemetry) GetOpenInboundConns() *wrapperspb.Int64Value {
 		return x.OpenInboundConns
 	}
 	return nil
+}
+
+func (x *InstanceTelemetry) GetOpenConnsUnavailable() bool {
+	if x != nil {
+		return x.OpenConnsUnavailable
+	}
+	return false
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -11629,7 +11639,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x15NodeInstanceInventory\x12\x1a\n" +
 	"\bcomplete\x18\x01 \x01(\bR\bcomplete\x12!\n" +
 	"\finstance_ids\x18\x02 \x03(\tR\vinstanceIds\x12%\n" +
-	"\x0enode_signature\x18\x03 \x01(\fR\rnodeSignature\"\x91\x0e\n" +
+	"\x0enode_signature\x18\x03 \x01(\fR\rnodeSignature\"\xc7\x0e\n" +
 	"\x11InstanceTelemetry\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12B\n" +
@@ -11663,7 +11673,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x15quiet_paused_ns_total\x18\x18 \x01(\v2\x1b.google.protobuf.Int64ValueR\x12quietPausedNsTotal\x12*\n" +
 	"\x11idle_ladder_level\x18\x19 \x01(\x05R\x0fidleLadderLevel\x12G\n" +
 	"\x11internal_tx_bytes\x18\x1a \x01(\v2\x1b.google.protobuf.Int64ValueR\x0finternalTxBytes\x12I\n" +
-	"\x12open_inbound_conns\x18\x1b \x01(\v2\x1b.google.protobuf.Int64ValueR\x10openInboundConns\"\x13\n" +
+	"\x12open_inbound_conns\x18\x1b \x01(\v2\x1b.google.protobuf.Int64ValueR\x10openInboundConns\x124\n" +
+	"\x16open_conns_unavailable\x18\x1c \x01(\bR\x14openConnsUnavailable\"\x13\n" +
 	"\x11ReportCapacityAck\"q\n" +
 	"\x11EnsureWakeRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x18\n" +

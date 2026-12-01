@@ -8,6 +8,7 @@ export {
   type GregaleBrowserAction,
   type GregaleBrowserActionResult,
   type GregaleLiveView,
+  type GregaleFileLink,
   type GregaleSandboxSessionState,
   type GregaleSessionOptions,
   type GregaleWorkspaceSnapshot,

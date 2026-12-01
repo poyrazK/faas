@@ -19125,6 +19125,7 @@
       "created_at",
       "port",
       "sandbox_id",
+      "tcp_public_port",
       "visibility"
     ],
     "kind": "operational"

@@ -2064,6 +2064,10 @@ message InstanceStats {
   // connections (idle_inbound_flows_only_enabled). Absent on older nodes
   // and when the reader cannot split directions; zero is a real value.
   google.protobuf.Int64Value open_inbound_conns = 32;
+  // True when vmmd could not read conntrack for this sample: open_conns is
+  // then 0 but not a real zero, and open_inbound_conns is unset. False on
+  // older nodes, whose open_conns keeps its old meaning.
+  bool open_conns_unavailable = 33;
 }
 
 message HTTPAdmissionEnforcement {
