@@ -112,6 +112,9 @@ func (s *PgStore) AcceptCommitChange(ctx context.Context, account, source, event
 	if err := owner.lockAccount(account); err != nil {
 		return CommitReceipt{}, exclusiveSQLError(err)
 	}
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
+	}
 	var app, queue string
 	var enabled bool
 	err = tx.QueryRow(ctx, `SELECT app_id::text, enabled, COALESCE(queue_name, '') FROM commit_sources

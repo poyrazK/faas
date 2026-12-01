@@ -94,6 +94,14 @@ together and returns the original receipt for identical retries. Changed type
 or JSON content conflicts. Identity records currently have no expiry and survive
 operation/result retention; deleting the source/account deletes its identity history.
 
+For the Commit pilot, an account can retain up to 10,000 ordinary Commit
+receipts. New receipt payloads are limited to 64 KiB of PostgreSQL JSON text.
+These limits cover operation and publication sources. Postgres Changes has its
+own queue admission contract. Previously accepted events remain replayable at
+capacity. An oversized event is blocked with `payload_too_large`. At the count
+limit, new events stay pending until an operator resolves capacity. Set the
+pilot's event budget below 10,000 and agree on source retirement before enrollment.
+
 Delivery is at least once. Consumers must transactionally record event IDs
 alongside their business effects. Acceptance does not imply execution completion.
 New receipts carry `operation_id` and link to `/v1/operations/{operation_id}`.
@@ -145,6 +153,14 @@ fields must never confer identity.
 Integration tests cover the relay's database behavior and concurrent receipt
 creation. The process and native gates below additionally verify scheduler
 delivery and Firecracker execution in an isolated qualification environment.
+
+For each pilot revision, record passing strict Linux, sustained consumer load,
+and native KVM reports with the same source SHA. On the intended scheduler
+topology, verify connection with the deployed PostgreSQL CA, a DNS change to an
+approved address, a DNS change outside the approved prefixes, and recovery after
+a sustained source outage. Confirm that the outage and backlog alerts reach the
+pilot operator and clear after recovery. Record the source inventory, maximum
+event count and retirement plan in the pilot handoff.
 
 ## Revision qualification
 
@@ -217,6 +233,13 @@ The relay claims due sources from the shared platform database in poll-time
 order. Each scheduler runs up to four polls concurrently, with at most two
 customer connections per source, and closes each source pool after its poll.
 A source lease expires after 30 seconds so another scheduler can recover it.
+The relay evaluates the source owner's capability using the scheduler's applied
+platform flag snapshot. Postgres Changes sources use their own capability.
+Revoked sources are deferred before opening PostgreSQL. Admission rechecks the
+flag and poll lease before writing a receipt. Pause, resume and credential
+rotation invalidate earlier poll leases. After changing pilot access, wait for
+the relevant schedulers to apply the flag revision before verifying that
+polling has stopped.
 Connection and qualification failures add a per-source delay that starts at five
 seconds, doubles with each failed poll, and resets on recovery. The backoff
 ceiling is 55 to 60 seconds for retryable transport failures, temporary DNS

@@ -28,6 +28,12 @@ func AcceptCommitPublication(store state.Store, notify func(context.Context, str
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "commit_identity_conflict", "Event identity conflict", "event ID was already accepted with different type, schema version or data"))
 	case errors.Is(err, state.ErrEventSchemaRequired), errors.Is(err, state.ErrEventSchemaUnknown), errors.Is(err, state.ErrEventDataInvalid):
 		api.WriteProblem(w, api.ErrValidation("event does not satisfy the publisher's registered schema contract"))
+	case errors.Is(err, state.ErrCommitReceiptPayloadTooLarge):
+		api.WriteProblem(w, api.NewProblem(http.StatusRequestEntityTooLarge, "commit_payload_too_large", "Commit payload too large", "event data exceeds the Commit receipt payload limit"))
+	case errors.Is(err, state.ErrCommitReceiptCapacity):
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "commit_receipt_capacity", "Commit receipt capacity reached", "contact Gregale support before submitting more events"))
+	case errors.Is(err, state.ErrCommitSourcePaused):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "commit_source_paused", "Source unavailable", "commit source is not accepting new events"))
 	case errors.Is(err, state.ErrInvalidArgument), errors.Is(err, state.ErrNotFound):
 		api.WriteProblem(w, api.ErrValidation("publication source is paused or unavailable, or publication exceeds its contract"))
 	case err != nil:

@@ -14,7 +14,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-var ErrCommitQueueFull = errors.New("state: commit queue full")
+var (
+	ErrCommitQueueFull              = errors.New("state: commit queue full")
+	ErrCommitSourcePaused           = errors.New("state: commit source paused")
+	ErrCommitReceiptCapacity        = errors.New("state: commit receipt capacity reached")
+	ErrCommitReceiptPayloadTooLarge = errors.New("state: commit receipt payload too large")
+	// ErrCommitRelayInactive is retryable: a poll lost its lease or its permission.
+	ErrCommitRelayInactive = errors.New("state: commit relay no longer active")
+)
 
 type CommitSource struct {
 	Destination          string     `json:"destination"`
@@ -77,6 +84,34 @@ type CommitRelaySource struct {
 	pollDueAt          pgtype.Timestamptz
 }
 
+const (
+	commitReceiptAccountLimit = 10_000
+	commitReceiptPayloadLimit = 64 * 1024
+)
+
+// checkCommitReceiptCapacity runs under the Commit admission account lock,
+// after receipt replay. The account-leading history index bounds the scan,
+// and retained receipts remain available at capacity. Row changes use their
+// separate Postgres Changes contract and are excluded from this pilot budget.
+func checkCommitReceiptCapacity(ctx context.Context, tx pgx.Tx, account string, data json.RawMessage) error {
+	var payloadTooLarge, atCapacity bool
+	err := tx.QueryRow(ctx, `SELECT octet_length($2::jsonb::text) > $3, EXISTS (
+ SELECT 1 FROM commit_receipts r JOIN commit_sources s
+ ON s.account_id=r.account_id AND s.id=r.source_id
+ WHERE r.account_id=$1::uuid AND s.queue_name IS NULL OFFSET $4 LIMIT 1
+ )`, account, []byte(data), commitReceiptPayloadLimit, commitReceiptAccountLimit-1).Scan(&payloadTooLarge, &atCapacity)
+	switch {
+	case err != nil:
+		return err
+	case payloadTooLarge:
+		return ErrCommitReceiptPayloadTooLarge
+	case atCapacity:
+		return ErrCommitReceiptCapacity
+	default:
+		return nil
+	}
+}
+
 type CommitBlockedEvent struct {
 	EventID    string    `json:"event_id"`
 	Type       string    `json:"type"`
@@ -85,11 +120,50 @@ type CommitBlockedEvent struct {
 	ObservedAt time.Time `json:"observed_at"`
 }
 
+type commitRelayAdmissionKey struct{}
+
+type commitRelayAdmission struct {
+	source  CommitRelaySource
+	allowed func() bool
+}
+
+// WithCommitRelayAdmission carries the scheduler's poll lease and current capability
+// check into the acceptance transaction. Direct API calls have no poll lease.
+func WithCommitRelayAdmission(ctx context.Context, source CommitRelaySource, allowed func() bool) context.Context {
+	return context.WithValue(ctx, commitRelayAdmissionKey{}, commitRelayAdmission{source, allowed})
+}
+
+func checkCommitRelayAdmission(ctx context.Context, tx pgx.Tx, account, source string) error {
+	admission, ok := ctx.Value(commitRelayAdmissionKey{}).(commitRelayAdmission)
+	if !ok {
+		return nil
+	}
+	if admission.source.AccountID != account || admission.source.ID != source {
+		return ErrCommitRelayInactive
+	}
+	current, err := lockCurrentCommitRelaySource(ctx, tx, admission.source)
+	if err != nil {
+		return err
+	}
+	if !current || !admission.allowed() {
+		return ErrCommitRelayInactive
+	}
+	return nil
+}
+
+const currentCommitRelaySource = `SELECT true FROM commit_sources WHERE account_id=$1::uuid AND id=$2::uuid AND enabled
+ AND credential_revision=$3 AND relay_poll_token=$4::uuid AND relay_next_poll_at>clock_timestamp()`
+
+// CommitRelaySourceCurrent checks the lease before opening the source database.
+func (s *PgStore) CommitRelaySourceCurrent(ctx context.Context, src CommitRelaySource) (bool, error) {
+	var current bool
+	err := s.pool.QueryRow(ctx, "SELECT EXISTS ("+currentCommitRelaySource+")", src.AccountID, src.ID, src.CredentialRevision, src.PollToken).Scan(&current)
+	return current, err
+}
+
 func lockCurrentCommitRelaySource(ctx context.Context, tx pgx.Tx, src CommitRelaySource) (bool, error) {
 	var current bool
-	err := tx.QueryRow(ctx, `SELECT true FROM commit_sources WHERE account_id=$1::uuid AND id=$2::uuid AND enabled
- AND credential_revision=$3 AND relay_poll_token=$4::uuid AND relay_next_poll_at>clock_timestamp() FOR UPDATE`,
-		src.AccountID, src.ID, src.CredentialRevision, src.PollToken).Scan(&current)
+	err := tx.QueryRow(ctx, currentCommitRelaySource+" FOR UPDATE", src.AccountID, src.ID, src.CredentialRevision, src.PollToken).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -266,6 +340,15 @@ func (s *PgStore) DeferCommitRelaySource(ctx context.Context, src CommitRelaySou
 	return tag.RowsAffected() == 1, err
 }
 
+// HoldCommitRelaySource defers a source while its scheduler capability is off.
+func (s *PgStore) HoldCommitRelaySource(ctx context.Context, source CommitRelaySource) error {
+	_, err := s.pool.Exec(ctx, `UPDATE commit_sources SET relay_next_poll_at=statement_timestamp()+interval '30 seconds',
+ relay_poll_token=NULL WHERE account_id=$1::uuid AND id=$2::uuid AND enabled
+ AND credential_revision=$3 AND relay_poll_token=$4::uuid AND relay_next_poll_at>clock_timestamp()`,
+		source.AccountID, source.ID, source.CredentialRevision, source.PollToken)
+	return err
+}
+
 type CommitStore interface {
 	CreateCommitSource(context.Context, CommitSource) (CommitSource, error)
 	CommitSourceByID(context.Context, string, string) (CommitSource, error)
@@ -424,6 +507,9 @@ func (s *PgStore) AcceptCommitEvent(ctx context.Context, account, source, event,
 	if err := owner.lockAccount(account); err != nil {
 		return CommitReceipt{}, exclusiveSQLError(err)
 	}
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
+	}
 	var app string
 	var enabled bool
 	var tenantRequired bool
@@ -449,8 +535,14 @@ func (s *PgStore) AcceptCommitEvent(ctx context.Context, account, source, event,
 	}
 	// A changes source accepts only captured row changes, through
 	// AcceptCommitChange; its existing receipts stay recoverable above.
-	if changes || !enabled || tenantRequired || app != inv.AppID || account != inv.AccountID || maxPending < 1 {
+	if !enabled {
+		return CommitReceipt{}, ErrCommitSourcePaused
+	}
+	if changes || tenantRequired || app != inv.AppID || account != inv.AccountID || maxPending < 1 {
 		return CommitReceipt{}, ErrInvalidArgument
+	}
+	if err := checkCommitReceiptCapacity(ctx, tx, account, data); err != nil {
+		return CommitReceipt{}, err
 	}
 	var pending int
 	// Serializes queue admission among Commit sources targeting this application.

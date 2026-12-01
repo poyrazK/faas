@@ -86,6 +86,9 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	if _, err = q.LockExclusiveWorkAccount(ctx, tx, account); err != nil {
 		return CommitReceipt{}, mapErr(err)
 	}
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
+	}
 	src, err := q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
 	if err != nil {
 		return CommitReceipt{}, mapErr(err)
@@ -104,11 +107,17 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, err
 	}
-	if !src.Enabled || src.ContractVersion != 3 || src.AllowTenantSelection || src.OperationPolicy != "" || src.PlatformTenantRequired {
+	if !src.Enabled {
+		return CommitReceipt{}, ErrCommitSourcePaused
+	}
+	if src.ContractVersion != 3 || src.AllowTenantSelection || src.OperationPolicy != "" || src.PlatformTenantRequired {
 		return CommitReceipt{}, ErrInvalidArgument
 	}
 	if _, err = q.ExclusiveWorkAppScope(ctx, tx, sqlc.ExclusiveWorkAppScopeParams{AccountID: account, AppID: src.CAppID}); err != nil {
 		return CommitReceipt{}, mapErr(err)
+	}
+	if err := checkCommitReceiptCapacity(ctx, tx, account, event.Data); err != nil {
+		return CommitReceipt{}, err
 	}
 	// Normalize app and Commit UUIDs: textual UUID spelling must not change identity.
 	appUUID, err := uuid.Parse(src.CAppID)

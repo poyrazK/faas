@@ -181,7 +181,11 @@ func (s *server) acceptCommitEvent(w http.ResponseWriter, r *http.Request, acct 
 		writeExclusiveError(w, err)
 	case errors.Is(err, state.ErrPlatformTenantSuspended):
 		writeExclusiveError(w, err)
-	case errors.Is(err, state.ErrInvalidArgument) && !src.Enabled:
+	case errors.Is(err, state.ErrCommitReceiptPayloadTooLarge):
+		api.WriteProblem(w, api.NewProblem(http.StatusRequestEntityTooLarge, "commit_payload_too_large", "Commit payload too large", "event data exceeds the Commit receipt payload limit"))
+	case errors.Is(err, state.ErrCommitReceiptCapacity):
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "commit_receipt_capacity", "Commit receipt capacity reached", "contact Gregale support before submitting more events"))
+	case errors.Is(err, state.ErrCommitSourcePaused):
 		api.WriteProblem(w, api.NewProblem(409, "commit_source_paused", "Source unavailable", "commit source is not accepting new events"))
 	case errors.Is(err, state.ErrInvalidArgument), errors.Is(err, state.ErrNotFound):
 		api.WriteProblem(w, api.ErrValidation("routing must match the source contract and select an active customer linked to this application"))

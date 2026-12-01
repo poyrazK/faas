@@ -130,6 +130,9 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	if err := owner.lockAccount(account); err != nil {
 		return CommitReceipt{}, exclusiveSQLError(err)
 	}
+	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
+		return CommitReceipt{}, err
+	}
 	src, err := owner.q.CommitSourceForManagedAdmission(ctx, tx, sqlc.CommitSourceForManagedAdmissionParams{AccountID: account, SourceID: source})
 	if err != nil {
 		return CommitReceipt{}, exclusiveSQLError(err)
@@ -149,7 +152,10 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return CommitReceipt{}, fmt.Errorf("state: recover Commit operation receipt: %w", err)
 	}
-	if !src.Enabled || src.OperationPolicy == "" || (src.PlatformTenantRequired && !src.AllowTenantSelection) ||
+	if !src.Enabled {
+		return CommitReceipt{}, ErrCommitSourcePaused
+	}
+	if src.OperationPolicy == "" || (src.PlatformTenantRequired && !src.AllowTenantSelection) ||
 		inv.AccountID != account || inv.AppID != src.CAppID {
 		return CommitReceipt{}, ErrInvalidArgument
 	}
@@ -188,6 +194,9 @@ func (s *PgStore) AcceptCommitOperation(ctx context.Context, account, source, ev
 		if _, err := owner.q.CommitTenantAppScope(ctx, tx, sqlc.CommitTenantAppScopeParams{AccountID: account, AppID: src.CAppID, TenantID: tenantID}); err != nil {
 			return CommitReceipt{}, exclusiveSQLError(err)
 		}
+	}
+	if err := checkCommitReceiptCapacity(ctx, tx, account, data); err != nil {
+		return CommitReceipt{}, err
 	}
 	request, err := json.Marshal(api.InvokeRequest{Method: inv.Method, Path: inv.Path, Payload: inv.Payload, Headers: inv.Headers})
 	if err != nil {
