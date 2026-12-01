@@ -25,7 +25,7 @@ func nodeTraceBuild(m api.BuildManifest) bool {
 }
 
 // nodeTraceMaxScript bounds the trace script the helper reads; it is about
-// 340 KiB.
+// 870 KiB.
 const nodeTraceMaxScript = 4 << 20
 
 // writeNodeTraceScript writes the manifest's trace script beside the plan

@@ -143,7 +143,7 @@ type BuildManifest struct {
 	// FAAS_NODE_TRACE=0. StartCommand is the app's own start command ("" for
 	// the one Railpack plans) and ReleaseCommand the deployment's, as
 	// sharedruntime.CommandLine writes them. NodeTraceScript is the trace
-	// itself (nodetrace.Script, about 340 KiB), sent here so guest-init,
+	// itself (nodetrace.Script, about 870 KiB), sent here so guest-init,
 	// which every app layer holds, does not carry it. An older guest ignores
 	// all four.
 	NodeTrace       bool   `json:"node_trace,omitempty"`

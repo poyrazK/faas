@@ -113,7 +113,7 @@ run on the trimmed layer.
 ### Tracer delivery
 
 `@vercel/nft` and its dependencies are bundled with esbuild into one
-CommonJS file (`pkg/sharedruntime/nodetrace/trace.cjs`, about 340 KiB). The
+CommonJS file (`pkg/sharedruntime/nodetrace/trace.cjs`, about 870 KiB). The
 bundle is checked in with its pinned `package-lock.json`, and `make
 node-trace-bundle` rebuilds it; its first line records the SHA-256 of the
 lockfile and `trace.js`, which a Go test checks, so CI needs no Node.
