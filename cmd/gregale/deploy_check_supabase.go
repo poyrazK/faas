@@ -48,21 +48,16 @@ func cmdDeployCheckSupabase(args []string) int {
 		if jsonOutput {
 			return jsonOut(writeJSON(report))
 		}
-		fmt.Fprintf(osStdout, "Verified %s: anonymous access denied; user A and user B each saw only their own fixture row.\n", report.PreviewHost)
+		_, _ = fmt.Fprintf(osStdout, "Verified %s: anonymous access denied; user A and user B each saw only their own fixture row.\n", report.PreviewHost)
 		return 0
 	}
 	if *stagingRef != "" {
 		return printErr("Invalid verification input", errors.New("--staging-ref requires --preview-url"))
 	}
-	info, err := os.Stat(*path)
+	info, err := os.Lstat(*path)
 	if err != nil || !info.IsDir() {
 		return printErr("Cannot inspect Supabase source", errors.New("select a readable local directory"))
 	}
-	root, err := os.Open(*path)
-	if err != nil {
-		return printErr("Cannot inspect Supabase source", errors.New("select a readable local directory"))
-	}
-	_ = root.Close()
 	findings := preflight.InspectSupabase(os.DirFS(*path))
 	if findings == nil {
 		findings = []api.PreflightFinding{}
@@ -77,13 +72,13 @@ func cmdDeployCheckSupabase(args []string) int {
 		return jsonOut(writeJSON(report))
 	}
 	if len(findings) == 0 {
-		fmt.Fprintln(osStdout, "No Supabase signals found in the scanned source. Environment and runtime configuration were not checked.")
+		_, _ = fmt.Fprintln(osStdout, "No Supabase signals found in the scanned source. Environment and runtime configuration were not checked.")
 		return 0
 	}
-	fmt.Fprintln(osStdout, "Supabase connection plan (source only)")
+	_, _ = fmt.Fprintln(osStdout, "Supabase connection plan (source only)")
 	for _, finding := range findings {
-		fmt.Fprintf(osStdout, "  %s: %s\n", finding.Title, finding.Remedy)
+		_, _ = fmt.Fprintf(osStdout, "  %s: %s\n", finding.Title, finding.Remedy)
 	}
-	fmt.Fprintln(osStdout, report.NextStep)
+	_, _ = fmt.Fprintln(osStdout, report.NextStep)
 	return 0
 }

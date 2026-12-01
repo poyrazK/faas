@@ -71,7 +71,7 @@ func checkSupabasePreview(ctx context.Context, client *http.Client, input supaba
 		if err != nil {
 			return errors.New("preview request did not complete")
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if token == "" {
 			if resp.StatusCode != http.StatusUnauthorized {
 				return fmt.Errorf("expected anonymous request to return 401, got %d", resp.StatusCode)

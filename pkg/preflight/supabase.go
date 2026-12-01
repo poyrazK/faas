@@ -49,7 +49,7 @@ func scanSupabase(fsys fs.FS) []supabaseSignal {
 	var visits, reads int
 	_ = fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		visits++
 		if visits > supabaseScanMaxEntries || reads >= supabaseScanMaxReads {
@@ -82,8 +82,7 @@ func scanSupabase(fsys fs.FS) []supabaseSignal {
 		default:
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil || info.Size() > supabaseScanMaxBytes {
+		if !supabaseSourceWithinLimit(d) {
 			return nil
 		}
 		if isSupabasePath(name, "config.toml") {
@@ -95,14 +94,9 @@ func scanSupabase(fsys fs.FS) []supabaseSignal {
 				add("sdk", name)
 			}
 		}
-		f, err := fsys.Open(name)
-		if err != nil {
-			return nil
-		}
 		reads++
-		body, err := io.ReadAll(io.LimitReader(f, supabaseScanMaxBytes+1))
-		_ = f.Close()
-		if err != nil || len(body) > supabaseScanMaxBytes {
+		body, readable := readSupabaseSource(fsys, name)
+		if !readable {
 			return nil
 		}
 		for _, check := range supabaseChecks {
@@ -123,6 +117,21 @@ func scanSupabase(fsys fs.FS) []supabaseSignal {
 		}
 	}
 	return signals
+}
+
+func supabaseSourceWithinLimit(d fs.DirEntry) bool {
+	info, err := d.Info()
+	return err == nil && info.Size() <= supabaseScanMaxBytes
+}
+
+func readSupabaseSource(fsys fs.FS, name string) ([]byte, bool) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	body, err := io.ReadAll(io.LimitReader(f, supabaseScanMaxBytes+1))
+	return body, err == nil && len(body) <= supabaseScanMaxBytes
 }
 
 func isSupabasePath(name, part string) bool {
