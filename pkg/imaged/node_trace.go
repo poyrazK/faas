@@ -174,6 +174,8 @@ func (h *Handler) toolchainNodeTrace(ctx context.Context, archivePath string, st
 	}
 	trace, ok := nodeTraceFor(list, commands)
 	if !ok {
+		h.log.Info("imaged: dependency trace not applied; keeping every layer", "list_bytes", len(list),
+			"commands", commands, "traced", nodeTraceCommandsIn(list))
 		return sharedRuntimeLayers{}, false
 	}
 	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)

@@ -160,6 +160,24 @@ func TestNodeTraceRealAppsMetal(t *testing.T) {
 			body, _, status := doGetWithHostCapturingWakeID(t, h.HTTPClient(), h.GatewayURL+"/", app.slug+".apps.test.example", 3*time.Minute)
 			t.Logf("%s traced: runtime_base=%q app layer=%d MB (fits %s); GET / = %d %q", name, traced.RuntimeBase,
 				traced.RootfsBytes>>20, smallestPlanFor(traced.RootfsBytes), status, tailString(string(body), 200))
+			for _, line := range strings.Split(deploymentBuildLog(t, pool, traced.ID), "\n") {
+				if strings.Contains(line, "dependency trace") || strings.Contains(line, "shared runtime:") {
+					t.Logf("%s build log: %s", name, line)
+				}
+			}
+			if status != 200 {
+				rows, err := pool.Query(t.Context(), `select message from (select message, occurred_at from log_events
+					where app_id = $1 and source in ('runtime', 'deploy') order by occurred_at desc limit 40) l order by occurred_at`, app.appID)
+				if err == nil {
+					for rows.Next() {
+						var msg string
+						if rows.Scan(&msg) == nil {
+							t.Logf("%s app log: %s", name, tailString(msg, 400))
+						}
+					}
+					rows.Close()
+				}
+			}
 
 			full := app.deploy(t, realAppSource(t, root, map[string]string{"gregale.yaml": string(yaml) + "\ntrace_dependencies: false\n"}),
 				fmt.Sprintf("dddddddd-0000-4000-8000-%012d", 2*i+1), sharedBaseStallWindow, sharedBaseCeiling)
