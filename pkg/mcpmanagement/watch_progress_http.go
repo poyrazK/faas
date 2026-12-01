@@ -88,5 +88,8 @@ func managementToolTimeout(name string, fallback time.Duration) time.Duration {
 	case "gregale_auth_setup":
 		return authSetupTimeout
 	}
+	if sandboxForegroundTools[name] && fallback < sandboxToolTimeout {
+		return sandboxToolTimeout
+	}
 	return fallback
 }
