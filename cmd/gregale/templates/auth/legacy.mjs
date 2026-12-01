@@ -168,6 +168,8 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
   // must be the one imported. Auth0 names a linked account by its primary
   // user (primary_id), whichever of its identities signed in.
   if (!user.email || !user.legacy_id?.startsWith('auth0|')) return null
+  // A user of another database connection is not asked about in this one.
+  if (user.connection && user.connection !== config.connection) return null
   const response = await fetchImpl(`https://${config.domain}/oauth/token`, {
     method: 'POST', redirect: 'error', signal,
     // Auth0 attributes the attempt to the user's address when the
@@ -208,7 +210,7 @@ export async function legacyUser(pool, subject) {
   if (kind !== 'email' && kind !== 'phone') return null
   const { rows } = await pool.query(`SELECT u.id, u.email, u.email_confirmed_at IS NOT NULL AS email_confirmed,
       u.raw_app_meta_data->>'legacy_provider' AS provider, coalesce(u.raw_app_meta_data->>'legacy_password_id', u.raw_app_meta_data->>'legacy_id') AS legacy_id,
-      u.raw_app_meta_data->>'legacy_id' AS primary_id, l.hasher, l.digest
+      u.raw_app_meta_data->>'legacy_id' AS primary_id, u.raw_app_meta_data->>'legacy_connection' AS connection, l.hasher, l.digest
     FROM auth.users u JOIN gregale_auth.legacy_passwords l ON l.user_id = u.id AND l.placeholder = coalesce(u.encrypted_password, '')
     WHERE CASE WHEN $1 = 'email' THEN lower(u.email) = $2 ELSE u.phone = $2 END
       AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false
@@ -267,7 +269,6 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
     const entry = remoteFailures.get(id) ?? { count: 0, since: now().getTime() }
     remoteFailures.delete(id)
     if (entry.count + by <= 0) return
-    if (remoteFailures.size >= limits.legacyRemoteTracked) remoteFailures.delete(remoteFailures.keys().next().value)
     remoteFailures.set(id, { since: entry.since, count: entry.count + by })
   }
   // Most apps never imported anyone: "no legacy rows" is kept for
@@ -291,9 +292,18 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
     if (!await turn(from)) return busy()
     try { return await verifyLegacyPassword(hasher, digest, password) } finally { done(from) }
   }
+  // A full table forgets only expired counts; a count still in its window
+  // is never dropped to make room (that would lift a user's block), so a
+  // new user waits ({ busy }) until one expires.
+  const roomFor = id => {
+    if (remoteFailures.has(id) || remoteFailures.size < limits.legacyRemoteTracked) return true
+    const oldest = now().getTime() - limits.attemptWindowSeconds * 1000
+    for (const [key, entry] of remoteFailures) if (entry.since <= oldest) remoteFailures.delete(key)
+    return remoteFailures.size < limits.legacyRemoteTracked
+  }
   const checkRemote = async (user, password, address) => {
     if (remoteBlocked(user.id)) return false
-    if (remoteChecking >= limits.legacyRemoteConcurrent) return busy()
+    if (remoteChecking >= limits.legacyRemoteConcurrent || !roomFor(user.id)) return busy()
     remoteChecking++
     remoteCount(user.id, 1)
     let matched = null

@@ -18722,8 +18722,16 @@ const (
 	AuthImportIdentitiesMax = 10
 	AuthOrgImportMembersMax = ProductControlTeamMaxMembers
 	// AuthOrgImportRoleMaxChars bounds a member's role name in an imported
-	// organization (roles the app defines are at most 32).
+	// organization; AuthRoleNameMaxChars bounds the roles an Auth app defines
+	// (gregale_auth.roles), which an imported role is cut to.
 	AuthOrgImportRoleMaxChars = 64
+	AuthRoleNameMaxChars      = 32
+	// An imported user's authenticator secret is base32 of
+	// AuthImportTOTPSecretMinChars..MaxChars; a social identity's provider
+	// id is at most AuthImportProviderIDMaxChars.
+	AuthImportTOTPSecretMinChars = 16
+	AuthImportTOTPSecretMaxChars = 128
+	AuthImportProviderIDMaxChars = 255
 	// AuthMaxSigningKeys bounds an Auth app's ES256 keys: the signer, a
 	// standby key and previous keys whose tokens have not yet expired.
 	AuthMaxSigningKeys = 4

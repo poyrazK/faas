@@ -1769,7 +1769,9 @@ gregale auth legacy off shop-auth
 - **Cognito.** Allow `ALLOW_USER_PASSWORD_AUTH` for the app client.
 - **Auth0.** Allow the Password grant for the application, and turn on
   "Trust Token Endpoint IP Header", so Auth0's attack protection sees the
-  user's address rather than the Auth app's.
+  user's address rather than the Auth app's. Only users of the database
+  connection you name are checked; users of another connection reset their
+  password.
 - **The cutoff.** It is at most a year ahead. After it, users who never
   signed in reset their password.
 - **Password policy.** A password your app's policy refuses is not stored,

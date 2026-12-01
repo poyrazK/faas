@@ -110,6 +110,10 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   assert.equal(await verifyRemote(auth0, { email: 'ann@example.com', legacy_id: 'google-oauth2|1' }, password, '203.0.113.7', fake.fetch), null)
   assert.equal(await verifyRemote(cognito, { legacy_id: null }, password, '203.0.113.7', fake.fetch), null)
   assert.equal(fake.calls.length, 0)
+  // A user of another database connection is not asked about in this one.
+  fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('auth0|1') } })
+  assert.equal(await verifyRemote(auth0, { ...ann, connection: 'LegacyDB' }, password, '203.0.113.7', fake.fetch), null)
+  assert.equal(await verifyRemote(auth0, { ...ann, connection: 'db' }, password, '203.0.113.7', fake.fetch), true)
   // A database account linked under a social primary: Auth0 names the
   // primary user, whichever identity signed in.
   const linked = { email: 'ann@example.com', legacy_id: 'auth0|abc', primary_id: 'google-oauth2|123' }
@@ -361,6 +365,32 @@ test('a link emailed but not marked is still reported sent', async () => {
   const emails = { api: 'https://shop-auth.gregale.app/auth/v1', app: 'Shop', mailer: { send: async () => {} } }
   const result = await legacyResets({ pool, admin, emails, templates: async () => ({}) }, {})
   assert.deepEqual([result.sent, result.failed], [1, []])
+})
+
+test('a full table of remote failures never forgets a count inside its window', async () => {
+  const config = { provider: 'auth0', until: new Date('2027-01-31T00:00:00Z'), domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
+  const pool = { query: async (sql, args) => {
+    if (!sql.startsWith('SELECT')) return { rows: [] }
+    if (!sql.includes('lower(u.email)')) return { rows: [{}] }
+    const n = args[1].split('@')[0]
+    return { rows: [{ id: `00000000-0000-4000-8000-${n.padStart(12, '0')}`, email: args[1], email_confirmed: true, provider: 'auth0', legacy_id: `auth0|${n}`, hasher: null, digest: null }] }
+  } }
+  let sent = 0
+  const fetch = async () => { sent++; return { status: 403, json: async () => ({ error: 'invalid_grant' }) } }
+  let at = new Date('2027-01-01T00:00:00Z')
+  const legacy = createLegacySignIn({ pool, admin: fakeAdmin().admin, config, fetch, now: () => at })
+  // User 0 is blocked; then the table fills with one failure each.
+  for (let i = 0; i < limits.legacyRemoteFailures; i++) await legacy.check('email:0@example.com', 'wrong', '203.0.113.7')
+  for (let i = 1; i < limits.legacyRemoteTracked; i++) await legacy.check(`email:${i}@example.com`, 'wrong', '203.0.113.7')
+  // A new user waits rather than lift user 0's block.
+  assert.deepEqual(await legacy.check(`email:${limits.legacyRemoteTracked}@example.com`, 'wrong', '203.0.113.7'), { busy: true })
+  const before = sent
+  assert.equal(await legacy.check('email:0@example.com', 'wrong', '203.0.113.7'), null)
+  assert.equal(sent, before)
+  // Once the window has passed the expired counts make room.
+  at = new Date(at.getTime() + limits.attemptWindowSeconds * 1000)
+  assert.equal(await legacy.check(`email:${limits.legacyRemoteTracked}@example.com`, 'wrong', '203.0.113.7'), null)
+  assert.equal(sent, before + 1)
 })
 
 test('a reset email carries the one-time code for templates that show it', async () => {

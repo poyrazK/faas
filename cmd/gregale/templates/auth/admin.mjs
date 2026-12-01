@@ -287,7 +287,7 @@ export function importExtras(record) {
   if (record.totp_secret !== undefined) {
     if (typeof record.totp_secret !== 'string') throw new HTTPError(400, 'invalid_totp_secret')
     totp = record.totp_secret.replaceAll(' ', '').toUpperCase().replace(/=+$/, '')
-    if (!/^[A-Z2-7]{16,128}$/.test(totp)) throw new HTTPError(400, 'invalid_totp_secret')
+    if (!new RegExp(`^[A-Z2-7]{${limits.importTOTPMinChars},${limits.importTOTPMaxChars}}$`).test(totp)) throw new HTTPError(400, 'invalid_totp_secret')
   }
   const identities = record.identities ?? []
   if (!Array.isArray(identities) || identities.length > limits.importIdentities) throw new HTTPError(400, 'invalid_identities')
@@ -295,7 +295,7 @@ export function importExtras(record) {
   for (const identity of identities) {
     if (!identity || typeof identity !== 'object' || Object.keys(identity).some(k => !['provider', 'provider_id', 'email'].includes(k))) throw new HTTPError(400, 'invalid_identities')
     if (!importIdentityProviders.includes(identity.provider)) throw new HTTPError(400, 'unsupported_identity_provider')
-    if (typeof identity.provider_id !== 'string' || !/^[A-Za-z0-9._:@|-]{1,255}$/.test(identity.provider_id)) throw new HTTPError(400, 'invalid_identities')
+    if (typeof identity.provider_id !== 'string' || !new RegExp(`^[A-Za-z0-9._:@|-]{1,${limits.importProviderIDChars}}$`).test(identity.provider_id)) throw new HTTPError(400, 'invalid_identities')
     if (identity.email !== undefined && (typeof identity.email !== 'string' || identity.email.length > 320 || !/^[^\s@]+@[^\s@]+$/.test(identity.email))) throw new HTTPError(400, 'invalid_identities')
     const key = `${identity.provider}:${identity.provider_id}`
     if (seen.has(key)) throw new HTTPError(400, 'invalid_identities')

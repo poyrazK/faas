@@ -5,8 +5,10 @@
 -- the user sets a password any way, the row is inert. A digest in a format
 -- GoTrue cannot verify (Clerk's or Django's PBKDF2, salted SHA, scrypt) is
 -- kept with it until the first sign-in: the front checks the password
--- against it, sets the password through GoTrue (stored as bcrypt) and deletes
--- the row. Without a digest the old provider is asked instead.
+-- against it, sets the password through GoTrue (stored as bcrypt) and clears
+-- the digest. The row stays, inert: a re-run of the import reads it as the
+-- record that the user was imported whole (admin.mjs refusalCode), so it
+-- must not be deleted. Without a digest the old provider is asked instead.
 -- reset_sent_at records the reset link send-resets mailed, so a re-run
 -- reaches only the users left. Rows go with their user. Only the auth owner
 -- reads or writes the table.

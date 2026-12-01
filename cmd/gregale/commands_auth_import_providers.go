@@ -147,12 +147,16 @@ func (u *authImportUser) convert() authImportConverted {
 	if len(u.identities) > 0 {
 		record["identities"] = u.identities
 	}
-	raw, err := json.Marshal(record)
-	if err != nil {
+	// Unescaped, like the Auth app's JSON.stringify: an escaped & < > is six
+	// bytes, which would fail the metadata size check the app passes.
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(record); err != nil {
 		out.Skip = "invalid_record"
 		return out
 	}
-	out.Record = raw
+	out.Record = bytes.TrimRight(buf.Bytes(), "\n")
 	out.Map = authImportMapRow{Provider: u.provider, LegacyID: u.legacyID, ID: u.id, Email: u.email, Phone: u.phone}
 	return out
 }
@@ -183,8 +187,8 @@ func (u *authImportUser) addIdentity(provider, providerID, email string) {
 // identity may name, as the Auth app accepts them (admin.mjs).
 var (
 	authImportIdentityProviders = []string{"apple", "discord", "facebook", "github", "gitlab", "google"}
-	authImportProviderID        = regexp.MustCompile(`^[A-Za-z0-9._:@|-]{1,255}$`)
-	authImportTOTPSecret        = regexp.MustCompile(`^[A-Z2-7]{16,128}$`)
+	authImportProviderID        = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9._:@|-]{1,%d}$`, api.AuthImportProviderIDMaxChars))
+	authImportTOTPSecret        = regexp.MustCompile(fmt.Sprintf(`^[A-Z2-7]{%d,%d}$`, api.AuthImportTOTPSecretMinChars, api.AuthImportTOTPSecretMaxChars))
 	// auth0SocialProviders and cognitoSocialProviders name GoTrue's
 	// provider for each of theirs whose user id is the provider's own.
 	auth0SocialProviders   = map[string]string{"google-oauth2": "google", "github": "github", "apple": "apple", "facebook": "facebook"}
@@ -232,8 +236,9 @@ type auth0ExportUser struct {
 	UserMetadata  map[string]any `json:"user_metadata"`
 	AppMetadata   map[string]any `json:"app_metadata"`
 	Identities    []struct {
-		Provider string          `json:"provider"`
-		UserID   json.RawMessage `json:"user_id"`
+		Provider   string          `json:"provider"`
+		Connection string          `json:"connection"`
+		UserID     json.RawMessage `json:"user_id"`
 	} `json:"identities"`
 }
 
@@ -266,14 +271,17 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		// The user's database (password) account: the primary one, or one
 		// linked to a social primary. Its hash and its remote check go by
 		// that id, kept as legacy_password_id when it is not the primary.
-		database := ""
+		database, connection := "", ""
 		if strings.HasPrefix(row.UserID, "auth0|") {
 			database = row.UserID
 		}
 		for _, identity := range row.Identities {
-			if id, ok := auth0IdentityID(identity.UserID); ok && identity.Provider == "auth0" && database == "" {
-				database = "auth0|" + id
+			id, ok := auth0IdentityID(identity.UserID)
+			if !ok || identity.Provider != "auth0" || (database != "" && "auth0|"+id != database) {
+				continue
 			}
+			database, connection = "auth0|"+id, identity.Connection
+			break
 		}
 		u.passwordAtProvider = database != ""
 		for key, value := range row.UserMetadata {
@@ -289,8 +297,14 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		}
 		// Set after the export's app_metadata, which may hold a stale one.
 		delete(u.appMeta, "legacy_password_id")
+		delete(u.appMeta, "legacy_connection")
 		if database != "" && database != row.UserID {
 			u.appMeta["legacy_password_id"] = database
+		}
+		// The remote check asks one connection; a user of another is not
+		// checked there.
+		if database != "" && connection != "" {
+			u.appMeta["legacy_connection"] = connection
 		}
 		// The email fallback is for database users only: a social user with
 		// the same email is another Auth0 account and must not get its hash.

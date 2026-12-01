@@ -290,8 +290,8 @@ var (
 func authImportRole(role string) string {
 	role = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(role)), "org:")
 	role = strings.Trim(authImportRoleUnsafe.ReplaceAllString(role, "_"), "_-")
-	if len(role) > 32 {
-		role = role[:32]
+	if len(role) > api.AuthRoleNameMaxChars {
+		role = role[:api.AuthRoleNameMaxChars]
 	}
 	if role == "" || role[0] < 'a' || role[0] > 'z' {
 		return "member"

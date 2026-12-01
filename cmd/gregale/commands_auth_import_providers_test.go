@@ -362,7 +362,8 @@ func TestAuthImportSplitsUserBatchesUnderTheBodyLimit(t *testing.T) {
 	// 100 users of ~12 KB metadata each: one count-sized batch is ~1.2 MB.
 	var lines []string
 	for i := range api.AuthImportBatch {
-		lines = append(lines, fmt.Sprintf(`{"user_id":"auth0|%d","email":"u%d@example.test","user_metadata":{"notes":%q}}`, i, i, strings.Repeat("x", 12000)))
+		// & < > would grow sixfold if escaped on the way out.
+		lines = append(lines, fmt.Sprintf(`{"user_id":"auth0|%d","email":"u%d@example.test","user_metadata":{"notes":%q}}`, i, i, strings.Repeat("&<>", 4000)))
 	}
 	path := writeImportFile(t, "auth0.ndjson", strings.Join(lines, "\n"))
 	out := captureAuthStdout(t)
@@ -432,7 +433,7 @@ func TestAuthImportFromAuth0UsesALinkedDatabaseAccount(t *testing.T) {
 	path := writeImportFile(t, "auth0.ndjson", strings.Join([]string{
 		`{"user_id":"google-oauth2|123","email":"g@example.test","email_verified":true,"identities":[{"provider":"google-oauth2","user_id":"123"},{"provider":"auth0","user_id":"abc"}]}`,
 		// A stale legacy_password_id in the export's app_metadata loses.
-		`{"user_id":"google-oauth2|456","email":"h@example.test","app_metadata":{"legacy_password_id":"auth0|stale"},"identities":[{"provider":"google-oauth2","user_id":"456"},{"provider":"auth0","user_id":"def"}]}`,
+		`{"user_id":"google-oauth2|456","email":"h@example.test","app_metadata":{"legacy_password_id":"auth0|stale"},"identities":[{"provider":"google-oauth2","user_id":"456"},{"provider":"auth0","connection":"LegacyDB","user_id":"def"}]}`,
 	}, "\n"))
 	hashes := writeImportFile(t, "hashes.ndjson", `{"_id":{"$oid":"abc"},"email":"other@example.test","passwordHash":"`+testBcrypt+`"}`)
 	out := captureAuthStdout(t)
@@ -443,8 +444,11 @@ func TestAuthImportFromAuth0UsesALinkedDatabaseAccount(t *testing.T) {
 	if first["password_hash"] != testBcrypt || first["app_metadata"].(map[string]any)["legacy_password_id"] != "auth0|abc" || first["id"] != importID("auth0", "google-oauth2|123") {
 		t.Fatalf("first = %v", first)
 	}
-	if second["password_at_provider"] != true || second["app_metadata"].(map[string]any)["legacy_password_id"] != "auth0|def" {
+	if second["password_at_provider"] != true || second["app_metadata"].(map[string]any)["legacy_password_id"] != "auth0|def" || second["app_metadata"].(map[string]any)["legacy_connection"] != "LegacyDB" {
 		t.Fatalf("second = %v", second)
+	}
+	if !strings.Contains(out.String(), "1 users whose password stays with auth0") {
+		t.Fatalf("output:\n%s", out.String())
 	}
 }
 

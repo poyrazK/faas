@@ -303,6 +303,7 @@ type authImportResult struct {
 	Failed       *authImportBatchFail `json:"failed,omitempty"`
 	Provider     string               `json:"provider,omitempty"`
 	WithPassword *int                 `json:"with_password,omitempty"`
+	AtProvider   *int                 `json:"password_at_provider,omitempty"`
 	Dropped      []authImportDropped  `json:"dropped,omitempty"`
 	MapFile      string               `json:"map_file,omitempty"`
 	converted    []authImportConverted
@@ -386,7 +387,7 @@ func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportRes
 		return nil, result, err
 	}
 	records := make([]json.RawMessage, len(converted))
-	withPassword := 0
+	withPassword, atProvider := 0, 0
 	for i, c := range converted {
 		records[i] = c.Record
 		result.Dropped = append(result.Dropped, c.Dropped...)
@@ -394,9 +395,11 @@ func loadAuthImport(file, from, hashes string) ([]json.RawMessage, authImportRes
 			result.Skipped = append(result.Skipped, authImportSkipped{Record: i + 1, Code: c.Skip})
 		} else if authImportHasPassword(c.Record) {
 			withPassword++
+		} else if authImportAtProvider(c.Record) {
+			atProvider++
 		}
 	}
-	result.Records, result.WithPassword, result.converted = len(records), &withPassword, converted
+	result.Records, result.WithPassword, result.AtProvider, result.converted = len(records), &withPassword, &atProvider, converted
 	return records, result, nil
 }
 
@@ -496,11 +499,15 @@ func authAdminCall(method, origin, key, path string, body, out any) error {
 func authAdminDo(method, origin, key, path string, body any) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
+		// Unescaped, so a batch is as large as authImportUserBatches counted
+		// (json.Marshal would turn <, > and & into six bytes each).
+		var payload bytes.Buffer
+		encoder := json.NewEncoder(&payload)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(body); err != nil {
 			return 0, nil, err
 		}
-		reader = bytes.NewReader(payload)
+		reader = bytes.NewReader(payload.Bytes())
 	}
 	request, err := http.NewRequest(method, origin+path, reader)
 	if err != nil {
@@ -594,6 +601,9 @@ func renderAuthImport(result authImportResult) int {
 func renderAuthImportConversion(result authImportResult) {
 	if result.WithPassword != nil {
 		_, _ = fmt.Fprintf(osStdout, "  %d users with a password from %s\n", *result.WithPassword, result.Provider)
+	}
+	if result.AtProvider != nil && *result.AtProvider > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  %d users whose password stays with %s: they sign in with it once `gregale auth legacy set` is on\n", *result.AtProvider, result.Provider)
 	}
 	var codes []string
 	records := map[string][]int{}
@@ -775,6 +785,15 @@ func authImportHasPassword(raw json.RawMessage) bool {
 	_, hash := record["password_hash"]
 	_, legacy := record["legacy_password"]
 	return hash || legacy
+}
+
+// authImportAtProvider reports a record whose password stays with the old
+// provider (checked there once `gregale auth legacy set` is on).
+func authImportAtProvider(raw json.RawMessage) bool {
+	var record struct {
+		PasswordAtProvider bool `json:"password_at_provider"`
+	}
+	return json.Unmarshal(raw, &record) == nil && record.PasswordAtProvider
 }
 
 // validateAuthImportExtras mirrors the Auth app's checks of an
