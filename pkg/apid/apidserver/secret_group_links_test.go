@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -33,12 +34,19 @@ func TestPersonalSecretGroupLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient := identity.Recipient()
 	for _, name := range []string{"shared", "other"} {
 		if rec := e.Do(t, http.MethodPost, "/v1/secret-groups", api.CreateSecretGroupRequest{Name: name}, nil); rec.Code != http.StatusCreated {
 			t.Fatalf("create %s = %d %s", name, rec.Code, rec.Body)
 		}
-		if rec := e.Do(t, http.MethodPut, "/v1/secret-groups/"+name+"/values/API_TOKEN", api.SetSecretGroupValueRequest{Value: name}, nil); rec.Code != http.StatusOK {
-			t.Fatalf("set %s = %d %s", name, rec.Code, rec.Body)
+		// Values are seeded in the store: Setup configures no sealing key.
+		if _, err := store.SetSecretGroupValue(ctx, name, state.SecretGroupValue{AccountID: acct.ID, Key: "API_TOKEN",
+			Ciphertext: []byte("sealed-" + name), Kid: recipient.String(), ValueHash: name}, 10); err != nil {
+			t.Fatal(err)
 		}
 	}
 	base := "/v1/secret-groups/shared/links"

@@ -1263,6 +1263,7 @@ from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
+from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
@@ -6860,6 +6861,9 @@ from .secret_file import SecretFile
 from .secret_finding import SecretFinding
 from .secret_finding_severity import SecretFindingSeverity
 from .secret_group import SecretGroup
+from .secret_group_link import SecretGroupLink
+from .secret_group_link_target import SecretGroupLinkTarget
+from .secret_group_links_response import SecretGroupLinksResponse
 from .secret_group_response import SecretGroupResponse
 from .secret_group_value import SecretGroupValue
 from .secret_group_value_response import SecretGroupValueResponse
@@ -9060,6 +9064,7 @@ __all__ = (
     "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
+    "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
@@ -14366,6 +14371,9 @@ __all__ = (
     "SecretFinding",
     "SecretFindingSeverity",
     "SecretGroup",
+    "SecretGroupLink",
+    "SecretGroupLinksResponse",
+    "SecretGroupLinkTarget",
     "SecretGroupResponse",
     "SecretGroupsResponse",
     "SecretGroupValue",

@@ -680,6 +680,7 @@ export type { CreateReleaseGateRequest } from './models/CreateReleaseGateRequest
 export type { CreateRouteSplitRequest } from './models/CreateRouteSplitRequest.js';
 export type { CreateScenarioObjectsRequest } from './models/CreateScenarioObjectsRequest.js';
 export type { CreateScenarioPostgresRequest } from './models/CreateScenarioPostgresRequest.js';
+export type { CreateSecretGroupLinkRequest } from './models/CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './models/CreateSecretGroupRequest.js';
 export type { CreateSLORequest } from './models/CreateSLORequest.js';
 export type { CreateStatementInvoiceRequest } from './models/CreateStatementInvoiceRequest.js';
@@ -3680,6 +3681,8 @@ export type { SecretEntryStatusRequest } from './models/SecretEntryStatusRequest
 export type { SecretFile } from './models/SecretFile.js';
 export type { SecretFinding } from './models/SecretFinding.js';
 export type { SecretGroup } from './models/SecretGroup.js';
+export type { SecretGroupLink } from './models/SecretGroupLink.js';
+export type { SecretGroupLinksResponse } from './models/SecretGroupLinksResponse.js';
 export type { SecretGroupResponse } from './models/SecretGroupResponse.js';
 export type { SecretGroupsResponse } from './models/SecretGroupsResponse.js';
 export type { SecretGroupValue } from './models/SecretGroupValue.js';
