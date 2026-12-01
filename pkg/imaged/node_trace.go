@@ -34,6 +34,16 @@ func nodeTraceFor(list []byte, commands []string) (sharedruntime.NodeTrace, bool
 	return trace, true
 }
 
+// nodeTraceCommandsIn returns the commands a list says it traced, for a log
+// line that explains why it did not apply.
+func nodeTraceCommandsIn(list []byte) []string {
+	trace, err := sharedruntime.ParseNodeTrace(list)
+	if err != nil {
+		return nil
+	}
+	return trace.Commands
+}
+
 // nodeTraceEntry returns whether a layer entry stays: what the list keeps,
 // and inside node_modules also every symlink (pnpm's package links, which
 // cost nothing) and every whiteout (it only removes what a lower layer

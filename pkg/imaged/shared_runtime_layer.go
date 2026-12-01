@@ -294,7 +294,12 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 			// ADR-20261130205742: keep only the node_modules files the
 			// start and release commands load.
 			commands := sharedruntime.NodeTraceCommands(command, release.releaseCommand)
-			if trace, ok := nodeTraceFor(report.NodeTraceList, commands); ok {
+			trace, ok := nodeTraceFor(report.NodeTraceList, commands)
+			if !ok {
+				h.log.Info("imaged: dependency trace not applied; keeping node_modules as built", "app", app.Slug,
+					"list_bytes", len(report.NodeTraceList), "commands", commands, "traced", nodeTraceCommandsIn(report.NodeTraceList))
+			}
+			if ok {
 				traced, tracedCleanup, err := selectNodeTrace(filtered, trace)
 				if err == nil {
 					cleanup()
