@@ -4587,8 +4587,10 @@ FROM values_at_rank;
 -- The recorder collapses identical requests into bounded latency-bucket
 -- rows with `count`, so all request/error/cold-boot totals and percentiles
 -- must expand that weight rather than treating each stored row as one
--- request. Latency representatives are conservative within the bucket
--- width documented by requestTelemetryLatencyBucketUpperBound.
+-- request. A row's latency_ms is the upper bound of its latency bucket
+-- (api.RequestTelemetryLatencyBucketUpperBound); percentiles interpolate
+-- inside the bucket (bucket_floor_ms) rather than report that bound, which
+-- put a 10 ms floor under fast apps.
 WITH filtered AS (
     SELECT latency_ms, cold_boot, status, count::bigint AS request_count
     FROM request_telemetry
@@ -4605,7 +4607,21 @@ WITH filtered AS (
     SELECT latency_ms,
            sample_count,
            SUM(sample_count) OVER (ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER () AS total
+           SUM(sample_count) OVER () AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), totals AS (
     SELECT COALESCE(SUM(request_count), 0)::bigint AS requests,
@@ -4616,9 +4632,9 @@ WITH filtered AS (
 SELECT requests,
        error_requests,
        cold_boots,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-       COALESCE((SELECT MIN(latency_ms) FROM ranked WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+       COALESCE((SELECT bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count) FROM ranked WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
 FROM totals;
 
 -- name: RequestTelemetryAnalyticsByRoute :many
@@ -4653,14 +4669,28 @@ WITH filtered AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY route, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY route, method) AS total
+           SUM(sample_count) OVER (PARTITION BY route, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT route,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY route, method
 )
@@ -4859,7 +4889,21 @@ WITH filtered AS (
 ), ranked AS (
     SELECT dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), cold_latency_values AS (
     SELECT dimension,
@@ -4982,9 +5026,9 @@ WITH filtered AS (
 ), percentiles AS (
     SELECT dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY dimension, method
 ), totals AS (
@@ -5063,13 +5107,27 @@ WITH buckets AS (
            latency_ms,
            sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start
 ), totals AS (
@@ -5182,15 +5240,29 @@ WITH buckets AS (
 ), ranked AS (
     SELECT bucket_start, dimension, method, latency_ms, sample_count,
            SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY bucket_start, dimension, method) AS total,
+           -- The lower edge of the latency bucket a collapsed row stands
+           -- for (api.RequestTelemetryLatencyBucketUpperBound): percentiles
+           -- interpolate inside it, as rollup reads do
+           -- (state.RequestAnalyticsHistPercentile). A latency off a bucket
+           -- edge is an exact value, its own floor.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM latency_values
 ), percentiles AS (
     SELECT bucket_start,
            dimension,
            method,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.50), 0)::int AS p50_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95), 0)::int AS p95_ms,
-           COALESCE(MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.99), 0)::int AS p99_ms
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50), 0)::int AS p50_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95), 0)::int AS p95_ms,
+           COALESCE(MAX(bucket_floor_ms + ceil((total * 0.99 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.99 AND cumulative - sample_count < total * 0.99), 0)::int AS p99_ms
     FROM ranked
     GROUP BY bucket_start, dimension, method
 ), totals AS (
