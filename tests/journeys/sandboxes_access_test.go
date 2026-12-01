@@ -347,8 +347,11 @@ func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, in
 		t.Skipf("public TCP ports are off on this installation: %s", tail(string(res.body), 300))
 	case code == "sandbox_previews_off":
 		t.Skip("exposed ports are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
-	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax") && problemLimit(res.body) == 0:
-		t.Skipf("this account's plan has no public TCP ports: %s", tail(string(res.body), 300))
+	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax"):
+		j.skipLimitHeld(t, res.body, "public TCP ports", j.holdsTCPPort)
+	case res.status == http.StatusBadRequest && strings.Contains(string(res.body), "tcp"):
+		// An apid from before public TCP ports refuses the unknown field.
+		t.Skipf("this installation's apid has no public TCP ports: %s", tail(string(res.body), 300))
 	case res.status/100 != 2:
 		t.Fatalf("expose a public TCP port: %s", j.tg.redact(res.String()))
 	}
@@ -358,7 +361,12 @@ func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, in
 		TCPPublicPort int    `json:"tcp_public_port"`
 		TCPAddress    string `json:"tcp_address"`
 	}
-	if err := json.Unmarshal(res.body, &v); err != nil || v.TCPAddress == "" || v.TCPPublicPort < 50000 || v.TCPPublicPort > 59999 {
+	err := json.Unmarshal(res.body, &v)
+	if err == nil && v.TCPAddress == "" && v.TCPPublicPort == 0 {
+		// An apid from before public TCP ports ignores the field.
+		t.Skip("this installation's apid exposed the port without a public TCP port (no tcp_address): it predates them")
+	}
+	if err != nil || v.TCPAddress == "" || v.TCPPublicPort < 50000 || v.TCPPublicPort > 59999 {
 		t.Fatalf("expose a public TCP port answered %s", j.tg.redact(tail(string(res.body), 300)))
 	}
 	return v.TCPAddress, v.TCPPublicPort

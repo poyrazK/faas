@@ -3,6 +3,7 @@ package journeys
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -79,8 +80,10 @@ func (j *sandboxJourney) persistent(t *testing.T) {
 	start = time.Now()
 	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/fork", map[string]any{"count": 1}, j.key)
 	if res.err != nil || res.status/100 != 2 {
-		if problemCode(res.body) == "agent_limit" && strings.Contains(string(res.body), "SandboxForkMax") {
-			j.skipLimitHeld(t, res.body, "forks")
+		// SandboxForkMax bounds one request's forks, not live sessions: only
+		// a plan without forks skips.
+		if problemCode(res.body) == "agent_limit" && strings.Contains(string(res.body), "SandboxForkMax") && problemLimit(res.body) == 0 {
+			t.Skipf("this account's plan has no forks: %s", tail(string(res.body), 300))
 		}
 		t.Fatalf("fork: %s", j.tg.redact(res.String()))
 	}
@@ -125,7 +128,7 @@ func (j *sandboxJourney) createPersistent(t *testing.T) string {
 	case code == "sandbox_unsupported":
 		t.Skipf("persistent sessions are switched off on this installation: %s", tail(string(res.body), 300))
 	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxPersistentMax"):
-		j.skipLimitHeld(t, res.body, "persistent sessions")
+		j.skipLimitHeld(t, res.body, "persistent sessions", func(s leftoverSession) bool { return s.Kind == "persistent" })
 	}
 	if res.status/100 != 2 {
 		j.skipUnavailable(t, res)
@@ -144,46 +147,98 @@ func (j *sandboxJourney) createPersistent(t *testing.T) string {
 // left (a killed run's cleanup never ran): that is the account's state,
 // named so someone deletes them. Otherwise the journey's own sessions
 // should fit, so the limit is a failure.
-func (j *sandboxJourney) skipLimitHeld(t *testing.T, body []byte, what string) {
+//
+// holds reports whether a leftover session counts against this limit.
+func (j *sandboxJourney) skipLimitHeld(t *testing.T, body []byte, what string, holds func(leftoverSession) bool) {
 	t.Helper()
 	if problemLimit(body) == 0 {
 		t.Skipf("this account's plan has no %s: %s", what, tail(string(body), 300))
 	}
-	if left := j.leftovers(t); len(left) > 0 {
+	if left := j.leftovers(t, holds); len(left) > 0 {
 		t.Skipf("the account's %s limit is held by sessions earlier journey runs left: %s; delete them (gregale sandbox session delete <id>)",
 			what, strings.Join(left, ", "))
 	}
 	t.Fatalf("the account's %s limit refused the journey with no leftover sessions: %s", what, j.tg.redact(tail(string(body), 300)))
 }
 
-// leftovers lists the account's live sessions labelled by other journey runs.
-func (j *sandboxJourney) leftovers(t *testing.T) []string {
+// leftoverSession is one session in the account's list.
+type leftoverSession struct {
+	ID     string            `json:"id"`
+	State  string            `json:"state"`
+	Kind   string            `json:"kind"`
+	Labels map[string]string `json:"labels"`
+}
+
+// leftoverListPages bounds how many list pages leftovers reads.
+const leftoverListPages = 20
+
+// leftovers lists the account's live sessions labelled by other journey
+// runs that holds counts, reading every page of the list (closed sessions
+// fill pages too).
+func (j *sandboxJourney) leftovers(t *testing.T, holds func(leftoverSession) bool) []string {
 	t.Helper()
-	res := j.tg.apiCall(http.MethodGet, "/v1/sandboxes?limit=100", nil, j.key)
+	var out []string
+	before := ""
+	for page := 0; page < leftoverListPages; page++ {
+		path := "/v1/sandboxes?limit=100"
+		if before != "" {
+			path += "&before=" + url.QueryEscape(before)
+		}
+		res := j.tg.apiCall(http.MethodGet, path, nil, j.key)
+		if res.err != nil || res.status != http.StatusOK {
+			t.Logf("warning: list sessions: %s", j.tg.redact(res.String()))
+			return out
+		}
+		var list struct {
+			Items      []leftoverSession `json:"items"`
+			NextBefore string            `json:"next_before"`
+		}
+		if err := json.Unmarshal(res.body, &list); err != nil {
+			t.Logf("warning: decode the session list: %v", err)
+			return out
+		}
+		for _, s := range list.Items {
+			run := s.Labels["e2ej"]
+			if run == "" || run == j.label {
+				continue
+			}
+			switch s.State {
+			case "closed", "expired", "failed":
+				continue
+			}
+			if holds(s) {
+				out = append(out, s.ID+" ("+s.State+")")
+			}
+		}
+		if list.NextBefore == "" {
+			return out
+		}
+		before = list.NextBefore
+	}
+	t.Logf("warning: stopped listing sessions after %d pages", leftoverListPages)
+	return out
+}
+
+// holdsTCPPort reports whether a session holds a public TCP port.
+func (j *sandboxJourney) holdsTCPPort(s leftoverSession) bool {
+	res := j.tg.apiCall(http.MethodGet, "/v1/sandboxes/"+s.ID+"/ports", nil, j.key)
 	if res.err != nil || res.status != http.StatusOK {
-		t.Logf("warning: list sessions: %s", j.tg.redact(res.String()))
-		return nil
+		return false
 	}
 	var list struct {
-		Items []sandboxView `json:"items"`
+		Items []struct {
+			TCPPublicPort int `json:"tcp_public_port"`
+		} `json:"items"`
 	}
-	if err := json.Unmarshal(res.body, &list); err != nil {
-		t.Logf("warning: decode the session list: %v", err)
-		return nil
+	if json.Unmarshal(res.body, &list) != nil {
+		return false
 	}
-	var out []string
-	for _, s := range list.Items {
-		run := s.Labels["e2ej"]
-		if run == "" || run == j.label {
-			continue
+	for _, p := range list.Items {
+		if p.TCPPublicPort != 0 {
+			return true
 		}
-		switch s.State {
-		case "closed", "expired", "failed":
-			continue
-		}
-		out = append(out, s.ID+" ("+s.State+")")
 	}
-	return out
+	return false
 }
 
 func (j *sandboxJourney) persistentView(t *testing.T, id string) persistentView {
