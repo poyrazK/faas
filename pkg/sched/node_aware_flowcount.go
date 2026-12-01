@@ -40,6 +40,11 @@ func (c *NodeAwareFlowCounter) Warm(ctx context.Context, instances []state.Insta
 	}
 	covered := make(map[string]struct{})
 	for _, row := range c.telemetry.Snapshot(now) {
+		// A node that could not read conntrack does not cover its
+		// instances: the local reader measures them where it can.
+		if row.Telemetry.OpenConnsUnavailable {
+			continue
+		}
 		covered[row.Telemetry.InstanceID] = struct{}{}
 	}
 	missing := make([]state.Instance, 0, len(instances))

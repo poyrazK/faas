@@ -12,13 +12,15 @@ import (
 )
 
 // AppTaskKind identifies why a deployment-attached command runs. Direct API
-// admission creates manual tasks; release and cron tasks are scheduler-owned.
+// admission creates manual tasks, and schema tasks for the reserved SQL
+// built-in (ADR-20261201151132); release and cron tasks are scheduler-owned.
 type AppTaskKind string
 
 const (
 	AppTaskKindManual  AppTaskKind = "manual"
 	AppTaskKindRelease AppTaskKind = "release"
 	AppTaskKindCron    AppTaskKind = "cron"
+	AppTaskKindSchema  AppTaskKind = "schema"
 )
 
 // AppTaskStatus is the customer-visible lifecycle for a deployment-attached
@@ -126,6 +128,17 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	}
 	if r.TTY && !r.Interactive {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("tty requires interactive")
+	}
+	if IsAppTaskSQLCommand(r.Command) {
+		if !ValidAppTaskSQLCommand(r.Command, r.CommandShell, r.Interactive, r.TTY) || r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("schema runs require an interactive, non-tty request: __gregale_sql_v1__ ENV_KEY SHA256_HEX BYTES")
+		}
+		if r.TimeoutSeconds == 0 {
+			r.TimeoutSeconds = PostgresSchemaRunDefaultTimeoutSeconds
+		}
+		if r.TimeoutSeconds > PostgresSchemaRunMaxTimeoutSeconds {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid(fmt.Sprintf("schema runs time out after at most %d seconds", PostgresSchemaRunMaxTimeoutSeconds))
+		}
 	}
 	if r.Interactive {
 		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {

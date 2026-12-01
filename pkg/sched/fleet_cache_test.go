@@ -186,3 +186,37 @@ func TestPlacementUsesRegistryAndOneBulkUsageRead(t *testing.T) {
 		t.Fatal("created node has empty id")
 	}
 }
+
+// Spec §17 G7: an instance in two nodes' fresh reports (a move or a drain)
+// reads every flow value from the most recently received row, so the total
+// and the inbound count never mix nodes.
+func TestNodeTelemetryFlowLookupsReadTheNewestRow(t *testing.T) {
+	cache := sched.NewNodeTelemetryCache()
+	base := time.Unix(1_000, 0)
+	oldIn, newIn := int64(0), int64(3)
+	cache.Replace("node-old", base, base, []sched.NodeTelemetry{{InstanceID: "vm-1", OpenConns: 9, OpenInboundConns: &oldIn}})
+	cache.Replace("node-new", base.Add(time.Second), base.Add(time.Second), []sched.NodeTelemetry{{InstanceID: "vm-1", OpenConns: 4, OpenInboundConns: &newIn}})
+	now := base.Add(2 * time.Second)
+	for i := 0; i < 20; i++ { // map order is random; every read must agree
+		if got, ok := cache.LookupOpenConns("vm-1", now); !ok || got != 4 {
+			t.Fatalf("LookupOpenConns = %d, %v; want the newer node's 4", got, ok)
+		}
+		if got, found, known := cache.LookupOpenInboundConns("vm-1", now); !found || !known || got != 3 {
+			t.Fatalf("LookupOpenInboundConns = %d, %v, %v; want the newer node's 3", got, found, known)
+		}
+	}
+}
+
+// A node that could not read conntrack reports its zero as unavailable: the
+// total is a miss (the caller falls back) and the inbound split is unknown.
+func TestNodeTelemetryUnavailableOpenConnsIsNotAZero(t *testing.T) {
+	cache := sched.NewNodeTelemetryCache()
+	base := time.Unix(2_000, 0)
+	cache.Replace("node-a", base, base, []sched.NodeTelemetry{{InstanceID: "vm-1", OpenConnsUnavailable: true}})
+	if _, ok := cache.LookupOpenConns("vm-1", base); ok {
+		t.Fatal("LookupOpenConns on an unavailable row: want a miss")
+	}
+	if _, found, known := cache.LookupOpenInboundConns("vm-1", base); !found || known {
+		t.Fatalf("LookupOpenInboundConns on an unavailable row: found %v known %v, want found and unknown", found, known)
+	}
+}

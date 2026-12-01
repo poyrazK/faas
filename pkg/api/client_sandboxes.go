@@ -48,6 +48,19 @@ func (c *Client) ResumeSandbox(ctx context.Context, id string) (Sandbox, error) 
 	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", struct{}{}, &out)
 }
 
+// CreateSandbox queues one session (ADR-20261027090013 §3).
+func (c *Client) CreateSandbox(ctx context.Context, req CreateSandboxRequest) (Sandbox, error) {
+	var out Sandbox
+	return out, c.do(ctx, "POST", "/v1/sandboxes", req, &out)
+}
+
+// CreateSandboxes queues req.Count sessions alike in one request, admitted
+// whole or not at all (ADR-20261027090013 item 16).
+func (c *Client) CreateSandboxes(ctx context.Context, req CreateSandboxesRequest) (CreateSandboxesResponse, error) {
+	var out CreateSandboxesResponse
+	return out, c.do(ctx, "POST", "/v1/sandboxes:batch_create", req, &out)
+}
+
 // ForkSandbox starts sessions from a running or paused session's memory
 // and volume (ADR-20261122132055 §3).
 func (c *Client) ForkSandbox(ctx context.Context, id string, req ForkSandboxRequest) (ForkSandboxResponse, error) {
