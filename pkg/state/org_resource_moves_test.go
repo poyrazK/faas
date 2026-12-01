@@ -414,17 +414,34 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 		ActorAccountID: f.alice.ID, PersonalLimits: pro,
 	}
 
-	// The company has not adopted resource ownership, so the database
-	// counts toward its namespace account's plan, as creation counts it.
+	// An organization that pays for its resources (a Free one always does)
+	// counts the database on its own plan, as creation counts it. Between two
+	// organizations that do not, no count changes and the fit is skipped.
+	free, err := store.CreateOrg(ctx, state.Org{Slug: "dbmoves-free", Name: "Free", Plan: api.PlanFree})
+	if err != nil {
+		t.Fatal(err)
+	}
 	refused := errors.New("plan does not fit")
 	var seenPlan api.Plan
 	var seenHeld, seenMoving int
-	req.DatabaseFit = func(plan api.Plan, held int, moving []state.OrgResourceMoveDatabase) error {
+	fit := func(plan api.Plan, held int, moving []state.OrgResourceMoveDatabase) error {
 		seenPlan, seenHeld, seenMoving = plan, held, len(moving)
 		return refused
 	}
-	if _, err := store.MoveOrgResources(ctx, req); !errors.Is(err, refused) || seenPlan != api.PlanPro || seenHeld != 1 || seenMoving != 1 {
+	intoFree := req
+	intoFree.ToOrgID, intoFree.DatabaseFit = free.ID, fit
+	if _, err := store.MoveOrgResources(ctx, intoFree); !errors.Is(err, refused) || seenPlan != api.PlanFree || seenHeld != 1 || seenMoving != 1 {
 		t.Fatalf("fit refusal = %v (plan %s, held %d, moving %d)", err, seenPlan, seenHeld, seenMoving)
+	}
+	seenMoving = 0
+	req.DatabaseFit = fit
+	if _, err := store.MoveOrgResources(ctx, req); err != nil || seenMoving != 0 {
+		t.Fatalf("a move that changes no subject checked the fit: %v (moving %d)", err, seenMoving)
+	}
+	back0 := req
+	back0.FromOrgID, back0.ToOrgID, back0.DatabaseFit = f.company.ID, f.alicePersonal, nil
+	if _, err := store.MoveOrgResources(ctx, back0); err != nil {
+		t.Fatal(err)
 	}
 	if org := databaseOrg(orders); org != f.alicePersonal {
 		t.Fatalf("a refused move changed the database's org to %s", org)
