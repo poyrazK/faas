@@ -16,12 +16,14 @@ const sandboxPauseWait = 3 * time.Minute
 // session adds (ADR-20261122132055 §9).
 type persistentView struct {
 	sandboxView
-	Kind        string `json:"kind"`
-	PausedAt    string `json:"paused_at"`
-	Durability  string `json:"durability"`
-	ResumedCold bool   `json:"resumed_cold"`
-	ForkedFrom  string `json:"forked_from"`
-	StoredBytes int64  `json:"stored_bytes"`
+	Kind     string `json:"kind"`
+	PausedAt string `json:"paused_at"`
+	// ResumeRequestedAt is set while a resume waits for agentd.
+	ResumeRequestedAt string `json:"resume_requested_at"`
+	Durability        string `json:"durability"`
+	ResumedCold       bool   `json:"resumed_cold"`
+	ForkedFrom        string `json:"forked_from"`
+	StoredBytes       int64  `json:"stored_bytes"`
 }
 
 // persistent: a persistent session keeps its memory and /workspace across a

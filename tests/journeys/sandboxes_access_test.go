@@ -22,6 +22,31 @@ import (
 // forwarded by the CLI, a public TCP port, and a data-plane call that
 // resumes a paused session.
 
+// keepingMainAlive runs check while calling the journey's main session every
+// two minutes, so a long check on another session does not leave it idle
+// past SandboxIdleExpirySec before close_session.
+func (j *sandboxJourney) keepingMainAlive(check func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		done := make(chan struct{})
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			tick := time.NewTicker(2 * time.Minute)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					j.data(http.MethodPost, j.id, j.token, "/exec", nil, map[string]any{"cmd": []string{"true"}})
+				}
+			}
+		}()
+		defer func() { close(done); <-stopped }()
+		check(t)
+	}
+}
+
 // sandboxEchoPort is the guest port the TCP checks echo on.
 const sandboxEchoPort = 7000
 
@@ -145,17 +170,20 @@ func (j *sandboxJourney) portForward(t *testing.T) {
 	cmd := exec.CommandContext(ctx, j.tg.cli, "--non-interactive", "sandbox", "session", "port-forward", j.id,
 		strconv.Itoa(sandboxEchoPort), "--local-port", strconv.Itoa(local))
 	cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
+	// Ctrl-C stops the CLI; one that ignores it is killed 10 s later.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 10 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start port-forward: %v", err)
 	}
-	defer func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		_ = cmd.Wait()
-	}()
-	if err := waitEcho(net.JoinHostPort("127.0.0.1", strconv.Itoa(local)), time.Minute); err != nil {
-		t.Fatalf("echo through port-forward: %v; CLI said: %s", err, j.tg.redact(tail(out.String(), 500)))
+	echoErr := waitEcho(net.JoinHostPort("127.0.0.1", strconv.Itoa(local)), time.Minute)
+	// Stop the CLI before reading what it wrote.
+	cancel()
+	_ = cmd.Wait()
+	if echoErr != nil {
+		t.Fatalf("echo through port-forward: %v; CLI said: %s", echoErr, j.tg.redact(tail(out.String(), 500)))
 	}
 }
 
@@ -171,9 +199,10 @@ func freeLocalPort(t *testing.T) int {
 
 // publicTCP: `tcp: true` gives an exposed port a public host:port anyone
 // can connect to; exposing it again without tcp keeps that address, and
-// removing the port closes it. It runs after portForward, whose echo
-// server it reuses.
+// removing the port closes it.
 func (j *sandboxJourney) publicTCP(t *testing.T) {
+	// The probe passes when portForward's server already listens.
+	j.startEcho(t, j.id, j.token)
 	addr, public := j.exposeTCP(t, j.id)
 	if err := waitEcho(addr, time.Minute); err != nil {
 		t.Fatalf("echo through the public TCP port %s: %v", addr, err)
@@ -190,12 +219,17 @@ func (j *sandboxJourney) publicTCP(t *testing.T) {
 		t.Fatalf("remove the port: %s", j.tg.redact(res.String()))
 	}
 	// The edge drops the port within its route cache and listener refresh.
+	// Three failures in a row, so one network blip does not pass it.
 	deadline := time.Now().Add(time.Minute)
-	for echoes(addr) == nil {
+	for failures := 0; failures < 3; time.Sleep(2 * time.Second) {
+		if echoes(addr) != nil {
+			failures++
+			continue
+		}
+		failures = 0
 		if time.Now().After(deadline) {
 			t.Fatalf("the public TCP port %s still reaches the session a minute after the port was removed", addr)
 		}
-		time.Sleep(2 * time.Second)
 	}
 }
 
@@ -211,7 +245,7 @@ func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
 		t.Skipf("public TCP ports are off on this installation: %s", tail(string(res.body), 300))
 	case code == "sandbox_previews_off":
 		t.Skip("exposed ports are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
-	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax"):
+	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax") && problemLimit(res.body) == 0:
 		t.Skipf("this account's plan has no public TCP ports: %s", tail(string(res.body), 300))
 	case res.status/100 != 2:
 		t.Fatalf("expose a public TCP port: %s", j.tg.redact(res.String()))
@@ -226,6 +260,17 @@ func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
 	return v.TCPAddress, v.TCPPublicPort
 }
 
+// problemLimit is a limit problem's limit, or -1 without one.
+func problemLimit(body []byte) int64 {
+	var p struct {
+		Limit *int64 `json:"limit"`
+	}
+	if json.Unmarshal(body, &p) != nil || p.Limit == nil {
+		return -1
+	}
+	return *p.Limit
+}
+
 // implicitResume: a data-plane call with the token a session had before it
 // paused resumes it and runs, answering a fresh token for the new VM; a
 // public TCP port refuses connections while the session is paused (it does
@@ -237,11 +282,13 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 	j.mustRunIn(t, id, token, "echo kept > /workspace/kept.txt")
 	j.startEcho(t, id, token)
 	addr := ""
-	t.Run("public_tcp_while_paused", func(t *testing.T) {
-		addr, _ = j.exposeTCP(t, id)
-		if err := waitEcho(addr, time.Minute); err != nil {
-			t.Fatalf("echo through %s before the pause: %v", addr, err)
+	t.Run("public_tcp_before_pause", func(t *testing.T) {
+		exposed, _ := j.exposeTCP(t, id)
+		if err := waitEcho(exposed, time.Minute); err != nil {
+			t.Fatalf("echo through %s before the pause: %v", exposed, err)
 		}
+		// Checked while paused and after the resume only once it worked.
+		addr = exposed
 	})
 	if res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/pause", map[string]any{}, j.key); res.err != nil || res.status/100 != 2 {
 		t.Fatalf("pause: %s", j.tg.redact(res.String()))
@@ -251,8 +298,12 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 		if err := echoes(addr); err == nil {
 			t.Errorf("the public TCP port %s reached a paused session", addr)
 		}
-		if v := j.persistentView(t, id); v.State != "paused" {
-			t.Errorf("a public TCP connection moved a paused session to %s; it must not resume it", v.State)
+		// A resume the connection started would show within seconds.
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+			if v := j.persistentView(t, id); v.State != "paused" || v.ResumeRequestedAt != "" {
+				t.Errorf("a public TCP connection resumed a paused session (state %s, resume requested %q)", v.State, v.ResumeRequestedAt)
+				break
+			}
 		}
 	}
 
@@ -273,6 +324,12 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 		t.Errorf("the resuming call answered no fresh token (X-Gregale-Sandbox-Token)")
 	} else {
 		j.tg.addSensitive(fresh)
+		// The fresh token reaches the resumed VM directly: no resume, no
+		// newer token.
+		next := j.data(http.MethodPost, id, fresh, "/exec", nil, map[string]any{"cmd": []string{"true"}})
+		if next.err != nil || next.status != http.StatusOK || next.header.Get("X-Gregale-Sandbox-Token") != "" {
+			t.Errorf("a call with the fresh token: %s", j.tg.redact(next.String()))
+		}
 	}
 	var out sandboxExec
 	if err := json.Unmarshal(res.body, &out); err != nil || strings.TrimSpace(out.Stdout) != "kept" {

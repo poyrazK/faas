@@ -100,8 +100,10 @@ func TestSandboxes(t *testing.T) {
 	s.check("file_links", j.fileLinks)
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)
-	s.check("persistent_pause_resume_fork", j.persistent)
-	s.check("implicit_resume", j.implicitResume)
+	// These run on their own sessions for ~10 minutes; the main session is
+	// kept from idling out (SandboxIdleExpirySec) until close_session.
+	s.check("persistent_pause_resume_fork", j.keepingMainAlive(j.persistent))
+	s.check("implicit_resume", j.keepingMainAlive(j.implicitResume))
 	s.step("close_session", j.close)
 }
 
