@@ -32,7 +32,14 @@ func (h Handler) changeHooks(ctx context.Context, acct state.Account, appID stri
 	if h.Webhooks == nil {
 		return out
 	}
+	// Without the list nobody can tell whether the app has a data-change
+	// webhook, so a failure stays retryable rather than risk losing
+	// deliveries; republished events dedupe by key. One retry keeps a brief
+	// blip from stalling every app's publishing.
 	all, err := h.Webhooks.ListAppWebhooksForApp(ctx, appID)
+	if err != nil && ctx.Err() == nil {
+		all, err = h.Webhooks.ListAppWebhooksForApp(ctx, appID)
+	}
 	if err != nil {
 		out.err = err
 		return out

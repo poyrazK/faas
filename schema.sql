@@ -40257,7 +40257,7 @@ CREATE TABLE public.data_api_embedding_reports (
     app_id uuid NOT NULL,
     reported_at timestamp with time zone NOT NULL,
     report jsonb NOT NULL,
-    CONSTRAINT data_api_embedding_reports_report_check CHECK (((jsonb_typeof(report) = 'object'::text) AND (octet_length((report)::text) <= 16384))),
+    CONSTRAINT data_api_embedding_reports_report_check CHECK (((jsonb_typeof(report) = 'object'::text) AND (octet_length((report)::text) <= 32768))),
     CONSTRAINT data_api_embedding_reports_reported_at_check CHECK (isfinite(reported_at))
 );
 

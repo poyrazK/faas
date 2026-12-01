@@ -67,9 +67,25 @@ func (s *server) testAppWebhookDataChange(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	// A malformed id is not found; parsing first keeps the database from
+	// answering it with an error that would read as an outage.
+	if _, err := uuid.Parse(r.PathValue("id")); err != nil {
+		s.notFound(w, "webhook not found")
+		return
+	}
 	hook, err := s.store.AppWebhookByID(r.Context(), r.PathValue("id"))
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		s.log.WarnContext(r.Context(), "load webhook for data change test", slog.String("err", err.Error()))
+		api.WriteProblem(w, api.ErrCapacity("could not load the webhook"))
+		return
+	}
 	if err != nil || hook.AppID != app.ID || hook.AccountID != acct.ID {
 		s.notFound(w, "webhook not found")
+		return
+	}
+	// A disabled webhook never sends, so a queued test would sit pending.
+	if !hook.Enabled {
+		api.WriteProblem(w, api.ErrAppWebhookInvalid("webhook is disabled; enable it to send a test delivery"))
 		return
 	}
 	id := uuid.NewString()

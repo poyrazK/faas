@@ -82,6 +82,9 @@ func TestAppWebhookDataChangeTestDelivery(t *testing.T) {
 		EventFilter: []string{api.DataAPIChangeWebhookEvent}, DataChange: &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{
 			{Table: "api.orders", Ops: []string{"update"}, When: map[string]json.RawMessage{"status": json.RawMessage(`"paid"`)}}}}})
 	plain := mustCreateWebhook(t, e, "shop-data", api.CreateAppWebhookRequest{TargetURL: "https://example.com/plain", WebhookSecret: "shh-test"})
+	off := false
+	disabled := mustCreateWebhook(t, e, "shop-data", api.CreateAppWebhookRequest{TargetURL: "https://example.com/off", WebhookSecret: "shh-test", Enabled: &off,
+		EventFilter: []string{api.DataAPIChangeWebhookEvent}, DataChange: &api.AppWebhookDataChange{Rules: []api.AppWebhookDataChangeRule{{Table: "api.orders", Ops: []string{"update"}}}}})
 	path := func(id string) string { return "/v1/apps/shop-data/webhooks/" + id + "/data-change-test" }
 
 	r := e.Do(t, http.MethodPost, path(hook.ID), api.DataAPIChangeWebhookTestRequest{}, nil)
@@ -100,6 +103,8 @@ func TestAppWebhookDataChangeTestDelivery(t *testing.T) {
 		{"a table without a rule", hook.ID, api.DataAPIChangeWebhookTestRequest{Table: "api.users"}, http.StatusBadRequest},
 		{"a webhook without rules", plain.ID, api.DataAPIChangeWebhookTestRequest{}, http.StatusBadRequest},
 		{"an unknown webhook", "00000000-0000-4000-8000-000000000009", api.DataAPIChangeWebhookTestRequest{}, http.StatusNotFound},
+		{"a malformed id", "not-a-uuid", api.DataAPIChangeWebhookTestRequest{}, http.StatusNotFound},
+		{"a disabled webhook", disabled.ID, api.DataAPIChangeWebhookTestRequest{}, http.StatusBadRequest},
 	} {
 		if r := e.Do(t, http.MethodPost, path(tc.id), tc.req, nil); r.Code != tc.code {
 			t.Fatalf("%s: %d %s", tc.name, r.Code, r.Body)

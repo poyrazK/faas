@@ -218,8 +218,12 @@ func dataAPIJobNamed(ctx context.Context, client *api.Client, slug, name string)
 	if i := slices.IndexFunc(jobs, func(j dataAPIJob) bool { return j.Name == name }); i >= 0 {
 		return jobs[i], nil
 	}
-	return dataAPIJob{}, fmt.Errorf("%s has no job %s; list them with `gregale data-api cron list %s`", slug, name, slug)
+	return dataAPIJob{}, fmt.Errorf("%s has no job %s; list them with `gregale data-api cron list %s`: %w", slug, name, slug, errDataAPIJobNotFound)
 }
+
+// errDataAPIJobNotFound marks a job that does not exist; any other lookup
+// error (a failed cron or alert-rule list) must not read as "absent".
+var errDataAPIJobNotFound = errors.New("no such job")
 
 // dataAPICronAdd stores the job's definition, creates or updates its cron and
 // alert, then restarts the API so the runtime reads the definition.
@@ -260,6 +264,11 @@ func dataAPICronAdd(ctx context.Context, client *api.Client, slug string, spec d
 func upsertDataAPIJobCron(ctx context.Context, client *api.Client, slug, appID string, spec dataAPIJobSpec) (api.CronResponse, bool, error) {
 	path := dataAPIJobPath(spec.Name, spec.Function, spec.Subject)
 	existing, err := dataAPIJobNamed(ctx, client, slug, spec.Name)
+	if err != nil && !errors.Is(err, errDataAPIJobNotFound) {
+		// Creating on a failed lookup would add a second cron for a job
+		// that may already exist, so it runs twice per tick.
+		return api.CronResponse{}, false, fmt.Errorf("look up the job: %w", err)
+	}
 	skip, enabled := true, true
 	if err == nil {
 		update := api.UpdateCronRequest{Schedule: &spec.Schedule, Path: &path, Enabled: &enabled, SkipIfRunning: &skip}

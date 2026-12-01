@@ -209,6 +209,11 @@ func (h Handler) key(w http.ResponseWriter, r *http.Request, acct state.Account,
 	return openedKey{key: string(plain), subject: stored.Subject, readOnly: stored.ReadOnly}, true
 }
 
+// noRedirectClient is the client send uses when the handler has none: one
+// shared client keeps the transport's connection pool, and a redirect is
+// returned to the caller rather than followed with the API key.
+var noRedirectClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 func (h Handler) send(ctx context.Context, req api.DataAPIMCPRequest, target string, key openedKey) (api.DataAPIMCPResponse, *api.Problem) {
 	ctx, cancel := context.WithTimeout(ctx, api.DataAPIMCPTimeout)
 	defer cancel()
@@ -241,7 +246,7 @@ func (h Handler) send(ctx context.Context, req api.DataAPIMCPRequest, target str
 	}
 	client := h.Client
 	if client == nil {
-		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client = noRedirectClient
 	}
 	started := time.Now()
 	response, err := client.Do(outbound)

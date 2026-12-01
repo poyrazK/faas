@@ -49,20 +49,24 @@ func TestDataAPISearchDrainLeavesChangeHooksTheirSchedule(t *testing.T) {
 	}
 }
 
-// Disabling hooks keeps the schedule while the API reports embedded tables.
+// Disabling hooks keeps the schedule while the API reports embedded tables,
+// or when the platform cannot say whether it does.
 func TestDataAPIHooksDisableKeepsTheDrainForEmbeddings(t *testing.T) {
+	embedded := &api.DataAPIEmbeddingStatus{Tables: []api.DataAPIEmbeddingTableReport{{Table: "docs", Model: "m"}}}
 	for name, tc := range map[string]struct {
-		embeddings *api.DataAPIEmbeddingStatus
+		status     *api.DataAPIStatus
 		kept       bool
+		unverified bool
 	}{
-		"embedded tables": {&api.DataAPIEmbeddingStatus{Tables: []api.DataAPIEmbeddingTableReport{{Table: "docs", Model: "m"}}}, true},
-		"no embeddings":   {nil, false},
+		"embedded tables":   {&api.DataAPIStatus{RuntimeReports: api.DataAPIRuntimeReportsAvailable, Embeddings: embedded}, true, false},
+		"no embeddings":     {&api.DataAPIStatus{RuntimeReports: api.DataAPIRuntimeReportsAvailable}, false, false},
+		"unreadable status": {nil, true, true},
 	} {
 		fake := &hooksAPI{secrets: []api.AppSecretResponse{{Key: "DATA_API_CHANGE_EVENTS_URL", Scope: "default"}},
 			crons:  []api.CronResponse{{ID: "cron-1", Path: api.DataAPIChangeHooksDrainPath, Schedule: "*/5 * * * *", Enabled: true}},
-			status: &api.DataAPIStatus{RuntimeReports: api.DataAPIRuntimeReportsAvailable, Embeddings: tc.embeddings}}
+			status: tc.status}
 		r, err := main.DisableDataAPIHooks(context.Background(), newHooksClient(t, fake, "https://api.gregale.example"), "shop-data", api.DefaultEnvScope, false)
-		if err != nil || r.DrainKept != tc.kept || (len(fake.crons) == 1) != tc.kept || (r.DrainEvery != "") != tc.kept {
+		if err != nil || r.DrainKept != tc.kept || r.DrainUnverified != tc.unverified || (len(fake.crons) == 1) != tc.kept || (r.DrainEvery != "") != tc.kept {
 			t.Errorf("%s: %+v err=%v crons=%+v", name, r, err, fake.crons)
 		}
 	}

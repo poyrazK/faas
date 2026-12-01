@@ -32,6 +32,9 @@ type dataAPIHooksReceipt struct {
 	DrainEvery string `json:"drain_every,omitempty"`
 	// DrainKept is set when disable left the schedule for embeddings.
 	DrainKept bool `json:"drain_kept_for_embeddings,omitempty"`
+	// DrainUnverified is set when disable kept the schedule because the
+	// platform could not say whether the API embeds rows.
+	DrainUnverified bool `json:"drain_kept_unverified,omitempty"`
 	// RuntimeReports is "unavailable" when the installation accepts no
 	// runtime reports: changes then wait in gregale_change_events.
 	RuntimeReports string `json:"runtime_reports,omitempty"`
@@ -251,9 +254,13 @@ func disableDataAPIHooks(ctx context.Context, client *api.Client, slug, scope st
 	}
 	receipt.Enabled, receipt.Changed = false, []string{"change_hooks"}
 	// Embeddings share the schedule (ADR-20261129170000 amendment 1): an API
-	// that reports embedded tables keeps it.
-	if status, ok := dataAPIPlatformStatus(ctx, client, slug); ok && status.Embeddings != nil && len(status.Embeddings.Tables) > 0 {
+	// that reports embedded tables keeps it, and so does one whose status
+	// cannot be read: removing a schedule search still needs is worse than
+	// leaving one the owner can remove.
+	status, ok := dataAPIPlatformStatus(ctx, client, slug)
+	if !ok || (status.Embeddings != nil && len(status.Embeddings.Tables) > 0) {
 		receipt.DrainKept = receipt.DrainEvery != ""
+		receipt.DrainUnverified = receipt.DrainKept && !ok
 	}
 	if receipt.DrainEvery != "" && scope == api.DefaultEnvScope && !receipt.DrainKept {
 		app, err := client.GetApp(ctx, slug)
@@ -314,7 +321,9 @@ func printDataAPIHooks(verb string, receipt dataAPIHooksReceipt) {
 		_, _ = fmt.Fprintf(osStdout, "Hooked tables keep recording changes, up to %d, then leave them out; they publish when hooks are on again.\n"+
 			"To stop recording, unhook each table in a migration: SELECT gregale_hooks.disable('api.orders');\n"+
 			"To drop what waits: SELECT gregale_hooks.discard_waiting();\n", api.DataAPIChangeHooksBacklogMax)
-		if receipt.DrainKept {
+		if receipt.DrainUnverified {
+			_, _ = fmt.Fprintf(osStdout, "The drain schedule (every %s) stays: the platform could not say whether it also embeds rows for search. Remove it with gregale data-api search drain %s --every off\n", receipt.DrainEvery, receipt.App)
+		} else if receipt.DrainKept {
 			_, _ = fmt.Fprintf(osStdout, "The drain schedule (every %s) stays: it also embeds rows for search. Remove it with gregale data-api search drain %s --every off\n", receipt.DrainEvery, receipt.App)
 		}
 	case "status":

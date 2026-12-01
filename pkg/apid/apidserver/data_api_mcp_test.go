@@ -47,3 +47,18 @@ func TestDataAPIMCPRoutesRequireAnAccountApp(t *testing.T) {
 		t.Fatalf("settings = %d %s", w.Code, w.Body)
 	}
 }
+
+// The routes that read and change customer rows need MFA like the settings
+// routes; API keys and agent keys are not MFA-bound and pass.
+func TestDataAPIMCPRequestRoutesRequireMFA(t *testing.T) {
+	e := apidserver.SetupWithMFA(t, api.PlanPro, false, true)
+	for _, route := range []string{"read", "write", "delete"} {
+		r := httptest.NewRequest(http.MethodPost, "/v1/apps/mcp-api/data-api/mcp/"+route, strings.NewReader(`{"operation":"select","relation":"notes"}`))
+		r.AddCookie(e.MfaIssueWithPending(t, true))
+		w := httptest.NewRecorder()
+		(*e.H()).ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), api.CodeMFARequired) {
+			t.Fatalf("MFA-pending session on %s: %d %s", route, w.Code, w.Body.String())
+		}
+	}
+}

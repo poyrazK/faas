@@ -9,7 +9,9 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS data_api_embedding_reports (
  app_id      uuid        PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE,
  reported_at timestamptz NOT NULL CHECK (isfinite(reported_at)),
- report      jsonb       NOT NULL CHECK (jsonb_typeof(report) = 'object' AND octet_length(report::text) <= 16384)
+ -- The API accepts a 16 KiB compact report; jsonb prints a space after
+ -- every ':' and ',', so the stored text can be up to twice that.
+ report      jsonb       NOT NULL CHECK (jsonb_typeof(report) = 'object' AND octet_length(report::text) <= 32768)
 );
 COMMENT ON TABLE data_api_embedding_reports IS
     'ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).';

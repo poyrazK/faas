@@ -32,7 +32,10 @@ type jobsAPI struct {
 	restarts  int
 	parked    bool
 	alertsOff bool
-	nextID    int
+	// alertsForbidden answers alert-rule reads 403, as for an org role
+	// that cannot list them.
+	alertsForbidden bool
+	nextID          int
 }
 
 func (f *jobsAPI) id(prefix string) string {
@@ -105,6 +108,9 @@ func newJobsClient(t *testing.T, fake *jobsAPI) *api.Client {
 			_ = json.Unmarshal(body, &req)
 			fake.crons[i].Schedule, fake.crons[i].Path = *req.Schedule, *req.Path
 			_ = json.NewEncoder(w).Encode(fake.crons[i])
+		case path == "/v1/apps/shop-data/alerts" && fake.alertsForbidden:
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"forbidden","status":403}`))
 		case path == "/v1/apps/shop-data/alerts" && fake.alertsOff:
 			w.WriteHeader(http.StatusPaymentRequired)
 			_, _ = w.Write([]byte(`{"code":"plan_alert_rules_not_allowed","status":402}`))
@@ -204,6 +210,13 @@ func TestDataAPICronAddStoresTheJobAndSchedulesIt(t *testing.T) {
 	spec.Alert = []string{"pager"}
 	if _, err := main.DataAPICronAdd(ctx, client, "shop-data", spec); err == nil || !strings.Contains(err.Error(), "gregale alert channel create") {
 		t.Fatalf("unknown channel: %v", err)
+	}
+	// A failed lookup is not "no such job": rerunning must not add a
+	// second cron for the existing one.
+	spec.Alert = nil
+	fake.alertsForbidden = true
+	if _, err := main.DataAPICronAdd(ctx, client, "shop-data", spec); err == nil || len(fake.crons) != 1 {
+		t.Fatalf("failed lookup: %v, crons=%+v", err, fake.crons)
 	}
 }
 

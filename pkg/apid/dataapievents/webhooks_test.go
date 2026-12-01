@@ -12,14 +12,33 @@ import (
 )
 
 type fakeWebhooks struct {
-	hooks      []state.AppWebhook
-	listErr    error
-	recordErr  func(state.AppWebhookDelivery) error
-	deliveries []state.AppWebhookDelivery
+	hooks   []state.AppWebhook
+	listErr error
+	// listFailures fails that many list calls before answering.
+	listFailures int
+	listCalls    int
+	recordErr    func(state.AppWebhookDelivery) error
+	deliveries   []state.AppWebhookDelivery
 }
 
 func (f *fakeWebhooks) ListAppWebhooksForApp(context.Context, string) ([]state.AppWebhook, error) {
+	f.listCalls++
+	if f.listCalls <= f.listFailures {
+		return nil, errors.New("transient")
+	}
 	return f.hooks, f.listErr
+}
+
+// One failed webhook list is retried, so a brief blip does not turn every
+// published change into a retryable rejection.
+func TestHandlerRetriesTheWebhookListOnce(t *testing.T) {
+	f := newFixture(t)
+	hooks := &fakeWebhooks{listFailures: 1, hooks: []state.AppWebhook{changeHook("all-orders", api.AppWebhookDataChangeRule{Table: "api.orders"})}}
+	f.handler.Webhooks = hooks
+	out := decode(t, f.serve(f.token(t, workloadidentity.DataAPIEventsAudience), batch(t, changeEvent(1, "api.orders.updated", `["status"]`))))
+	if out.Results[0].Status != "accepted" || len(hooks.deliveries) != 1 || hooks.listCalls != 2 {
+		t.Fatalf("results %+v deliveries %d calls %d", out.Results, len(hooks.deliveries), hooks.listCalls)
+	}
 }
 
 func (f *fakeWebhooks) RecordAppWebhookDelivery(_ context.Context, in state.AppWebhookDelivery) (state.AppWebhookDelivery, error) {
