@@ -15,8 +15,8 @@ const secretGroupUsage = "usage: gregale secret-group list [--org ORG]\n" +
 	"       gregale secret-group create NAME [--org ORG]\n" +
 	"       gregale secret-group get NAME [--org ORG]\n" +
 	"       gregale secret-group delete NAME [--unlink] [--yes] [--org ORG]\n" +
-	"       gregale secret-group set NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--org ORG]\n" +
-	"       gregale secret-group rotate NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--org ORG]\n" +
+	"       gregale secret-group set NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--restart] [--org ORG]\n" +
+	"       gregale secret-group rotate NAME (KEY=VALUE ...|--from-stdin|--file PATH) [--restart] [--org ORG]\n" +
 	"       gregale secret-group unset NAME KEY ... [--org ORG]\n" +
 	"       gregale secret-group link NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]\n" +
 	"       gregale secret-group unlink NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]"
@@ -124,7 +124,8 @@ func cmdSecretGroupCreate(args []string) int {
 // secretGroupView is get's JSON: the group, its keys and its links.
 type secretGroupView struct {
 	api.SecretGroupResponse
-	Links []api.SecretGroupLink `json:"links"`
+	Links []api.SecretGroupLink     `json:"links"`
+	Reach []api.SecretGroupReachApp `json:"reach"`
 }
 
 func cmdSecretGroupGet(args []string) int {
@@ -145,8 +146,12 @@ func cmdSecretGroupGet(args []string) int {
 	if err != nil {
 		return printErr("Could not list secret group links", err)
 	}
+	reach, err := client.SecretGroupReach(ctx, org, positional[0])
+	if err != nil {
+		return printErr("Could not read where the secret group reaches", err)
+	}
 	if jsonOutput {
-		return jsonOut(writeJSON(secretGroupView{SecretGroupResponse: group, Links: links.Links}))
+		return jsonOut(writeJSON(secretGroupView{SecretGroupResponse: group, Links: links.Links, Reach: reach.Apps}))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Secret group %s (%d of %d keys)\n", group.Group.Name, len(group.Values), group.KeyLimit)
 	for _, value := range group.Values {
@@ -160,6 +165,7 @@ func cmdSecretGroupGet(args []string) int {
 	for _, link := range links.Links {
 		_, _ = fmt.Fprintf(osStdout, "  %s\n", secretGroupLinkLabel(link))
 	}
+	printSecretGroupReach(reach.Apps, nil)
 	return 0
 }
 
@@ -215,7 +221,7 @@ func cmdSecretGroupDelete(args []string) int {
 }
 
 func cmdSecretGroupWrite(args []string, rotate bool) int {
-	var fromStdin *bool
+	var fromStdin, restart *bool
 	var file *string
 	verb := "set"
 	if rotate {
@@ -224,6 +230,7 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 	org, positional, ok := secretGroupFlags(verb, args, func(fs *flag.FlagSet) {
 		fromStdin = fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 		file = fs.String("file", "", "read KEY=VALUE pairs from a private file")
+		restart = fs.Bool("restart", false, "restart every linked app still running an older value")
 	})
 	if !ok || len(positional) < 1 {
 		return secretGroupUsageErr()
@@ -250,13 +257,83 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		}
 		written = append(written, out)
 	}
+	receipt, err := secretGroupWriteReceipt(client, org, name, written, *restart)
+	if err != nil {
+		return printErr("Stored, but could not finish the receipt", err)
+	}
 	if jsonOutput {
-		return jsonOut(writeJSON(written))
+		return jsonOut(writeJSON(receipt))
 	}
 	for _, out := range written {
-		_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d). Linked services receive it at their next boot.\n", out.Value.Key, out.Group, out.Value.Version)
+		_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d).\n", out.Value.Key, out.Group, out.Value.Version)
 	}
+	printSecretGroupReach(receipt.Reach, receipt.Restarted)
 	return 0
+}
+
+// secretGroupReceipt is set's and rotate's JSON: the written keys, every app
+// scope the group reaches, and the apps --restart restarted.
+type secretGroupReceipt struct {
+	Written   []api.SecretGroupValueResponse `json:"written"`
+	Reach     []api.SecretGroupReachApp      `json:"reach"`
+	Restarted []string                       `json:"restarted,omitempty"`
+}
+
+// secretGroupWriteReceipt reads what the group reaches and, with restart,
+// restarts each app that still runs an older value, once per app, through the
+// fresh restart path that re-reads runtime configuration.
+func secretGroupWriteReceipt(client *api.Client, org, name string, written []api.SecretGroupValueResponse, restart bool) (secretGroupReceipt, error) {
+	ctx := context.Background()
+	receipt := secretGroupReceipt{Written: written}
+	reach, err := client.SecretGroupReach(ctx, org, name)
+	if err != nil {
+		return receipt, err
+	}
+	receipt.Reach = reach.Apps
+	if !restart {
+		return receipt, nil
+	}
+	seen := map[string]bool{}
+	for _, app := range reach.Apps {
+		if app.StaleInstances == 0 || seen[app.App] {
+			continue
+		}
+		seen[app.App] = true
+		if _, err := client.RestartAppFresh(ctx, app.App); err != nil {
+			return receipt, fmt.Errorf("restart %s: %w", app.App, err)
+		}
+		receipt.Restarted = append(receipt.Restarted, app.App)
+	}
+	return receipt, nil
+}
+
+func printSecretGroupReach(reach []api.SecretGroupReachApp, restarted []string) {
+	if len(reach) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "The group is not linked to any app yet.")
+		return
+	}
+	done := map[string]bool{}
+	for _, app := range restarted {
+		done[app] = true
+	}
+	_, _ = fmt.Fprintln(osStdout, "Reaches:")
+	stale := 0
+	for _, app := range reach {
+		status := "up to date"
+		switch {
+		case app.Instances == 0:
+			status = "no running instances; next boot reads the new value"
+		case done[app.App]:
+			status = "restarting"
+		case app.StaleInstances > 0:
+			status = fmt.Sprintf("%d of %d instance(s) still on an older value", app.StaleInstances, app.Instances)
+			stale++
+		}
+		_, _ = fmt.Fprintf(osStdout, "  %s (scope %s): %s\n", app.App, app.Scope, status)
+	}
+	if stale > 0 {
+		_, _ = fmt.Fprintln(osStdout, "They pick up the new value at their next boot; pass --restart to restart them now.")
+	}
 }
 
 func cmdSecretGroupUnset(args []string) int {

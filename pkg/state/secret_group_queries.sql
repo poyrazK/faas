@@ -154,3 +154,34 @@ WHERE l.account_id = sqlc.arg(account_id)::uuid AND (
     (l.target_kind = 'environment' AND l.project_id = sqlc.narg(project_id)::uuid AND l.environment_slug = sqlc.narg(environment_slug)::text)
     OR (l.target_kind = 'app' AND l.app_id = sqlc.narg(app_id)::uuid AND l.scope = sqlc.narg(scope)::text))
 ORDER BY l.target_kind, v.key, g.name;
+
+-- name: SecretGroupReach :many
+-- The app scopes a group reaches and their booted instances; stale counts
+-- instances that booted before the group's latest value change, which still
+-- hold an older value until they boot again.
+WITH g AS (
+    SELECT id FROM secret_groups WHERE account_id = sqlc.arg(account_id)::uuid AND name = sqlc.arg(name)::text
+), latest AS (
+    SELECT max(v.updated_at) AS at FROM secret_group_values v WHERE v.group_id = (SELECT id FROM g)
+), reached AS (
+    SELECT a.id AS app_id, a.slug, l.scope
+    FROM secret_group_links l JOIN apps a ON a.id = l.app_id AND a.status <> 'deleted'
+    WHERE l.group_id = (SELECT id FROM g) AND l.target_kind = 'app'
+    UNION
+    SELECT a.id, a.slug, s.scope
+    FROM secret_group_links l
+    JOIN apps a ON a.project_id = l.project_id AND a.account_id = l.account_id AND a.status <> 'deleted'
+        AND coalesce(a.preview_of_slug, '') = ''
+    CROSS JOIN LATERAL unnest(CASE WHEN l.environment_slug = 'production' THEN ARRAY['default', 'production']
+        ELSE ARRAY[l.environment_slug] END) AS s(scope)
+    WHERE l.group_id = (SELECT id FROM g) AND l.target_kind = 'environment'
+)
+SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
+    count(i.id)::bigint AS booted,
+    count(i.id) FILTER (WHERE i.started_at < (SELECT at FROM latest))::bigint AS stale
+FROM reached r
+LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
+LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
+GROUP BY r.app_id, r.slug, r.scope
+HAVING count(i.id) > 0 OR r.scope <> 'production'
+ORDER BY r.slug, r.scope;

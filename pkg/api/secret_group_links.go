@@ -79,6 +79,30 @@ func ErrSecretGroupLinked(name string) *Problem {
 		"secret group "+name+" still has links; unlink it from every project environment and app first")
 }
 
+// SecretGroupReachApp is one app scope a group's keys reach. Instances is
+// how many of its instances have booted and hold their environment;
+// StaleInstances how many of those booted before the group's latest value
+// change and keep an older value until they boot again.
+type SecretGroupReachApp struct {
+	App            string `json:"app"`
+	Scope          string `json:"scope"`
+	Instances      int    `json:"instances"`
+	StaleInstances int    `json:"stale_instances"`
+}
+
+// SecretGroupReachResponse lists every app scope a group reaches.
+type SecretGroupReachResponse struct {
+	Group string                `json:"group"`
+	Apps  []SecretGroupReachApp `json:"apps"`
+}
+
+// SecretGroupReach lists the app scopes a group reaches and which still hold
+// an older value.
+func (c *Client) SecretGroupReach(ctx context.Context, org, name string) (SecretGroupReachResponse, error) {
+	var out SecretGroupReachResponse
+	return out, c.do(ctx, http.MethodGet, secretGroupPath(org, name)+"/reach", nil, &out)
+}
+
 // ListSecretGroupLinks lists a group's links.
 func (c *Client) ListSecretGroupLinks(ctx context.Context, org, name string) (SecretGroupLinksResponse, error) {
 	var out SecretGroupLinksResponse

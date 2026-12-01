@@ -78,6 +78,88 @@ type SecretGroupLinkStore interface {
 	// the zero target), before precedence: environment links first, then app
 	// links, each by key and group.
 	LinkedSecretGroupValues(ctx context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error)
+	// SecretGroupReach lists the app scopes the group reaches, by app slug
+	// and scope, with their booted instances and how many of those booted
+	// before the group's latest value change. A missing group is ErrNotFound.
+	SecretGroupReach(ctx context.Context, accountID, name string) ([]SecretGroupReach, error)
+}
+
+// SecretGroupReach is one app scope a group reaches. Stale instances booted
+// before the group's latest value change and hold an older value until they
+// boot again.
+type SecretGroupReach struct {
+	AppID, AppSlug, Scope string
+	Booted, Stale         int
+}
+
+// secretGroupHoldingStates are the instance states whose guest has read its
+// environment and keeps it until it boots again.
+var secretGroupHoldingStates = map[string]bool{instanceStateRunning: true, "warm": true, "frozen": true}
+
+func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) ([]SecretGroupReach, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	group, ok := m.secretGroupByNameLocked(accountID, name)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	var latest time.Time
+	for _, value := range m.secretGroupValuesLocked(group.ID) {
+		if value.UpdatedAt.After(latest) {
+			latest = value.UpdatedAt
+		}
+	}
+	type appScope struct{ app, scope string }
+	reached := map[appScope]bool{}
+	for _, link := range m.secretGroupLinksSortedLocked() {
+		if link.GroupID != group.ID {
+			continue
+		}
+		if link.Target.Kind == SecretGroupTargetApp {
+			reached[appScope{link.Target.AppID, link.Target.Scope}] = true
+			continue
+		}
+		for _, app := range m.apps {
+			if app.AccountID != link.AccountID || app.ProjectID != link.Target.ProjectID || !inheritsProjectEnvironment(app) {
+				continue
+			}
+			reached[appScope{app.ID, link.Target.EnvironmentSlug}] = true
+			if link.Target.EnvironmentSlug == "production" {
+				reached[appScope{app.ID, DefaultEnvScope}] = true
+			}
+		}
+	}
+	out := []SecretGroupReach{}
+	for target := range reached {
+		row := SecretGroupReach{AppID: target.app, AppSlug: m.apps[target.app].Slug, Scope: target.scope}
+		for _, inst := range m.instances {
+			d, ok := m.deployments[inst.DeploymentID]
+			if !ok || inst.AppID != target.app || normalizedScope(d.Scope) != target.scope || !secretGroupHoldingStates[inst.State] {
+				continue
+			}
+			row.Booted++
+			if inst.StartedAt.Before(latest) {
+				row.Stale++
+			}
+		}
+		if row.Booted > 0 || target.scope != "production" {
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AppSlug != out[j].AppSlug {
+			return out[i].AppSlug < out[j].AppSlug
+		}
+		return out[i].Scope < out[j].Scope
+	})
+	return out, nil
+}
+
+func normalizedScope(scope string) string {
+	if scope == "" {
+		return DefaultEnvScope
+	}
+	return scope
 }
 
 // LinkedSecretGroupValue is one group value that reaches an app's scope.

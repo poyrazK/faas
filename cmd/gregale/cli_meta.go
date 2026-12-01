@@ -7688,11 +7688,13 @@ var cliCommands = []cliCommand{
 			{Name: "set", Short: "Set keys of a group", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group set stripe-live --from-stdin"}},
 			{Name: "rotate", Short: "Replace values of existing keys", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
-			}, secretGroupOrgFlags...)},
+				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart"}},
 			{Name: "unset", Short: "Remove keys from a group", Positionals: []string{"<name>", "<KEY>..."}, Flags: secretGroupOrgFlags},
 			{Name: "link", Short: "Link a group to a project environment or an app scope", Positionals: []string{"<name>"}, Flags: append(append([]cliFlag{}, secretGroupTargetFlags...), secretGroupOrgFlags...),
 				Examples: []string{"gregale secret-group link stripe-live --project shop --env production", "gregale secret-group link sentry --app api"}},

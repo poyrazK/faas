@@ -9015,6 +9015,10 @@ type Querier interface {
 	SecretGroupKeyConflict(ctx context.Context, db DBTX, arg SecretGroupKeyConflictParams) ([]string, error)
 	// A key the group shares with another group already linked to the target.
 	SecretGroupLinkConflict(ctx context.Context, db DBTX, arg SecretGroupLinkConflictParams) ([]SecretGroupLinkConflictRow, error)
+	// The app scopes a group reaches and their booted instances; stale counts
+	// instances that booted before the group's latest value change, which still
+	// hold an older value until they boot again.
+	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
 	SelectBaseImageScan(ctx context.Context, db DBTX, arg SelectBaseImageScanParams) error
 	SelectDeploymentArtifactScan(ctx context.Context, db DBTX, arg SelectDeploymentArtifactScanParams) error

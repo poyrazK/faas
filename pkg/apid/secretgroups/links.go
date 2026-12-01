@@ -30,6 +30,27 @@ func (s Service) Links(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	httpkit.WriteJSON(w, http.StatusOK, api.SecretGroupLinksResponse{Group: name, Links: out, Limit: owner.Limits.SecretGroupLinkCountMax})
 }
 
+// Reach lists the app scopes a group reaches and how many of their booted
+// instances still hold an older value (ADR-20261130214124 §6).
+func (s Service) Reach(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	owner := ownerOf(r, acct)
+	links, ok := s.linkStore(w)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	rows, err := links.SecretGroupReach(r.Context(), owner.ID, name)
+	if err != nil {
+		writeStoreProblem(w, err, name, "")
+		return
+	}
+	out := make([]api.SecretGroupReachApp, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, api.SecretGroupReachApp{App: row.AppSlug, Scope: row.Scope, Instances: row.Booted, StaleInstances: row.Stale})
+	}
+	httpkit.WriteJSON(w, http.StatusOK, api.SecretGroupReachResponse{Group: name, Apps: out})
+}
+
 // Link links a group to a project environment or an app scope in the
 // owner's namespace (ADR-20261130214124 §3). Linking needs the right to
 // manage the owner's groups, which on an organization only owners and admins

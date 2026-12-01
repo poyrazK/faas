@@ -175,3 +175,20 @@ func (s *PgStore) LinkedSecretGroupValues(ctx context.Context, accountID string,
 	}
 	return out, nil
 }
+
+func (s *PgStore) SecretGroupReach(ctx context.Context, accountID, name string) ([]SecretGroupReach, error) {
+	q, account := sqlc.New(), mustPgUUID(accountID)
+	if _, err := q.GetSecretGroup(ctx, s.pool, sqlc.GetSecretGroupParams{AccountID: account, Name: name}); err != nil {
+		return nil, mapErr(err)
+	}
+	rows, err := q.SecretGroupReach(ctx, s.pool, sqlc.SecretGroupReachParams{AccountID: account, Name: name})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]SecretGroupReach, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, SecretGroupReach{AppID: pgUUIDString(row.AppID), AppSlug: row.AppSlug, Scope: row.Scope,
+			Booted: int(row.Booted), Stale: int(row.Stale)})
+	}
+	return out, nil
+}
