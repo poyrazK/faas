@@ -50,7 +50,7 @@ func (h *Handler) OpenLive(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// leaves it out of the count). A session that ended or is closing is
 	// ErrSandboxNotLive.
 	if _, err := h.Store.ExposeSandboxPort(r.Context(), acct.ID, sb.ID, api.SandboxBrowserLivePort, api.SandboxPortPrivate,
-		api.SandboxExposedPortsMax[idx]+1); err != nil {
+		api.SandboxExposedPortsMax[idx]+1, false); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.live", err))
 		return
 	}

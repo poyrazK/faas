@@ -16678,7 +16678,7 @@ WITH candidate AS (
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id
   AND (p.status<>'running' OR h.phase<>'migrating' OR (h.payload->>'deadline')::timestamptz<=clock_timestamp()))
- AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
+ AND (task.kind NOT IN ('release','schema') OR NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   WHERE p.project_id=app.project_id AND m.task_id IS DISTINCT FROM task.id AND ((p.status='running' OR EXISTS(SELECT 1 FROM project_environment_promotion_migration_recoveries recovery WHERE recovery.promotion_id=p.id AND recovery.status IN ('quiescing','verifying'))) OR EXISTS(SELECT 1 FROM app_tasks previous WHERE previous.id=m.task_id AND previous.started_at IS NOT NULL AND previous.exit_code IS NULL AND NOT EXISTS(SELECT 1 FROM project_promotion_migration_resolved_tasks resolved WHERE resolved.task_id=previous.id)))))
  AND app.managed_postgres_admission_cutover_id IS NULL
  -- ADR-230: a task queued past its account's concurrency cap waits until
@@ -16686,14 +16686,15 @@ WITH candidate AS (
  AND (task.run_limit IS NULL OR (SELECT count(*) FROM app_tasks active
   WHERE active.account_id=task.account_id AND active.kind='manual' AND active.run_limit IS NOT NULL
   AND active.status IN ('restoring','running'))<task.run_limit)
- -- ADR-1448 amendment 1: one release command per app scope at a time, oldest first.
- AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM app_tasks other
-  WHERE other.account_id=task.account_id AND other.app_id=task.app_id AND other.kind='release' AND other.id<>task.id
+ -- ADR-1448 amendment 1: one release command or schema run (ADR-20261201151132)
+ -- per app scope at a time, oldest first.
+ AND (task.kind NOT IN ('release','schema') OR NOT EXISTS(SELECT 1 FROM app_tasks other
+  WHERE other.account_id=task.account_id AND other.app_id=task.app_id AND other.kind IN ('release','schema') AND other.id<>task.id
   AND coalesce(nullif(other.deployment_scope,''),'default')=coalesce(nullif(task.deployment_scope,''),'default')
   AND (other.status IN ('restoring','running') OR (other.status='queued' AND other.cancel_requested_at IS NULL
    AND (other.created_at<task.created_at OR (other.created_at=task.created_at AND other.id<task.id))))))
  -- ADR-1448 amendment 1: nor after one whose outcome is unknown and unchecked (see UncertainReleaseTask).
- AND (task.kind<>'release' OR NOT EXISTS(SELECT 1 FROM app_tasks prior
+ AND (task.kind NOT IN ('release','schema') OR NOT EXISTS(SELECT 1 FROM app_tasks prior
   WHERE prior.account_id=task.account_id AND prior.app_id=task.app_id AND prior.kind='release' AND prior.id<>task.id
   AND coalesce(nullif(prior.deployment_scope,''),'default')=coalesce(nullif(task.deployment_scope,''),'default')
   AND prior.started_at IS NOT NULL AND prior.exit_code IS NULL AND prior.status IN ('failed','timed_out','cancelled')
@@ -30519,14 +30520,15 @@ ON CONFLICT DO NOTHING;
 SELECT environment_binding_outbound_deadline(q,sqlc.arg(max_age_seconds)::bigint)::timestamptz AS deadline
 FROM environment_workload_qualification_requests q WHERE q.id=sqlc.arg(request_id)::uuid;
 -- name: ReleaseRunsCrossedBy :many
--- ADR-1448: release tasks of other deployments in a rollback target's scope
--- that started after the target last served (serving_ended_at), or after it
--- was created if it never served. Any started task counts: a failed migration
--- may still have committed changes.
+-- ADR-1448: release tasks and schema runs (ADR-20261201151132) of other
+-- deployments in a rollback target's scope that started after the target
+-- last served (serving_ended_at), or after it was created if it never
+-- served. Any started task counts: a failed migration may still have
+-- committed changes.
 SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
-  AND t.kind = 'release'
+  AND t.kind IN ('release', 'schema')
   AND t.started_at IS NOT NULL
   AND t.deployment_id <> target.id
   AND coalesce(nullif(t.deployment_scope, ''), 'default') = coalesce(nullif(target.scope, ''), 'default')
@@ -31824,7 +31826,7 @@ SELECT app_id, scope, snapshot, sha256, schema_version, captured_at
 FROM deployment_openapi_snapshots WHERE deployment_id=sqlc.arg(deployment_id)::uuid;
 
 -- name: ReadStartingReleaseApp :one
-SELECT app_id FROM app_tasks WHERE id=sqlc.arg(task_id)::text::uuid AND kind='release';
+SELECT app_id FROM app_tasks WHERE id=sqlc.arg(task_id)::text::uuid AND kind IN ('release','schema');
 
 -- name: LockDatabaseSwitchExecution :one
 -- Acquire ownership's row lock before evaluating the clock, including after a wait.
@@ -31872,7 +31874,7 @@ WHERE r.project_id=sqlc.arg(project_id)::uuid AND r.environment_slug=sqlc.arg(sc
 
 -- name: RollbackReleaseRunsAfter :many
 SELECT deployment_id::text AS deployment_id, started_at
-FROM app_tasks WHERE app_id=sqlc.arg(app_id)::uuid AND kind='release'
+FROM app_tasks WHERE app_id=sqlc.arg(app_id)::uuid AND kind IN ('release','schema')
  AND deployment_id<>sqlc.arg(target_id)::uuid
  AND coalesce(nullif(deployment_scope,''),'default')=sqlc.arg(scope)::text
  AND started_at>sqlc.arg(since)::timestamptz

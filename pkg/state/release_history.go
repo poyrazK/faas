@@ -169,7 +169,7 @@ func (m *MemStore) releaseRunsCrossedByLocked(appID, targetID string) []ReleaseR
 	scope := releaseScope(target.Scope)
 	var out []ReleaseRun
 	for _, task := range m.appTasks {
-		if task.AppID != appID || task.Kind != AppTaskKindRelease || task.StartedAt == nil ||
+		if task.AppID != appID || !task.Kind.ChangesSchema() || task.StartedAt == nil ||
 			!task.StartedAt.After(since) || task.DeploymentID == targetID ||
 			releaseScope(task.DeploymentScope) != scope {
 			continue

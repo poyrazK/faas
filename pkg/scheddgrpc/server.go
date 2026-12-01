@@ -1538,10 +1538,11 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			continue
 		}
 		item := sched.NodeTelemetry{
-			InstanceID:       row.GetInstanceId(),
-			InflightRequests: row.GetInflightRequests(),
-			OpenConns:        row.GetOpenConns(),
-			FlowSummaries:    flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
+			InstanceID:           row.GetInstanceId(),
+			InflightRequests:     row.GetInflightRequests(),
+			OpenConns:            row.GetOpenConns(),
+			OpenConnsUnavailable: row.GetOpenConnsUnavailable(),
+			FlowSummaries:        flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
 
 			EgressNewDestinationsLimitPerMin: row.GetEgressNewDestinationsLimitPerMin(),
 			EgressFloodDropsLimitPerMin:      row.GetEgressFloodDropsLimitPerMin(),

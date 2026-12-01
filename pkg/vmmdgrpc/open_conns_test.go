@@ -2,6 +2,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/sched/flowcount"
@@ -84,6 +85,33 @@ func TestServerFlowTelemetryInboundSplit(t *testing.T) {
 	got = (&Server{vmm: hosts, flowCounter: plain}).flowTelemetry(context.Background())
 	if len(got.inboundConns) != 0 {
 		t.Fatalf("inbound without a split = %#v, want none", got.inboundConns)
+	}
+}
+
+type failingWarmCounter struct{ openConnsCounter }
+
+func (c *failingWarmCounter) Warm(context.Context, []state.Instance) error {
+	return errors.New("conntrack: exec failed")
+}
+
+// Spec §17 G7: a failed conntrack read is reported as unmeasured (wired, no
+// counts), so Stats can mark open_conns unavailable instead of a real zero.
+// A vmmd without a reader is not wired and keeps the old meaning.
+func TestServerFlowTelemetryFailedReadIsUnmeasured(t *testing.T) {
+	hosts := hostIPVMM{hosts: map[string]string{"vm-1": "10.100.0.2"}}
+	got := (&Server{vmm: hosts, flowCounter: &failingWarmCounter{}}).flowTelemetry(context.Background())
+	if !got.wired {
+		t.Fatal("failed read: want wired (measurement attempted)")
+	}
+	if _, measured := got.openConns["vm-1"]; measured {
+		t.Fatalf("failed read: vm-1 measured as %d, want unmeasured", got.openConns["vm-1"])
+	}
+	if (&Server{vmm: hosts}).flowTelemetry(context.Background()).wired {
+		t.Fatal("no reader: want not wired")
+	}
+	ok := (&Server{vmm: hosts, flowCounter: &openConnsCounter{counts: map[string]int64{"vm-1": 0}}}).flowTelemetry(context.Background())
+	if v, measured := ok.openConns["vm-1"]; !ok.wired || !measured || v != 0 {
+		t.Fatalf("successful read: wired %v measured %v value %d, want a real zero", ok.wired, measured, v)
 	}
 }
 

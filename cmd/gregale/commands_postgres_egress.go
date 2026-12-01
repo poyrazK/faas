@@ -17,7 +17,7 @@ const managedPostgresPort = 5432
 // itself opens the database port toward that database's own addresses on
 // every plan (ADR-20261026150000). Binding commands used to also add 5432 to
 // the app's extra egress ports, which opened it toward every host (prod hunt
-// r95); they no longer widen it (ADR-20261026150000 amendment 1).
+// r95); they no longer widen it (ADR-20261026150000 amendment 2026-12-01 (2)).
 func announcePostgresEgress(app api.AppResponse) {
 	if slices.Contains(app.EgressPorts, managedPostgresPort) {
 		return

@@ -688,6 +688,9 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 	providerContext, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
 	var observed ObservedDatabase
+	// hadVerification: the provider was handed a recorded verification, so
+	// any verification it returns is a confirmation, not a new proof.
+	hadVerification := false
 	if database.ProviderResourceID == "" {
 		if err := s.store.BeginAccounting(ctx, database.ID, leaseToken, s.now()); err != nil {
 			return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
@@ -718,6 +721,7 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			if recordedErr != nil {
 				return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, recordedErr)
 			}
+			hadVerification = recorded != nil
 			observed, err = inspector.InspectRestore(providerContext, database.ProviderResourceID, RestoreRequest{
 				ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 				Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
@@ -759,6 +763,9 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 	}
 	if err := s.recordRestoreVerification(ctx, database, observed); err != nil {
 		return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
+	}
+	if !hadVerification {
+		observed = s.confirmNewRestoreVerification(providerContext, backend, database, observed)
 	}
 	switch observed.Status {
 	case ProviderStatusPending:
