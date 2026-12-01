@@ -40,6 +40,9 @@ func deployManifestRedisCaches(ctx context.Context, client manifestRedisClient, 
 	if err != nil || !present || manifest == nil {
 		return err
 	}
+	if err := manifest.Validate(); err != nil {
+		return err
+	}
 	declared := manifest.CachesFor(slug)
 	caches, err := client.ListRedisCaches(ctx)
 	if err != nil {
@@ -94,7 +97,10 @@ func pruneManifestRedisBindings(ctx context.Context, client manifestRedisClient,
 			continue
 		}
 		out, err := client.UnbindRedisCacheUnsetEnv(ctx, cache.Name, slug)
-		if err != nil && !isNotFound(err) {
+		if isNotFound(err) {
+			continue // unbound since the listing
+		}
+		if err != nil {
 			return fmt.Errorf("unbind Redis cache %s from %s (no longer in gregale.yaml): %w", cache.Name, slug, err)
 		}
 		removed := ""

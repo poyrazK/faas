@@ -905,7 +905,7 @@ func (s *server) unsetRedisBindingVariable(r *http.Request, acct state.Account, 
 	}
 	ctx := r.Context()
 	sealed, err := s.store.GetAppSecretInScope(ctx, acct.ID, app.ID, api.DefaultEnvScope, key)
-	if errors.Is(err, state.ErrNotFound) || (err == nil && !sealedValueIs(sealed, api.ManagedValkeyURL(cacheApp.Slug))) {
+	if errors.Is(err, state.ErrNotFound) || (err == nil && (sealed == nil || !sealedValueIs(sealed, api.ManagedValkeyURL(cacheApp.Slug)))) {
 		return "", nil
 	}
 	if err != nil {
