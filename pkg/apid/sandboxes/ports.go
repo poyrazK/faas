@@ -57,18 +57,21 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 
 func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
 	idx := acct.Plan.PlanIndex()
-	if body.TCP {
+	if body.WantsTCP() {
 		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility,
 			api.SandboxExposedPortsMax[idx], api.SandboxTCPPublicPortsMax[idx])
 	}
-	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx])
+	// tcp left out keeps a TCP port the port holds (the SDKs' expose
+	// helpers send none); only tcp: false gives it up.
+	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx],
+		body.TCP != nil)
 }
 
 // tcpProblem refuses tcp: true where the operator serves no public TCP
 // ports, or on a plan without them (ADR-20261027090013 item 17).
 func (h *Handler) tcpProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
 	switch {
-	case !body.TCP:
+	case !body.WantsTCP():
 		return nil
 	case h.TCPHost == "":
 		return api.ErrSandboxUnsupported("tcp", "public TCP ports are not available on this platform yet; use gregale sandbox session port-forward")

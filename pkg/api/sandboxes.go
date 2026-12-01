@@ -676,13 +676,16 @@ const (
 // ExposeSandboxPortRequest exposes a guest port at its preview URL, or
 // changes an exposed port's visibility. TCP also gives the port a public TCP
 // port on the edge, within SandboxTCPPublicPortsMax (ADR-20261027090013
-// item 17); exposing the port again without it gives the TCP port up. TCP is
-// taken only by the ports route, not at create.
+// item 17). Left out, a TCP port the port holds is kept; false gives it up.
+// tcp: true is taken only by the ports route, not at create.
 type ExposeSandboxPortRequest struct {
 	Port       int    `json:"port"`
 	Visibility string `json:"visibility,omitempty"`
-	TCP        bool   `json:"tcp,omitempty"`
+	TCP        *bool  `json:"tcp,omitempty"`
 }
+
+// WantsTCP reports whether the request asks for a public TCP port.
+func (r ExposeSandboxPortRequest) WantsTCP() bool { return r.TCP != nil && *r.TCP }
 
 // SandboxPort is one exposed port. URL is its preview URL. A port's view
 // right after exposing it, or when read alone, carries a preview token for

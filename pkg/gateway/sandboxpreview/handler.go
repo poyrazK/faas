@@ -161,29 +161,44 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The rate limit comes before any wait for a resume, so a flood of
 	// requests to a paused session is throttled like one to a running one.
-	idx := route.Plan.PlanIndex()
-	if !h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
-		w.Header().Set("Retry-After", "1")
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Preview rate limit reached",
-			"the session's previews got more requests than SandboxPreviewRequestsPerSec allows").
-			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1).WithDocs(api.PlansDocsURL))
+	if !h.allowed(w, id, route) {
 		return
 	}
-	if token == "" && route.Paused {
-		// A pausing session may still name its VM; a public request is
-		// not sent there to miss and re-read the route.
-		writePaused(w, id)
+	route, ok = h.placement(w, r, id, token, route)
+	if !ok {
 		return
-	}
-	if route.NodeID == "" || route.InstanceID == "" {
-		var ok bool
-		if route, ok = h.waitPlaced(w, r, id, token, route); !ok {
-			return
-		}
 	}
 	stripPlatform(r)
 	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// allowed applies the session's preview rate limit, answering 429 past it.
+func (h *Handler) allowed(w http.ResponseWriter, id string, route Route) bool {
+	idx := route.Plan.PlanIndex()
+	if h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
+		return true
+	}
+	w.Header().Set("Retry-After", "1")
+	api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Preview rate limit reached",
+		"the session's previews got more requests than SandboxPreviewRequestsPerSec allows").
+		WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1).WithDocs(api.PlansDocsURL))
+	return false
+}
+
+// placement answers the route with a VM to send the request to, waiting
+// for a private request's resume; or writes the answer and returns false.
+func (h *Handler) placement(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
+	if token == "" && route.Paused {
+		// A pausing session may still name its VM; a public request is
+		// not sent there to miss and re-read the route.
+		writePaused(w, id)
+		return route, false
+	}
+	if route.NodeID == "" || route.InstanceID == "" {
+		return h.waitPlaced(w, r, id, token, route)
+	}
+	return route, true
 }
 
 // missed answers a request whose cached route led to a VM the node no

@@ -1239,8 +1239,9 @@ SELECT state FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND
  AND state IN ('queued','starting','ready','frozen') AND close_requested_at IS NULL FOR UPDATE;
 
 -- name: UpsertSandboxPort :one
--- Exposing an exposed port again changes its visibility; unless keep_tcp,
--- it gives up its public TCP port (ADR-20261027090013 item 17).
+-- Exposing an exposed port again changes its visibility; it keeps its
+-- public TCP port when keep_tcp, and gives it up otherwise
+-- (ADR-20261027090013 item 17).
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text)
 ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,

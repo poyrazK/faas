@@ -40,8 +40,12 @@ type SandboxPort struct {
 // changes its visibility. max is the plan's SandboxExposedPortsMax: a
 // session at it is a *LimitError. ErrNotFound: no such session;
 // ErrSandboxNotLive: it has ended or is closing.
-func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int) (SandboxPort, error) {
-	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, 0, false)
+//
+// A public TCP port the port holds is kept unless releaseTCP: exposing a
+// port again to change its visibility (as the SDKs' expose helpers do on
+// every call) must not hand its TCP address to another session.
+func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (SandboxPort, error) {
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, 0, tcpKeep(!releaseTCP))
 }
 
 // ExposeSandboxTCPPort exposes port as ExposeSandboxPort does and gives it a
@@ -49,13 +53,29 @@ func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID stri
 // item 17); the TCP port is open to anyone whatever the preview's
 // visibility. tcpMax is the plan's SandboxTCPPublicPortsMax: an account at
 // it is a *LimitError, as is a range with no free port. Ports held by ended
-// sessions are reclaimed first. ExposeSandboxPort on the port gives its TCP
-// port up.
+// sessions are reclaimed first. ExposeSandboxPort with releaseTCP on the
+// port gives its TCP port up.
 func (s *Store) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (SandboxPort, error) {
-	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, tcpMax, true)
+	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, tcpMax, tcpAllocate)
 }
 
-func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int, tcp bool) (SandboxPort, error) {
+// tcpIntent is what exposing a port does to its public TCP port.
+type tcpIntent int
+
+const (
+	tcpRelease  tcpIntent = iota // give it up
+	tcpKept                      // keep one it holds, take none
+	tcpAllocate                  // keep one it holds, or take one
+)
+
+func tcpKeep(keep bool) tcpIntent {
+	if keep {
+		return tcpKept
+	}
+	return tcpRelease
+}
+
+func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int, tcp tcpIntent) (SandboxPort, error) {
 	if !isUUID(sandboxID) {
 		return SandboxPort{}, ErrNotFound
 	}
@@ -75,12 +95,12 @@ func (s *Store) exposePort(ctx context.Context, accountID, sandboxID string, por
 			return &LimitError{Limit: "SandboxExposedPortsMax", Max: max, Observed: int(others)}
 		}
 		row, err := s.q.UpsertSandboxPort(ctx, tx, sqlc.UpsertSandboxPortParams{SandboxID: sandboxID, AccountID: accountID,
-			Port: int32(port), Visibility: visibility, KeepTcp: tcp})
+			Port: int32(port), Visibility: visibility, KeepTcp: tcp != tcpRelease})
 		if err != nil {
 			return fmt.Errorf("upsert sandbox port: %w", err)
 		}
 		out = SandboxPort{Port: int(row.Port), Visibility: row.Visibility, CreatedAt: row.CreatedAt.Time.UTC(), TCPPublicPort: int(row.TcpPublicPort)}
-		if !tcp || out.TCPPublicPort != 0 {
+		if tcp != tcpAllocate || out.TCPPublicPort != 0 {
 			return nil
 		}
 		public, err := s.allocateTCPPort(ctx, tx, accountID, sandboxID, port, tcpMax)

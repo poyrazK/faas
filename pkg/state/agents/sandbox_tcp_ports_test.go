@@ -41,9 +41,14 @@ func TestSandboxTCPPublicPorts(t *testing.T) {
 	if err != nil || len(listeners) != 2 {
 		t.Fatalf("listeners = %+v, %v", listeners, err)
 	}
-	// Exposed again without TCP, the port gives up its TCP port.
-	if plain, err := s.ExposeSandboxPort(ctx, account, sb.ID, 6379, agents.SandboxPortPublic, 5); err != nil || plain.TCPPublicPort != 0 {
-		t.Fatalf("exposed without TCP = %+v, %v", plain, err)
+	// Exposed again to change its visibility, the port keeps its TCP port;
+	// only an explicit release gives it up.
+	kept, err := s.ExposeSandboxPort(ctx, account, sb.ID, 6379, agents.SandboxPortPrivate, 5, false)
+	if err != nil || kept.TCPPublicPort == 0 {
+		t.Fatalf("exposed again = %+v, %v; want its TCP port kept", kept, err)
+	}
+	if plain, err := s.ExposeSandboxPort(ctx, account, sb.ID, 6379, agents.SandboxPortPublic, 5, true); err != nil || plain.TCPPublicPort != 0 {
+		t.Fatalf("exposed releasing TCP = %+v, %v", plain, err)
 	}
 	ports, err := s.SandboxPorts(ctx, account, sb.ID)
 	if err != nil || len(ports) != 2 {

@@ -209,6 +209,11 @@ func splice(ws *websocket.Conn, conn *sandboxstream.Conn, timing tcpTiming) {
 			n, err := conn.Read(buf)
 			if n > 0 {
 				if write(websocket.BinaryMessage, buf[:n]) != nil {
+					// The client stopped reading: end the read loop and
+					// the port now, not at the peer deadline, so the
+					// tunnel's slot and guest connection are freed.
+					_ = ws.Close()
+					_ = conn.Close()
 					return
 				}
 			}

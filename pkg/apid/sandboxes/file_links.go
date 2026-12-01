@@ -88,7 +88,7 @@ func fileLinkRequest(body *api.CreateSandboxFileLinkRequest) (string, time.Durat
 		return "", 0, api.ErrValidation("path must be inside " + sandboxWorkspace)
 	case len(rel) > api.SandboxFileLinkMaxPathBytes:
 		return "", 0, api.ErrValidation("path is longer than SandboxFileLinkMaxPathBytes").
-			WithLimit(int64(api.SandboxFileLinkMaxPathBytes), int64(len(rel)))
+			WithLimit(int64(api.SandboxFileLinkMaxPathBytes), int64(len(rel))).WithDocs(api.PlansDocsURL)
 	}
 	secs := body.ExpiresInSec
 	if secs == 0 {
@@ -96,7 +96,7 @@ func fileLinkRequest(body *api.CreateSandboxFileLinkRequest) (string, time.Durat
 	}
 	if secs < 1 || secs > api.SandboxFileLinkMaxSec {
 		return "", 0, api.ErrValidation("expires_in_s must be 1 to SandboxFileLinkMaxSec").
-			WithLimit(int64(api.SandboxFileLinkMaxSec), int64(secs))
+			WithLimit(int64(api.SandboxFileLinkMaxSec), int64(secs)).WithDocs(api.PlansDocsURL)
 	}
 	return rel, time.Duration(secs) * time.Second, nil
 }
