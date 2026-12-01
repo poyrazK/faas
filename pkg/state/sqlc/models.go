@@ -10927,6 +10927,8 @@ type ManagedValkeyCacheGrant struct {
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
+	EnvKey     string
+	Source     string
 }
 
 type ManagedValkeyCacheSample struct {

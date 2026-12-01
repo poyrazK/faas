@@ -24146,7 +24146,9 @@
       "account_id",
       "app_id",
       "cache_app_id",
-      "created_at"
+      "created_at",
+      "env_key",
+      "source"
     ],
     "kind": "operational"
   },

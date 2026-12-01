@@ -1,4 +1,4 @@
--- filename: 20261201081510200_sandbox_storage_hours_browser_recordings.sql
+-- filename: 20261201164451200_sandbox_storage_hours_browser_recordings.sql
 -- migration-compat: expand
 -- ADR-20261201081510 §4: the hourly storage meter also records each
 -- account's stored browser recording bytes. The previous release's sweep
