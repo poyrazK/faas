@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"log/slog"
 )
 
 // restoreVerification returns the target's recorded verification, if the
@@ -48,22 +49,37 @@ func (s *Service) recordRestoreVerification(ctx context.Context, database Databa
 // after a quick-poll wait and another claim (prod 2026-12-01: ~0.8 s of a
 // branch copy). Anything but a confirmed ready observation of the same
 // target keeps the pending one, and the next pass proceeds as before.
+//
+// It confirms the stored record, as the next pass would, and accepts only a
+// confirmation that reports that same record: a different one is the
+// conflict recordRestoreVerification would raise on the next pass. Masked
+// branches carry no restore source resource, so they never come here and
+// their copy validation keeps the pass's whole provider deadline.
 func (s *Service) confirmNewRestoreVerification(ctx context.Context, backend Backend, database Database, observed ObservedDatabase) ObservedDatabase {
 	inspector, ok := backend.Provider.(RestoreInspector)
 	if !ok || observed.Status != ProviderStatusPending || observed.RestoreVerification == nil ||
 		database.RestoreSourceResourceID == "" || database.ProviderResourceID == "" {
 		return observed
 	}
-	if _, ok := s.store.(RestoreVerificationStore); !ok {
+	recorded, err := s.restoreVerification(ctx, database)
+	if err != nil || recorded == nil {
 		return observed
 	}
-	verification := *observed.RestoreVerification
 	confirmed, err := inspector.InspectRestore(ctx, database.ProviderResourceID, RestoreRequest{
 		ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 		Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
-		Verification: &verification,
+		Verification: recorded,
 	})
-	if err != nil || confirmed.Status != ProviderStatusReady || confirmed.ProviderResourceID != database.ProviderResourceID {
+	if err != nil {
+		level := slog.LevelDebug
+		if errors.Is(err, ErrConflict) {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "managed postgres restore not confirmed in its proving pass", "database_id", database.ID, "error", err)
+		return observed
+	}
+	if confirmed.Status != ProviderStatusReady || confirmed.ProviderResourceID != database.ProviderResourceID ||
+		confirmed.RestoreVerification == nil || !sameRestoreVerification(*confirmed.RestoreVerification, *recorded) {
 		return observed
 	}
 	confirmed.Spec = SpecForObservation(database.Spec, confirmed.Spec)

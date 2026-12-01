@@ -20,6 +20,8 @@ type verifyingRestoreProvider struct {
 	// proofPending makes a proving inspection report pending whatever the
 	// target's state, as Neon's adapter does.
 	proofPending bool
+	// confirmOther makes a confirmation report a different record.
+	confirmOther bool
 }
 
 func (p *verifyingRestoreProvider) InspectRestore(ctx context.Context, id string, request RestoreRequest) (ObservedDatabase, error) {
@@ -34,6 +36,9 @@ func (p *verifyingRestoreProvider) InspectRestore(ctx context.Context, id string
 		}
 		p.confirmations++
 		verification := *request.Verification
+		if p.confirmOther {
+			verification.Evidence = "branch|parent|0/3"
+		}
 		observed.RestoreVerification = &verification
 		return observed, nil
 	}
@@ -199,5 +204,30 @@ func TestRestoreProvenOnASettledTargetIsReadyInTheSamePass(t *testing.T) {
 	}
 	if recorded, err := store.GetRestoreVerification(t.Context(), target.AccountID, target.ID); err != nil || recorded.Evidence != "branch|parent|0/2" {
 		t.Fatalf("verification not recorded before readiness: %+v %v", recorded, err)
+	}
+}
+
+// A confirmation in the proving pass that reports a record other than the
+// one just stored is not a confirmation: the copy stays pending, and the next
+// pass's recordRestoreVerification raises the conflict, as before.
+func TestRestoreConfirmedAsADifferentRecordStaysPendingInTheProvingPass(t *testing.T) {
+	p := &verifyingRestoreProvider{fakeProvider: fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, inspectStatus: ProviderStatusReady}, proofPending: true, confirmOther: true}
+	store := NewMemoryStore()
+	s := testService(t, testRegistry(t, p, nil), store)
+	source, err := s.Create(t.Context(), CreateRequest{AccountID: "account", Name: "source", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.provisionStatus = ProviderStatusPending
+	target, err := s.Restore(t.Context(), RestoreDatabaseRequest{AccountID: "account", SourceDatabaseID: source.ID, Name: "target", PointInTime: source.CreatedAt})
+	if err != nil || target.State != StateProvisioning || target.ProviderResourceID == "" {
+		t.Fatalf("restore: %+v %v", target, err)
+	}
+	held, _ := store.Get(t.Context(), target.AccountID, target.ID)
+	now := held.RetryAt.Add(time.Second)
+	s.now = func() time.Time { return now }
+	result, err := s.Reconcile(t.Context(), target.AccountID, target.ID)
+	if err != nil || result.State != StateProvisioning || p.confirmations != 1 {
+		t.Fatalf("proving pass: %+v %v confirmations=%d", result, err, p.confirmations)
 	}
 }
