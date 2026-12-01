@@ -24,13 +24,13 @@ func (d *Drain) deadLetterAsyncLoop(ctx context.Context, inv state.Invocation) b
 		return false
 	}
 	message := fmt.Sprintf("%s: this delivery is %d async enqueues deep, past the limit of %d; a handler is probably re-enqueueing its own work (queue send, event publish or invoke/async)",
-		api.CodeAsyncLoopDetected, hop, api.AsyncHopLimit)
+		api.AsyncLoopDetectedError, hop, api.AsyncHopLimit)
 	budget := max(inv.Attempts, 1)
 	if err := d.store.FailInvocation(ctx, inv.ID, message, asyncLoopRetryAfter, budget, state.WithInvocationClaim(inv)); err != nil {
 		d.log.Warn("drain: dead-letter async loop", "inv", logsanitize.Field(inv.ID), "hop", hop, "err", err)
 		return true
 	}
 	d.log.Info("drain: async loop dead-lettered", "inv", logsanitize.Field(inv.ID), "app_id", inv.AppID, "hop", hop)
-	d.emitDeadLetter(ctx, inv, api.CodeAsyncLoopDetected)
+	d.emitDeadLetter(ctx, inv, api.AsyncLoopDetectedError)
 	return true
 }

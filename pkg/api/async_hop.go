@@ -12,9 +12,9 @@ import (
 // delivery it is handling when it enqueues more work.
 const AsyncHopHeader = "X-Gregale-Async-Hop"
 
-// CodeAsyncLoopDetected starts the last error of an invocation schedd
+// AsyncLoopDetectedError (not an API problem code) starts the last error of an invocation schedd
 // dead-lettered because its hop count passed AsyncHopLimit.
-const CodeAsyncLoopDetected = "async_loop_detected"
+const AsyncLoopDetectedError = "async_loop_detected"
 
 // ParseAsyncHop reads an X-Gregale-Async-Hop value: 0 when it is absent or not
 // a positive integer, and at most AsyncHopLimit+1 so a forged huge value

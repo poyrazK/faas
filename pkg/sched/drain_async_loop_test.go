@@ -69,8 +69,8 @@ func TestDrainDeadLettersAsyncLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if looped.State != state.InvocationDeadLetter || !strings.HasPrefix(looped.LastError, api.CodeAsyncLoopDetected) {
-		t.Fatalf("over-limit invocation = %s %q, want dead_letter starting %s", looped.State, looped.LastError, api.CodeAsyncLoopDetected)
+	if looped.State != state.InvocationDeadLetter || !strings.HasPrefix(looped.LastError, api.AsyncLoopDetectedError) {
+		t.Fatalf("over-limit invocation = %s %q, want dead_letter starting %s", looped.State, looped.LastError, api.AsyncLoopDetectedError)
 	}
 	delivered, err := store.InvocationByID(ctx, atLimit.ID)
 	if err != nil {
