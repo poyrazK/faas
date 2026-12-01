@@ -391,6 +391,52 @@ function optionalPackages(fileList) {
   return out
 }
 
+// nativeFiles returns the Linux native files (ELF: `.node` addons, engine
+// executables, shared libraries) inside every traced package. Packages pick
+// them by a name built at runtime from the platform (Prisma's
+// schema-engine-debian-openssl-3.0.x and libquery_engine-*.so.node), which
+// the tracer cannot follow.
+function nativeFiles(fileList) {
+  const dirs = new Set()
+  for (const f of fileList) {
+    const d = packageDir(f)
+    if (d) dirs.add(d)
+  }
+  const out = new Set()
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46])
+  const walk = (dir) => {
+    let entries
+    try {
+      entries = fs.readdirSync(path.join(APP, dir), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const f = dir + '/' + e.name
+      if (e.isDirectory()) {
+        if (e.name !== NM) walk(f)
+      } else if (e.isFile() && isELF(path.join(APP, f), elf)) {
+        out.add(f)
+      }
+    }
+  }
+  for (const d of dirs) walk(d)
+  return out
+}
+
+function isELF(p, elf) {
+  const head = Buffer.alloc(4)
+  let fd
+  try {
+    fd = fs.openSync(p, 'r')
+    return fs.readSync(fd, head, 0, 4, 0) === 4 && head.equals(elf)
+  } catch {
+    return false
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
 function treeBytes(dir) {
   let n = 0
   let st
@@ -424,6 +470,7 @@ async function main() {
   const keep = new Set()
   for (const f of fileList) if (f.startsWith(NM + '/')) keep.add(f)
   for (const d of optionalPackages(fileList)) keep.add(d)
+  for (const f of nativeFiles(fileList)) keep.add(f)
   let kept = 0
   for (const f of keep) kept += treeBytes(path.join(APP, f))
   const installed = treeBytes(path.join(APP, NM))

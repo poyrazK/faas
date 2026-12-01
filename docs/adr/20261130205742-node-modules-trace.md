@@ -89,7 +89,10 @@ and every whiteout. A traced package's installed `optionalDependencies`
 that declare `os` or `cpu` are kept whole: they are the platform's native
 packages, which packages load by a name built at runtime
 (`@esbuild/linux-x64`, `@img/sharp-linux-x64`); one whose `libc` excludes
-glibc is left out, since the runner base is Debian. The build step writes
+glibc is left out, since the runner base is Debian. Every Linux native file
+(ELF) inside a traced package is kept too, for the same reason: Prisma
+picks its schema engine and query engine by a file name built from the
+platform. The build step writes
 the list to `/app/.gregale-node-trace.json` (the commands it traced and the
 kept paths, relative to `/app`) through a temp file renamed last, so a list
 exists only when the trace finished. The step never fails a build.
