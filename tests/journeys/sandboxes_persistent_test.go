@@ -80,7 +80,7 @@ func (j *sandboxJourney) persistent(t *testing.T) {
 	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/fork", map[string]any{"count": 1}, j.key)
 	if res.err != nil || res.status/100 != 2 {
 		if problemCode(res.body) == "agent_limit" && strings.Contains(string(res.body), "SandboxForkMax") {
-			t.Skipf("this account's plan has no forks: %s", tail(string(res.body), 300))
+			j.skipLimitHeld(t, res.body, "forks")
 		}
 		t.Fatalf("fork: %s", j.tg.redact(res.String()))
 	}
@@ -124,8 +124,8 @@ func (j *sandboxJourney) createPersistent(t *testing.T) string {
 	switch code := problemCode(res.body); {
 	case code == "sandbox_unsupported":
 		t.Skipf("persistent sessions are switched off on this installation: %s", tail(string(res.body), 300))
-	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxPersistentMax") && problemLimit(res.body) == 0:
-		t.Skipf("this account's plan has no persistent sessions: %s", tail(string(res.body), 300))
+	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxPersistentMax"):
+		j.skipLimitHeld(t, res.body, "persistent sessions")
 	}
 	if res.status/100 != 2 {
 		j.skipUnavailable(t, res)
@@ -137,6 +137,53 @@ func (j *sandboxJourney) createPersistent(t *testing.T) string {
 	}
 	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+v.ID, nil, j.key) })
 	return v.ID
+}
+
+// skipLimitHeld answers a plan limit the journey hit. A plan without any
+// (limit 0) skips. So does one held by live sessions earlier journey runs
+// left (a killed run's cleanup never ran): that is the account's state,
+// named so someone deletes them. Otherwise the journey's own sessions
+// should fit, so the limit is a failure.
+func (j *sandboxJourney) skipLimitHeld(t *testing.T, body []byte, what string) {
+	t.Helper()
+	if problemLimit(body) == 0 {
+		t.Skipf("this account's plan has no %s: %s", what, tail(string(body), 300))
+	}
+	if left := j.leftovers(t); len(left) > 0 {
+		t.Skipf("the account's %s limit is held by sessions earlier journey runs left: %s; delete them (gregale sandbox session delete <id>)",
+			what, strings.Join(left, ", "))
+	}
+	t.Fatalf("the account's %s limit refused the journey with no leftover sessions: %s", what, j.tg.redact(tail(string(body), 300)))
+}
+
+// leftovers lists the account's live sessions labelled by other journey runs.
+func (j *sandboxJourney) leftovers(t *testing.T) []string {
+	t.Helper()
+	res := j.tg.apiCall(http.MethodGet, "/v1/sandboxes?limit=100", nil, j.key)
+	if res.err != nil || res.status != http.StatusOK {
+		t.Logf("warning: list sessions: %s", j.tg.redact(res.String()))
+		return nil
+	}
+	var list struct {
+		Items []sandboxView `json:"items"`
+	}
+	if err := json.Unmarshal(res.body, &list); err != nil {
+		t.Logf("warning: decode the session list: %v", err)
+		return nil
+	}
+	var out []string
+	for _, s := range list.Items {
+		run := s.Labels["e2ej"]
+		if run == "" || run == j.label {
+			continue
+		}
+		switch s.State {
+		case "closed", "expired", "failed":
+			continue
+		}
+		out = append(out, s.ID+" ("+s.State+")")
+	}
+	return out
 }
 
 func (j *sandboxJourney) persistentView(t *testing.T, id string) persistentView {

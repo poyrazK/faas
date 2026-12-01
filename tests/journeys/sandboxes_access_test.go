@@ -144,8 +144,13 @@ func (j *sandboxJourney) fileLink(t *testing.T, path, op string) string {
 	var link struct {
 		URL string `json:"url"`
 	}
-	if err := json.Unmarshal(res.body, &link); err != nil || link.URL == "" {
-		t.Fatalf("create %s link answered %s", op, tail(string(res.body), 300))
+	err := json.Unmarshal(res.body, &link)
+	if link.URL != "" {
+		// The link is a credential: registered before anything is logged.
+		j.tg.addSensitive(link.URL)
+	}
+	if err != nil || link.URL == "" {
+		t.Fatalf("create %s link answered %s", op, j.tg.redact(tail(string(res.body), 300)))
 	}
 	u := link.URL
 	if strings.HasPrefix(u, "/") {
@@ -273,7 +278,8 @@ func (j *sandboxJourney) portForward(t *testing.T) {
 	said := stderr.String()
 	// Only a CLI without the command skips: its own usage (a bad port or
 	// flag) names port-forward and is a failure.
-	missing := strings.Contains(said, "nknown command") || (strings.Contains(said, "usage:") && !strings.Contains(said, "port-forward"))
+	missing := strings.Contains(said, "nknown command") || strings.Contains(said, `subcommand "port-forward"`) ||
+		(strings.Contains(said, "usage:") && !strings.Contains(said, "port-forward"))
 	if addr == "" && missing {
 		t.Skipf("this gregale CLI has no sandbox session port-forward: %s", tail(said, 300))
 	}
@@ -298,6 +304,7 @@ func (j *sandboxJourney) publicTCP(t *testing.T) {
 	}
 	// The SDKs' expose helpers send no tcp: the address must survive them.
 	again := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+j.id+"/ports", map[string]any{"port": sandboxEchoPort, "visibility": "private"}, j.key)
+	j.registerPreviewToken(again.body)
 	var view struct {
 		TCPPublicPort int `json:"tcp_public_port"`
 	}
@@ -333,6 +340,9 @@ func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, in
 	switch code := problemCode(res.body); {
 	case res.err != nil:
 		t.Fatalf("expose a public TCP port: %v", res.err)
+	case res.status/100 == 2:
+		// A private port's answer carries its preview token.
+		j.registerPreviewToken(res.body)
 	case code == "sandbox_unsupported":
 		t.Skipf("public TCP ports are off on this installation: %s", tail(string(res.body), 300))
 	case code == "sandbox_previews_off":
@@ -349,7 +359,7 @@ func (j *sandboxJourney) exposeTCP(t, release *testing.T, id string) (string, in
 		TCPAddress    string `json:"tcp_address"`
 	}
 	if err := json.Unmarshal(res.body, &v); err != nil || v.TCPAddress == "" || v.TCPPublicPort < 50000 || v.TCPPublicPort > 59999 {
-		t.Fatalf("expose a public TCP port answered %s", tail(string(res.body), 300))
+		t.Fatalf("expose a public TCP port answered %s", j.tg.redact(tail(string(res.body), 300)))
 	}
 	return v.TCPAddress, v.TCPPublicPort
 }
@@ -366,6 +376,17 @@ func resumeRetryable(res httpResult) bool {
 		return problemCode(res.body) == "sandbox_not_ready"
 	}
 	return false
+}
+
+// registerPreviewToken marks a port answer's preview token as a secret, so
+// no failure message logs it.
+func (j *sandboxJourney) registerPreviewToken(body []byte) {
+	var p struct {
+		PreviewToken string `json:"preview_token"`
+	}
+	if json.Unmarshal(body, &p) == nil && p.PreviewToken != "" {
+		j.tg.addSensitive(p.PreviewToken)
+	}
 }
 
 // releasePortOnCleanup removes sandboxEchoPort, and with it the public TCP
