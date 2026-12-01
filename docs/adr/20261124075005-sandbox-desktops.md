@@ -260,3 +260,13 @@ Rollout: vmmd with the capture change, then the two schedd settings on the agent
 | Pause of the third fork | 30.5 s | 3.6 s (34 MB) |
 
 A Full capture of a restored desktop takes longer than the first one; a Diff capture writes only what the session changed since its restore, so a desktop that is paused, resumed and forked again pays the first capture once. Firecracker's part of a Diff capture is 0.5–1.5 s; the other 2–3 s are vmmd publishing the merged image. Restores to a working desktop took 2.0–4.4 s either way. The first capture of a desktop that was cold-booted or restored from a warm snapshot stays Full: only a session restored from its own capture loads with dirty tracking.
+
+
+## Amendment 6 (2026-12-01): warm-started sessions track dirty pages
+
+ADR-20261122132055's diff captures load only a session restored from its own capture with dirty page tracking, so a desktop's first capture after a cold boot or a warm start is Full: 16 s for a 2 GB desktop on the test host, against 2.7–4.5 s for the Diff captures after it. With warm desktops on (amendment 5), most desktops start from a warm snapshot.
+
+1. **Every sandbox session restored from a snapshot tracks dirty pages:** its own capture, a fork's, or a warm snapshot (the shared preset slot, a browser's, a desktop's). vmmd loads it with `track_dirty_pages` when `FAAS_SANDBOX_DIFF_SNAPSHOTS` is on, and its first capture is a Diff merged over the image it was restored from, the warm snapshot staged in its jail. The merged image holds the warm image's pages and the session's writes, exactly what a Full capture of the same guest holds, so nothing of another session can reach it: the warm image was captured with no session data (§3b).
+2. **Unchanged:** a cold-booted session still takes a Full first capture (there is no image to merge over); native recovery and sealed restores never track; any failure after a Diff falls back to a Full capture of the paused guest. ADR-20261122132055 measured the cost of tracking within run-to-run noise, so a warm-started session that is never captured pays nothing measurable for it.
+
+Rollout: with diff captures, behind the same `FAAS_SANDBOX_DIFF_SNAPSHOTS`, on vmmd.

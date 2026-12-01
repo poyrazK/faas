@@ -22,6 +22,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -125,4 +126,39 @@ func TestMetalSandboxDesktopCaptureBench(t *testing.T) {
 			t.Fatalf("destroy %s: %v", id, err)
 		}
 	}
+
+	// Amendment 6: a desktop started from the warm snapshot tracks dirty
+	// pages too, so its first fork is a Diff over the warm image.
+	warmSpec := src
+	warmSpec.Instance, warmSpec.SandboxID = "sbx-desktop-warm", "sbx-desktop-warm"
+	warmSpec.StartCmd, warmSpec.ReadyCmd, warmSpec.ReadyTimeout = "", "", 0
+	at = time.Now()
+	warmSnap, _, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: storagekey.SandboxSnapshotNamespace(account, false),
+		CaptureID: uuid.NewString(), Wake: warmSpec})
+	if err != nil {
+		t.Fatalf("warm capture: %v", err)
+	}
+	t.Logf("warm capture: %d ms", time.Since(at).Milliseconds())
+	started := src
+	started.Instance, started.SandboxID, started.Snapshot = "sbx-desktop-warmstart", "sbx-desktop-warmstart", warmSnap
+	at = time.Now()
+	inst, err := m.WakeSandbox(ctx, started)
+	if err != nil {
+		t.Fatalf("warm start: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), started.Instance) })
+	if inst.Method != WakeRestore {
+		t.Fatal("the warm start cold-booted")
+	}
+	t.Logf("warm start to a ready desktop: %d ms", time.Since(at).Milliseconds())
+	desktopRun(t, m, started.Instance, started.SandboxID, "launch", "chromium", "--", "about:blank")
+	deadline = time.Now().Add(60 * time.Second)
+	for !strings.Contains(desktopRun(t, m, started.Instance, started.SandboxID, "windows", "--app", "chromium"), "hromium") {
+		if time.Now().After(deadline) {
+			t.Fatal("chromium opened no window after the warm start")
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	desktopUse(t, m, started.Instance, started.SandboxID)
+	fork("fork of the warm-started desktop", started, "sbx-desktop-wf1")
 }
