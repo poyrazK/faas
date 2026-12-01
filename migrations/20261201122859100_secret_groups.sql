@@ -1,4 +1,4 @@
--- filename: 20261130215158100_secret_groups.sql
+-- filename: 20261201122859100_secret_groups.sql
 
 -- ADR-20261130214124: secret groups shared across projects and apps. A group
 -- belongs to one resource namespace (account_id): a personal account, or an

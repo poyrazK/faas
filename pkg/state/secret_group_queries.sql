@@ -144,16 +144,13 @@ WHERE l.group_id = sqlc.arg(group_id)::uuid AND l.account_id = sqlc.arg(account_
 ORDER BY l.target_kind, project_slug, l.environment_slug, app_slug, l.scope;
 
 -- name: LinkedSecretGroupValues :many
--- Metadata of the group values an app's deployment in scope receives, as
--- ReadRuntimeAppValuesForDeployment's group_secrets column selects them.
+-- Metadata of the group values linked to a project environment and to an app
+-- scope, without ciphertext.
 SELECT l.target_kind AS layer, g.name AS group_name, v.key, v.secret_version, v.value_hash
-FROM apps a
-JOIN secret_group_links l ON l.account_id = a.account_id
-JOIN secret_groups g ON g.id = l.group_id AND g.account_id = a.account_id
-JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = a.account_id
-WHERE a.id = sqlc.arg(app_id)::uuid AND a.account_id = sqlc.arg(account_id)::uuid AND (
-    (l.target_kind = 'environment' AND a.project_id IS NOT NULL AND coalesce(a.preview_of_slug, '') = ''
-        AND l.project_id = a.project_id
-        AND l.environment_slug = CASE WHEN sqlc.arg(scope)::text = 'default' THEN 'production' ELSE sqlc.arg(scope)::text END)
-    OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = sqlc.arg(scope)::text))
+FROM secret_group_links l
+JOIN secret_groups g ON g.id = l.group_id AND g.account_id = l.account_id
+JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = l.account_id
+WHERE l.account_id = sqlc.arg(account_id)::uuid AND (
+    (l.target_kind = 'environment' AND l.project_id = sqlc.narg(project_id)::uuid AND l.environment_slug = sqlc.narg(environment_slug)::text)
+    OR (l.target_kind = 'app' AND l.app_id = sqlc.narg(app_id)::uuid AND l.scope = sqlc.narg(scope)::text))
 ORDER BY l.target_kind, v.key, g.name;

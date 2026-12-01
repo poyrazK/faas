@@ -159,9 +159,11 @@ func (s *PgStore) secretGroupLinks(ctx context.Context, db sqlc.DBTX, groupID pg
 	return links, nil
 }
 
-func (s *PgStore) LinkedSecretGroupValues(ctx context.Context, accountID, appID, scope string) ([]LinkedSecretGroupValue, error) {
+func (s *PgStore) LinkedSecretGroupValues(ctx context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error) {
+	env, own := secretGroupTargetArgsOf(environment), secretGroupTargetArgsOf(app)
 	rows, err := sqlc.New().LinkedSecretGroupValues(ctx, s.pool, sqlc.LinkedSecretGroupValuesParams{
-		AppID: mustPgUUID(appID), AccountID: mustPgUUID(accountID), Scope: scope,
+		AccountID: mustPgUUID(accountID), ProjectID: env.ProjectID, EnvironmentSlug: env.EnvironmentSlug,
+		AppID: own.AppID, Scope: own.Scope,
 	})
 	if err != nil {
 		return nil, mapErr(err)

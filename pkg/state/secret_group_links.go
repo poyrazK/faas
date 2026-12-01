@@ -73,10 +73,11 @@ type SecretGroupLinkStore interface {
 	LinkSecretGroup(ctx context.Context, name string, link SecretGroupLink, max int) (SecretGroupLink, bool, error)
 	UnlinkSecretGroup(ctx context.Context, accountID, name string, target SecretGroupLinkTarget) error
 	ListSecretGroupLinks(ctx context.Context, accountID, name string) ([]SecretGroupLink, error)
-	// LinkedSecretGroupValues lists, without ciphertext, the group values a
-	// deployment of the app in scope receives before precedence: environment
-	// links first, then app links, each by key and group.
-	LinkedSecretGroupValues(ctx context.Context, accountID, appID, scope string) ([]LinkedSecretGroupValue, error)
+	// LinkedSecretGroupValues lists, without ciphertext, the values of the
+	// groups linked to an environment target and an app target (either may be
+	// the zero target), before precedence: environment links first, then app
+	// links, each by key and group.
+	LinkedSecretGroupValues(ctx context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error)
 }
 
 // LinkedSecretGroupValue is one group value that reaches an app's scope.
@@ -86,18 +87,19 @@ type LinkedSecretGroupValue struct {
 	ValueHash         string
 }
 
-func (m *MemStore) LinkedSecretGroupValues(_ context.Context, accountID, appID, scope string) ([]LinkedSecretGroupValue, error) {
+func (m *MemStore) LinkedSecretGroupValues(_ context.Context, accountID string, environment, app SecretGroupLinkTarget) ([]LinkedSecretGroupValue, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	app, ok := m.apps[appID]
-	if !ok || app.AccountID != accountID {
-		return []LinkedSecretGroupValue{}, nil
-	}
-	rows := m.runtimeSecretGroupValuesLocked(RuntimeAppValuesSnapshot{RuntimeAppEnvSnapshot: RuntimeAppEnvSnapshot{AccountID: accountID, AppID: appID, Scope: scope}})
-	out := make([]LinkedSecretGroupValue, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, LinkedSecretGroupValue{Layer: row.Layer, Group: row.Group, Key: row.Secret.Key,
-			SecretVersion: row.Secret.SecretVersion, ValueHash: row.Secret.ValueHash})
+	out := []LinkedSecretGroupValue{}
+	for _, link := range m.secretGroupLinksSortedLocked() {
+		group, ok := m.secretGroups[link.GroupID]
+		if link.AccountID != accountID || !ok || (link.Target != environment && link.Target != app) {
+			continue
+		}
+		for _, value := range m.secretGroupValuesLocked(group.ID) {
+			out = append(out, LinkedSecretGroupValue{Layer: link.Target.Kind, Group: group.Name, Key: value.Key,
+				SecretVersion: value.SecretVersion, ValueHash: value.ValueHash})
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
