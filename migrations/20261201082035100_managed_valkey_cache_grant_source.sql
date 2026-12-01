@@ -21,6 +21,17 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 ALTER TABLE managed_valkey_cache_grants VALIDATE CONSTRAINT managed_valkey_cache_grants_source_chk;
+SET statement_timeout = 0;
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'managed_valkey_cache_grants_account_idx' AND NOT i.indisvalid) THEN
+  -- A failed concurrent build leaves an invalid index that IF NOT EXISTS
+  -- would keep; drop it so a rerun builds it again.
+  EXECUTE 'DROP INDEX managed_valkey_cache_grants_account_idx';
+ END IF;
+END $$;
+-- +goose StatementEnd
 CREATE INDEX CONCURRENTLY IF NOT EXISTS managed_valkey_cache_grants_account_idx ON managed_valkey_cache_grants (account_id);
 
 -- +goose Down
