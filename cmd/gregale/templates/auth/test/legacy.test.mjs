@@ -106,7 +106,9 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   fake = fakeFetch({ status: 200, body: { access_token: 'x' } })
   assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), false)
   fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('google-oauth2|1') } })
-  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com', legacy_id: 'google-oauth2|1' }, password, '203.0.113.7', fake.fetch), false)
+  // Nothing to check is not a wrong password.
+  assert.equal(await verifyRemote(auth0, { email: 'ann@example.com', legacy_id: 'google-oauth2|1' }, password, '203.0.113.7', fake.fetch), null)
+  assert.equal(await verifyRemote(cognito, { legacy_id: null }, password, '203.0.113.7', fake.fetch), null)
   assert.equal(fake.calls.length, 0)
   // A database account linked under a social primary: Auth0 names the
   // primary user, whichever identity signed in.
@@ -142,13 +144,14 @@ test('upgrades a matching legacy digest once and keeps nothing else', async () =
   assert.equal(goTrue.calls.length, 0)
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
   assert.deepEqual(goTrue.calls, [{ method: 'PUT', path: `/admin/users/${id}`, body: { password } }])
-  assert.match(pool.queries.at(-1).sql, /^DELETE FROM gregale_auth.legacy_passwords/)
+  // The digest goes; the row stays, inert, as the record of a whole import.
+  assert.match(pool.queries.at(-1).sql, /^UPDATE gregale_auth.legacy_passwords SET hasher = NULL, digest = NULL/)
   assert.deepEqual(pool.queries.find(q => q.sql.includes('lower(u.email)')).args, ['email', 'ann@example.com'])
 
   // GoTrue's password policy refusing the old password keeps the digest.
   pool = fakePool(row); goTrue = fakeAdmin(422)
   assert.equal(await createLegacySignIn({ pool, admin: goTrue.admin }).check('email:ann@example.com', password, '203.0.113.7'), null)
-  assert.equal(pool.queries.some(q => q.sql.startsWith('DELETE')), false)
+  assert.equal(pool.queries.some(q => q.sql.includes('SET hasher = NULL')), false)
 })
 
 test('asks the old provider only before the cutoff and for its own users', async () => {
@@ -195,7 +198,7 @@ async function listen(server) {
 }
 
 // The fake GoTrue accepts "set" once the legacy check has stored it.
-async function harness(t, { captcha = false, confirmed = true, busy = false, settled = false, retryFails = false } = {}) {
+async function harness(t, { captcha = false, confirmed = true, busy = false, settled = false, retryFails = false, saturated = false } = {}) {
   const state = { stored: null, tokens: 0 }
   const upstream = http.createServer((req, res) => {
     let body = ''
@@ -210,7 +213,7 @@ async function harness(t, { captcha = false, confirmed = true, busy = false, set
       res.end('{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}')
     })
   })
-  const legacy = { async check(subject, given) {
+  const legacy = { saturated: () => saturated, async check(subject, given) {
     if (subject !== 'email:ann@example.com' || given !== password) return null
     if (busy) return { busy: true }
     if (settled) return { settled: true }
@@ -249,6 +252,14 @@ test('with a CAPTCHA the session is minted rather than asked for again', async t
   assert.equal((await response.json()).access_token, 'minted')
   assert.equal(state.tokens, 1)
   assert.ok(budgets.passwordAccount)
+})
+
+test('while checks are full a refused password for any account answers the same 429, counted', async t => {
+  const { base, attempts } = await harness(t, { saturated: true })
+  const response = await signIn(base, { email: 'bob@example.com', password: 'wrong' })
+  assert.equal(response.status, 429)
+  assert.equal((await response.json()).error_code, 'over_request_rate_limit')
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0) > 0, true)
 })
 
 test('a check refused for load answers a rate limit, not a wrong password', async t => {

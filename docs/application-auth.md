@@ -1694,6 +1694,9 @@ printf '%s' "$ADMIN_KEY" | gregale auth import shop-auth --from auth0 --file use
 - **Exit status.** The command exits 1 when a record could not be imported.
   Users already here (`email_exists`, `phone_exists`, `already_imported` on a
   re-run) and users the export marks blocked or disabled do not count.
+  `incomplete_import` is a user an earlier run created without its legacy
+  password, authenticator or social identities: delete that user and
+  import the file again.
 - **Profile fields.** Auth0 `user_metadata` and profile fields, Clerk names,
   username and `unsafe_metadata`, and Cognito standard and `custom:`
   attributes (without the prefix) go to `user_metadata`. Auth0

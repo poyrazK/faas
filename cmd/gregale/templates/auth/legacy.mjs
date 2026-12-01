@@ -149,7 +149,7 @@ export function legacySettings(config) {
 export async function verifyRemote(config, user, password, address, fetchImpl = globalThis.fetch) {
   const signal = AbortSignal.timeout(limits.legacyCheckTimeoutMs)
   if (config.provider === 'cognito') {
-    if (!user.legacy_id) return false
+    if (!user.legacy_id) return null
     const parameters = { USERNAME: user.legacy_id, PASSWORD: password }
     if (config.clientSecret) parameters.SECRET_HASH = createHmac('sha256', config.clientSecret).update(user.legacy_id + config.clientId).digest('base64')
     const response = await fetchImpl(`https://cognito-idp.${config.region}.amazonaws.com/`, {
@@ -167,7 +167,7 @@ export async function verifyRemote(config, user, password, address, fetchImpl = 
   // sign up there with another user's email, so the account that answers
   // must be the one imported. Auth0 names a linked account by its primary
   // user (primary_id), whichever of its identities signed in.
-  if (!user.email || !user.legacy_id?.startsWith('auth0|')) return false
+  if (!user.email || !user.legacy_id?.startsWith('auth0|')) return null
   const response = await fetchImpl(`https://${config.domain}/oauth/token`, {
     method: 'POST', redirect: 'error', signal,
     // Auth0 attributes the attempt to the user's address when the
@@ -256,7 +256,7 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
   // user, and at most legacyRemoteConcurrent are in flight. A check counts
   // as a failure before it is sent, so concurrent guesses cannot pass the
   // limit together; it is given back unless the provider refused it.
-  let remoteChecking = 0
+  let remoteChecking = 0, providerDownUntil = 0
   const remoteFailures = new Map()
   const remoteBlocked = id => {
     const entry = remoteFailures.get(id)
@@ -307,6 +307,12 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
     }
   }
   return {
+    // saturated reports that a refused password may have been answered
+    // busy: then every refused password is, so a 429 does not tell which
+    // accounts are imported and still pending.
+    saturated() {
+      return running.size >= limits.legacyChecksConcurrent || waiting.length > 0 || remoteChecking >= limits.legacyRemoteConcurrent || now().getTime() < providerDownUntil
+    },
     async check(subject, password, address) {
       if (typeof subject !== 'string' || typeof password !== 'string' || password === '') return null
       if (!await anyPending()) return null
@@ -325,6 +331,7 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
         } catch (err) {
           // Not a wrong password: the user tries again later.
           console.error(JSON.stringify({ level: 'warning', event: 'legacy_provider_unreachable', provider: config.provider, error: err?.name ?? 'error' }))
+          providerDownUntil = now().getTime() + limits.legacyProviderDownMs
           return { busy: true }
         }
       }
@@ -342,7 +349,9 @@ export function createLegacySignIn({ pool, admin, config = null, fetch: fetchImp
         console.error(JSON.stringify({ level: 'warning', event: 'legacy_password_refused', code: updated.data?.error_code ?? String(updated.status) }))
         return null
       }
-      await pool.query('DELETE FROM gregale_auth.legacy_passwords WHERE user_id = $1', [user.id])
+      // The digest goes; the row stays, inert (its placeholder no longer
+      // matches), as the record that the import was whole.
+      await pool.query('UPDATE gregale_auth.legacy_passwords SET hasher = NULL, digest = NULL WHERE user_id = $1', [user.id])
       console.error(JSON.stringify({ level: 'info', event: 'legacy_password_upgraded', source }))
       return { source, user }
     },
@@ -372,7 +381,7 @@ export async function legacySession(admin, user) {
 // legacyPendingWhere picks imported users who never set a password here and
 // were not sent a reset link yet, optionally from one provider ($1);
 // legacyResetWhere those of them who can get email.
-const legacyPendingWhere = `u.raw_app_meta_data ? 'legacy_provider' AND ($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
+const legacyPendingWhere = `($1 = '' OR u.raw_app_meta_data->>'legacy_provider' = $1)
   AND EXISTS (SELECT 1 FROM gregale_auth.legacy_passwords l WHERE l.user_id = u.id AND l.reset_sent_at IS NULL AND l.placeholder = coalesce(u.encrypted_password, ''))
   AND u.deleted_at IS NULL AND u.is_sso_user = false AND u.is_anonymous = false AND (u.banned_until IS NULL OR u.banned_until < now())`
 const legacyResetWhere = `${legacyPendingWhere} AND coalesce(u.email, '') <> ''`

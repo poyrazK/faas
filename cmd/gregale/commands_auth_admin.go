@@ -427,10 +427,9 @@ func sendAuthImport(name string, keyStdin bool, records []json.RawMessage, valid
 }
 
 // importAuthBatches stops at the first failed request. Re-running the same
-// file is safe: users created earlier come back as email_exists.
+// file is safe: users created earlier come back as already_imported.
 func importAuthBatches(origin, key string, records []json.RawMessage, valid []int, result *authImportResult) {
-	for start := 0; start < len(valid); start += api.AuthImportBatch {
-		batch := valid[start:min(start+api.AuthImportBatch, len(valid))]
+	for _, batch := range authImportUserBatches(records, valid) {
 		users := make([]json.RawMessage, len(batch))
 		for i, index := range batch {
 			users[i] = records[index]
@@ -453,6 +452,27 @@ func importAuthBatches(origin, key string, records []json.RawMessage, valid []in
 			}
 		}
 	}
+}
+
+// authImportUserBatches splits the records to send by count and by size,
+// under the Auth app's body limit (with room for the envelope).
+func authImportUserBatches(records []json.RawMessage, valid []int) [][]int {
+	const envelope = 4096
+	var batches [][]int
+	var batch []int
+	size := 0
+	for _, index := range valid {
+		if len(batch) > 0 && (len(batch) == api.AuthImportBatch || size+len(records[index]) > api.AuthAdminBodyBytes-envelope) {
+			batches = append(batches, batch)
+			batch, size = nil, 0
+		}
+		batch = append(batch, index)
+		size += len(records[index]) + 1
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches
 }
 
 func authAdminRequest(origin, key, path string, body, out any) error {

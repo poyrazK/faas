@@ -314,11 +314,19 @@ function importKeys(record) {
 }
 
 // refusalCode names an address GoTrue already holds for the very user the
-// record names (an earlier run imported it) already_imported.
-async function refusalCode(pool, record, code) {
+// record names (an earlier run imported it) already_imported, when what the
+// record brings beside the user is there too; a user an earlier run left
+// without it is incomplete_import, to delete and import again.
+async function refusalCode(pool, record, code, { pending, extras }) {
   if ((code !== 'email_exists' && code !== 'phone_exists') || !record.id || !pool) return code
-  const { rows } = await pool.query('SELECT 1 FROM auth.users WHERE id = $1', [record.id])
-  return rows.length > 0 ? 'already_imported' : code
+  const keys = extras.identities.map(i => `${i.provider}:${i.provider_id}`)
+  const { rows: [held] } = await pool.query(`SELECT EXISTS (SELECT 1 FROM gregale_auth.legacy_passwords WHERE user_id = u.id) AS legacy,
+      EXISTS (SELECT 1 FROM auth.mfa_factors WHERE user_id = u.id AND factor_type = 'totp') AS totp,
+      (SELECT count(*) FROM auth.identities WHERE user_id = u.id AND provider || ':' || provider_id = ANY($2::text[]))::int AS identities
+    FROM auth.users u WHERE u.id = $1`, [record.id, keys])
+  if (!held) return code
+  const complete = (!pending || held.legacy) && (!extras.totp || held.totp) && held.identities === keys.length
+  return complete ? 'already_imported' : 'incomplete_import'
 }
 
 async function importUsers(admin, users, pool) {
@@ -349,7 +357,7 @@ async function importUsers(admin, users, pool) {
       const { index, record, legacy, pending, extras } = records[next++]
       try {
         const response = await admin('POST', '/admin/users', record)
-        if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: await refusalCode(pool, record, goTrueError(response).code) })
+        if (response.status !== 200 && response.status !== 201) skipped.push({ index, code: await refusalCode(pool, record, goTrueError(response).code, { pending, extras }) })
         else {
           const code = await storeImportExtras(admin, pool, response.data?.id, { legacy, pending }, extras)
           if (code) skipped.push({ index, code })

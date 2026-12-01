@@ -382,7 +382,7 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
       ? await legacySignIn({ legacy, goTrue, subject, body, address, captcha, retry: () => goTrueRequest(upstreamPort, path, { ...headers, 'content-length': String(body.length) }, body) }).catch(err => { logFailure('legacy_sign_in_failed')(err); return null })
       : null
     if (replaced) ({ status, answer } = replaced)
-    const result = entries.length ? outcome(kind, status, answer) : null
+    const result = !entries.length ? null : replaced?.counted ? 'failure' : outcome(kind, status, answer)
     try {
       // A success clears the address's budget and gives back what it
       // counted against the account's, whose failures stay.
@@ -418,12 +418,11 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
   if (passwords.length !== 1) return null
   const password = passwords[0][1]
   const upgraded = await legacy.check(subject, password, address)
-  if (!upgraded) return null
+  // While checks are full every refused password gets the same 429, and
+  // this one, which no check is pending for, still counts as a failure.
+  if (!upgraded) return legacy.saturated?.() ? { ...busyAnswer(), counted: true } : null
   // Too many checks at once: a rate limit to retry, not a wrong password.
-  if (upgraded.busy) {
-    const answer = { code: 429, error_code: 'over_request_rate_limit', msg: 'Too many sign-ins right now. Try again in a moment.' }
-    return { status: 429, answer, payload: Buffer.from(JSON.stringify(answer)) }
-  }
+  if (upgraded.busy) return busyAnswer()
   // The password is right and now set: a retry that fails, like a session
   // that cannot be minted, asks the user to sign in again, and is not
   // counted as a failed attempt.
@@ -433,6 +432,11 @@ async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, r
   const session = upgraded.settled ? null : await legacySession(goTrue, upgraded.user)
   if (session) return { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) }
   return passwordUpgraded()
+}
+
+function busyAnswer() {
+  const answer = { code: 429, error_code: 'over_request_rate_limit', msg: 'Too many sign-ins right now. Try again in a moment.' }
+  return { status: 429, answer, payload: Buffer.from(JSON.stringify(answer)) }
 }
 
 function passwordUpgraded() {

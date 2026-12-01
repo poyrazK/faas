@@ -18707,6 +18707,9 @@ const (
 	AuthLegacyRemoteConcurrent  = 8
 	AuthLegacyRemoteFailuresMax = 3
 	AuthLegacyRemoteTracked     = 10000
+	// AuthLegacyProviderDownMs is how long after the old provider failed to
+	// answer every refused password is answered busy, alike for all accounts.
+	AuthLegacyProviderDownMs = 5000
 	// AuthLegacyNoRowsCacheMs is how long an Auth app trusts that it has no
 	// legacy passwords at all; AuthLegacyRedirectMaxBytes bounds the
 	// redirect a reset link names.

@@ -72,6 +72,11 @@ func cmdAuthImportOrgs(args []string) int {
 	// org:admin has full control of an organization, so it becomes owner;
 	// Auth0 has no built-in role, so the owner role is named with the flag.
 	owner := authImportRole(*ownerRole)
+	// A role that does not read as one would fall back to member and make
+	// every plain member an owner.
+	if *ownerRole != "" && *ownerRole != "none" && (owner == "member" || !authImportOwnerRole.MatchString(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(*ownerRole)), "org:"))) {
+		return printErr("Invalid --owner-role", fmt.Errorf("%q is not a role name; give the provider's admin role (for example admin), or none", *ownerRole))
+	}
 	switch {
 	case *ownerRole == "none":
 		owner = ""
@@ -85,15 +90,6 @@ func cmdAuthImportOrgs(args []string) int {
 		return printErr("Invalid organizations file", err)
 	}
 	result.DryRun = *dryRun
-	if *mapOut != "" || !*dryRun {
-		if *mapOut == "" {
-			*mapOut = *file + ".gregale-ids.csv"
-		}
-		if err := writeAuthImportOrgsMap(*mapOut, *from, orgs); err != nil {
-			return printErr("Could not write the ID mapping", err)
-		}
-		result.MapFile = *mapOut
-	}
 	if !*dryRun && len(orgs) > 0 {
 		origin, key, code := authAdminTarget(fs.Arg(0), *keyStdin)
 		if code != 0 {
@@ -101,7 +97,35 @@ func cmdAuthImportOrgs(args []string) int {
 		}
 		importAuthOrgBatches(origin, key, orgs, &result)
 	}
+	// The mapping lists the organizations Gregale holds after the import
+	// (or, in a dry run, would).
+	if *mapOut != "" || !*dryRun {
+		if *mapOut == "" {
+			*mapOut = *file + ".gregale-ids.csv"
+		}
+		if err := writeAuthImportOrgsMap(*mapOut, *from, authImportOrgsMapped(orgs, result)); err != nil {
+			return printErr("Could not write the ID mapping", err)
+		}
+		result.MapFile = *mapOut
+	}
 	return renderAuthImportOrgs(result)
+}
+
+// authImportOrgsMapped leaves out the organizations the Auth app skipped
+// and those from a batch that stopped the import onward.
+func authImportOrgsMapped(orgs []authImportOrg, result authImportOrgsResult) []authImportOrg {
+	skipped := map[int]bool{}
+	for _, s := range result.Skipped {
+		skipped[s.Record] = true
+	}
+	var mapped []authImportOrg
+	for _, org := range orgs {
+		if skipped[org.record] || (result.Failed != nil && org.record >= result.Failed.FirstRecord) {
+			continue
+		}
+		mapped = append(mapped, org)
+	}
+	return mapped
 }
 
 // convertAuthImportOrgs reads the export; records it cannot use are
@@ -256,6 +280,8 @@ func authImportUserID(provider, legacyID string) string {
 
 var (
 	authImportRoleUnsafe = regexp.MustCompile(`[^a-z0-9_-]+`)
+	// authImportOwnerRole: a --owner-role value starts with a letter.
+	authImportOwnerRole  = regexp.MustCompile(`^[a-z]`)
 	authImportSlugUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
 )
 

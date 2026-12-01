@@ -318,6 +318,64 @@ func TestAuthImportOrgsFromClerkMapsMembersRolesAndIDs(t *testing.T) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
 	}
+	// The organization skipped as slug_taken names no one: not mapped.
+	mapping, err := os.ReadFile(path + ".gregale-ids.csv")
+	if err != nil || !strings.Contains(string(mapping), importID("clerk", "org:org_1")) || strings.Contains(string(mapping), importID("clerk", "org:org_2")) {
+		t.Fatalf("mapping = %q, %v", mapping, err)
+	}
+}
+
+func TestAuthImportOrgsRefusesAnOwnerRoleThatIsNotOne(t *testing.T) {
+	resetJSONEnv(t)
+	path := writeImportFile(t, "orgs.json", `[{"id":"org_1","name":"Acme","members":[]}]`)
+	for _, role := range []string{" ", "1admin", "org:", "member"} {
+		errOut := captureAuthStderr(t)
+		if code := main.CmdAuth([]string{"import-orgs", "shop-auth", "--from", "auth0", "--file", path, "--owner-role", role, "--dry-run"}); code != 1 || !strings.Contains(errOut.String(), "--owner-role") {
+			t.Fatalf("--owner-role %q = %d\n%s", role, code, errOut.String())
+		}
+	}
+}
+
+func TestAuthImportSplitsUserBatchesUnderTheBodyLimit(t *testing.T) {
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	var sizes []int
+	old := (*main.AuthAdminHTTPClient)
+	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		if len(raw) > api.AuthAdminBodyBytes {
+			t.Errorf("a request of %d bytes", len(raw))
+		}
+		var body struct {
+			Users []json.RawMessage `json:"users"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		sizes = append(sizes, len(body.Users))
+		recorder := httptest.NewRecorder()
+		main.WriteJSONTest(recorder, map[string]any{"created": len(body.Users), "skipped": []any{}})
+		return recorder.Result(), nil
+	})}
+	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
+	oldStdin := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("gaak_" + strings.Repeat("k", 43) + "\n")
+	t.Cleanup(func() { (*main.OsStdin) = oldStdin })
+	// 100 users of ~12 KB metadata each: one count-sized batch is ~1.2 MB.
+	var lines []string
+	for i := range api.AuthImportBatch {
+		lines = append(lines, fmt.Sprintf(`{"user_id":"auth0|%d","email":"u%d@example.test","user_metadata":{"notes":%q}}`, i, i, strings.Repeat("x", 12000)))
+	}
+	path := writeImportFile(t, "auth0.ndjson", strings.Join(lines, "\n"))
+	out := captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"import", "shop-auth", "--from", "auth0", "--file", path, "--admin-key-stdin"}); code != 0 {
+		t.Fatalf("import = %d\n%s", code, out.String())
+	}
+	total := 0
+	for _, size := range sizes {
+		total += size
+	}
+	if len(sizes) < 2 || total != api.AuthImportBatch {
+		t.Fatalf("batches = %v", sizes)
+	}
 }
 
 func TestAuthImportOrgsFromAuth0DryRunListsRoles(t *testing.T) {
