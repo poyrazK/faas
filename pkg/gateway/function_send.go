@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -101,6 +102,10 @@ func NewFunctionSendAdmitter(store FunctionSendStore) ServiceProxyAsyncAdmitter 
 		// request, not to work that runs later under its own deadline.
 		request.Header.Del(api.ReleaseHeader)
 		request.Header.Del(trafficdeadline.Header)
+		// The send is one async hop past the delivery the caller is handling,
+		// which the SDK forwards; without one it starts a chain at hop 1. A
+		// function that send()s to itself is then dead-lettered at the limit.
+		request.Header.Set(api.AsyncHopHeader, strconv.Itoa(api.NextAsyncHop(r.Header.Get(api.AsyncHopHeader))))
 		u := *r.URL
 		u.Path, u.RawPath = path, ""
 		request.URL = &u

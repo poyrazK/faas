@@ -4298,12 +4298,12 @@ func TestMem_ApplyProjectPlan_DeferredCronSkipped(t *testing.T) {
 	}
 }
 
-// TestMem_ApplyProjectPlan_FreePlanBlocksNewCrons pins the Free-plan
+// TestMem_ApplyProjectPlan_FreePlanBlocksFrequentCrons pins the Free-plan
 // cron guard inside the MemStore Tx (F2 parity with pgstore_test.go).
-// Free plans have CronLimitPerAccount == 0, so any cron in the input
-// returns QuotaError{Kind:"crons", NotAllowed:true} with zero rows
-// inserted. Mirrors the pgstore step at pkg/state/pgstore.go:1120.
-func TestMem_ApplyProjectPlan_FreePlanBlocksNewCrons(t *testing.T) {
+// Free allows one cron at most hourly (ADR-20261130160000), so a cron that
+// runs every five minutes returns QuotaError{Kind:"crons", TooFrequent:true}
+// with zero rows inserted.
+func TestMem_ApplyProjectPlan_FreePlanBlocksFrequentCrons(t *testing.T) {
 	ctx := context.Background()
 	m := NewMemStore()
 	acct, err := m.CreateAccount(ctx, "alice@example.com", api.PlanFree)
@@ -4312,8 +4312,8 @@ func TestMem_ApplyProjectPlan_FreePlanBlocksNewCrons(t *testing.T) {
 	}
 
 	// Free plan caps DeployedApps at 1; build a single-app plan with
-	// one cron and confirm the cron-not-allowed guard trips before
-	// any write.
+	// one too-frequent cron and confirm the guard trips before any
+	// write.
 	proj := Project{AccountID: acct.ID, Slug: "fixture"}
 	apps := []App{{AccountID: acct.ID, Slug: "api"}}
 	crons := []Cron{{Schedule: "*/5 * * * *", Path: "/healthz", Enabled: true}}
@@ -4326,8 +4326,8 @@ func TestMem_ApplyProjectPlan_FreePlanBlocksNewCrons(t *testing.T) {
 	if qe.Kind != QuotaErrorKindCrons {
 		t.Errorf("qe.Kind = %q, want %q", qe.Kind, QuotaErrorKindCrons)
 	}
-	if !qe.NotAllowed {
-		t.Errorf("qe.NotAllowed = false, want true (Free plan)")
+	if !qe.TooFrequent || qe.Limit != 1 || qe.Observed != 12 {
+		t.Errorf("qe = %+v, want TooFrequent with limit 1, observed 12 (Free plan)", qe)
 	}
 
 	// Confirm zero rows: the Tx rolled back, no project + no apps.

@@ -4910,6 +4910,12 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
@@ -8149,6 +8155,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	reason := strings.TrimPrefix(err.Error(), cronexpr.ErrInvalidSchedule.Error())
 	reason = strings.ReplaceAll(strings.TrimLeft(reason, ":\n "), "\n", "; ")
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
+}
+
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
 }
 
 // streamDeploymentLogs serves the build log for a deployment as a

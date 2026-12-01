@@ -62,6 +62,7 @@ func (s *Service) PublishEvent(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	envelope.Producer = producer
+	envelope.AsyncHop = api.NextAsyncHop(r.Header.Get(api.AsyncHopHeader))
 	traceHeaders := pkgtrace.InjectHeaders(r.Context())
 	envelope.Traceparent = traceHeaders["traceparent"]
 	envelope.Tracestate = traceHeaders["tracestate"]
