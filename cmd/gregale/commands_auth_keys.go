@@ -354,7 +354,13 @@ type authAdminKeySetting struct {
 }
 
 type authPublicSettings struct {
-	App          string   `json:"app"`
+	App string `json:"app"`
+	// LegacySignIn is the old provider imported users' passwords are
+	// checked with, and until when (`gregale auth legacy`); nil when off.
+	LegacySignIn *struct {
+		Provider string `json:"provider"`
+		Until    string `json:"until"`
+	} `json:"legacy_sign_in"`
 	SiteURL      string   `json:"site_url"`
 	RedirectURLs []string `json:"redirect_urls"`
 	Signup       struct {

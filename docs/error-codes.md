@@ -3956,6 +3956,34 @@ HTTP 409 Conflict · Stored workflow changed; Suite target changed; Verification
 
 HTTP 413 Request Entity Too Large · Streaming response exceeded plan cap
 
+### `supabase_parent_unavailable`
+
+HTTP 409 Conflict · Production configuration unavailable
+
+### `supabase_preview_binding_path`
+
+HTTP 409 Conflict · Use the preview binding flow
+
+### `supabase_preview_changed`
+
+HTTP 409 Conflict · Preview selection changed
+
+### `supabase_preview_shadowed`
+
+HTTP 409 Conflict · Preview configuration conflicts
+
+### `supabase_preview_unavailable`
+
+HTTP 409 Conflict · Preview binding unavailable
+
+### `supabase_production_unknown`
+
+HTTP 409 Conflict · Production project not identified
+
+### `supabase_target_is_production`
+
+HTTP 409 Conflict · Production project blocked
+
 ### `suspend_timeout_always_on`
 
 HTTP 409 Conflict · Database is always-on

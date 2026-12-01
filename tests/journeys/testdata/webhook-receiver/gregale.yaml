@@ -1,0 +1,7 @@
+# Receiver for TestInboundWebhookProviders: the journey creates one inbound
+# webhook endpoint per provider pointing at /hooks, signs deliveries the
+# provider's way, and reads the handler's log line for each one.
+functions:
+  - name: recv
+    root: recv
+    runtime: node24

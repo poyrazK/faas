@@ -619,7 +619,8 @@ type MemStore struct {
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
 	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
-	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
+	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> ManagedValkeyCacheGrant (ADR-20261124174500)
+	managedValkeyGrantMu      sync.Mutex             // serialises grant upserts that keep a source
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
 	scenarioPostgres          map[string]rehearsalpg.Resource
