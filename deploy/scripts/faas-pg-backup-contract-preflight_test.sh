@@ -21,7 +21,7 @@ cat >"$BIN/systemctl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$2" in
-  faas-pg-basebackup-push.service) printf 'OFF_HOST_BACKUP_REMOTE=offhostbox OFF_HOST_BACKUP_BASEBACKUP_PATH=faas-pg-basebackup FAAS_RCLONE_BIN=%s\n' "${BACKUP_IDENTITY_HELPER:?}" ;;
+  faas-pg-basebackup-push.service) printf 'OFF_HOST_BACKUP_REMOTE=offhostbox OFF_HOST_BACKUP_BASEBACKUP_PATH=faas-pg-basebackup FAAS_RCLONE_BIN=%s FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION=%s\n' "${BACKUP_IDENTITY_HELPER:?}" "${MOCK_REQUIRE:-0}" ;;
   faas-pg-wal-prune.service) printf 'OFF_HOST_BACKUP_REMOTE=offhostbox OFF_HOST_BACKUP_WAL_PATH=faas-pg-wal FAAS_RCLONE_BIN=%s\n' "${BACKUP_IDENTITY_HELPER:?}" ;;
   *) exit 1 ;;
 esac
@@ -42,8 +42,24 @@ chmod +x "$BIN"/*
 touch "$IDENTITY_HELPER"
 chmod 0755 "$IDENTITY_HELPER"
 
-PATH="$BIN:$PATH" SYSTEMCTL_BIN="$BIN/systemctl" RUNUSER_BIN="$BIN/runuser" PSQL_BIN="$BIN/psql" BACKUP_IDENTITY_HELPER="$IDENTITY_HELPER" BACKUP_CONTRACT_PREFLIGHT_TEST_MODE=1 \
-  "$PREFLIGHT" >/dev/null
+CONF="$TMP/rclone.conf"
+export BACKUP_RCLONE_CONFIGS="$CONF"
+run_runtime() {
+  PATH="$BIN:$PATH" SYSTEMCTL_BIN="$BIN/systemctl" RUNUSER_BIN="$BIN/runuser" PSQL_BIN="$BIN/psql" BACKUP_IDENTITY_HELPER="$IDENTITY_HELPER" BACKUP_CONTRACT_PREFLIGHT_TEST_MODE=1 \
+    "$PREFLIGHT"
+}
+
+# Plaintext remote: a warning while encryption is optional, a failure once required.
+printf '[offhostbox]\ntype = s3\n' >"$CONF"
+run_runtime 2>&1 | grep -Fq 'not crypt; backups leave the host in plaintext'
+if MOCK_REQUIRE=1 run_runtime >/dev/null 2>&1; then
+  echo "expected required encryption to reject a plaintext remote" >&2
+  exit 1
+fi
+
+# Crypt remote passes with the requirement on.
+printf '[offhostbox-s3]\ntype = s3\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket/enc\n' >"$CONF"
+MOCK_REQUIRE=1 run_runtime | grep -Fq 'is a crypt remote'
 
 cat >"$BIN/psql" <<'EOF'
 #!/usr/bin/env bash

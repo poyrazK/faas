@@ -45,6 +45,23 @@ groups:
             `journalctl -u faas-pg-wal-prune.service` on the control-plane host.
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/PostgresBackup.md"
 
+      - alert: PgBackupOffHostPlaintext
+        # Basebackups and WAL are a full copy of the control-plane database.
+        # The push records whether it went through an rclone crypt remote;
+        # 0 after a verified push means the off-host copy is plaintext.
+        expr: apid_pg_backup_offhost_encrypted == 0 and apid_pg_backup_last_pushed_seconds > 0
+        for: 1h
+        labels:
+          severity: warn
+          family: pg_backup
+        annotations:
+          summary: "Off-host Postgres backups leave the host unencrypted"
+          description: |
+            The `offhostbox` rclone remote is not a crypt remote, so basebackups
+            and WAL are stored in plaintext in the object store. Follow
+            "Encrypting the off-host copy" in the runbook.
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/PostgresBackup.md"
+
       - alert: PgWalArchiveLarge
         expr: apid_pg_wal_archive_bytes > 21474836480
         for: 30m

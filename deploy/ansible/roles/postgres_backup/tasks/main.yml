@@ -133,6 +133,7 @@
       [Service]
       Environment=OFF_HOST_BACKUP_REMOTE={{ off_host_backup_remote }}
       Environment=OFF_HOST_BACKUP_BASEBACKUP_PATH={{ off_host_backup_basebackup_path }}
+      Environment=FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION={{ '1' if (off_host_backup_require_encryption | default(false) | bool) else '0' }}
   notify: daemon-reload postgres_backup
 
 - name: postgres_backup — create local helper directory
@@ -212,6 +213,7 @@
       Environment=OFF_HOST_BACKUP_REMOTE={{ off_host_backup_remote }}
       Environment=OFF_HOST_BACKUP_WAL_PATH={{ off_host_backup_wal_path }}
       Environment=FAAS_RCLONE_BIN=/usr/local/lib/faas/faas-rclone-backup-identity.py
+      Environment=FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION={{ '1' if (off_host_backup_require_encryption | default(false) | bool) else '0' }}
   notify: daemon-reload postgres_backup
 
 # Issue #250 (review F3): rclone copyto / rclone sync do NOT
