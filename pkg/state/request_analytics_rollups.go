@@ -413,11 +413,11 @@ func (s *PgStore) RequestAnalyticsRollupGroups(ctx context.Context, arg sqlc.Req
 // Prometheus histogram read 3.6 ms). It never exceeds maxMS, the largest
 // latency the histogram holds, which also stands for the overflow bucket.
 //
-// Raw-row analytics (RequestTelemetryAnalyticsSummary and friends) read each
-// row's latency_ms instead: exact for a request with its own row, the bucket
-// upper bound for requests a collapsed row stands for. The two answers for
-// one window can differ by up to one bucket width, raw reading high, when a
-// window moves between tiers (the rollups flag, the raw retention boundary).
+// Raw-row analytics (RequestTelemetryAnalyticsSummary and friends)
+// interpolate the same way inside the bucket each row's latency_ms is the
+// upper bound of (bucket_floor_ms in queries.sql), so a window reads alike
+// from either tier. The gates and monitors that read request_telemetry
+// directly still take the bucket upper bound.
 func RequestAnalyticsHistPercentile(hist []int64, maxMS int32, q float64) int {
 	var total int64
 	for _, c := range hist {

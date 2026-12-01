@@ -333,6 +333,9 @@ type RedisCache struct {
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
+	// Bindings are the cache's bindings with the variable each set and
+	// what made it. GET /v1/redis and GET /v1/redis/{name} fill it.
+	Bindings []RedisCacheBindingInfo `json:"bindings,omitempty"`
 	// Usage is the cache's latest usage sample. Only GET /v1/redis/{name}
 	// fills it, and only once a client has used the cache: samples are
 	// taken on client connections, at most once a minute
@@ -396,6 +399,26 @@ type BindRedisCacheRequest struct {
 	// Replace lets the binding overwrite a variable the app already has
 	// that an earlier binding to this cache did not set.
 	Replace bool `json:"replace,omitempty"`
+	// Source is what made the binding: empty or "cli" for a binding made
+	// by hand, "manifest" for one a deploy of gregale.yaml `caches:` made.
+	// A deploy removes only manifest bindings (ADR-20261116192126
+	// amendment 3).
+	Source string `json:"source,omitempty"`
+}
+
+// Sources of a cache binding.
+const (
+	RedisBindingSourceCLI      = "cli"
+	RedisBindingSourceCompose  = "compose"
+	RedisBindingSourceManifest = "manifest"
+)
+
+// RedisCacheBindingInfo is one binding of a cache in a cache listing.
+type RedisCacheBindingInfo struct {
+	App    string `json:"app"`
+	EnvKey string `json:"env_key,omitempty"`
+	// Source is cli, compose or manifest.
+	Source string `json:"source"`
 }
 
 // managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
@@ -430,10 +453,13 @@ type RedisCacheBinding struct {
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
-// app may no longer call the cache. Its connection variable stays set.
+// app may no longer call the cache. Its connection variable stays set
+// unless the request asked to unset it (?unset_env=true); EnvUnset names
+// the variable removed then.
 type RedisCacheUnbinding struct {
-	Cache string `json:"cache"`
-	App   string `json:"app"`
+	Cache    string `json:"cache"`
+	App      string `json:"app"`
+	EnvUnset string `json:"env_unset,omitempty"`
 }
 
 // ManagedValkeyEffectiveIdleTimeoutS is a cache's idle timeout: the default

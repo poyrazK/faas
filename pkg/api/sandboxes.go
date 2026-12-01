@@ -340,6 +340,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261128180713 §2): created on first use, saved back on close
 	// when its mode is read_write (the default). It needs Browser.
 	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
+	// Record records the browser session (ADR-20261201081510): its frames,
+	// paused while a person holds control, and a timeline of its actions,
+	// kept for the plan's SandboxBrowserRecordingRetentionDays. It needs
+	// Browser.
+	Record bool `json:"record,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -510,6 +515,9 @@ type SandboxStorageHour struct {
 	VolumeBytes    int64     `json:"volume_bytes"`
 	// BrowserProfileBytes: saved browser profiles (ADR-20261128180713 §2).
 	BrowserProfileBytes int64 `json:"browser_profile_bytes,omitempty"`
+	// BrowserRecordingBytes: stored browser recordings
+	// (ADR-20261201081510 §4).
+	BrowserRecordingBytes int64 `json:"browser_recording_bytes,omitempty"`
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a
@@ -871,6 +879,68 @@ type SandboxBrowserProfileList struct {
 	Items []SandboxBrowserProfile `json:"items"`
 }
 
+// SandboxBrowserRecording is a browser session's recording: state is
+// recording while the session runs and finished once it ended; truncated
+// says it reached its size and kept only its timeline after that.
+// ExpiresAt is set once it finished.
+type SandboxBrowserRecording struct {
+	SandboxID  string                           `json:"sandbox_id"`
+	State      string                           `json:"state"`
+	Truncated  bool                             `json:"truncated"`
+	Bytes      int64                            `json:"bytes"`
+	Frames     int                              `json:"frames"`
+	DurationMS int64                            `json:"duration_ms"`
+	StartedAt  time.Time                        `json:"started_at"`
+	EndedAt    *time.Time                       `json:"ended_at,omitempty"`
+	ExpiresAt  *time.Time                       `json:"expires_at,omitempty"`
+	PlayerURL  string                           `json:"player_url"`
+	Segments   []SandboxBrowserRecordingSegment `json:"segments,omitempty"`
+}
+
+// SandboxBrowserRecordingSegment is one stored segment of a recording: the
+// milliseconds it covers since the recording started. URL serves it as a
+// tar.gz of its JPEG frames (named by millisecond) and events.jsonl.
+type SandboxBrowserRecordingSegment struct {
+	N       int    `json:"n"`
+	StartMS int64  `json:"start_ms"`
+	EndMS   int64  `json:"end_ms"`
+	Frames  int    `json:"frames"`
+	Bytes   int64  `json:"bytes"`
+	URL     string `json:"url"`
+}
+
+// SandboxBrowserRecordingList is an account's recordings, newest first;
+// Next pages back to older ones.
+type SandboxBrowserRecordingList struct {
+	Items []SandboxBrowserRecording `json:"items"`
+	Next  string                    `json:"next,omitempty"`
+}
+
+// SandboxBrowserRecordingEvent is one timeline event: T is milliseconds
+// since the recording started, Type what happened (started, navigate,
+// tabs, action, action_end, paused, resumed, truncated), Fields its own
+// fields, and Action the browser action an action or action_end event is.
+type SandboxBrowserRecordingEvent struct {
+	T      int64                               `json:"t"`
+	Type   string                              `json:"type"`
+	Fields map[string]any                      `json:"fields,omitempty"`
+	Action *SandboxBrowserRecordingEventAction `json:"action,omitempty"`
+}
+
+// SandboxBrowserRecordingEventAction is the browser action an event is.
+type SandboxBrowserRecordingEventAction struct {
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	ResultURL string `json:"result_url"`
+}
+
+// SandboxBrowserRecordingTimeline is a recording's events in order.
+type SandboxBrowserRecordingTimeline struct {
+	Events []SandboxBrowserRecordingEvent `json:"events"`
+}
+
 // SaveSandboxBrowserProfileResponse answers browser-profile:save: the
 // saved profile's archive, which is now the profile's current one.
 type SaveSandboxBrowserProfileResponse struct {
@@ -940,6 +1010,7 @@ const (
 	CodeBrowserProfileInUse       = "browser_profile_in_use"
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
+	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
 )
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):

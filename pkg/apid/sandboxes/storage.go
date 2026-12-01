@@ -43,8 +43,9 @@ func (h *Handler) Storage(w http.ResponseWriter, r *http.Request, acct state.Acc
 	var byteHours int64
 	for _, hr := range hours {
 		out.Hours = append(out.Hours, api.SandboxStorageHour{Hour: hr.Hour, PausedSessions: hr.PausedSessions,
-			CaptureBytes: hr.CaptureBytes, VolumeBytes: hr.VolumeBytes, BrowserProfileBytes: hr.BrowserProfileBytes})
-		byteHours += hr.CaptureBytes + hr.VolumeBytes + hr.BrowserProfileBytes
+			CaptureBytes: hr.CaptureBytes, VolumeBytes: hr.VolumeBytes, BrowserProfileBytes: hr.BrowserProfileBytes,
+			BrowserRecordingBytes: hr.BrowserRecordingBytes})
+		byteHours += hr.CaptureBytes + hr.VolumeBytes + hr.BrowserProfileBytes + hr.BrowserRecordingBytes
 	}
 	out.GBHours = float64(byteHours) / float64(1<<30)
 	httpkit.WriteJSON(w, http.StatusOK, out)
