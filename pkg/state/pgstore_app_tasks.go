@@ -899,7 +899,8 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	// Take lifecycle parent locks before the task row, matching traffic writes
-	// and app cancellation. Release starts serialize with rollback cutover.
+	// and app cancellation. Release and schema-run starts serialize with
+	// rollback cutover.
 	parentID, err := sqlc.New().ReadStartingReleaseApp(ctx, tx, taskID)
 	if err == nil {
 		if err = pgLockProductionLifecycleApp(ctx, tx, uuidString(parentID)); err != nil {
@@ -909,7 +910,7 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 		return AppTask{}, mapErr(err)
 	}
 	current, err := scanAppTask(tx.QueryRow(ctx, `select `+appTaskSelectColumns+` from app_tasks where id = $1 for update`, taskID))
-	if err == nil && current.Kind == AppTaskKindRelease {
+	if err == nil && current.Kind.ChangesSchema() {
 		admitted, clockErr := sqlc.New().ReleaseAdmissionTime(ctx, tx)
 		if clockErr != nil {
 			return AppTask{}, clockErr
@@ -923,7 +924,7 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 		current.CancelRequested != nil || current.LeaseExpiresAt == nil || !current.LeaseExpiresAt.After(startedAt) {
 		return AppTask{}, ErrAppTaskLeaseLost
 	}
-	if current.Kind == AppTaskKindRelease && (!parentID.Valid || current.AppID != uuidString(parentID)) {
+	if current.Kind.ChangesSchema() && (!parentID.Valid || current.AppID != uuidString(parentID)) {
 		return AppTask{}, ErrAppTaskLeaseLost
 	}
 	if err := lockAppTaskExclusiveOwner(ctx, tx, current); err != nil {
@@ -964,7 +965,7 @@ func (s *PgStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken str
 	if err != nil {
 		return AppTask{}, err
 	}
-	if current.Kind == AppTaskKindRelease {
+	if current.Kind.ChangesSchema() {
 		if err := sqlc.New().BumpReleaseHistoryAdmission(ctx, tx, mustPgUUID(current.AppID)); err != nil {
 			return AppTask{}, err
 		}

@@ -143,6 +143,8 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresConnect(args[1:])
 	case "sql", "query":
 		return cmdPostgresSQL(args[1:])
+	case "schema-run":
+		return cmdPostgresSchemaRun(args[1:])
 	case "live":
 		return cmdPostgresLive(args[1:])
 	default:
