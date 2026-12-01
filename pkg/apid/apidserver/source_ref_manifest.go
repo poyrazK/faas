@@ -560,6 +560,9 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			if limits.CronLimitPerApp == 0 {
 				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
 			}
+			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
+				return staged, problem
+			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem
 			}

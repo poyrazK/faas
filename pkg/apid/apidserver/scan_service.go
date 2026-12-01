@@ -732,6 +732,13 @@ func evaluateProjectedQuotaGate(
 			))
 		}
 	}
+	for _, cron := range desiredCrons {
+		if state.CheckCronFrequency(limits, cron.Schedule) != nil {
+			reasons = append(reasons, fmt.Sprintf(
+				"cron %q on %s runs more often than the plan allows (at most %d an hour)",
+				cron.Schedule, cron.WorkloadName, limits.CronMaxRunsPerHour))
+		}
+	}
 	canApply = len(reasons) == 0
 	if projectedApps > limits.DeployedApps {
 		canApply = false
@@ -749,6 +756,17 @@ func evaluateProjectedQuotaGate(
 			"crons over plan limit: %d > %d", projectedCrons, limits.CronLimitPerAccount))
 	}
 	return
+}
+
+// tooFrequentCronProblem is the 402 for the first project cron that fires
+// more often than the plan allows (ADR-20261130160000), or nil.
+func tooFrequentCronProblem(plan api.Plan, limits api.Limits, crons []planCron) *api.Problem {
+	for _, cron := range crons {
+		if problem := state.CronFrequencyProblem(plan, limits, cron.Schedule); problem != nil {
+			return problem
+		}
+	}
+	return nil
 }
 
 func projectedAppCount(observed int, partition affectedPartition) int {
@@ -2549,6 +2567,8 @@ func (s *server) scanService(
 				"Project plan is not applicable", strings.Join(admissionReasons, "; "))
 		case notAllowed:
 			prob = api.ErrPlanCronsNotAllowed(acct.Plan)
+		case tooFrequentCronProblem(acct.Plan, limits, desiredCrons) != nil:
+			prob = tooFrequentCronProblem(acct.Plan, limits, desiredCrons)
 		case projectedApps > limits.DeployedApps:
 			prob = api.ErrPlanLimitApps(limits, projectedApps)
 		default:
