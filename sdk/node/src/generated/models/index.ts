@@ -3680,6 +3680,8 @@ export type { SecretFinding } from './SecretFinding.js';
 export type { SecretGroup } from './SecretGroup.js';
 export type { SecretGroupLink } from './SecretGroupLink.js';
 export type { SecretGroupLinksResponse } from './SecretGroupLinksResponse.js';
+export type { SecretGroupReachApp } from './SecretGroupReachApp.js';
+export type { SecretGroupReachResponse } from './SecretGroupReachResponse.js';
 export type { SecretGroupResponse } from './SecretGroupResponse.js';
 export type { SecretGroupValue } from './SecretGroupValue.js';
 export type { SecretGroupValueResponse } from './SecretGroupValueResponse.js';

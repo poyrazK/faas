@@ -48223,6 +48223,59 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/secret-groups/{name}/reach:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the group whose reach is listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+    get:
+      tags: [secrets]
+      operationId: getSecretGroupReach
+      summary: List the apps a secret group reaches.
+      description: |
+        Every app and deployment scope that receives the group's keys, with how
+        many of its instances have booted and how many booted before the
+        group's latest value change, which keep an older value until they boot
+        again.
+      responses:
+        '200':
+          description: The app scopes the group reaches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupReachResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-groups/{name}/reach:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: name
+        in: path
+        required: true
+        description: Name of the organization group whose reach is listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$' }
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretGroupReach
+      summary: List the apps a secret group of an organization reaches.
+      description: |
+        Every app and deployment scope that receives the organization group's keys, with how
+        many of its instances have booted and how many booted before the
+        organization group's latest value change, which keep an older value until they boot
+        again.
+      responses:
+        '200':
+          description: The app scopes the organization group reaches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretGroupReachResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/environments/{environment}/releases:
     parameters:
       - name: slug
@@ -129963,6 +130016,26 @@ components:
           type: array
           items: { $ref: '#/components/schemas/SecretGroupLink' }
         limit: { type: integer, description: The SecretGroupLinkCountMax limit. }
+
+    SecretGroupReachApp:
+      description: One app scope a secret group reaches.
+      type: object
+      required: [app, scope, instances, stale_instances]
+      properties:
+        app: { type: string }
+        scope: { type: string }
+        instances: { type: integer, description: Booted instances that hold their environment. }
+        stale_instances: { type: integer, description: Instances that booted before the latest value change. }
+
+    SecretGroupReachResponse:
+      description: The app scopes one secret group reaches.
+      type: object
+      required: [group, apps]
+      properties:
+        group: { type: string }
+        apps:
+          type: array
+          items: { $ref: '#/components/schemas/SecretGroupReachApp' }
 
     SetSecretGroupValueRequest:
       description: The plaintext group value to seal under the owner. Never returned.

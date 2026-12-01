@@ -63,7 +63,7 @@ func ErrPlanLimitSecretGroupLinks(l Limits, observed int) *Problem {
 		"Secret group link limit reached",
 		fmt.Sprintf("%s plan allows %d link(s) per secret group; this group has %d.", l.Plan, l.SecretGroupLinkCountMax, observed)).
 		WithLimit(int64(l.SecretGroupLinkCountMax), int64(observed)).
-		WithDocs(docsBase + "/secrets")
+		WithDocs(docsBase + "/secrets#secret-groups")
 }
 
 // ErrSecretGroupKeyConflict is the 409 for a key two same-level groups would

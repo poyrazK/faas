@@ -23,6 +23,7 @@ import type { SecretEntryStatusRequest } from '../models/SecretEntryStatusReques
 import type { SecretGroup } from '../models/SecretGroup.js';
 import type { SecretGroupLink } from '../models/SecretGroupLink.js';
 import type { SecretGroupLinksResponse } from '../models/SecretGroupLinksResponse.js';
+import type { SecretGroupReachResponse } from '../models/SecretGroupReachResponse.js';
 import type { SecretGroupResponse } from '../models/SecretGroupResponse.js';
 import type { SecretGroupsResponse } from '../models/SecretGroupsResponse.js';
 import type { SecretGroupValueResponse } from '../models/SecretGroupValueResponse.js';
@@ -1548,6 +1549,86 @@ export class SecretsService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the apps a secret group reaches.
+   * Every app and deployment scope that receives the group's keys, with how
+   * many of its instances have booted and how many booted before the
+   * group's latest value change, which keep an older value until they boot
+   * again.
+   *
+   * @returns SecretGroupReachResponse The app scopes the group reaches.
+   * @throws ApiError
+   */
+  public static getSecretGroupReach({
+    name,
+  }: {
+    /**
+     * Name of the group whose reach is listed.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupReachResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-groups/{name}/reach',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the apps a secret group of an organization reaches.
+   * Every app and deployment scope that receives the organization group's keys, with how
+   * many of its instances have booted and how many booted before the
+   * organization group's latest value change, which keep an older value until they boot
+   * again.
+   *
+   * @returns SecretGroupReachResponse The app scopes the organization group reaches.
+   * @throws ApiError
+   */
+  public static getOrgSecretGroupReach({
+    organization,
+    name,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose reach is listed.
+     */
+    name: string,
+  }): CancelablePromise<SecretGroupReachResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/reach',
+      path: {
+        'organization': organization,
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

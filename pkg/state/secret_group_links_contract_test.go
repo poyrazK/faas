@@ -134,6 +134,16 @@ func testSecretGroupLinks(t *testing.T, store secretGroupLinkTestStore) {
 		t.Fatalf("linking into another namespace = %v, want not found", err)
 	}
 
+	// override reaches the app in default and stage, once each, through an
+	// app link and an environment link that both cover stage.
+	reach, err := store.SecretGroupReach(ctx, f.account.ID, "override")
+	if err != nil || len(reach) != 2 || reach[0].Scope != "default" || reach[1].Scope != "stage" || reach[0].AppSlug != f.app.Slug || reach[0].Booted != 0 {
+		t.Fatalf("reach = %+v, %v; want the app in default and stage", reach, err)
+	}
+	if _, err := store.SecretGroupReach(ctx, f.account.ID, "missing"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("reach of a missing group = %v, want not found", err)
+	}
+
 	links, err := store.ListSecretGroupLinks(ctx, f.account.ID, "override")
 	if err != nil || len(links) != 3 || links[0].Target.Kind != state.SecretGroupTargetApp || links[0].AppSlug != f.app.Slug {
 		t.Fatalf("links = %+v, %v", links, err)

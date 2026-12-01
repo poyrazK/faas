@@ -197,7 +197,3 @@ public_source_fetch_rate_limited
 
 # Private gateway candidate-start reply translated by the customer API.
 cache_preflight_plan_changed
-
-# Secret groups (ADR-20261130214124): docs arrive with the CLI (slice 3).
-plan_limit_secret_group*
-secret_group_*

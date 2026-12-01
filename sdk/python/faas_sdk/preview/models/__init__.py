@@ -6864,6 +6864,8 @@ from .secret_group import SecretGroup
 from .secret_group_link import SecretGroupLink
 from .secret_group_link_target import SecretGroupLinkTarget
 from .secret_group_links_response import SecretGroupLinksResponse
+from .secret_group_reach_app import SecretGroupReachApp
+from .secret_group_reach_response import SecretGroupReachResponse
 from .secret_group_response import SecretGroupResponse
 from .secret_group_value import SecretGroupValue
 from .secret_group_value_response import SecretGroupValueResponse
@@ -14374,6 +14376,8 @@ __all__ = (
     "SecretGroupLink",
     "SecretGroupLinksResponse",
     "SecretGroupLinkTarget",
+    "SecretGroupReachApp",
+    "SecretGroupReachResponse",
     "SecretGroupResponse",
     "SecretGroupsResponse",
     "SecretGroupValue",
