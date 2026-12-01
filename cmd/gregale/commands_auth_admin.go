@@ -670,7 +670,7 @@ var (
 	authLegacyPBKDF2 = regexp.MustCompile(`^pbkdf2_sha(256|512)\$([1-9][0-9]{0,7})\$([^$]{1,256})\$([A-Za-z0-9+/=_-]{16,256})$`)
 	authLegacyPlain  = regexp.MustCompile(`^([0-9a-fA-F]{32,128}|[A-Za-z0-9+/]{22,88}={0,2})$`)
 	authLegacySalted = regexp.MustCompile(`^([^$]{1,256})\$([0-9a-fA-F]{64,128})$`)
-	authLegacyScrypt = regexp.MustCompile(`^\$scrypt\$n=([1-9][0-9]{0,9}),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/=]{1,344})\$([A-Za-z0-9+/=]{16,344})$`)
+	authLegacyScrypt = regexp.MustCompile(`^\$scrypt\$n=([1-9][0-9]{0,9}),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/]{2,344}={0,2})\$([A-Za-z0-9+/]{22,344}={0,2})$`)
 	authLegacyHex    = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 	authLegacyBase64 = regexp.MustCompile(`^[A-Za-z0-9+/_-]+={0,2}$`)
 )

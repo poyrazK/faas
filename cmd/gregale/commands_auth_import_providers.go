@@ -276,9 +276,6 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 			}
 		}
 		u.passwordAtProvider = database != ""
-		if database != "" && database != row.UserID {
-			u.appMeta["legacy_password_id"] = database
-		}
 		for key, value := range row.UserMetadata {
 			u.userMeta[key] = value
 		}
@@ -289,6 +286,11 @@ func convertAuth0Import(path, hashesPath string) ([]authImportConverted, error) 
 		}
 		for key, value := range row.AppMetadata {
 			u.appMeta[key] = value
+		}
+		// Set after the export's app_metadata, which may hold a stale one.
+		delete(u.appMeta, "legacy_password_id")
+		if database != "" && database != row.UserID {
+			u.appMeta["legacy_password_id"] = database
 		}
 		// The email fallback is for database users only: a social user with
 		// the same email is another Auth0 account and must not get its hash.

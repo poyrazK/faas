@@ -38,6 +38,8 @@ test('refuses digests that are malformed or too costly to check', () => {
     ['sha256', 'abc'], ['md5', createHash('sha256').update('x').digest('hex')], ['sha256_salted', 'nosalt'],
     ['scrypt', `$scrypt$n=1048576,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`], ['scrypt', `$scrypt$n=1000,r=8,p=1$c2FsdA==$${'A'.repeat(44)}`],
     ['md5', 'x'.repeat(2000)],
+    // A scrypt hash that decodes to nothing would match any password.
+    ['scrypt', '$scrypt$n=16384,r=8,p=1$c2FsdA==$================'], ['scrypt', `$scrypt$n=16384,r=8,p=1$c2FsdA==$${'A'.repeat(20)}`], ['scrypt', `$scrypt$n=16384,r=8,p=1$==$${'A'.repeat(44)}`],
     // A salt that reads as hex and base64 is derived three times: 3 × 1M
     // iterations is past the limit, and so is a hash longer than a block.
     ['pbkdf2_sha256', 'pbkdf2_sha256$1000000$abcd1234$' + 'A'.repeat(43) + '='], ['pbkdf2_sha256', 'pbkdf2_sha256$1000$s$' + 'A'.repeat(88)],
@@ -74,8 +76,14 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   assert.equal(init.headers['x-amz-target'], 'AWSCognitoIdentityProviderService.InitiateAuth')
   assert.deepEqual(body.AuthParameters, { USERNAME: 'ann', PASSWORD: password, SECRET_HASH: createHmac('sha256', 'shh').update('annclient').digest('base64') })
   assert.equal(body.UserContextData.IpAddress, '203.0.113.7')
+  // A sign-in Cognito would finish with another step is neither a match
+  // nor a wrong password; throttling is an outage, not a wrong password.
   fake = fakeFetch({ status: 200, body: { ChallengeName: 'SOFTWARE_TOKEN_MFA', Session: 's' } })
+  assert.equal(await verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), null)
+  fake = fakeFetch({ status: 400, body: { __type: 'NotAuthorizedException' } })
   assert.equal(await verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), false)
+  fake = fakeFetch({ status: 400, body: { __type: 'TooManyRequestsException' } })
+  await assert.rejects(verifyRemote(cognito, { legacy_id: 'ann' }, password, '203.0.113.7', fake.fetch), { name: 'ProviderUnavailable' })
 
   const auth0 = { provider: 'auth0', domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
   const ann = { email: 'ann@example.com', legacy_id: 'auth0|1' }
@@ -84,7 +92,13 @@ test('asks Cognito and Auth0, and counts only a completed sign-in', async () => 
   assert.equal(fake.calls[0].url, 'https://shop.us.auth0.com/oauth/token')
   assert.deepEqual([fake.calls[0].body.username, fake.calls[0].body.realm, fake.calls[0].init.headers['auth0-forwarded-for']], ['ann@example.com', 'db', '203.0.113.7'])
   fake = fakeFetch({ status: 403, body: { error: 'mfa_required' } })
+  assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), null)
+  fake = fakeFetch({ status: 403, body: { error: 'invalid_grant' } })
   assert.equal(await verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), false)
+  for (const status of [429, 503]) {
+    fake = fakeFetch({ status, body: {} })
+    await assert.rejects(verifyRemote(auth0, ann, password, '203.0.113.7', fake.fetch), { name: 'ProviderUnavailable' })
+  }
   // Anyone can sign up at Auth0 with another user's email: only the
   // imported account counts, and a social-only user is never asked about.
   fake = fakeFetch({ status: 200, body: { access_token: 'x', id_token: idToken('auth0|attacker') } })
@@ -181,7 +195,7 @@ async function listen(server) {
 }
 
 // The fake GoTrue accepts "set" once the legacy check has stored it.
-async function harness(t, { captcha = false, confirmed = true, busy = false, settled = false } = {}) {
+async function harness(t, { captcha = false, confirmed = true, busy = false, settled = false, retryFails = false } = {}) {
   const state = { stored: null, tokens: 0 }
   const upstream = http.createServer((req, res) => {
     let body = ''
@@ -190,6 +204,7 @@ async function harness(t, { captcha = false, confirmed = true, busy = false, set
       const parsed = JSON.parse(body || '{}')
       res.setHeader('Content-Type', 'application/json')
       state.tokens++
+      if (state.stored !== null && retryFails) return req.socket.destroy()
       if (state.stored !== null && parsed.password === state.stored && !captcha) return res.end('{"access_token":"t"}')
       res.statusCode = 400
       res.end('{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}')
@@ -251,6 +266,14 @@ test('a request naming the password twice is not checked against the legacy one'
   assert.equal(state.stored, null)
 })
 
+test('a retry that fails after the password was set asks to sign in again and is not a failure', async t => {
+  const { base, attempts } = await harness(t, { retryFails: true })
+  const response = await signIn(base, { email: 'ann@example.com', password })
+  assert.equal(response.status, 400)
+  assert.equal((await response.json()).error_code, 'password_upgraded')
+  assert.equal([...attempts.counts.values()].reduce((a, b) => a + b, 0), 0)
+})
+
 test('with a CAPTCHA, a password another sign-in just set asks to sign in again and is not a failure', async t => {
   const { base, attempts } = await harness(t, { captcha: true, settled: true })
   const response = await signIn(base, { email: 'ann@example.com', password, gotrue_meta_security: { captcha_token: 'used' } })
@@ -287,6 +310,46 @@ test('wrong passwords stop going to the old provider before it locks the account
   at = new Date(at.getTime() + limits.attemptWindowSeconds * 1000)
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'provider')
   assert.equal(calls.length, limits.legacyRemoteFailures + 1)
+})
+
+test('concurrent wrong passwords cannot pass the old provider limit together, and outages are not counted', async () => {
+  const row = { id, email: 'ann@example.com', email_confirmed: true, provider: 'auth0', legacy_id: 'auth0|1', hasher: null, digest: null }
+  const config = { provider: 'auth0', until: new Date('2027-01-31T00:00:00Z'), domain: 'shop.us.auth0.com', clientId: 'c', clientSecret: 's', connection: 'db' }
+  let sent = 0, down = false, release
+  const gate = new Promise(resolve => { release = resolve })
+  const fetch = async (url, init) => {
+    sent++
+    if (down) return { status: 503, json: async () => ({}) }
+    await gate
+    return JSON.parse(init.body).password === password
+      ? { status: 200, json: async () => ({ access_token: 'x', id_token: idToken('auth0|1') }) }
+      : { status: 403, json: async () => ({ error: 'invalid_grant' }) }
+  }
+  const legacy = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin, config, fetch, now: () => new Date('2027-01-01T00:00:00Z') })
+  const guesses = Array.from({ length: limits.legacyRemoteConcurrent }, (_, i) => legacy.check('email:ann@example.com', 'wrong', `203.0.113.${i + 1}`))
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  assert.deepEqual(await Promise.all(guesses), Array(limits.legacyRemoteConcurrent).fill(null))
+  assert.equal(sent, limits.legacyRemoteFailures)
+
+  // The provider down answers busy and counts nothing against the user.
+  sent = 0
+  const other = createLegacySignIn({ pool: fakePool(row), admin: fakeAdmin().admin, config, fetch, now: () => new Date('2027-01-01T00:00:00Z') })
+  down = true
+  for (let i = 0; i <= limits.legacyRemoteFailures; i++) assert.deepEqual(await other.check('email:ann@example.com', password, '203.0.113.7'), { busy: true })
+  down = false
+  assert.equal((await other.check('email:ann@example.com', password, '203.0.113.7')).source, 'provider')
+})
+
+test('a link emailed but not marked is still reported sent', async () => {
+  const pool = { query: async sql => {
+    if (sql.startsWith('UPDATE')) throw Object.assign(new Error('failover'), { code: '57P01' })
+    return { rows: sql.includes('ORDER BY u.id') ? [{ id, email: 'ann@example.com' }] : [] }
+  } }
+  const admin = async () => ({ status: 200, data: { hashed_token: 'h', verification_type: 'recovery' } })
+  const emails = { api: 'https://shop-auth.gregale.app/auth/v1', app: 'Shop', mailer: { send: async () => {} } }
+  const result = await legacyResets({ pool, admin, emails, templates: async () => ({}) }, {})
+  assert.deepEqual([result.sent, result.failed], [1, []])
 })
 
 test('a reset email carries the one-time code for templates that show it', async () => {
@@ -364,9 +427,10 @@ test('digest checks take turns: one per address, the rest wait briefly', async (
   // Past the limit from other addresses: queued, not refused.
   const spread = await Promise.all(Array.from({ length: limits.legacyChecksConcurrent + 1 }, (_, i) => legacy.check('email:ann@example.com', password, `203.0.113.${i + 1}`)))
   assert.deepEqual(spread.map(outcome), Array(limits.legacyChecksConcurrent + 1).fill('digest'))
-  // One address holds at most one turn.
-  const same = await Promise.all([1, 2].map(() => legacy.check('email:ann@example.com', password, '198.51.100.7')))
-  assert.deepEqual(same.map(outcome), ['digest', 'busy'])
+  // One address runs one check at a time: a second waits its turn, a
+  // third is refused.
+  const same = await Promise.all([1, 2, 3].map(() => legacy.check('email:ann@example.com', password, '198.51.100.7')))
+  assert.deepEqual(same.map(outcome), ['digest', 'digest', 'busy'])
   // Once they finish, a check goes ahead again.
   assert.equal((await legacy.check('email:ann@example.com', password, '203.0.113.7')).source, 'digest')
 })

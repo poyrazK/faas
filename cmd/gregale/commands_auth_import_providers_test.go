@@ -354,6 +354,11 @@ func TestAuthLegacyDigestErrorMirrorsTheAuthApp(t *testing.T) {
 		{"sha512_salted", "salt$" + strings.Repeat("a", 64), "invalid_legacy_digest"},
 		{"scrypt", "$scrypt$n=16384,r=8,p=1$c2FsdA==$" + strings.Repeat("A", 44), ""},
 		{"scrypt", "$scrypt$n=1000,r=8,p=1$c2FsdA==$" + strings.Repeat("A", 44), "invalid_legacy_digest"},
+		// A hash that decodes to nothing (or under 16 bytes) would match
+		// any password.
+		{"scrypt", "$scrypt$n=16384,r=8,p=1$c2FsdA==$================", "invalid_legacy_digest"},
+		{"scrypt", "$scrypt$n=16384,r=8,p=1$c2FsdA==$" + strings.Repeat("A", 20), "invalid_legacy_digest"},
+		{"scrypt", "$scrypt$n=16384,r=8,p=1$==$" + strings.Repeat("A", 44), "invalid_legacy_digest"},
 		{"crc32", "x", "unsupported_legacy_hasher"},
 	} {
 		if got := main.AuthLegacyDigestError(tc.hasher, tc.digest); got != tc.want {
@@ -368,7 +373,8 @@ func TestAuthImportFromAuth0UsesALinkedDatabaseAccount(t *testing.T) {
 	// the remote check, belong to auth0|abc.
 	path := writeImportFile(t, "auth0.ndjson", strings.Join([]string{
 		`{"user_id":"google-oauth2|123","email":"g@example.test","email_verified":true,"identities":[{"provider":"google-oauth2","user_id":"123"},{"provider":"auth0","user_id":"abc"}]}`,
-		`{"user_id":"google-oauth2|456","email":"h@example.test","identities":[{"provider":"google-oauth2","user_id":"456"},{"provider":"auth0","user_id":"def"}]}`,
+		// A stale legacy_password_id in the export's app_metadata loses.
+		`{"user_id":"google-oauth2|456","email":"h@example.test","app_metadata":{"legacy_password_id":"auth0|stale"},"identities":[{"provider":"google-oauth2","user_id":"456"},{"provider":"auth0","user_id":"def"}]}`,
 	}, "\n"))
 	hashes := writeImportFile(t, "hashes.ndjson", `{"_id":{"$oid":"abc"},"email":"other@example.test","passwordHash":"`+testBcrypt+`"}`)
 	out := captureAuthStdout(t)

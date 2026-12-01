@@ -16,7 +16,7 @@ export function orgImportRecord(org) {
   if (!org || typeof org !== 'object' || Array.isArray(org) || Object.keys(org).some(k => !['id', 'slug', 'name', 'members'].includes(k))) throw new HTTPError(400, 'invalid_record')
   if (typeof org.id !== 'string' || !uuid.test(org.id)) throw new HTTPError(400, 'invalid_id')
   if (typeof org.slug !== 'string' || !slugFormat.test(org.slug)) throw new HTTPError(400, 'invalid_slug')
-  if (typeof org.name !== 'string' || org.name.length < 1 || [...org.name].length > 200) throw new HTTPError(400, 'invalid_name')
+  if (typeof org.name !== 'string' || org.name.length < 1 || [...org.name].length > limits.orgNameChars) throw new HTTPError(400, 'invalid_name')
   const members = org.members ?? []
   if (!Array.isArray(members) || members.length > limits.orgImportMembers) throw new HTTPError(400, 'invalid_members')
   for (const member of members) {

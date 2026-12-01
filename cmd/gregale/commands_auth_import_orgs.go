@@ -215,7 +215,7 @@ func convertAuthImportOrg(provider string, raw json.RawMessage, owner string) (a
 			org.Members = append(org.Members, authImportOrgMember{UserID: authImportUserID("clerk", firstNonEmpty(member.PublicUserData.UserID, member.UserID)), Role: asOwner(authImportRole(member.Role))})
 		}
 	}
-	if org.Name == "" || len([]rune(org.Name)) > 200 {
+	if org.Name == "" || len([]rune(org.Name)) > api.AuthOrgNameMaxChars {
 		return org, "invalid_name"
 	}
 	if org.Slug == "" {

@@ -1756,8 +1756,10 @@ gregale auth legacy off shop-auth
   no more are sent to the old provider for them, so its own lockout is not
   triggered on their account there.
 - **Load.** Each Auth app instance checks 2 imported digests at once (one
-  per client address) and sends 8 checks to the old provider at once. A
-  sign-in past that answers `429 over_request_rate_limit`; try again.
+  per client address; a second from the same address waits its turn) and
+  sends 8 checks to the old provider at once. A sign-in past that, or one
+  the old provider could not answer (throttled or down), answers
+  `429 over_request_rate_limit` and is not counted as a failure; try again.
 - **What counts.** A match is stored as the user's password. A sign-in that
   the old provider would have finished with a second factor or a new
   password does not count.
