@@ -94,13 +94,20 @@ together and returns the original receipt for identical retries. Changed type
 or JSON content conflicts. Identity records currently have no expiry and survive
 operation/result retention; deleting the source/account deletes its identity history.
 
-For the Commit pilot, an account can retain up to 10,000 ordinary Commit
-receipts. New receipt payloads are limited to 64 KiB of PostgreSQL JSON text.
-These limits cover operation and publication sources. Postgres Changes has its
-own queue admission contract. Previously accepted events remain replayable at
-capacity. An oversized event is blocked with `payload_too_large`. At the count
-limit, new events stay pending until an operator resolves capacity. Set the
-pilot's event budget below 10,000 and agree on source retirement before enrollment.
+The ordinary Commit pilot defaults to 10,000 retained receipts per account.
+New receipt payloads are limited to 64 KiB of PostgreSQL JSON text in UTF-8.
+These limits cover operation and publication sources. Postgres Changes uses
+its own queue admission contract. The relay blocks new oversized rows with
+`payload_too_large` before fetching their payload. If a receipt predates the
+payload limit, the relay can recover the exact checkpoint using a separate
+read bounded by the retained payload size.
+
+At the count limit, new rows remain pending and the source reports
+`receipt_capacity`. Relay retries back off from five seconds up to one minute,
+plus the configured poll interval. Existing receipts are still available.
+Gregale support can raise an individual account's limit within the pilot's
+storage budget while keeping its accepted identities. See the
+[Commit recovery runbook](runbooks/FaasCommit.md).
 
 Delivery is at least once. Consumers must transactionally record event IDs
 alongside their business effects. Acceptance does not imply execution completion.
@@ -758,8 +765,13 @@ health to observe unaccepted and blocked rows separately.
 Blocked-event snapshots contain at most 32 event IDs/types/reason codes, never
 payloads. `GET /v1/commit-sources/{source}/blocked-events` exposes this observation.
 After correcting an unaccepted source row, request replay through
-`POST /v1/commit-sources/{source}/events/{event}/replay`. The durable request waits
-for the source relay, preserves the event ID, and is fenced by generation.
+`POST /v1/commit-sources/{source}/events/{event}/replay`. Submit the exact UUID
+even when it falls outside the snapshot. The durable request waits for the
+source relay, which releases only a currently blocked, unaccepted row in the
+bound database. Missing, released and accepted rows require no replay. The
+request preserves the event ID and is fenced by generation. Each source can
+queue up to 128 pending requests. When the API reports `commit_replay_capacity`,
+wait for pending requests to drain before submitting more.
 The relay budgets at most two seconds of each source pass for replay and
 reserves five seconds of the poll deadline for delivery. A failed replay stays
 pending and is eligible again after a five-second delay, on a later source poll.

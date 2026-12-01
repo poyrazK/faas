@@ -3619,6 +3619,11 @@ type CommitReceipt struct {
 	SchemaVersion           string
 }
 
+type CommitReceiptLimitOverride struct {
+	AccountID    pgtype.UUID
+	ReceiptLimit int32
+}
+
 type CommitReceiptUsage struct {
 	Shard                int16
 	ReceiptCount         int64

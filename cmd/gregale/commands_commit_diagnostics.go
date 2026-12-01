@@ -116,6 +116,8 @@ func commitRecoveryAction(code string) string {
 		return "Inspect blocked events, correct unaccepted rows and request replay."
 	case "replay_pending":
 		return "Inspect pending replays and event leases. The relay retries deferred replays on later source polls."
+	case "receipt_capacity":
+		return "Contact Gregale support to review the account receipt limit. Keep pending events for automatic retry."
 	case "handoff_pending":
 		return "Check destination readiness, Operations capacity and platform database health."
 	case "healthy":

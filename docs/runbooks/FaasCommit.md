@@ -56,6 +56,8 @@ Wait timeout or interruption does not cancel work.
   owner binding. Credential rotation and resume intentionally invalidate earlier
   health until a fresh pass. Unknown backlog counts do not mean zero events.
 - **FaasCommitRelaySourceFailure:** follow the source's bounded relay health code.
+  For `receipt_capacity`, check the ordinary Commit receipt budget for the
+  account using the procedure below. Preserve pending rows for automatic retry.
   Recover credentials, database access, schema, binding, replay or cleanup as
   appropriate. A scheduled retry can keep the failure visible for one source
   lease window after the retry becomes due. Preserve pending and blocked rows
@@ -64,6 +66,44 @@ Wait timeout or interruption does not cancel work.
   Check platform PostgreSQL and scheduler metrics before trusting backlog totals.
   Existing daemon-down alerts cover missing scrapes; this alert covers successful
   scrapes whose observation query failed.
+
+### Restore admission at the receipt limit
+
+Confirm the affected account from the source ID. Query current ordinary Commit
+receipt usage in the control-plane PostgreSQL database with the account UUID
+bound as the psql variable `account_id`.
+
+```sql
+SELECT count(r.id) AS retained_receipts, coalesce(o.receipt_limit, 10000) AS receipt_limit
+FROM public.accounts a
+LEFT JOIN public.commit_receipt_limit_overrides o ON o.account_id = a.id
+LEFT JOIN public.commit_sources s ON s.account_id = a.id AND s.queue_name IS NULL
+LEFT JOIN public.commit_receipts r ON r.account_id = a.id AND r.source_id = s.id
+WHERE a.id = :'account_id'::uuid
+GROUP BY o.receipt_limit;
+```
+
+If the platform storage budget allows an increase, bind the approved account
+limit as the integer psql variable `approved_limit` (10,001 through 50,000).
+Use an operator role with control-plane access. The account lock serializes the
+change with new Commit admission.
+
+```sql
+BEGIN;
+WITH account_to_update AS (
+  SELECT id FROM public.accounts WHERE id = :'account_id'::uuid FOR UPDATE
+)
+INSERT INTO public.commit_receipt_limit_overrides (account_id, receipt_limit)
+SELECT id, :'approved_limit'::integer FROM account_to_update
+ON CONFLICT (account_id) DO UPDATE SET receipt_limit = EXCLUDED.receipt_limit
+WHERE commit_receipt_limit_overrides.receipt_limit < EXCLUDED.receipt_limit;
+COMMIT;
+```
+
+Verify that a fresh source poll clears `receipt_capacity`, a pending event
+gets a receipt, and an already accepted event still returns its original
+receipt. At the maximum limit, use the source backlog to preserve pending
+events and review the pilot's storage budget with the service owner.
 
 The scheduler exposes aggregate source gauges without customer IDs or payloads.
 Each scheduler reads the same ledger; use `max`, not `sum`, across schedulers.

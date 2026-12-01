@@ -84,7 +84,7 @@ func (s *PgStore) AcceptCommitPublication(ctx context.Context, account, source s
 	q := sqlc.New()
 	// Match pause/admission lock order; this also fences current account plan.
 	if _, err = q.LockExclusiveWorkAccount(ctx, tx, account); err != nil {
-		return CommitReceipt{}, mapErr(err)
+		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, mapErr(err))
 	}
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err

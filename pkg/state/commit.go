@@ -84,10 +84,7 @@ type CommitRelaySource struct {
 	pollDueAt          pgtype.Timestamptz
 }
 
-const (
-	commitReceiptAccountLimit = 10_000
-	commitReceiptPayloadLimit = 64 * 1024
-)
+const commitReceiptAccountLimit = 10_000
 
 // checkCommitReceiptCapacity runs under the Commit admission account lock,
 // after receipt replay. The account-leading history index bounds the scan,
@@ -95,11 +92,12 @@ const (
 // separate Postgres Changes contract and are excluded from this pilot budget.
 func checkCommitReceiptCapacity(ctx context.Context, tx pgx.Tx, account string, data json.RawMessage) error {
 	var payloadTooLarge, atCapacity bool
-	err := tx.QueryRow(ctx, `SELECT octet_length($2::jsonb::text) > $3, EXISTS (
+	err := tx.QueryRow(ctx, `SELECT octet_length(convert_to($2::jsonb::text,'UTF8')) > $3, EXISTS (
  SELECT 1 FROM commit_receipts r JOIN commit_sources s
  ON s.account_id=r.account_id AND s.id=r.source_id
- WHERE r.account_id=$1::uuid AND s.queue_name IS NULL OFFSET $4 LIMIT 1
- )`, account, []byte(data), commitReceiptPayloadLimit, commitReceiptAccountLimit-1).Scan(&payloadTooLarge, &atCapacity)
+ WHERE r.account_id=$1::uuid AND s.queue_name IS NULL
+ OFFSET COALESCE((SELECT receipt_limit FROM commit_receipt_limit_overrides WHERE account_id=$1::uuid),$4)-1 LIMIT 1
+ )`, account, []byte(data), commitwork.ReceiptPayloadLimit, commitReceiptAccountLimit).Scan(&payloadTooLarge, &atCapacity)
 	switch {
 	case err != nil:
 		return err
@@ -131,6 +129,18 @@ type commitRelayAdmission struct {
 // check into the acceptance transaction. Direct API calls have no poll lease.
 func WithCommitRelayAdmission(ctx context.Context, source CommitRelaySource, allowed func() bool) context.Context {
 	return context.WithValue(ctx, commitRelayAdmissionKey{}, commitRelayAdmission{source, allowed})
+}
+
+// A source can start a poll while its account is active and lose admission
+// before taking the account lock. Its event must remain eligible for retry.
+func commitAdmissionAccountError(ctx context.Context, account, source string, err error) error {
+	if errors.Is(err, ErrNotFound) {
+		admission, ok := ctx.Value(commitRelayAdmissionKey{}).(commitRelayAdmission)
+		if ok && admission.source.AccountID == account && admission.source.ID == source {
+			return ErrCommitRelayInactive
+		}
+	}
+	return err
 }
 
 func checkCommitRelayAdmission(ctx context.Context, tx pgx.Tx, account, source string) error {
@@ -214,17 +224,42 @@ func (s *PgStore) RecordCommitBlockedEvents(ctx context.Context, src CommitRelay
 	}
 	return tx.Commit(ctx)
 }
+
+const commitReplayLimit = 128
+
 func (s *PgStore) RequestCommitReplay(ctx context.Context, account, source, event string) error {
-	tag, err := s.pool.Exec(ctx, `INSERT INTO commit_replay_requests(account_id,source_id,event_id)
- SELECT account_id,source_id,event_id FROM commit_blocked_events WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid
- ON CONFLICT(source_id,event_id) DO UPDATE SET state='pending',requested_at=now(),next_attempt_at=now(),generation=commit_replay_requests.generation+1`, account, source, event)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var owned bool
+	// Serialize replay requests with one another and with poll completion.
+	err = tx.QueryRow(ctx, `SELECT true FROM commit_sources WHERE account_id=$1::uuid AND id=$2::uuid FOR UPDATE`, account, source).Scan(&owned)
+	if err != nil {
+		return mapErr(err)
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO commit_replay_requests(account_id,source_id,event_id)
+ SELECT $1::uuid,$2::uuid,$3::uuid WHERE
+ EXISTS(SELECT 1 FROM commit_replay_requests WHERE source_id=$2::uuid AND event_id=$3::uuid AND state='pending')
+ OR NOT EXISTS(SELECT 1 FROM commit_replay_requests WHERE source_id=$2::uuid AND state='pending' OFFSET $4 LIMIT 1)
+ ON CONFLICT(source_id,event_id) DO UPDATE SET state='pending',requested_at=now(),
+ next_attempt_at=CASE WHEN commit_replay_requests.state='pending' THEN commit_replay_requests.next_attempt_at ELSE now() END,
+ generation=commit_replay_requests.generation+1`, account, source, event, commitReplayLimit-1)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return ErrQuotaExceeded
 	}
-	return nil
+	// Completed requests are internal bookkeeping. Keep recent results while
+	// bounding storage as an owner submits additional exact IDs.
+	if _, err := tx.Exec(ctx, `DELETE FROM commit_replay_requests WHERE source_id=$1::uuid AND event_id IN (
+ SELECT event_id FROM commit_replay_requests WHERE source_id=$1::uuid AND state='completed'
+ ORDER BY requested_at DESC,event_id OFFSET $2)`, source, commitReplayLimit); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 type CommitReplay struct {
@@ -465,6 +500,19 @@ func (s *PgStore) RecordCommitRelayPoll(ctx context.Context, src CommitRelaySour
 		src.AccountID, src.ID, src.CredentialRevision, code, pending, blocked, oldest, backoff.Milliseconds(), src.PollToken, observation.CleanupEligible, connectMS)
 	return err
 }
+
+// CommitRetainedPayloadBytes authorizes the managed relay to recover a
+// possibly oversized historical checkpoint without fetching a new payload.
+func (s *PgStore) CommitRetainedPayloadBytes(ctx context.Context, account, source, event string) (int, error) {
+	var size int
+	err := s.pool.QueryRow(ctx, `SELECT octet_length(convert_to(payload::text,'UTF8')) FROM commit_receipts
+ WHERE account_id=$1::uuid AND source_id=$2::uuid AND event_id=$3::uuid`, account, source, event).Scan(&size)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return size, err
+}
+
 func (s *PgStore) CommitReceiptByEvent(ctx context.Context, account, source, event string) (CommitReceipt, error) {
 	row, err := sqlc.New().CommitReceiptIdentity(ctx, s.pool, sqlc.CommitReceiptIdentityParams{AccountID: account, SourceID: source, EventID: event})
 	receipt := CommitReceipt{ID: row.ID, SourceID: row.SourceID, EventID: row.EventID,
@@ -505,7 +553,7 @@ func (s *PgStore) AcceptCommitEvent(ctx context.Context, account, source, event,
 	// Use the same account/source lock order as managed admission and pause.
 	owner := &exclusivePostgresTx{ctx: ctx, db: tx, q: sqlc.New()}
 	if err := owner.lockAccount(account); err != nil {
-		return CommitReceipt{}, exclusiveSQLError(err)
+		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, exclusiveSQLError(err))
 	}
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err

@@ -4550,6 +4550,14 @@
     "kind": "operational"
   },
   {
+    "table": "commit_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_usage",
     "columns": [
       "initialized",

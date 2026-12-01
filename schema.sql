@@ -38622,6 +38622,17 @@ CREATE TABLE public.commit_blocked_events (
 
 
 --
+-- Name: commit_receipt_limit_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.commit_receipt_limit_overrides (
+    account_id uuid NOT NULL,
+    receipt_limit integer NOT NULL,
+    CONSTRAINT commit_receipt_limit_overrides_receipt_limit_check CHECK (((receipt_limit >= 10001) AND (receipt_limit <= 50000)))
+);
+
+
+--
 -- Name: commit_receipt_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38724,7 +38735,7 @@ CREATE TABLE public.commit_sources (
     CONSTRAINT commit_sources_contract_version_check CHECK ((((destination = 'operation'::text) AND (contract_version = ANY (ARRAY[1, 2])) AND ((NOT allow_tenant_selection) OR (contract_version = 2))) OR ((destination = 'event'::text) AND (contract_version = 3) AND (NOT allow_tenant_selection) AND (operation_policy IS NULL)))),
     CONSTRAINT commit_sources_destination_check CHECK ((destination = ANY (ARRAY['operation'::text, 'event'::text]))),
     CONSTRAINT commit_sources_name_check CHECK (((length(name) >= 1) AND (length(name) <= 128))),
-    CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text])))
+    CONSTRAINT commit_sources_relay_status_check CHECK ((relay_status = ANY (ARRAY['unconfigured'::text, 'healthy'::text, 'credential_unavailable'::text, 'database_unavailable'::text, 'schema_unqualified'::text, 'source_binding_unqualified'::text, 'replay_pending'::text, 'retention_unqualified'::text, 'cleanup_pending'::text, 'blocked_scan_pending'::text, 'blocked_status_pending'::text, 'handoff_pending'::text, 'status_unavailable'::text, 'blocked_events'::text, 'receipt_capacity'::text])))
 );
 
 
@@ -71148,6 +71159,14 @@ ALTER TABLE ONLY public.cluster_signing_keys
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_pkey PRIMARY KEY (source_id, event_id);
+
+
+--
+-- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_limit_overrides
+    ADD CONSTRAINT commit_receipt_limit_overrides_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -108861,6 +108880,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_snapshot_restores
 
 ALTER TABLE ONLY public.commit_blocked_events
     ADD CONSTRAINT commit_blocked_events_account_id_source_id_fkey FOREIGN KEY (account_id, source_id) REFERENCES public.commit_sources(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: commit_receipt_limit_overrides commit_receipt_limit_overrides_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.commit_receipt_limit_overrides
+    ADD CONSTRAINT commit_receipt_limit_overrides_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

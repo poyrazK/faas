@@ -125,6 +125,49 @@ func TestPgCommitManagedOperationReceiptLimitsPreserveReplay(t *testing.T) {
 	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
 		t.Fatalf("replay at capacity changed identity: original=%+v replay=%+v err=%v", original, replay, err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO commit_receipt_limit_overrides(account_id,receipt_limit) VALUES($1::uuid,10001)`, source.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", inv.Payload, inv); err != nil {
+		t.Fatalf("operator override did not restore admission: %v", err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, uuid.NewString(), "order.created", inv.Payload, inv); !errors.Is(err, state.ErrCommitReceiptCapacity) {
+		t.Fatalf("raised limit did not remain bounded: %v", err)
+	}
+	replay, err = store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, state.Invocation{})
+	if err != nil || replay.ID != original.ID || replay.OperationID != original.OperationID {
+		t.Fatalf("capacity recovery changed the old receipt: original=%+v replay=%+v err=%v", original, replay, err)
+	}
+}
+
+func TestPgCommitPollDefersWhenAccountSuspends(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	store, pool, source, inv := commitManagedFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `UPDATE commit_sources SET sealed_connection='credential'::bytea WHERE id=$1::uuid`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := store.ClaimCommitRelaySources(ctx, 1, state.CommitRelaySourceLease)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim source: %v %v", leases, err)
+	}
+	relayCtx := state.WithCommitRelayAdmission(ctx, leases[0], func() bool { return true })
+	if err := store.UpdateAccountStatus(ctx, source.AccountID, state.AccountSuspended); err != nil {
+		t.Fatal(err)
+	}
+	event := uuid.NewString()
+	if _, err := store.AcceptCommitOperation(relayCtx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); !errors.Is(err, state.ErrCommitRelayInactive) {
+		t.Fatalf("suspension during a poll must defer the event: %v", err)
+	}
+	if _, err := store.AcceptCommitOperation(ctx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("direct API admission for a suspended account: %v", err)
+	}
+	if err := store.UpdateAccountStatus(ctx, source.AccountID, state.AccountActive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptCommitOperation(relayCtx, source.AccountID, source.ID, event, "order.created", inv.Payload, inv); err != nil {
+		t.Fatalf("same event could not be accepted after account reactivation: %v", err)
+	}
 }
 
 func TestPgCommitManagedOperationAtomicReplayAndCompletion(t *testing.T) {

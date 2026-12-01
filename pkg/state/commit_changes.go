@@ -110,7 +110,7 @@ func (s *PgStore) AcceptCommitChange(ctx context.Context, account, source, event
 	defer func() { _ = tx.Rollback(ctx) }()
 	owner := &exclusivePostgresTx{ctx: ctx, db: tx, q: sqlc.New()}
 	if err := owner.lockAccount(account); err != nil {
-		return CommitReceipt{}, exclusiveSQLError(err)
+		return CommitReceipt{}, commitAdmissionAccountError(ctx, account, source, exclusiveSQLError(err))
 	}
 	if err := checkCommitRelayAdmission(ctx, tx, account, source); err != nil {
 		return CommitReceipt{}, err

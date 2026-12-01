@@ -27,6 +27,15 @@ type Acceptor interface {
 	Accept(context.Context, Event) (Receipt, error)
 }
 
+// ReceiptPayloadLimit bounds new ordinary Commit receipts in PostgreSQL JSON text bytes.
+const ReceiptPayloadLimit = 64 * 1024
+
+// retainedPayloadSizer authorizes an individual oversized fetch only when the
+// platform already holds that event's payload. Accept still compares identity.
+type retainedPayloadSizer interface {
+	RetainedPayloadBytes(context.Context, string) (int, error)
+}
+
 // PermanentError blocks an event until explicitly repaired/replayed. It must
 // contain only a stable public code, never credentials or database error text.
 type PermanentError struct{ Code string }
@@ -39,6 +48,7 @@ type Relay struct {
 	Pool            *pgxpool.Pool
 	Acceptor        Acceptor
 	Batch           int
+	PayloadLimit    int // PostgreSQL JSON text bytes per new event; zero uses the acceptor's own limit
 	Lease           time.Duration
 	RetryDelay      time.Duration
 }
@@ -56,6 +66,9 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 	}
 	if batch < 1 || batch > 128 {
 		return 0, errors.New("commit: batch must be 1-128")
+	}
+	if r.PayloadLimit < 0 {
+		return 0, errors.New("commit: payload limit must be non-negative")
 	}
 	lease := r.Lease
 	if lease == 0 {
@@ -78,7 +91,7 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 		}
 		source = r.SourceID
 	}
-	grouped, err := outboxHasGroupKey(ctx, r.Pool)
+	columns, err := readOutboxColumns(ctx, r.Pool)
 	if err != nil {
 		return 0, err
 	}
@@ -88,13 +101,13 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 	accepted, claimedTotal := 0, 0
 	var failures []error
 	for claimedTotal < batch {
-		claimed, n, err := r.tickRound(ctx, batch-claimedTotal, lease, delay, source, grouped)
+		claimed, n, err := r.tickRound(ctx, batch-claimedTotal, lease, delay, source, columns)
 		claimedTotal += claimed
 		accepted += n
 		if err != nil {
 			failures = append(failures, err)
 		}
-		if !grouped || claimed == 0 || n == 0 {
+		if !columns.groupKey || claimed == 0 || n == 0 {
 			break
 		}
 	}
@@ -103,16 +116,26 @@ func (r *Relay) Tick(ctx context.Context) (int, error) {
 
 // tickRound leases up to batch claimable changes and offers each to the
 // acceptor, returning how many it claimed and accepted.
-func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Duration, source any, grouped bool) (int, int, error) {
+func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Duration, source any, columns outboxColumns) (int, int, error) {
 	// A grouped change waits for every older unaccepted change of its key,
 	// whether pending, leased, retrying or blocked (ADR-20261112193306): one
 	// row's changes commit in created_at order under its row lock.
 	headOnly := ""
-	if grouped {
+	if columns.groupKey {
 		headOnly = `
  AND (group_key IS NULL OR NOT EXISTS(SELECT 1 FROM public.gregale_outbox p
    WHERE p.group_key=gregale_outbox.group_key AND p.accepted_at IS NULL
    AND (p.created_at,p.event_id)<(gregale_outbox.created_at,gregale_outbox.event_id)))`
+	}
+	routing, schemaVersion, groupKey := "NULL::jsonb", "''::text", "''::text"
+	if columns.routing {
+		routing = "CASE WHEN $5::int > 0 AND octet_length(o.routing::text) > 4096 THEN 'true'::jsonb ELSE o.routing END"
+	}
+	if columns.schemaVersion {
+		schemaVersion = "COALESCE(CASE WHEN $5::int > 0 AND octet_length(o.schema_version) > 64 THEN '!' ELSE o.schema_version END,'')"
+	}
+	if columns.groupKey {
+		groupKey = "COALESCE(o.group_key,'')"
 	}
 	token := uuid.NewString()
 	rows, err := r.Pool.Query(ctx, `WITH candidates AS (
@@ -126,13 +149,13 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
  UPDATE public.gregale_outbox o SET lease_token=$2::uuid,
  lease_until=clock_timestamp()+($3::bigint * interval '1 millisecond'), attempts=attempts+1
  FROM candidates c WHERE o.event_id=c.event_id
- RETURNING o.event_id,o.event_type,o.payload,to_jsonb(o)->'routing' AS routing,
- COALESCE(to_jsonb(o)->>'schema_version','') AS schema_version,
- COALESCE(to_jsonb(o)->>'group_key','') AS group_key,o.next_attempt_at,o.created_at
+ RETURNING o.event_id,CASE WHEN $5::int > 0 AND char_length(o.event_type) > 256 THEN '' ELSE o.event_type END AS event_type,
+ CASE WHEN $5::int = 0 OR octet_length(convert_to(o.payload::text,'UTF8')) <= $5 THEN o.payload END AS payload,
+ `+routing+` AS routing,`+schemaVersion+` AS schema_version,`+groupKey+` AS group_key,o.next_attempt_at,o.created_at
  )
  SELECT event_id::text,event_type,payload,routing,schema_version,group_key
  FROM claimed
- ORDER BY claimed.next_attempt_at,claimed.created_at,claimed.event_id`, batch, token, lease.Milliseconds(), source)
+ ORDER BY claimed.next_attempt_at,claimed.created_at,claimed.event_id`, batch, token, lease.Milliseconds(), source, r.PayloadLimit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("commit: claim events: %w", err)
 	}
@@ -175,7 +198,12 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 		if claimed.invalidRouting {
 			acceptErr = &PermanentError{Code: "invalid_routing"}
 		} else {
-			receipt, acceptErr = r.Acceptor.Accept(ctx, e)
+			if e.Data == nil && r.PayloadLimit > 0 {
+				e.Data, acceptErr = r.retainedPayload(ctx, e.ID, token, source)
+			}
+			if acceptErr == nil {
+				receipt, acceptErr = r.Acceptor.Accept(ctx, e)
+			}
 		}
 		if acceptErr == nil {
 			if _, err := uuid.Parse(receipt.ID); err != nil {
@@ -234,16 +262,47 @@ func (r *Relay) tickRound(ctx context.Context, batch int, lease, delay time.Dura
 	return len(events), accepted, errors.Join(failures...)
 }
 
-// outboxHasGroupKey reports whether the outbox has the changes install's
-// group_key column; a generic Commit outbox that was never upgraded has not.
-func outboxHasGroupKey(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
-	var ok bool
-	err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute
- WHERE attrelid='public.gregale_outbox'::regclass AND attname='group_key' AND NOT attisdropped)`).Scan(&ok)
-	if err != nil {
-		return false, fmt.Errorf("commit: read outbox columns: %w", err)
+// An old acceptance may predate the size limit. Recover it outside the
+// claimed batch and bound the fetch by the trusted retained payload size.
+func (r *Relay) retainedPayload(ctx context.Context, id, token string, source any) (json.RawMessage, error) {
+	tooLarge := &PermanentError{Code: "payload_too_large"}
+	sizer, ok := r.Acceptor.(retainedPayloadSizer)
+	if !ok {
+		return nil, tooLarge
 	}
-	return ok, nil
+	size, err := sizer.RetainedPayloadBytes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if size <= r.PayloadLimit {
+		return nil, tooLarge
+	}
+	var data json.RawMessage
+	err = r.Pool.QueryRow(ctx, `SELECT CASE WHEN octet_length(convert_to(payload::text,'UTF8')) <= $3 THEN payload END
+ FROM public.gregale_outbox WHERE event_id=$1::uuid AND lease_token=$2::uuid AND accepted_at IS NULL
+ AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$4::uuid))`, id, token, size, source).Scan(&data)
+	if err == nil && data == nil {
+		return nil, tooLarge
+	}
+	return data, err
+}
+
+type outboxColumns struct {
+	routing, schemaVersion, groupKey bool
+}
+
+// Optional columns distinguish old installs and the routing, publication and
+// Changes upgrades. Read only those fields instead of serializing the full row.
+func readOutboxColumns(ctx context.Context, pool *pgxpool.Pool) (outboxColumns, error) {
+	var columns outboxColumns
+	err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE attname='routing')>0,
+ count(*) FILTER(WHERE attname='schema_version')>0,count(*) FILTER(WHERE attname='group_key')>0
+ FROM pg_catalog.pg_attribute WHERE attrelid='public.gregale_outbox'::regclass AND NOT attisdropped`).
+		Scan(&columns.routing, &columns.schemaVersion, &columns.groupKey)
+	if err != nil {
+		return outboxColumns{}, fmt.Errorf("commit: read outbox columns: %w", err)
+	}
+	return columns, nil
 }
 
 // Cleanup removes only accepted rows older than the owner's retention window.

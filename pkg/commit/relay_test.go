@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,62 @@ import (
 type acceptFunc func(context.Context, Event) (Receipt, error)
 
 func (f acceptFunc) Accept(ctx context.Context, e Event) (Receipt, error) { return f(ctx, e) }
+
+type retainedPayloadAcceptor struct {
+	acceptFunc
+	size func(string) int
+}
+
+func (a retainedPayloadAcceptor) RetainedPayloadBytes(_ context.Context, id string) (int, error) {
+	return a.size(id), nil
+}
+
+func TestPostgresRelayBoundsNewPayloadsAndRecoversRetainedIdentity(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, Schema); err != nil {
+		t.Fatal(err)
+	}
+	legacy, large, changed, boundary := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for id, length := range map[string]int{
+		legacy: ReceiptPayloadLimit + 5, large: ReceiptPayloadLimit + 5, changed: ReceiptPayloadLimit + 6, boundary: ReceiptPayloadLimit - 2,
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_outbox(event_id,event_type,payload)
+ VALUES ($1::uuid,'order.created',to_jsonb(repeat('a',$2)))`, id, length); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt := Receipt{ID: uuid.NewString(), OperationID: uuid.NewString()}
+	accepts := make(map[string]int)
+	relay := Relay{Pool: pool, PayloadLimit: ReceiptPayloadLimit, Acceptor: retainedPayloadAcceptor{
+		acceptFunc: func(_ context.Context, e Event) (Receipt, error) {
+			accepts[e.ID] = len(e.Data)
+			if e.ID == legacy && string(e.Data) != `"`+strings.Repeat("a", ReceiptPayloadLimit+5)+`"` {
+				t.Fatalf("retained payload did not reach the acceptor intact")
+			}
+			return receipt, nil
+		},
+		size: func(id string) int {
+			if id == legacy || id == changed {
+				return ReceiptPayloadLimit + 7
+			}
+			return 0
+		},
+	}}
+	n, err := relay.Tick(ctx)
+	var permanent *PermanentError
+	if n != 2 || !errors.As(err, &permanent) || permanent.Code != "payload_too_large" {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	if len(accepts) != 2 || accepts[legacy] != ReceiptPayloadLimit+7 || accepts[boundary] != ReceiptPayloadLimit {
+		t.Fatalf("acceptor received sizes %v", accepts)
+	}
+	var blocked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM gregale_outbox WHERE blocked_code='payload_too_large'
+ AND accepted_at IS NULL AND lease_token IS NULL`).Scan(&blocked); err != nil || blocked != 2 {
+		t.Fatalf("blocked=%d err=%v", blocked, err)
+	}
+}
 
 func TestPostgresRelayOffersClaimedRowsInDueOrder(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
@@ -163,8 +220,21 @@ func TestPostgresRelayBlockedReplayAndPendingCleanup(t *testing.T) {
 	if n, err := relay.Cleanup(ctx, time.Now().Add(time.Hour), 32); err != nil || n != 0 {
 		t.Fatalf("deleted unaccepted event: %d %v", n, err)
 	}
+	source := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO public.gregale_commit_binding(singleton,source_id)
+ VALUES(true,$1::uuid)`, source); err != nil {
+		t.Fatal(err)
+	}
+	relay.SourceID = uuid.NewString()
+	if ok, err := relay.ReplayBlocked(ctx, event.ID); err == nil || ok {
+		t.Fatalf("a relay bound to another source released the block: %v %v", ok, err)
+	}
+	relay.SourceID = source
 	if ok, err := relay.ReplayBlocked(ctx, event.ID); err != nil || !ok {
 		t.Fatalf("replay: %v %v", ok, err)
+	}
+	if ok, err := relay.ReplayBlocked(ctx, event.ID); err != nil || ok {
+		t.Fatalf("repeated replay should be a no-op: %v %v", ok, err)
 	}
 	relay.Acceptor = acceptFunc(func(_ context.Context, e Event) (Receipt, error) {
 		if e.ID != event.ID {

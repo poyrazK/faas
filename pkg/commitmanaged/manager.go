@@ -47,6 +47,7 @@ type Store interface {
 	DeferCommitRelaySource(context.Context, state.CommitRelaySource) (bool, error)
 	HoldCommitRelaySource(context.Context, state.CommitRelaySource) error
 	CommitRelaySourceCurrent(context.Context, state.CommitRelaySource) (bool, error)
+	CommitRetainedPayloadBytes(context.Context, string, string, string) (int, error)
 	AppByID(context.Context, string) (state.App, error)
 	AccountByID(context.Context, string) (state.Account, error)
 	RecordCommitRelayPoll(context.Context, state.CommitRelaySource, string, *int64, *int64, *time.Time, time.Duration, state.CommitRelayPollObservation) error
@@ -177,14 +178,16 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 
 func sourceBackoff(src state.CommitRelaySource, status string, timedOut, transportUnavailable bool) time.Duration {
 	switch status {
-	case "database_unavailable", "credential_unavailable", "schema_unqualified", "source_binding_unqualified":
+	case "database_unavailable", "credential_unavailable", "schema_unqualified", "source_binding_unqualified", "receipt_capacity":
 	default:
 		if !timedOut {
 			return 0
 		}
 	}
 	ceiling := relayMaxBackoff
-	if status == "database_unavailable" && transportUnavailable {
+	if status == "receipt_capacity" {
+		ceiling = time.Minute
+	} else if status == "database_unavailable" && transportUnavailable {
 		// Spread capped retries across sources, with a stable ceiling across
 		// scheduler replicas taking ownership of the same source.
 		offset := int64(crc32.ChecksumIEEE([]byte(src.ID))) % (relayTransportSpread.Milliseconds() + 1)
@@ -296,7 +299,12 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if err := commitwork.QualifySource(ctx, pool, src.ID); err != nil {
 		return qualificationPollFailure(err, "source_binding_unqualified")
 	}
-	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, Pool: pool, Acceptor: &acceptor{store: m.Store, source: src}}
+	payloadLimit := commitwork.ReceiptPayloadLimit
+	if src.Changes.IsChanges() {
+		payloadLimit = api.MustLimitsFor(api.PlanScale).MaxSourceBytesPerInvocation
+	}
+	relay := commitwork.Relay{ContractVersion: src.ContractVersion, SourceID: src.ID, Pool: pool,
+		Acceptor: &acceptor{store: m.Store, source: src}, PayloadLimit: payloadLimit}
 	replayPending := m.processReplays(ctx, &relay, src)
 	count, err := relay.Tick(ctx)
 	if !allowed() {
@@ -386,6 +394,9 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	var snapshot *commitwork.Backlog
 	if backlogErr == nil {
 		snapshot = &backlog
+	}
+	if errors.Is(err, state.ErrCommitReceiptCapacity) {
+		return relayPollResult{accepted: count, status: "receipt_capacity", backlog: snapshot}
 	}
 	if err != nil {
 		return relayPollResult{accepted: count, status: "handoff_pending", backlog: snapshot}
@@ -477,6 +488,10 @@ func (m *Manager) reservedConnectDeadline(observedMS int32) time.Duration {
 type acceptor struct {
 	store  Store
 	source state.CommitRelaySource
+}
+
+func (a *acceptor) RetainedPayloadBytes(ctx context.Context, event string) (int, error) {
+	return a.store.CommitRetainedPayloadBytes(ctx, a.source.AccountID, a.source.ID, event)
 }
 
 func (a *acceptor) Accept(ctx context.Context, e commitwork.Event) (commitwork.Receipt, error) {

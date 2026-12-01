@@ -5,6 +5,7 @@ package sched
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 
@@ -90,6 +91,73 @@ func TestExclusiveOperationDrainDispatchesAndCommitsUnderClaim(t *testing.T) {
 	}
 	if committed.Generation != gateway.invocation.ExclusiveClaim.Generation {
 		t.Fatalf("committed generation %d differs from dispatched claim %d", committed.Generation, gateway.invocation.ExclusiveClaim.Generation)
+	}
+}
+
+type exclusiveLookupFailureStore struct {
+	*state.MemStore
+	appErr, versionErr error
+}
+
+func (s *exclusiveLookupFailureStore) AppByID(ctx context.Context, id string) (state.App, error) {
+	if s.appErr != nil {
+		return state.App{}, s.appErr
+	}
+	return s.MemStore.AppByID(ctx, id)
+}
+
+func (s *exclusiveLookupFailureStore) WithInvocationVersionSnapshot(ctx context.Context, fn func(state.InvocationVersionReader) error) error {
+	if s.versionErr != nil {
+		return s.versionErr
+	}
+	return s.MemStore.WithInvocationVersionSnapshot(ctx, fn)
+}
+
+func TestExclusiveOperationDrainClassifiesLookupFailures(t *testing.T) {
+	unavailable := errors.New("temporary read failure")
+	for _, failure := range []struct {
+		name               string
+		appErr, versionErr error
+		want               string
+	}{
+		{name: "app temporarily unavailable", appErr: unavailable, want: "pending"},
+		{name: "version snapshot temporarily unavailable", versionErr: unavailable, want: "pending"},
+		{name: "app missing", appErr: state.ErrNotFound, want: "failed"},
+		{name: "accepted version invalid", versionErr: state.ErrInvalidArgument, want: "failed"},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			ctx := t.Context()
+			drain, base, _, _, _ := newDrainHarness(t, api.PlanPro, false)
+			store := base.(*state.MemStore)
+			apps, err := store.ListAllApps(ctx)
+			if err != nil || len(apps) != 1 {
+				t.Fatalf("apps=%v err=%v", apps, err)
+			}
+			app := apps[0]
+			if _, err := store.UpsertExclusiveWorkPolicy(ctx, app.AccountID, exclusivework.Policy{
+				Name: "orders", Scope: "account", MemberAppIDs: []string{app.ID},
+				Contention: "queue", LeaseSeconds: 5, MaxAttemptSeconds: 30,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			op, _, err := store.AdmitExclusiveOperation(ctx, state.ExclusiveAdmission{
+				AccountID: app.AccountID, AppID: app.ID, PolicyName: "orders", Key: json.RawMessage(`"orders"`), Request: json.RawMessage(`{"method":"POST"}`),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gateway := &exclusiveDrainGateway{}
+			drain.gateway = gateway
+			drain.store = &exclusiveLookupFailureStore{MemStore: store, appErr: failure.appErr, versionErr: failure.versionErr}
+			drain.dispatchExclusiveOperation(ctx, store, op)
+			got, err := store.ExclusiveOperationByID(ctx, app.AccountID, op.ID)
+			if err != nil || got.State != failure.want || gateway.calls != 0 {
+				t.Fatalf("operation state=%q err=%v gateway calls=%d", got.State, err, gateway.calls)
+			}
+			if failure.want == "pending" && !got.DueAt.After(op.DueAt) {
+				t.Fatalf("pending operation did not receive a retry deadline: %s -> %s", op.DueAt, got.DueAt)
+			}
+		})
 	}
 }
 

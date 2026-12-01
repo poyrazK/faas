@@ -2,6 +2,7 @@ package commitmanaged
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -107,6 +108,21 @@ func TestCommitRelayHoldsPublicationDuringPauseAndRevocation(t *testing.T) {
 		}
 		assertPending(t)
 	})
+	t.Run("account suspension during admission holds the event", func(t *testing.T) {
+		allowed = true
+		makeDue(t)
+		var transitionErr error
+		e.manager.Store = publicationDuringPoll{Store: e.store, pg: e.store, before: func() {
+			transitionErr = e.store.UpdateAccountStatus(ctx, e.account.ID, state.AccountSuspended)
+		}}
+		if err := e.manager.Tick(ctx); err != nil || transitionErr != nil {
+			t.Fatalf("poll=%v suspension=%v", err, transitionErr)
+		}
+		assertPending(t)
+		if err := e.store.UpdateAccountStatus(ctx, e.account.ID, state.AccountActive); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("restoring access delivers the held event", func(t *testing.T) {
 		allowed = true
 		e.manager.Store = e.store
@@ -117,6 +133,46 @@ func TestCommitRelayHoldsPublicationDuringPauseAndRevocation(t *testing.T) {
 		receipt, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, source.ID, eventID)
 		if err != nil || receipt.Publication == nil {
 			t.Fatalf("held event did not publish: receipt=%+v err=%v", receipt, err)
+		}
+	})
+	t.Run("receipt capacity reports a bounded retry and recovers", func(t *testing.T) {
+		if _, err := e.control.Exec(ctx, `INSERT INTO commit_receipts(id,account_id,source_id,event_id,event_type,payload,invocation_id)
+ SELECT gen_random_uuid(),$1::uuid,$2::uuid,gen_random_uuid(),'order.created','{}',gen_random_uuid()
+ FROM generate_series(1,9999)`, e.account.ID, source.ID); err != nil {
+			t.Fatal(err)
+		}
+		next := uuid.NewString()
+		if _, err := customer.Exec(ctx, "INSERT INTO public.gregale_outbox(event_id,event_type,payload) VALUES ($1::uuid,'order.created','{}')", next); err != nil {
+			t.Fatal(err)
+		}
+		makeDue(t)
+		if err := e.manager.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		observed, err := e.store.CommitSourceByID(ctx, e.account.ID, source.ID)
+		if err != nil || observed.RelayStatus != "receipt_capacity" || observed.PendingEvents == nil || *observed.PendingEvents != 1 {
+			t.Fatalf("missing actionable capacity status: %+v (%v)", observed, err)
+		}
+		var backoffMS int
+		if err := e.control.QueryRow(ctx, `SELECT relay_poll_backoff_ms FROM commit_sources WHERE id=$1::uuid`, source.ID).Scan(&backoffMS); err != nil || backoffMS != int(relayMinBackoff.Milliseconds()) {
+			t.Fatalf("capacity backoff=%dms (%v)", backoffMS, err)
+		}
+		if _, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, source.ID, next); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("event received a receipt at capacity: %v", err)
+		}
+		if _, err := e.control.Exec(ctx, `INSERT INTO commit_receipt_limit_overrides(account_id,receipt_limit) VALUES($1::uuid,10001)`, e.account.ID); err != nil {
+			t.Fatal(err)
+		}
+		makeDue(t)
+		if err := e.manager.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if receipt, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, source.ID, next); err != nil || receipt.Publication == nil {
+			t.Fatalf("pending event did not publish after increasing capacity: %+v (%v)", receipt, err)
+		}
+		observed, err = e.store.CommitSourceByID(ctx, e.account.ID, source.ID)
+		if err != nil || observed.RelayStatus != "healthy" {
+			t.Fatalf("capacity status did not clear: %+v (%v)", observed, err)
 		}
 	})
 }

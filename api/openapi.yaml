@@ -57458,6 +57458,7 @@ paths:
       tags: [queues]
       operationId: replayCommitBlockedEvent
       summary: Request durable replay after correcting an unaccepted source event.
+      description: The event UUID may be outside the latest blocked-event snapshot. The relay releases only a currently blocked, unaccepted event in the bound database. Missing and already released events are safe no-ops.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: source
@@ -57475,6 +57476,11 @@ paths:
           description: Replay request persisted; this is not downstream acceptance or completion.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: The source has reached its pending replay request limit (commit_replay_capacity).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/commit-sources/{source}/events/{event}:

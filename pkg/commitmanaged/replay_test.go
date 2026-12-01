@@ -1,9 +1,14 @@
 package commitmanaged
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestCommitReplayKeepsIndependentDeliveryMoving(t *testing.T) {
@@ -98,5 +103,51 @@ func TestCommitReplayKeepsIndependentDeliveryMoving(t *testing.T) {
 	}
 	if err := e.control.QueryRow(ctx, `SELECT state='completed' FROM commit_replay_requests WHERE event_id=$1::uuid`, held).Scan(&completed); err != nil || !completed {
 		t.Fatalf("held replay completed=%t: %v", completed, err)
+	}
+}
+
+func TestCommitReplayFindsExactEventOutsideSnapshot(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "1")
+	e := newChangesEnv(t, true)
+	ctx := t.Context()
+	if _, err := e.customer.Exec(ctx, `INSERT INTO public.orders (id,status) SELECT n,'new' FROM generate_series(1,33) n`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.customer.Exec(ctx, `UPDATE public.gregale_outbox SET blocked_code='invalid_event',
+ created_at=now()-interval '1 hour' WHERE group_key<>$1`, `orders:{"id": 33}`); err != nil {
+		t.Fatal(err)
+	}
+	var event string
+	if err := e.customer.QueryRow(ctx, `UPDATE public.gregale_outbox SET blocked_code='invalid_event'
+ WHERE group_key=$1 RETURNING event_id::text`, `orders:{"id": 33}`).Scan(&event); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := e.store.ListCommitBlockedEvents(ctx, e.account.ID, e.source.ID)
+	if err != nil || len(snapshot) != 32 || slices.ContainsFunc(snapshot, func(item state.CommitBlockedEvent) bool { return item.EventID == event }) {
+		t.Fatalf("expected 32 other blocked events, got %v (%v)", snapshot, err)
+	}
+	if err := e.store.RequestCommitReplay(ctx, uuid.NewString(), e.source.ID, event); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("wrong account could request replay: %v", err)
+	}
+	for _, id := range []string{event, uuid.NewString()} {
+		if err := e.store.RequestCommitReplay(ctx, e.account.ID, e.source.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.makeDue(t)
+	if err := e.manager.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.CommitReceiptByEvent(ctx, e.account.ID, e.source.ID, event); err != nil {
+		t.Fatalf("event outside snapshot was not delivered: %v", err)
+	}
+	if got := e.pending(t); got != 32 {
+		t.Fatalf("%d events still unaccepted, want 32 other blocked events", got)
+	}
+	if pending, err := e.store.PendingCommitReplays(ctx, e.account.ID, e.source.ID); err != nil || len(pending) != 0 {
+		t.Fatalf("replay requests left pending: %v (%v)", pending, err)
 	}
 }

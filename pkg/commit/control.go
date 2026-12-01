@@ -43,13 +43,23 @@ func (r *Relay) ReplayBlocked(ctx context.Context, eventID string) (bool, error)
 	if r.Pool == nil {
 		return false, errors.New("commit: customer database unavailable")
 	}
-	var released, wasBlocked bool
-	err := r.Pool.QueryRow(ctx, `WITH released AS (
+	var released, wasBlocked, bound bool
+	binding := "SELECT true"
+	args := []any{eventID}
+	if r.SourceID != "" {
+		binding = `SELECT EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$2::uuid)`
+		args = append(args, r.SourceID)
+	}
+	err := r.Pool.QueryRow(ctx, `WITH binding(ok) AS (`+binding+`), released AS (
  UPDATE public.gregale_outbox SET blocked_code=NULL,next_attempt_at=clock_timestamp(),lease_token=NULL,lease_until=NULL
  WHERE event_id=$1::uuid AND accepted_at IS NULL AND blocked_code IS NOT NULL
- AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING event_id
+ AND (SELECT ok FROM binding) AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING event_id
  ) SELECT EXISTS(SELECT 1 FROM released),
- EXISTS(SELECT 1 FROM public.gregale_outbox WHERE event_id=$1::uuid AND accepted_at IS NULL AND blocked_code IS NOT NULL)`, eventID).Scan(&released, &wasBlocked)
+ EXISTS(SELECT 1 FROM public.gregale_outbox WHERE event_id=$1::uuid AND accepted_at IS NULL AND blocked_code IS NOT NULL),
+ (SELECT ok FROM binding)`, args...).Scan(&released, &wasBlocked, &bound)
+	if err == nil && !bound {
+		return false, errors.New("commit: database source binding is not qualified")
+	}
 	// Both reads use the same snapshot. A lease expiring during this statement
 	// cannot turn an unreleased block into a completed replay request.
 	if err == nil && !released && wasBlocked {
