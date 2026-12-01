@@ -72,16 +72,16 @@ func TestLivePortTakesNoExposedPort(t *testing.T) {
 	_, s := agentdFixture(t)
 	ctx := context.Background()
 	sb := admitSandbox(t, s, agents.SandboxAdmission{Browser: true, NetworkMode: "web"})
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, api.SandboxBrowserLivePort, agents.SandboxPortPrivate, 2); err != nil {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, api.SandboxBrowserLivePort, agents.SandboxPortPrivate, 2, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, port := range []int{3000, 3001} {
-		if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, port, agents.SandboxPortPrivate, 2); err != nil {
+		if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, port, agents.SandboxPortPrivate, 2, false); err != nil {
 			t.Fatalf("port %d beside the live port at max 2: %v", port, err)
 		}
 	}
 	var limit *agents.LimitError
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3002, agents.SandboxPortPrivate, 2); !errors.As(err, &limit) || limit.Observed != 2 {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3002, agents.SandboxPortPrivate, 2, false); !errors.As(err, &limit) || limit.Observed != 2 {
 		t.Fatalf("a third app port at max 2 = %v", err)
 	}
 }

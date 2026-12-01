@@ -9,6 +9,7 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -93,7 +94,7 @@ func TestSandboxPortForward(t *testing.T) {
 		}
 	}
 	cancel()
-	if err := <-served; err != context.Canceled {
+	if err := <-served; !errors.Is(err, context.Canceled) {
 		t.Fatalf("serve = %v", err)
 	}
 }

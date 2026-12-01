@@ -20,7 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
 )
 
-func dialTunnel(t *testing.T, srv *httptest.Server, token, port string) (*websocket.Conn, *http.Response, error) {
+func dialTunnel(t *testing.T, srv *httptest.Server, token, port string) (*websocket.Conn, int, error) {
 	t.Helper()
 	d := websocket.Dialer{Subprotocols: []string{api.SandboxTCPSubprotocol}, HandshakeTimeout: 5 * time.Second}
 	h := http.Header{}
@@ -31,7 +31,12 @@ func dialTunnel(t *testing.T, srv *httptest.Server, token, port string) (*websoc
 	if ws != nil {
 		t.Cleanup(func() { _ = ws.Close() })
 	}
-	return ws, resp, err
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		_ = resp.Body.Close()
+	}
+	return ws, status, err
 }
 
 func TestTCPTunnelSplicesAGuestPort(t *testing.T) {
@@ -74,9 +79,9 @@ func TestTCPTunnelWithoutAWorkspace(t *testing.T) {
 	f.vmmd.noWorkspace = true
 	srv := httptest.NewServer(f.mux)
 	t.Cleanup(srv.Close)
-	ws, resp, err := dialTunnel(t, srv, f.token(t, placed()), "7")
+	ws, status, err := dialTunnel(t, srv, f.token(t, placed()), "7")
 	if err != nil {
-		t.Fatalf("dial: %v (%+v)", err, resp)
+		t.Fatalf("dial: %v (%d)", err, status)
 	}
 	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("hi")); err != nil {
@@ -119,13 +124,9 @@ func TestTCPTunnelRefusals(t *testing.T) {
 		"not a port":      {tok, "ssh", http.StatusBadRequest},
 		"a reserved port": {tok, "2773", http.StatusBadRequest},
 	} {
-		_, resp, err := dialTunnel(t, srv, tc.token, tc.port)
-		if err == nil || resp == nil || resp.StatusCode != tc.status {
-			code := 0
-			if resp != nil {
-				code = resp.StatusCode
-			}
-			t.Errorf("%s = %d %v, want %d", name, code, err, tc.status)
+		_, status, err := dialTunnel(t, srv, tc.token, tc.port)
+		if err == nil || status != tc.status {
+			t.Errorf("%s = %d %v, want %d", name, status, err, tc.status)
 		}
 	}
 	// A plain GET is not a tunnel.
@@ -135,8 +136,8 @@ func TestTCPTunnelRefusals(t *testing.T) {
 	// A session gone from its node answers before any upgrade.
 	gone := placed()
 	gone.InstanceID = "vm-gone"
-	if _, resp, err := dialTunnel(t, srv, f.token(t, gone), "7"); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("a gone session: %v %+v", err, resp)
+	if _, status, err := dialTunnel(t, srv, f.token(t, gone), "7"); err == nil || status != http.StatusNotFound {
+		t.Fatalf("a gone session: %v %d", err, status)
 	}
 }
 

@@ -306,7 +306,7 @@ func spliceTunnel(ws *websocket.Conn, local net.Conn) error {
 			return err
 		}
 		if _, err := local.Write(msg); err != nil {
-			return nil
+			return nil //nolint:nilerr // The local client hung up: its connection ends quietly, the tunnel with it.
 		}
 	}
 }
