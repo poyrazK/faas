@@ -683,6 +683,56 @@ func TestInterpolateComposeString_Operators(t *testing.T) {
 	}
 }
 
+// Gregale replaces a Compose datastore with a managed one and never runs its
+// container, so a required variable only that container reads must not fail
+// the scan (compose deploy, 2026-12-01). A deployed service still fails.
+func TestDetectCompose_SkippedDatastoreIgnoresRequiredVariables(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		compose string
+		wantErr bool
+	}{
+		{"datastore command", `services:
+  api:
+    build: ./api
+  redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD?}
+`, false},
+		{"deployed service", `services:
+  api:
+    build: ./api
+    command: node server.js --secret ${API_SECRET:?set API_SECRET}
+`, true},
+		{"built datastore image", `services:
+  redis:
+    build: ./redis
+    image: redis:7-alpine
+    command: redis-server --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			seeds, managed, _, err := detectCompose(fstest.MapFS{"compose.yaml": &fstest.MapFile{Data: []byte(tc.compose)}})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "requires variable") {
+					t.Fatalf("err = %v, want a required-variable error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(seeds) != 1 || len(managed) != 1 || managed[0].Name != "redis" {
+				t.Fatalf("seeds = %v, managed = %+v; want api and managed redis", names(seeds), managed)
+			}
+		})
+	}
+}
+
 func TestDetectCompose_ProfiledServicesSkipped(t *testing.T) {
 	t.Parallel()
 	fsys := fstest.MapFS{

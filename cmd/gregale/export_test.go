@@ -2165,6 +2165,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags

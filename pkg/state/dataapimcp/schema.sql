@@ -1,5 +1,5 @@
 -- Compile-time projection of the tables the Data API MCP key queries read.
--- Runtime schema is owned by migration 20261201175158100 (and, for apps,
+-- Runtime schema is owned by migration 20261201193025100 (and, for apps,
 -- earlier migrations). This file never executes against a database.
 CREATE TABLE apps (
  id uuid NOT NULL,

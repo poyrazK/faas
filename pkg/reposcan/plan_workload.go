@@ -21,6 +21,7 @@ func PlanWorkload(w Workload) api.PlanWorkload {
 		Dockerfile:          w.Dockerfile,
 		Image:               w.Image,
 		ImageHealthcheck:    w.ImageHealthcheck.Clone(),
+		ReadinessCheck:      w.ReadinessCheck.Clone(),
 		ImageProcess:        w.ImageProcess.Clone(),
 		BuildTarget:         w.DockerfileBuild.TargetStage(),
 		BuildArgs:           w.DockerfileBuild.ArgNames(),
