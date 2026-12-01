@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,9 +41,6 @@ const missingPrivilegesSQL = `SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_na
  OR (c.relkind='S' AND (NOT has_sequence_privilege($1,c.oid,'SELECT') OR (NOT $2 AND NOT has_sequence_privilege($1,c.oid,'USAGE'))))))`
 
 const connectionLimitSQL = `SELECT rolconnlimit::bigint FROM pg_roles WHERE rolname=$1`
-
-// presentCaptureTablesSQL returns which of the capture tables ($1) exist.
-const presentCaptureTablesSQL = `SELECT ARRAY(SELECT t FROM unnest($1::text[]) AS t WHERE to_regclass('public.' || quote_ident(t)) IS NOT NULL)`
 
 const advisoryLockSQL = `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))`
 
@@ -127,6 +126,27 @@ func revokeCaptureTableStatement(table, name string) string {
 	return "REVOKE ALL ON public." + roleIdentifier(table) + " FROM " + roleIdentifier(name)
 }
 
+// revokeCaptureTablesStatement revokes the login's access to every capture
+// table that exists when it runs. The pipelined path runs it after the
+// grants in the same batch, so a capture table created after Ensure's first
+// round trip is not left granted (commit.InstallChanges does not take the
+// schema owner's lock).
+func revokeCaptureTablesStatement(name string) string {
+	tables := make([]string, len(captureTables))
+	for i, table := range captureTables {
+		tables[i] = sqlLiteral(table)
+	}
+	return "DO $gregale$ DECLARE t text; BEGIN FOREACH t IN ARRAY ARRAY[" + strings.Join(tables, ", ") + "]::text[] LOOP " +
+		"IF to_regclass('public.' || quote_ident(t)) IS NOT NULL THEN " +
+		"EXECUTE format('REVOKE ALL ON public.%I FROM %I', t, " + sqlLiteral(name) + "); END IF; END LOOP; END $gregale$"
+}
+
+// sqlLiteral quotes an adapter-derived name as a string literal
+// (standard_conforming_strings is on in every supported PostgreSQL).
+func sqlLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
 // pipelinedEnsure reports whether Ensure takes the pipelined path: migration
 // and runtime (including session) logins without custom roles, the logins an
 // environment branch's database links make. Other logins keep the
@@ -146,20 +166,27 @@ func pipelinedEnsure(role credentialRole) bool {
 func ensurePipelined(ctx context.Context, conn *pgx.Conn, role credentialRole) error {
 	state, err := readEnsureState(ctx, conn, role)
 	if err != nil {
-		return err
+		return fmt.Errorf("neon: ensure login: read state: %w", err)
 	}
 	if err := checkEnsureState(role, state); err != nil {
 		return err
 	}
 	writes, err := ensureWrites(role, state)
 	if err != nil {
-		return err
+		return fmt.Errorf("neon: ensure login: prepare writes: %w", err)
 	}
 	if err := writeAndVerify(ctx, conn, role, writes); err != nil {
 		return err
 	}
-	_, err = conn.Exec(ctx, "COMMIT")
-	return err
+	tag, err := conn.Exec(ctx, "COMMIT")
+	if err != nil {
+		return fmt.Errorf("neon: ensure login: commit: %w", err)
+	}
+	// An aborted transaction answers COMMIT with ROLLBACK and no error.
+	if tag.String() != "COMMIT" {
+		return fmt.Errorf("neon: ensure login: commit answered %q: %w", tag.String(), managedpostgres.ErrUnavailable)
+	}
+	return nil
 }
 
 // ensureState is what the first round trip reads.
@@ -167,7 +194,6 @@ type ensureState struct {
 	owner, login, live       sqlRoleInfo
 	ownerExists, loginExists bool
 	liveExists               bool
-	presentCaptures          []string
 	serverVersion            int
 }
 
@@ -180,7 +206,6 @@ func readEnsureState(ctx context.Context, conn *pgx.Conn, role credentialRole) (
 	batch.Queue(credentialRoleInfoSQL, role.schemaOwner)
 	batch.Queue(credentialRoleInfoSQL, role.name)
 	batch.Queue(credentialRoleInfoSQL, liveLogin(role).name)
-	batch.Queue(presentCaptureTablesSQL, captureTables)
 	batch.Queue(`SELECT current_setting('server_version_num')::int`)
 	results := conn.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()
@@ -199,9 +224,6 @@ func readEnsureState(ctx context.Context, conn *pgx.Conn, role credentialRole) (
 			return state, err
 		}
 		*read.exists = err == nil
-	}
-	if err := results.QueryRow().Scan(&state.presentCaptures); err != nil {
-		return state, err
 	}
 	if err := results.QueryRow().Scan(&state.serverVersion); err != nil {
 		return state, err
@@ -245,9 +267,7 @@ func ensureWrites(role credentialRole, state ensureState) ([]string, error) {
 		return writes, nil
 	}
 	writes = append(writes, runtimeGrantStatements(role)...)
-	for _, table := range state.presentCaptures {
-		writes = append(writes, revokeCaptureTableStatement(table, role.name))
-	}
+	writes = append(writes, revokeCaptureTablesStatement(role.name))
 	// A database with live queries lets its live login read as this login.
 	if state.liveExists {
 		writes = append(writes, liveSetGrantStatement(role.name, liveLogin(role).name, state.serverVersion))
@@ -279,22 +299,22 @@ func writeAndVerify(ctx context.Context, conn *pgx.Conn, role credentialRole, wr
 	}
 	results := conn.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()
-	for range writes {
+	for i := range writes {
 		if _, err := results.Exec(); err != nil {
-			return err
+			return fmt.Errorf("neon: ensure login: write %d: %w", i+1, err)
 		}
 	}
 	owner, err := scanCredentialRoleInfo(results.QueryRow())
 	if err != nil {
-		return err
+		return fmt.Errorf("neon: ensure login: check schema owner: %w", err)
 	}
 	var unsafeFunction bool
 	if err := results.QueryRow().Scan(&unsafeFunction); err != nil {
-		return err
+		return fmt.Errorf("neon: ensure login: check public definers: %w", err)
 	}
 	login, err := scanCredentialRoleInfo(results.QueryRow())
 	if err != nil {
-		return err
+		return fmt.Errorf("neon: ensure login: check login: %w", err)
 	}
 	if !owner.isSchemaOwner() || unsafeFunction || !login.matches(role) {
 		return managedpostgres.ErrConflict
@@ -302,7 +322,7 @@ func writeAndVerify(ctx context.Context, conn *pgx.Conn, role credentialRole, wr
 	if role.connectionLimit > 0 {
 		var limit int64
 		if err := results.QueryRow().Scan(&limit); err != nil {
-			return err
+			return fmt.Errorf("neon: ensure login: check connection limit: %w", err)
 		}
 		if limit != role.connectionLimit {
 			return managedpostgres.ErrConflict
@@ -311,14 +331,17 @@ func writeAndVerify(ctx context.Context, conn *pgx.Conn, role credentialRole, wr
 	if runtime {
 		var unsafePrivileges, missingPrivileges bool
 		if err := results.QueryRow().Scan(&unsafePrivileges); err != nil {
-			return err
+			return fmt.Errorf("neon: ensure login: check unsafe privileges: %w", err)
 		}
 		if err := results.QueryRow().Scan(&missingPrivileges); err != nil {
-			return err
+			return fmt.Errorf("neon: ensure login: check missing privileges: %w", err)
 		}
 		if unsafePrivileges || missingPrivileges {
 			return managedpostgres.ErrConflict
 		}
 	}
-	return results.Close()
+	if err := results.Close(); err != nil {
+		return fmt.Errorf("neon: ensure login: write and check: %w", err)
+	}
+	return nil
 }
