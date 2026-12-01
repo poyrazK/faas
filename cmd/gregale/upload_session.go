@@ -489,7 +489,7 @@ func uploadSessionChunks(ctx context.Context, c *Client, session api.ResumableUp
 type uploadAppendFunc func(ctx context.Context, offset int64, chunk []byte) (int64, error)
 
 // uploadChunksWith sends f from the session's offset with appendChunk,
-// retrying each chunk as appendUploadWithRetry does.
+// retrying each chunk with appendWithRetry.
 func uploadChunksWith(ctx context.Context, session api.ResumableUploadSession, f *os.File, progress resumableUploadProgress, appendChunk uploadAppendFunc) error {
 	if session.ReceivedBytes < 0 || session.ReceivedBytes > session.TotalSize {
 		return fmt.Errorf("upload session returned invalid received offset %d", session.ReceivedBytes)
@@ -528,12 +528,6 @@ func uploadChunksWith(ctx context.Context, session api.ResumableUploadSession, f
 		}
 	}
 	return nil
-}
-
-func appendUploadWithRetry(ctx context.Context, c *Client, uploadID string, offset int64, chunk []byte) (int64, error) {
-	return appendWithRetry(ctx, func(ctx context.Context, offset int64, chunk []byte) (int64, error) {
-		return c.AppendUpload(ctx, uploadID, offset, chunk)
-	}, offset, chunk)
 }
 
 func appendWithRetry(ctx context.Context, appendChunk uploadAppendFunc, offset int64, chunk []byte) (int64, error) {
