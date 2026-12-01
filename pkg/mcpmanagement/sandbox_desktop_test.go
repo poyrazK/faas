@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -180,7 +181,7 @@ func TestDesktopActionArgv(t *testing.T) {
 		{"scroll half point", actSandboxDesktopArgs{Action: "scroll", Direction: "up", X: n(1)}, nil, "both x and y"},
 		{"scroll amount", actSandboxDesktopArgs{Action: "scroll", Direction: "up", Amount: 51}, nil, "amount"},
 		{"key flag", actSandboxDesktopArgs{Action: "key", Keys: []string{"--delay"}}, nil, "key name"},
-		{"type long", actSandboxDesktopArgs{Action: "type", Text: strings.Repeat("é", desktopTypeMaxChars+1)}, nil, "at most"},
+		{"type long", actSandboxDesktopArgs{Action: "type", Text: strings.Repeat("é", api.SandboxDesktopMCPTypeMaxChars+1)}, nil, "at most"},
 		{"launch path", actSandboxDesktopArgs{Action: "launch", App: "/bin/sh"}, nil, "program name"},
 		{"open flag", actSandboxDesktopArgs{Action: "open", Target: "--version"}, nil, "does not start with -"},
 		{"unknown", actSandboxDesktopArgs{Action: "zoom"}, nil, "action must be"},
@@ -242,5 +243,26 @@ func TestCreateSandboxPassesTheDesktopResolution(t *testing.T) {
 	got := callTool(t, ctx, cs, "gregale_get_sandbox", map[string]any{"sandbox_id": "sbx-desktop"}, false)
 	if !strings.Contains(stringField(t, got, "next"), "gregale_screenshot_sandbox_desktop") {
 		t.Fatalf("desktop next = %v", got)
+	}
+}
+
+// TestDesktopToolTimeoutsCoverEveryRun: the act tool's budget covers two
+// action runs, the longest settle and a screenshot, each run up to
+// desktopActionTimeout; the screenshot tool's covers the screen and the
+// window list (ADR-20261124075005 amendment 3).
+func TestDesktopToolTimeoutsCoverEveryRun(t *testing.T) {
+	fallback := 30 * time.Second
+	act := managementToolTimeout("gregale_act_sandbox_desktop", fallback)
+	if act < 3*desktopActionTimeout+time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond {
+		t.Errorf("act tool timeout %s does not cover three runs and the settle", act)
+	}
+	if shot := managementToolTimeout("gregale_screenshot_sandbox_desktop", fallback); shot < 2*desktopActionTimeout {
+		t.Errorf("screenshot tool timeout %s does not cover two runs", shot)
+	}
+	if got := managementToolTimeout("gregale_run_sandbox_command", fallback); got != sandboxToolTimeout {
+		t.Errorf("run command timeout %s, want %s", got, sandboxToolTimeout)
+	}
+	if got := managementToolTimeout("gregale_list_sandboxes", fallback); got != fallback {
+		t.Errorf("list timeout %s, want the fallback", got)
 	}
 }

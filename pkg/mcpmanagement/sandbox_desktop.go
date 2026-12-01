@@ -31,13 +31,9 @@ import (
 const (
 	desktopCommand = "/usr/local/bin/gregale-desktop"
 	// desktopActionTimeout bounds one gregale-desktop run. type enters
-	// desktopTypeMaxChars at gregale-desktop's 8 ms a key within it.
+	// api.SandboxDesktopMCPTypeMaxChars at gregale-desktop's 8 ms a key
+	// within it.
 	desktopActionTimeout = 50 * time.Second
-	desktopTypeMaxChars  = 4096
-	desktopScrollMax     = 50
-	desktopKeysMax       = 16
-	desktopSettleDefault = 500
-	desktopSettleMax     = 5000
 	desktopQualityMin    = 30
 	desktopQualityMax    = 95
 	desktopQualityDef    = 75
@@ -49,6 +45,15 @@ const (
 	// desktopNotADesktop is the exit code of an exec whose program is not
 	// on the session's image: the session is not a desktop.
 	desktopNotADesktop = 127
+)
+
+// desktopActToolTimeout covers the act tool's runs: up to two for the action
+// (a move before a scroll at a point), the settle wait and the screenshot.
+// desktopScreenshotToolTimeout covers a screenshot and the window list.
+// sandboxToolTimeout covers only one run.
+var (
+	desktopActToolTimeout        = 3*desktopActionTimeout + time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond + 10*time.Second
+	desktopScreenshotToolTimeout = 2*desktopActionTimeout + 10*time.Second
 )
 
 var errNotADesktop = invalid("sandbox_not_desktop", "the session is not a desktop; start one with gregale_create_sandbox preset desktop")
@@ -85,8 +90,8 @@ type actSandboxDesktopArgs struct {
 	Text      string   `json:"text,omitempty" jsonschema:"type's text, at most 4096 characters, entered as keystrokes"`
 	Keys      []string `json:"keys,omitempty" jsonschema:"key's keys or chords pressed in order, e.g. [\"ctrl+l\"], [\"Return\"]; names like enter, esc, tab, backspace, up and ctrl, alt, shift, super work"`
 	App       string   `json:"app,omitempty" jsonschema:"launch's program, e.g. firefox, chromium, xfce4-terminal, mousepad"`
-	Args      []string `json:"args,omitempty" jsonschema:"launch's program arguments"`
-	Target    string   `json:"target,omitempty" jsonschema:"open's file path or URL, opened with the desktop's default application"`
+	Args      []string `json:"args,omitempty" jsonschema:"launch's program arguments, at most 16 of at most 1024 bytes each"`
+	Target    string   `json:"target,omitempty" jsonschema:"open's file path or URL (at most 2048 bytes), opened with the desktop's default application"`
 	// Screenshot is a pointer so its default can be true.
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"Answer with the screen after the action; default true"`
 	SettleMS   *int   `json:"settle_ms,omitempty" jsonschema:"Milliseconds to wait after the action before the screenshot, 0 to 5000; default 500"`
@@ -143,12 +148,12 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 		return nil, err
 	}
 	screenshot := a.Screenshot == nil || *a.Screenshot
-	settle := desktopSettleDefault
+	settle := api.SandboxDesktopSettleDefaultMS
 	if a.SettleMS != nil {
 		settle = *a.SettleMS
 	}
-	if settle < 0 || settle > desktopSettleMax {
-		return nil, invalid("invalid_argument", "settle_ms must be from 0 to 5000")
+	if settle < 0 || settle > api.SandboxDesktopSettleMaxMS {
+		return nil, invalid("invalid_argument", fmt.Sprintf("settle_ms must be from 0 to %d", api.SandboxDesktopSettleMaxMS))
 	}
 	var shotArgv []string
 	mime := ""
@@ -280,8 +285,8 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		if amount == 0 {
 			amount = 3
 		}
-		if amount < 1 || amount > desktopScrollMax {
-			return nil, invalid("invalid_argument", "amount must be from 1 to 50")
+		if amount < 1 || amount > api.SandboxDesktopScrollMax {
+			return nil, invalid("invalid_argument", fmt.Sprintf("amount must be from 1 to %d", api.SandboxDesktopScrollMax))
 		}
 		steps := [][]string{}
 		if !pointless {
@@ -296,13 +301,13 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		if a.Text == "" || !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) {
 			return nil, invalid("invalid_argument", "type needs UTF-8 text without NUL")
 		}
-		if n := utf8.RuneCountInString(a.Text); n > desktopTypeMaxChars {
-			return nil, invalid("invalid_argument", fmt.Sprintf("type takes at most %d characters per call; got %d", desktopTypeMaxChars, n))
+		if n := utf8.RuneCountInString(a.Text); n > api.SandboxDesktopMCPTypeMaxChars {
+			return nil, invalid("invalid_argument", fmt.Sprintf("type takes at most %d characters per call; got %d", api.SandboxDesktopMCPTypeMaxChars, n))
 		}
 		return [][]string{{"type", "--", a.Text}}, nil
 	case "key":
-		if len(a.Keys) == 0 || len(a.Keys) > desktopKeysMax {
-			return nil, invalid("invalid_argument", "key needs 1 to 16 keys or chords")
+		if len(a.Keys) == 0 || len(a.Keys) > api.SandboxDesktopActionKeysMax {
+			return nil, invalid("invalid_argument", fmt.Sprintf("key needs 1 to %d keys or chords", api.SandboxDesktopActionKeysMax))
 		}
 		for _, k := range a.Keys {
 			if !desktopKeyChord.MatchString(k) {
@@ -314,12 +319,12 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		if !desktopApp.MatchString(a.App) {
 			return nil, invalid("invalid_argument", "launch needs app, a program name like firefox")
 		}
-		if len(a.Args) > sandboxCommandMaxArgs-4 {
-			return nil, invalid("invalid_argument", "launch takes at most 60 args")
+		if len(a.Args) > api.SandboxDesktopAppArgsMax {
+			return nil, invalid("invalid_argument", fmt.Sprintf("launch takes at most %d args", api.SandboxDesktopAppArgsMax))
 		}
 		for _, arg := range a.Args {
-			if len(arg) > sandboxCommandMaxArgBytes || strings.ContainsRune(arg, 0) {
-				return nil, invalid("invalid_argument", "each arg must be at most 4096 bytes without NUL")
+			if len(arg) > api.SandboxDesktopArgMaxBytes || strings.ContainsRune(arg, 0) {
+				return nil, invalid("invalid_argument", fmt.Sprintf("each arg must be at most %d bytes without NUL", api.SandboxDesktopArgMaxBytes))
 			}
 		}
 		argv := []string{"launch", a.App}
@@ -328,7 +333,7 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		}
 		return [][]string{argv}, nil
 	case "open":
-		if a.Target == "" || strings.HasPrefix(a.Target, "-") || len(a.Target) > sandboxCommandMaxArgBytes || strings.ContainsRune(a.Target, 0) {
+		if a.Target == "" || strings.HasPrefix(a.Target, "-") || len(a.Target) > api.SandboxDesktopTargetMaxBytes || strings.ContainsRune(a.Target, 0) {
 			return nil, invalid("invalid_argument", "open needs target, a file path or URL that does not start with -")
 		}
 		return [][]string{{"open", a.Target}}, nil
@@ -448,4 +453,6 @@ func init() {
 	}
 	sandboxForegroundTools["gregale_act_sandbox_desktop"] = true
 	sandboxForegroundTools["gregale_screenshot_sandbox_desktop"] = true
+	sandboxToolTimeouts["gregale_act_sandbox_desktop"] = desktopActToolTimeout
+	sandboxToolTimeouts["gregale_screenshot_sandbox_desktop"] = desktopScreenshotToolTimeout
 }

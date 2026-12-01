@@ -72,6 +72,10 @@ var sandboxTools = []string{
 // sandboxForegroundTools run a command and answer when it ends.
 var sandboxForegroundTools = map[string]bool{"gregale_run_sandbox_command": true, "gregale_run_sandbox_code": true}
 
+// sandboxToolTimeouts are foreground tools that run more than one command
+// and so need longer than sandboxToolTimeout.
+var sandboxToolTimeouts = map[string]time.Duration{}
+
 type sandboxArgs struct {
 	SandboxID string `json:"sandbox_id" jsonschema:"Sandbox session ID"`
 }

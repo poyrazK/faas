@@ -29,13 +29,6 @@ var (
 	desktopApp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 )
 
-const (
-	desktopAppArgsMax     = 16
-	desktopArgMaxBytes    = 1024
-	desktopTargetMaxBytes = 2048
-	desktopScrollMax      = 50
-)
-
 // IsDesktopAction reports whether kind is a desktop session's action.
 func IsDesktopAction(kind string) bool { return slices.Contains(api.SandboxDesktopActionKinds, kind) }
 
@@ -75,8 +68,8 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !slices.Contains([]string{"up", "down", "left", "right"}, a.Direction) {
 			return "scroll needs direction up, down, left or right"
 		}
-		if a.Amount < 0 || a.Amount > desktopScrollMax {
-			return fmt.Sprintf("amount must be 1-%d", desktopScrollMax)
+		if a.Amount < 0 || a.Amount > api.SandboxDesktopScrollMax {
+			return fmt.Sprintf("amount must be 1-%d", api.SandboxDesktopScrollMax)
 		}
 		if a.X != nil || a.Y != nil {
 			return point(a.X, a.Y, "both x and y, or neither")
@@ -99,16 +92,16 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !desktopApp.MatchString(a.App) {
 			return "launch needs app, a program name like firefox"
 		}
-		if len(a.AppArgs) > desktopAppArgsMax {
-			return fmt.Sprintf("launch takes at most %d app_args", desktopAppArgsMax)
+		if len(a.AppArgs) > api.SandboxDesktopAppArgsMax {
+			return fmt.Sprintf("launch takes at most %d app_args", api.SandboxDesktopAppArgsMax)
 		}
 		for _, arg := range a.AppArgs {
-			if len(arg) > desktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
-				return fmt.Sprintf("each app_arg must be at most %d bytes of text", desktopArgMaxBytes)
+			if len(arg) > api.SandboxDesktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+				return fmt.Sprintf("each app_arg must be at most %d bytes of text", api.SandboxDesktopArgMaxBytes)
 			}
 		}
 	case "desktop_open":
-		if !text(a.Target, desktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
+		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
 			return "open needs target, a file path or URL that does not start with -"
 		}
 	default:

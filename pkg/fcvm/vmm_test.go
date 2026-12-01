@@ -822,6 +822,17 @@ func TestFcClientFor_SnapshotCallsWaitLonger(t *testing.T) {
 	}
 }
 
+// TestFcClient_NoKeepAlives: the Firecracker client never reuses a
+// connection, so a request can only fail to reach Firecracker at the dial,
+// the one failure apiCallWithClient retries.
+func TestFcClient_NoKeepAlives(t *testing.T) {
+	v := NewJailerVMM(t.TempDir(), time.Second)
+	tr, ok := v.fcClient("i1").Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatalf("fcClient transport %T keeps connections alive", v.fcClient("i1").Transport)
+	}
+}
+
 // TestFcClient_Caches verifies two fcClient calls for the same instance
 // return the same pointer (so the http.Transport connection pool is reused).
 func TestFcClient_Caches(t *testing.T) {

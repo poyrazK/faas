@@ -24,8 +24,8 @@ type createBody struct {
 	api.CreateSandboxRequest
 	Manifest json.RawMessage `json:"manifest"`
 	Env      json.RawMessage `json:"env"`
-	// desktop marks a create that named preset desktop, which apid turned
-	// into an image session (ADR-20261124075005 §1).
+	// desktop marks a create that named preset desktop: a preset session on
+	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
 }
 

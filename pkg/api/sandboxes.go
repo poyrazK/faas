@@ -395,8 +395,9 @@ const SandboxPresetUbuntu = "ubuntu"
 
 // SandboxPresetDesktop boots the platform's desktop image: Xfce on a virtual
 // screen, driven with gregale-desktop and watched over noVNC
-// (ADR-20261124075005). apid turns it into an image session, so sessions
-// record preset image and their desktop_resolution.
+// (ADR-20261124075005). Sessions record preset desktop and their
+// desktop_resolution, and boot the shared desktop base as drive0
+// (amendment 2), not an image.
 const SandboxPresetDesktop = "desktop"
 
 // SandboxDesktopViewPort serves a desktop's interactive noVNC view and

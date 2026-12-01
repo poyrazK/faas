@@ -8382,10 +8382,15 @@ func normalizeCharacterizationReport(report *api.CharacterizationReport, executi
 	return nil
 }
 
-// fcClient returns an HTTP client bound to the instance's Firecracker API socket.
-// Clients are cached per instance because http.Transport's connection pool is
-// the expensive part; rebuilding per request would re-resolve the socket every
-// time.
+// fcClient returns an HTTP client bound to the instance's Firecracker API socket,
+// cached per instance.
+//
+// Keep-alives are off: every request dials the unix socket afresh (a few
+// microseconds). apiCallWithClient resends only a request whose dial failed
+// (fcDialFailed), because Firecracker may have run any request it received. A
+// pooled connection Firecracker had closed would fail a request mid-write with
+// a reset or EOF that is not a dial error, and so fail the call outright; with
+// no pool every failure to reach Firecracker is a dial failure.
 func (v *JailerVMM) fcClient(instance string) *http.Client {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -8399,6 +8404,7 @@ func (v *JailerVMM) fcClient(instance string) *http.Client {
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 			},
+			DisableKeepAlives: true,
 		},
 	}
 	v.clients[instance] = c

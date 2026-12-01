@@ -21,13 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
-const (
-	sandboxDesktopCmd         = "gregale-desktop"
-	sandboxDesktopScrollMax   = 50
-	sandboxDesktopAppArgsMax  = 16
-	sandboxDesktopArgMaxBytes = 1024
-	sandboxDesktopTargetMax   = 2048
-)
+const sandboxDesktopCmd = "gregale-desktop"
 
 var (
 	sandboxDesktopKeyChord = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}(\+[A-Za-z0-9_]{1,32}){0,4}$`)
@@ -145,7 +139,7 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 		if amount == 0 {
 			amount = 3
 		}
-		if amount < 1 || amount > sandboxDesktopScrollMax {
+		if amount < 1 || int(amount) > api.SandboxDesktopScrollMax {
 			return nil, "amount is out of range"
 		}
 		argv := []string{"scroll", direction, itoa(amount)}
@@ -175,11 +169,11 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 		}
 		return append([]string{"key", "--"}, keys...), ""
 	case "desktop_launch":
-		if !sandboxDesktopApp.MatchString(d.GetApp()) || len(d.GetAppArgs()) > sandboxDesktopAppArgsMax {
+		if !sandboxDesktopApp.MatchString(d.GetApp()) || len(d.GetAppArgs()) > api.SandboxDesktopAppArgsMax {
 			return nil, "app is not a program name, or app_args is too long"
 		}
 		for _, arg := range d.GetAppArgs() {
-			if len(arg) > sandboxDesktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+			if len(arg) > api.SandboxDesktopArgMaxBytes || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
 				return nil, "an app_arg is too long or not text"
 			}
 		}
@@ -190,7 +184,7 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 		return argv, ""
 	case "desktop_open":
 		t := d.GetTarget()
-		if t == "" || strings.HasPrefix(t, "-") || len(t) > sandboxDesktopTargetMax || !utf8.ValidString(t) || strings.ContainsRune(t, 0) {
+		if t == "" || strings.HasPrefix(t, "-") || len(t) > api.SandboxDesktopTargetMaxBytes || !utf8.ValidString(t) || strings.ContainsRune(t, 0) {
 			return nil, "target is not a file path or URL"
 		}
 		return []string{"open", t}, ""

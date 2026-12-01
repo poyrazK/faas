@@ -12483,11 +12483,23 @@ var (
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
 	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
-	// presses at most SandboxDesktopActionKeysMax keys or chords.
+	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
+	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
+	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
+	// with at most SandboxDesktopAppArgsMax arguments of at most
+	// SandboxDesktopArgMaxBytes each, and opens a target of at most
+	// SandboxDesktopTargetMaxBytes. The MCP act tool runs gregale-desktop
+	// through a 50 s exec rather than a 30 s action, so one call types up to
+	// SandboxDesktopMCPTypeMaxChars.
 	SandboxDesktopActionTypeMaxChars = 1000
+	SandboxDesktopMCPTypeMaxChars    = 4096
 	SandboxDesktopSettleMaxMS        = 5000
 	SandboxDesktopSettleDefaultMS    = 500
 	SandboxDesktopActionKeysMax      = 16
+	SandboxDesktopScrollMax          = 50
+	SandboxDesktopAppArgsMax         = 16
+	SandboxDesktopArgMaxBytes        = 1024
+	SandboxDesktopTargetMaxBytes     = 2048
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run

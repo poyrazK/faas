@@ -1145,8 +1145,10 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return actionDone(a.GetActionId(), problem)
 	}
 	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag.
-	if act.uploadRecording != nil {
+	// §5); only a guest whose recorder started knows the flag. The flag goes
+	// at gregale-browser's argv position, so a desktop action never takes it
+	// (recordings are browser-only; gregale-desktop would refuse it).
+	if act.uploadRecording != nil && !slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()) {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = append(argv[:3:3], append([]string{"--action-id", a.GetActionId()}, argv[3:]...)...)
 		}
