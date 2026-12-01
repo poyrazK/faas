@@ -375,11 +375,7 @@ func TestHarnessWebhookSignersVerify(t *testing.T) {
 			t.Fatalf("%s secret: %v", p.name, err)
 		}
 		event, err := inboundverify.Verify(p.name, headers, d.body, []string{p.secret}, time.Now(), 5*time.Minute)
-		delivered := event.ID
-		if p.bodyOnly {
-			delivered = event.DeliveryID
-		}
-		if err != nil || delivered != "evt-1" {
+		if err != nil || event.ID != "evt-1" {
 			t.Fatalf("%s: Verify = %+v, %v", p.name, event, err)
 		}
 		if _, err := inboundverify.Verify(p.name, headers, []byte(`{"type":"other"}`), []string{p.secret}, time.Now(), 5*time.Minute); err == nil {

@@ -794,21 +794,13 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 			"schedule/path patches are only valid for kind=cron triggers"))
 		return
 	}
-	// A cron trigger's schedule is the cron's: hold it to the plan's
-	// frequency cap as cron create and update do (ADR-20261130160000).
-	if req.Schedule != nil {
-		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
-			api.WriteProblem(w, problem)
-			return
-		}
-	}
 	if req.RetryPolicy != nil && t.Kind == string(api.TriggerKindCron) {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request",
 			"retry_policy is only valid for non-cron triggers"))
 		return
 	}
 	if req.Schedule != nil {
-		if problem := cronScheduleProblem(*req.Schedule); problem != nil {
+		if problem := s.triggerScheduleProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
@@ -1745,3 +1737,13 @@ const (
 	triggerRecordStateRetry      = "retry"
 	triggerRecordStateDeadLetter = "dead_letter"
 )
+
+// triggerScheduleProblem checks a cron trigger's new schedule: its syntax
+// first, then the plan's frequency cap, as cron create and update do
+// (ADR-20261130160000).
+func (s *server) triggerScheduleProblem(ctx context.Context, app state.App, plan api.Plan, schedule string) *api.Problem {
+	if problem := cronScheduleProblem(schedule); problem != nil {
+		return problem
+	}
+	return s.cronFrequencyProblem(ctx, app, plan, schedule)
+}

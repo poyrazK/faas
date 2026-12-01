@@ -98,12 +98,16 @@ def test_event_publication_forwards_the_delivery_hop():
     scope = PipelineScope(
         base_url="https://api.gregale.test", account_id=str(uuid.uuid4()), app_id=str(uuid.uuid4()), app_slug="app"
     )
-    transport = _EventTransport(scope, "tok", {"transport": httpx.MockTransport(handler)})
+    transport = _EventTransport(scope, "tok", {"transport": httpx.MockTransport(handler)}, forward_hop=True)
+    recovery = _EventTransport(scope, "tok", {"transport": httpx.MockTransport(handler)})
 
     async def run():
         with with_gregale_request_context({GREGALE_ASYNC_HOP_HEADER: "4"}):
             await transport.send("app", "{}", timeout=5)
         await transport.send("app", "{}", timeout=5)
+        # Outbox recovery publishes rows other requests staged: never the recovering request's hop.
+        with with_gregale_request_context({GREGALE_ASYNC_HOP_HEADER: "16"}):
+            await recovery.send("app", "{}", timeout=5)
 
     asyncio.run(run())
-    assert seen == ["4", None]
+    assert seen == ["4", None, None]

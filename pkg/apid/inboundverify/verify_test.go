@@ -101,9 +101,9 @@ func TestGitHub(t *testing.T) {
 		wantErr string
 	}{
 		{name: "with action", headers: header("X-Hub-Signature-256", sig, "X-GitHub-Delivery", "72d3162e-cc78-11e3-81ab-4c9367dc0958", "X-GitHub-Event", "pull_request"),
-			body: body, want: inboundverify.Event{ID: inboundverify.PayloadEventID("pull_request.opened", body), Type: "pull_request.opened", DeliveryID: "72d3162e-cc78-11e3-81ab-4c9367dc0958"}},
+			body: body, want: inboundverify.Event{ID: "72d3162e-cc78-11e3-81ab-4c9367dc0958", Type: "pull_request.opened"}},
 		{name: "without action", headers: header("X-Hub-Signature-256", "sha256="+hex.EncodeToString(sign([]byte(secret), []byte(`{"ref":"main"}`))), "X-GitHub-Delivery", "d-2", "X-GitHub-Event", "push"),
-			body: []byte(`{"ref":"main"}`), want: inboundverify.Event{ID: inboundverify.PayloadEventID("push", []byte(`{"ref":"main"}`)), Type: "push", DeliveryID: "d-2"}},
+			body: []byte(`{"ref":"main"}`), want: inboundverify.Event{ID: "d-2", Type: "push"}},
 		{name: "sha1 only", headers: header("X-Hub-Signature", "sha1=abc", "X-GitHub-Delivery", "d-3", "X-GitHub-Event", "push"),
 			body: body, wantErr: "signature"},
 		{name: "wrong signature", headers: header("X-Hub-Signature-256", "sha256="+hex.EncodeToString(sign([]byte("other"), body)), "X-GitHub-Delivery", "d-4", "X-GitHub-Event", "push"),
@@ -130,7 +130,7 @@ func TestShopify(t *testing.T) {
 		wantErr string
 	}{
 		{name: "valid", headers: header("X-Shopify-Hmac-Sha256", sig, "X-Shopify-Webhook-Id", "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043", "X-Shopify-Topic", "orders/create"),
-			want: inboundverify.Event{ID: inboundverify.PayloadEventID("orders.create", body), Type: "orders.create", DeliveryID: "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043"}},
+			want: inboundverify.Event{ID: "b54557e4-bdd9-4b37-8a5f-bf7d70bcd043", Type: "orders.create"}},
 		{name: "hex signature refused", headers: header("X-Shopify-Hmac-Sha256", hex.EncodeToString(sign([]byte(secret), body)), "X-Shopify-Webhook-Id", "w-2", "X-Shopify-Topic", "orders/create"),
 			wantErr: "signature"},
 		{name: "missing topic", headers: header("X-Shopify-Hmac-Sha256", sig, "X-Shopify-Webhook-Id", "w-3"),
@@ -141,29 +141,6 @@ func TestShopify(t *testing.T) {
 			got, err := inboundverify.Verify(inboundverify.ProviderShopify, c.headers, body, []string{secret}, time.Now(), tolerance)
 			checkResult(t, got, err, c.want, c.wantErr)
 		})
-	}
-}
-
-// TestPayloadEventIDIgnoresDeliveryID pins the replay rule for providers that
-// sign only the body: a resend under a fresh delivery id keeps the event id,
-// while a different body or event type does not.
-func TestPayloadEventIDIgnoresDeliveryID(t *testing.T) {
-	const secret = "gh-secret"
-	body := []byte(`{"ref":"main"}`)
-	sig := "sha256=" + hex.EncodeToString(sign([]byte(secret), body))
-	first, err := inboundverify.Verify(inboundverify.ProviderGitHub, header("X-Hub-Signature-256", sig, "X-GitHub-Delivery", "d-1", "X-GitHub-Event", "push"), body, []string{secret}, time.Now(), tolerance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replay, err := inboundverify.Verify(inboundverify.ProviderGitHub, header("X-Hub-Signature-256", sig, "X-GitHub-Delivery", "d-attacker", "X-GitHub-Event", "push"), body, []string{secret}, time.Now(), tolerance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.ID != replay.ID || first.DeliveryID == replay.DeliveryID {
-		t.Fatalf("replay under a new delivery id = %+v, first = %+v; want the same ID and distinct delivery ids", replay, first)
-	}
-	if inboundverify.PayloadEventID("push", []byte(`{"ref":"dev"}`)) == first.ID || inboundverify.PayloadEventID("create", body) == first.ID {
-		t.Fatal("a different body or event type must give a different event id")
 	}
 }
 

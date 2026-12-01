@@ -45,26 +45,28 @@ naming the signature header that did not verify.
 | Provider | Signing secret | Event id (deduplicated) | Event type |
 |---|---|---|---|
 | `standard_webhooks` | The sender's `whsec_...` secret (the base64 of 24 to 64 bytes) | `webhook-id` | The payload's `type`, for example `invoice.paid` |
-| `github` | The webhook's secret | Event type and body | `X-GitHub-Event`, plus `.` and the payload's `action` when it has one: `pull_request.opened`, `push` |
-| `shopify` | The app's client secret | Event type and body | `X-Shopify-Topic` with `/` as `.`: `orders/create` arrives as `orders.create` |
+| `github` | The webhook's secret | `X-GitHub-Delivery` | `X-GitHub-Event`, plus `.` and the payload's `action` when it has one: `pull_request.opened`, `push` |
+| `shopify` | The app's client secret | `X-Shopify-Webhook-Id` | `X-Shopify-Topic` with `/` as `.`: `orders/create` arrives as `orders.create` |
 
 - **Standard Webhooks** checks `webhook-signature` (`v1,<base64>`; any of
   several space-separated signatures may match) over `id.timestamp.body`, and
   refuses a `webhook-timestamp` more than 5 minutes from Gregale's clock. Svix
   sends the same headers with an `svix-` prefix; both are accepted.
 - **GitHub** checks `X-Hub-Signature-256`. Set the webhook's content type to
-  `application/json`. GitHub's **Redeliver** resends the same body, so
-  redelivering one Gregale already accepted is answered `"duplicate": true`;
-  one Gregale refused is accepted.
+  `application/json`. GitHub's **Redeliver** keeps the
+  `X-GitHub-Delivery`, so redelivering one Gregale already accepted is
+  answered `"duplicate": true`; one Gregale refused is accepted.
 - **Shopify** checks the base64 `X-Shopify-Hmac-Sha256`.
 
-GitHub and Shopify sign only the body: no timestamp and no delivery id. A
-captured delivery could be sent again, even under a new `X-GitHub-Delivery` or
-`X-Shopify-Webhook-Id`, so Gregale deduplicates these two on the event type
-and the exact body instead of the delivery id, and answers a repeat as a
-duplicate without delivering it twice. Both providers put a unique id or
-timestamp in every payload, so distinct events never collide. Your app still
-receives the provider's delivery id as `X-Gregale-Webhook-Delivery-Id`.
+GitHub and Shopify sign no timestamp, so a captured delivery could be sent
+again. Its event id is already recorded, so Gregale answers it as a duplicate
+and does not deliver it twice. They also sign only the body, not the delivery
+id, so someone who has a signed delivery (for example from GitHub's delivery
+log) can resend it under a new `X-GitHub-Delivery` or `X-Shopify-Webhook-Id`
+and it is delivered again. Gregale does not deduplicate on the body, because
+genuinely separate events can be byte-identical (Shopify's `shop/redact` is the
+same on every uninstall). If a handler must not run twice for the same change,
+make it idempotent on a field of the payload, such as the order id.
 
 The event type is what a stored workflow binding's event type matches, so a
 binding for `pull_request.*` starts a run for every pull request action.
@@ -124,8 +126,6 @@ Gregale adds these headers:
 - `X-Gregale-Webhook-Provider: stripe`
 - `X-Gregale-Webhook-Event-Id: evt_...`
 - `X-Gregale-Webhook-Endpoint-Id: ...`
-- `X-Gregale-Webhook-Delivery-Id`: for GitHub and Shopify only, the provider's
-  own delivery id (their event id is derived from the body)
 
 The original `Stripe-Signature` is deliberately not forwarded because it may
 have expired during a cold start or retry. `X-Faas-Invocation-Source` is

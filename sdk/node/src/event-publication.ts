@@ -22,13 +22,16 @@ export async function eventOutboxOperation<T>(options: EventOutboxOptions, work:
     throw new EventOutboxError('unverified');
   }
 }
-export function eventPublicationTransport(scope: PipelineScope, token: string, fetcher: typeof fetch = globalThis.fetch) {
+// forwardHop is set only for a direct publish: outbox recovery publishes rows
+// staged by other requests, so the hop of the request that runs recovery is
+// not theirs.
+export function eventPublicationTransport(scope: PipelineScope, token: string, fetcher: typeof fetch = globalThis.fetch, forwardHop = false) {
   try { if (!token) throw new Error(); new Headers({ authorization: 'Bearer ' + token }); }
   catch { throw new EventOutboxError('invalid_request'); }
   return async (slug: string, body: string, verify: boolean, options: EventOutboxOptions): Promise<EventOutboxHTTPResult> => {
     // An event published while handling an async delivery is one hop past it,
     // so Gregale can stop a handler that publishes the event it handles.
-    const hop = currentGregaleAsyncHop();
+    const hop = forwardHop ? currentGregaleAsyncHop() : undefined;
     return eventOutboxOperation(options, async signal => {
     try {
       const response = await fetcher(scope.base_url + '/v1/apps/' + encodeURIComponent(slug) + (verify ? '/events/verify-publication' : '/events:publish'), {

@@ -67,8 +67,11 @@ test('a typed event publication made while handling a delivery forwards its hop'
     return new Response('{}', { status: 202 });
   }) as typeof fetch;
   const scope = { base_url: 'https://api.gregale.test' } as Parameters<typeof eventPublicationTransport>[0];
-  const send = eventPublicationTransport(scope, 'tok', fetcher);
+  const send = eventPublicationTransport(scope, 'tok', fetcher, true);
   await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: '4' }, () => send('app', '{}', false, { timeoutMs: 5000 }));
   await send('app', '{}', false, { timeoutMs: 5000 });
-  assert.deepEqual(seen, ['4', null]);
+  // Outbox recovery publishes rows other requests staged: never the recovering request's hop.
+  const recovery = eventPublicationTransport(scope, 'tok', fetcher);
+  await withGregaleRequestContext({ [GREGALE_ASYNC_HOP_HEADER]: '16' }, () => recovery('app', '{}', false, { timeoutMs: 5000 }));
+  assert.deepEqual(seen, ['4', null, null]);
 });
