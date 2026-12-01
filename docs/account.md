@@ -322,14 +322,21 @@ personal account for a project.
 
 What moves with the apps: their crons, custom domains, alert rules, object
 buckets, queue bindings, managed PostgreSQL databases (with their backup
-schedules), caches, secrets and environment variables. Storage namespaces,
-bucket contents and secret values do not change, and running instances keep
-running. Usage up to the move stays with the old organization; usage after it
-bills the new one.
+schedules), caches, secrets and environment variables. A database restored
+from one that is being deleted takes that source along. A managed PostgreSQL
+database another organization holds stays there, still bound to the apps.
+Storage namespaces, bucket contents and secret values do not change, and
+running instances keep running. Usage up to the move stays with the old
+organization; usage after it bills the new one.
 
 The target plan must fit what moves: app count, RAM per app, crons, alert
-rules and managed PostgreSQL databases and classes. Otherwise the move is
-refused with the limit it exceeds. These keep a move from happening until you
+rules and managed PostgreSQL databases and classes. Databases count against
+the same plan as databases created there: the organization's once it pays for
+its resources, otherwise the plan of the account that created them. Otherwise
+the move is refused with the limit it exceeds. Nothing moves out of an
+organization that is suspended, past due or being deleted. If an app or
+database is added or removed while the move runs, nothing moves and you can
+try again. These keep a move from happening until you
 deal with them, and the page names each one:
 
 - a database, cache grant, backup bucket or redirecting domain shared with an

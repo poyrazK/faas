@@ -57,7 +57,7 @@ func Move(ctx context.Context, store Store, actor state.Account, target state.Or
 	}
 	move, err := store.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
 		Kind: state.OrgResourceMoveKind(req.Kind), SubjectID: subject, FromOrgID: from.ID, ToOrgID: target.ID,
-		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit(targetPlan), DryRun: req.DryRun,
+		ActorAccountID: actor.ID, PersonalLimits: limits, DatabaseFit: databaseFit, DryRun: req.DryRun,
 	})
 	if err != nil {
 		return api.OrgMoveResponse{}, Problem(err, req.Kind, name, target, targetPlan)
@@ -105,31 +105,31 @@ type databaseFitError struct{ problem *api.Problem }
 
 func (e *databaseFitError) Error() string { return e.problem.Detail }
 
-// databaseFit checks moving managed PostgreSQL databases against the target
-// plan: it must include managed PostgreSQL and each database's service class,
-// and hold them all within its database limit.
-func databaseFit(plan api.Plan) func(int, []state.OrgResourceMoveDatabase) error {
-	return func(live int, moving []state.OrgResourceMoveDatabase) error {
-		limits, ok := api.ManagedPostgresLimitsFor(plan)
-		if !ok || limits.NotIncluded || limits.DatabasesMax == 0 {
-			return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Plan has no managed PostgreSQL",
-				fmt.Sprintf("The %s plan includes no managed PostgreSQL; %d database(s) would move with the apps.", plan, len(moving))).
-				WithLimit(0, int64(len(moving))).WithDocs("https://gregale.dev/docs/plans")}
-		}
-		if live+len(moving) > limits.DatabasesMax {
-			return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database limit reached",
-				fmt.Sprintf("The %s plan allows %d managed PostgreSQL database(s); the target would have %d.", plan, limits.DatabasesMax, live+len(moving))).
-				WithLimit(int64(limits.DatabasesMax), int64(live+len(moving))).WithDocs("https://gregale.dev/docs/plans")}
-		}
-		for _, d := range moving {
-			if !managedpostgres.PlanAllowsClass(limits, managedpostgres.ServiceClass(d.ServiceClass)) {
-				return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database class not in plan",
-					fmt.Sprintf("Database %s uses the %s class, which the %s plan does not include; resize it first.", d.Name, d.ServiceClass, plan)).
-					WithDocs("https://gregale.dev/docs/plans")}
-			}
-		}
-		return nil
+// databaseFit checks moved managed PostgreSQL databases against the plan of
+// the subject whose database limit they now count toward, as database
+// creation does: the plan must include managed PostgreSQL and each
+// database's service class, and held, the subject's count after the move,
+// must be within its database limit.
+func databaseFit(plan api.Plan, held int, moving []state.OrgResourceMoveDatabase) error {
+	limits, ok := api.ManagedPostgresLimitsFor(plan)
+	if !ok || limits.NotIncluded || limits.DatabasesMax == 0 {
+		return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Plan has no managed PostgreSQL",
+			fmt.Sprintf("The %s plan includes no managed PostgreSQL; %d database(s) would move with the apps.", plan, len(moving))).
+			WithLimit(0, int64(len(moving))).WithDocs("https://gregale.dev/docs/plans")}
 	}
+	if held > limits.DatabasesMax {
+		return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database limit reached",
+			fmt.Sprintf("The %s plan allows %d managed PostgreSQL database(s); after the move its databases would count %d.", plan, limits.DatabasesMax, held)).
+			WithLimit(int64(limits.DatabasesMax), int64(held)).WithDocs("https://gregale.dev/docs/plans")}
+	}
+	for _, d := range moving {
+		if !managedpostgres.PlanAllowsClass(limits, managedpostgres.ServiceClass(d.ServiceClass)) {
+			return &databaseFitError{api.NewProblem(http.StatusForbidden, planLimitDatabasesCode, "Database class not in plan",
+				fmt.Sprintf("Database %s uses the %s class, which the %s plan does not include; resize it first.", d.Name, d.ServiceClass, plan)).
+				WithDocs("https://gregale.dev/docs/plans")}
+		}
+	}
+	return nil
 }
 
 func ownerOrAdmin(role state.OrgRole) bool {
@@ -203,6 +203,20 @@ func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api
 	case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot take apps",
 			fmt.Sprintf("%s is suspended, past due or being deleted.", target.Slug))
+	case errors.Is(err, state.ErrOrgResourceMoveSourceUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization cannot give up apps",
+			fmt.Sprintf("The organization %s %s is in is suspended, past due or being deleted, so nothing moves out of it.", kind, name)).
+			WithHint("Settle the organization's billing or account hold first.").WithDocs(docsURL)
+	case errors.Is(err, state.ErrOrgResourceMoveChanged):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Changed during the move",
+			fmt.Sprintf("An app or database of %s %s was added or removed while it was moving; nothing moved.", kind, name)).
+			WithHint("Move it again; the move checks what is there now.")
+	case errors.Is(err, state.ErrConflict):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Move conflicts with how a resource is owned",
+			fmt.Sprintf("%s %s cannot move to %s: a resource bound to it is owned in a way the move cannot change; nothing moved.", kind, name, target.Slug)).
+			WithHint("Detach resources the apps share with other organizations, then move again; if it keeps failing, contact support.").WithDocs(docsURL)
+	case errors.Is(err, state.ErrInvalidArgument):
+		return api.ErrValidation(fmt.Sprintf("%s %s cannot be moved as asked.", kind, name))
 	}
 	return api.ErrInternal("Gregale could not move the " + kind + ".").
 		WithHint("Try again in a moment; if it keeps failing, contact support.")
@@ -235,7 +249,7 @@ func blockedProblem(blocked *state.OrgResourceMoveBlockedError, kind, name strin
 	}
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Move blocked",
 		fmt.Sprintf("%s %s cannot move to %s yet: %s.", kind, name, target.Slug, strings.Join(items, "; "))).
-		WithHint("Remove or detach each one, then move again. Databases and caches move with their apps; domains, crons, queues, buckets and alert rules move in a later release.").
+		WithHint("Remove or detach each one, then move again. Databases, caches, domains, crons, queues, buckets and alert rules move with their apps.").
 		WithDocs(docsURL)
 }
 

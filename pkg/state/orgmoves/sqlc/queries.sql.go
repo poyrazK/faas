@@ -83,41 +83,15 @@ func (q *Queries) ListMoves(ctx context.Context, db DBTX, arg ListMovesParams) (
 	return items, nil
 }
 
-const liveDatabases = `-- name: LiveDatabases :one
-SELECT count(*) FROM managed_postgres_databases
-WHERE org_id = $1::uuid AND state NOT IN ('deleting', 'deleted')
+const lockMoveAccount = `-- name: LockMoveAccount :one
+SELECT plan FROM accounts WHERE id = $1 FOR UPDATE
 `
 
-// The databases an organization's plan counts: every one not being deleted.
-func (q *Queries) LiveDatabases(ctx context.Context, db DBTX, orgID pgtype.UUID) (int64, error) {
-	row := db.QueryRow(ctx, liveDatabases, orgID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const lockMoveAccount = `-- name: LockMoveAccount :many
-SELECT id FROM accounts WHERE id = $1 FOR UPDATE
-`
-
-func (q *Queries) LockMoveAccount(ctx context.Context, db DBTX, id pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := db.Query(ctx, lockMoveAccount, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) LockMoveAccount(ctx context.Context, db DBTX, id pgtype.UUID) (string, error) {
+	row := db.QueryRow(ctx, lockMoveAccount, id)
+	var plan string
+	err := row.Scan(&plan)
+	return plan, err
 }
 
 const lockMoveNamespaces = `-- name: LockMoveNamespaces :many
@@ -147,17 +121,22 @@ func (q *Queries) LockMoveNamespaces(ctx context.Context, db DBTX, ids []pgtype.
 }
 
 const lockMoveTargetOrg = `-- name: LockMoveTargetOrg :one
-SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted FROM orgs WHERE id = $1 FOR UPDATE
+SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan FROM orgs WHERE id = $1 FOR UPDATE
 `
+
+type LockMoveTargetOrgRow struct {
+	Adopted bool
+	Plan    string
+}
 
 // The target organization, locked as alert rule admission locks an app's
 // organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
 // subject; otherwise the namespace is.
-func (q *Queries) LockMoveTargetOrg(ctx context.Context, db DBTX, id pgtype.UUID) (bool, error) {
+func (q *Queries) LockMoveTargetOrg(ctx context.Context, db DBTX, id pgtype.UUID) (LockMoveTargetOrgRow, error) {
 	row := db.QueryRow(ctx, lockMoveTargetOrg, id)
-	var adopted bool
-	err := row.Scan(&adopted)
-	return adopted, err
+	var i LockMoveTargetOrgRow
+	err := row.Scan(&i.Adopted, &i.Plan)
+	return i, err
 }
 
 const moveBlockers = `-- name: MoveBlockers :many
@@ -217,6 +196,23 @@ func (q *Queries) MoveProject(ctx context.Context, db DBTX, id pgtype.UUID) (Pro
 		&i.OrgID,
 		&i.Slug,
 	)
+	return i, err
+}
+
+const moveRecord = `-- name: MoveRecord :one
+SELECT app_ids, database_ids FROM org_resource_moves WHERE id = $1
+`
+
+type MoveRecordRow struct {
+	AppIds      []pgtype.UUID
+	DatabaseIds []pgtype.UUID
+}
+
+// What a move recorded, read back in its own transaction.
+func (q *Queries) MoveRecord(ctx context.Context, db DBTX, id pgtype.UUID) (MoveRecordRow, error) {
+	row := db.QueryRow(ctx, moveRecord, id)
+	var i MoveRecordRow
+	err := row.Scan(&i.AppIds, &i.DatabaseIds)
 	return i, err
 }
 
@@ -343,22 +339,28 @@ func (q *Queries) MovedAppCrons(ctx context.Context, db DBTX, appIds []pgtype.UU
 }
 
 const movingDatabases = `-- name: MovingDatabases :many
-SELECT d.id, d.name, d.service_class
+SELECT d.id, d.account_id, d.name, d.service_class
 FROM managed_postgres_databases d
-WHERE d.id = ANY (org_resource_move_databases($1::uuid[]))
+WHERE d.id = ANY (org_resource_move_databases($1::uuid[], $2::uuid))
 ORDER BY d.name, d.id
 `
 
+type MovingDatabasesParams struct {
+	AppIds    []pgtype.UUID
+	FromOrgID pgtype.UUID
+}
+
 type MovingDatabasesRow struct {
 	ID           pgtype.UUID
+	AccountID    pgtype.UUID
 	Name         string
 	ServiceClass string
 }
 
-// The live managed PostgreSQL databases bound to these apps, which move with
-// them.
-func (q *Queries) MovingDatabases(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]MovingDatabasesRow, error) {
-	rows, err := db.Query(ctx, movingDatabases, appIds)
+// The source organization's managed PostgreSQL databases bound to these
+// apps, which move with them.
+func (q *Queries) MovingDatabases(ctx context.Context, db DBTX, arg MovingDatabasesParams) ([]MovingDatabasesRow, error) {
+	rows, err := db.Query(ctx, movingDatabases, arg.AppIds, arg.FromOrgID)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +368,12 @@ func (q *Queries) MovingDatabases(ctx context.Context, db DBTX, appIds []pgtype.
 	var items []MovingDatabasesRow
 	for rows.Next() {
 		var i MovingDatabasesRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.ServiceClass); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.ServiceClass,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

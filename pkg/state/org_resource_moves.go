@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	movesql "github.com/onebox-faas/faas/pkg/state/orgmoves/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // OrgResourceMoveKind names what a move takes (ADR-20261129140000).
@@ -37,11 +38,14 @@ type OrgResourceMoveRequest struct {
 	ToOrgID        string
 	ActorAccountID string
 	PersonalLimits api.Limits
-	// DatabaseFit checks the managed PostgreSQL databases that would move
-	// against the target's plan, given how many live databases the target
-	// already holds. It runs inside the move's transaction; its error
+	// DatabaseFit checks the managed PostgreSQL databases that moved
+	// against the plan of the subject whose database limit they now count
+	// toward: the target organization once it has adopted resource
+	// ownership, otherwise each database's namespace account, as database
+	// creation counts them. held is that subject's count after the move.
+	// It runs inside the move's transaction, once per subject; its error
 	// refuses the move. Nil skips the check.
-	DatabaseFit func(targetLive int, moving []OrgResourceMoveDatabase) error
+	DatabaseFit func(plan api.Plan, held int, moving []OrgResourceMoveDatabase) error
 	// DryRun runs every check and rolls the move back: the result lists
 	// what would move, and a refusal is the error the move would return.
 	DryRun bool
@@ -51,6 +55,7 @@ type OrgResourceMoveRequest struct {
 // its apps.
 type OrgResourceMoveDatabase struct {
 	ID           string
+	AccountID    string
 	Name         string
 	ServiceClass string
 }
@@ -111,6 +116,15 @@ func (e *OrgResourceMoveRAMError) Error() string {
 // ErrOrgResourceMoveSameOrg refuses a move into the organization the
 // project or app is already in.
 var ErrOrgResourceMoveSameOrg = errors.New("state: already in that organization")
+
+// ErrOrgResourceMoveChanged refuses a move whose project gained or lost an
+// app, or whose apps gained or lost a database, while it was checked. Trying
+// again checks what is there now.
+var ErrOrgResourceMoveChanged = errors.New("state: the project changed during the move")
+
+// ErrOrgResourceMoveSourceUnavailable refuses a move out of an organization
+// that is suspended, past due or being deleted: it keeps what it holds.
+var ErrOrgResourceMoveSourceUnavailable = errors.New("state: the source organization is not active")
 
 // OrgResourceMoveStore moves projects and standalone apps between
 // organizations.
@@ -193,7 +207,11 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err := checkOrgResourceMoveBlockersTx(ctx, tx, req, projectID, rows); err != nil {
 		return OrgResourceMove{}, err
 	}
-	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.ToOrgID, namespace, rows)
+	databases, err := readOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
+	if err != nil {
+		return OrgResourceMove{}, err
+	}
+	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.ToOrgID, namespace, rows, databases)
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
@@ -204,10 +222,6 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
-	databases, databaseNames, err := checkOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
-	if err != nil {
-		return OrgResourceMove{}, err
-	}
 	moveID := uuid.NewString()
 	moved, err := q.ApplyMove(ctx, tx, movesql.ApplyMoveParams{
 		MoveID: mustPgUUID(moveID), Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID),
@@ -215,6 +229,9 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	})
 	if err != nil {
 		return OrgResourceMove{}, mapOrgResourceMoveErr(err)
+	}
+	if err := checkOrgResourceMoveUnchangedTx(ctx, tx, moveID, rows, databases); err != nil {
+		return OrgResourceMove{}, err
 	}
 	apps := make([]App, 0, len(rows))
 	for _, row := range rows {
@@ -232,8 +249,15 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}); err != nil {
 		return OrgResourceMove{}, err
 	}
-	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, limits, subjects, moved); err != nil {
+	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, limits, subjects.billing, moved); err != nil {
 		return OrgResourceMove{}, err
+	}
+	if err := checkOrgResourceMoveDatabaseFitTx(ctx, tx, req, subjects, databases); err != nil {
+		return OrgResourceMove{}, err
+	}
+	databaseIDs, databaseNames := make([]string, 0, len(databases)), make([]string, 0, len(databases))
+	for _, d := range databases {
+		databaseIDs, databaseNames = append(databaseIDs, d.ID), append(databaseNames, d.Name)
 	}
 	slugs := make(map[string]string, len(rows))
 	for _, row := range rows {
@@ -246,48 +270,76 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}
 	return OrgResourceMove{
 		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
-		ActorAccountID: req.ActorAccountID, AppIDs: ids, DatabaseIDs: databases, CreatedAt: time.Now().UTC(),
+		ActorAccountID: req.ActorAccountID, AppIDs: ids, DatabaseIDs: databaseIDs, CreatedAt: time.Now().UTC(),
 		AppSlugs: appSlugs, DatabaseNames: databaseNames,
 	}, nil
 }
 
+// orgResourceMoveSubjects are the billing subjects a move's apps and
+// databases join in the target.
+type orgResourceMoveSubjects struct {
+	// adopted is set when the target organization is its apps' billing
+	// subject; otherwise each namespace account is.
+	adopted bool
+	// billing are the subjects whose cron and alert rule allowances the
+	// moved apps join.
+	billing []string
+	// plans holds each subject's plan: the target organization's when
+	// adopted, otherwise every locked namespace account's.
+	plans map[string]api.Plan
+}
+
 // lockOrgResourceMoveSubjectsTx takes the locks cron and alert rule admission
-// take, in their order: the moving apps' namespaces, then the target
-// organization, then each namespace's account when the target has not adopted
-// billing. It returns the billing subjects whose cron and alert rule
-// allowances the moved apps join.
-func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, namespace string, rows []movesql.MoveSubjectRow) ([]string, error) {
+// take, in their order: the moving apps' and databases' namespaces, then the
+// target organization, then each namespace's account when the target has not
+// adopted billing.
+func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, namespace string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) (orgResourceMoveSubjects, error) {
 	q := movesql.New()
-	seen := map[string]bool{namespace: true}
-	ids := []pgtype.UUID{mustPgUUID(namespace)}
+	appSubjects := map[string]bool{namespace: true}
 	for _, row := range rows {
-		if id := pgUUIDString(row.AccountID); !seen[id] {
-			seen[id] = true
-			ids = append(ids, row.AccountID)
-		}
+		appSubjects[pgUUIDString(row.AccountID)] = true
+	}
+	seen := map[string]bool{}
+	for id := range appSubjects {
+		seen[id] = true
+	}
+	for _, d := range databases {
+		seen[d.AccountID] = true
+	}
+	order := make([]string, 0, len(seen))
+	for id := range seen {
+		order = append(order, id)
+	}
+	sort.Strings(order)
+	ids := make([]pgtype.UUID, 0, len(order))
+	for _, id := range order {
+		ids = append(ids, mustPgUUID(id))
 	}
 	if _, err := q.LockMoveNamespaces(ctx, tx, ids); err != nil {
-		return nil, fmt.Errorf("state: lock moving namespaces: %w", err)
+		return orgResourceMoveSubjects{}, fmt.Errorf("state: lock moving namespaces: %w", err)
 	}
-	adopted, err := q.LockMoveTargetOrg(ctx, tx, mustPgUUID(toOrgID))
+	target, err := q.LockMoveTargetOrg(ctx, tx, mustPgUUID(toOrgID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return orgResourceMoveSubjects{}, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("state: lock target organization: %w", err)
+		return orgResourceMoveSubjects{}, fmt.Errorf("state: lock target organization: %w", err)
 	}
-	if adopted {
-		return []string{toOrgID}, nil
+	if target.Adopted {
+		return orgResourceMoveSubjects{adopted: true, billing: []string{toOrgID}, plans: map[string]api.Plan{toOrgID: api.Plan(target.Plan)}}, nil
 	}
-	subjects := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, err := q.LockMoveAccount(ctx, tx, id); err != nil {
-			return nil, fmt.Errorf("state: lock namespace account: %w", err)
+	out := orgResourceMoveSubjects{plans: make(map[string]api.Plan, len(order))}
+	for _, id := range order {
+		plan, err := q.LockMoveAccount(ctx, tx, mustPgUUID(id))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return orgResourceMoveSubjects{}, fmt.Errorf("state: lock namespace account: %w", err)
 		}
-		subjects = append(subjects, pgUUIDString(id))
+		out.plans[id] = api.Plan(plan)
+		if appSubjects[id] {
+			out.billing = append(out.billing, id)
+		}
 	}
-	sort.Strings(subjects)
-	return subjects, nil
+	return out, nil
 }
 
 // checkOrgResourceMoveSchedulesTx refuses a move whose crons or alert rules
@@ -335,38 +387,100 @@ func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, limits api.
 	return nil
 }
 
-// checkOrgResourceMoveDatabasesTx runs req.DatabaseFit over the databases
-// that would move and returns their IDs and names.
-func checkOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, rows []movesql.MoveSubjectRow) ([]string, []string, error) {
-	q := movesql.New()
+// readOrgResourceMoveDatabasesTx reads the managed PostgreSQL databases
+// that would move with these apps: the source organization's databases bound
+// to them.
+func readOrgResourceMoveDatabasesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, rows []movesql.MoveSubjectRow) ([]OrgResourceMoveDatabase, error) {
 	appIDs := make([]pgtype.UUID, 0, len(rows))
 	for _, row := range rows {
 		appIDs = append(appIDs, row.ID)
 	}
-	found, err := q.MovingDatabases(ctx, tx, appIDs)
+	found, err := movesql.New().MovingDatabases(ctx, tx, movesql.MovingDatabasesParams{AppIds: appIDs, FromOrgID: mustPgUUID(req.FromOrgID)})
 	if err != nil {
-		return nil, nil, fmt.Errorf("state: read moving databases: %w", err)
+		return nil, fmt.Errorf("state: read moving databases: %w", err)
 	}
-	if len(found) == 0 {
-		return []string{}, []string{}, nil
-	}
-	moving := make([]OrgResourceMoveDatabase, 0, len(found))
-	ids, names := make([]string, 0, len(found)), make([]string, 0, len(found))
+	out := make([]OrgResourceMoveDatabase, 0, len(found))
 	for _, d := range found {
-		moving = append(moving, OrgResourceMoveDatabase{ID: pgUUIDString(d.ID), Name: d.Name, ServiceClass: d.ServiceClass})
-		ids = append(ids, pgUUIDString(d.ID))
-		names = append(names, d.Name)
+		out = append(out, OrgResourceMoveDatabase{ID: pgUUIDString(d.ID), AccountID: pgUUIDString(d.AccountID), Name: d.Name, ServiceClass: d.ServiceClass})
 	}
-	if req.DatabaseFit != nil {
-		live, err := q.LiveDatabases(ctx, tx, mustPgUUID(req.ToOrgID))
+	return out, nil
+}
+
+// checkOrgResourceMoveUnchangedTx refuses a move whose apps or databases are
+// not the ones checked: an app joined or left the project, or a binding
+// changed, between the read and the move's row locks.
+func checkOrgResourceMoveUnchangedTx(ctx context.Context, tx pgx.Tx, moveID string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) error {
+	record, err := movesql.New().MoveRecord(ctx, tx, mustPgUUID(moveID))
+	if err != nil {
+		return fmt.Errorf("state: read recorded move: %w", err)
+	}
+	checkedApps := make([]string, 0, len(rows))
+	for _, row := range rows {
+		checkedApps = append(checkedApps, pgUUIDString(row.ID))
+	}
+	checkedDatabases := make([]string, 0, len(databases))
+	for _, d := range databases {
+		checkedDatabases = append(checkedDatabases, d.ID)
+	}
+	if !sameOrgResourceMoveIDs(checkedApps, record.AppIds) || !sameOrgResourceMoveIDs(checkedDatabases, record.DatabaseIds) {
+		return ErrOrgResourceMoveChanged
+	}
+	return nil
+}
+
+func sameOrgResourceMoveIDs(checked []string, recorded []pgtype.UUID) bool {
+	if len(checked) != len(recorded) {
+		return false
+	}
+	want := make(map[string]bool, len(checked))
+	for _, id := range checked {
+		want[id] = true
+	}
+	for _, id := range recorded {
+		if !want[pgUUIDString(id)] {
+			return false
+		}
+	}
+	return true
+}
+
+// checkOrgResourceMoveDatabaseFitTx runs req.DatabaseFit once per subject
+// whose database limit the moved databases now count toward, with that
+// subject's count after the move.
+func checkOrgResourceMoveDatabaseFitTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, subjects orgResourceMoveSubjects, databases []OrgResourceMoveDatabase) error {
+	if req.DatabaseFit == nil || len(databases) == 0 {
+		return nil
+	}
+	groups := map[string][]OrgResourceMoveDatabase{}
+	for _, d := range databases {
+		subject := d.AccountID
+		if subjects.adopted {
+			subject = req.ToOrgID
+		}
+		groups[subject] = append(groups[subject], d)
+	}
+	order := make([]string, 0, len(groups))
+	for subject := range groups {
+		order = append(order, subject)
+	}
+	sort.Strings(order)
+	q := sqlc.New()
+	for _, subject := range order {
+		var held int64
+		var err error
+		if subjects.adopted {
+			held, err = q.CountManagedPostgresOrgDatabases(ctx, tx, mustPgUUID(subject))
+		} else {
+			held, err = q.CountManagedPostgresLifecycleDatabases(ctx, tx, mustPgUUID(subject))
+		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("state: count target databases: %w", err)
+			return fmt.Errorf("state: count databases of %s: %w", subject, err)
 		}
-		if err := req.DatabaseFit(int(live), moving); err != nil {
-			return nil, nil, err
+		if err := req.DatabaseFit(subjects.plans[subject], int(held), groups[subject]); err != nil {
+			return err
 		}
 	}
-	return ids, names, nil
+	return nil
 }
 
 func checkOrgResourceMoveBlockersTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, projectID string, rows []movesql.MoveSubjectRow) error {
@@ -445,6 +559,8 @@ func mapOrgResourceMoveErr(err error) error {
 		return ErrNotFound
 	case "org_resource_move_same_org":
 		return ErrOrgResourceMoveSameOrg
+	case "org_resource_move_source_unavailable":
+		return ErrOrgResourceMoveSourceUnavailable
 	case "org_resource_move_blocked":
 		blocked := &OrgResourceMoveBlockedError{}
 		for _, part := range strings.Split(pgErr.Detail, ",") {
@@ -453,7 +569,15 @@ func mapOrgResourceMoveErr(err error) error {
 		}
 		return blocked
 	}
-	return mapErr(err)
+	if mapped := mapErr(err); mapped != err {
+		return mapped
+	}
+	// An ownership trigger refused a row the move rewrote: what is bound
+	// to the apps does not fit the move, so it conflicts rather than fails.
+	if pgErr.Code == "23514" || pgErr.Code == "23503" {
+		return fmt.Errorf("%w: %s", ErrConflict, pgErr.Message)
+	}
+	return err
 }
 
 // ListOrgResourceMoves lists moves into or out of an organization, newest

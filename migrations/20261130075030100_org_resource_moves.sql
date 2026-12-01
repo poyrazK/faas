@@ -55,17 +55,29 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 
--- The managed PostgreSQL databases that move with these apps: every live
--- database bound to one of them. One also bound to an app that stays behind
--- is a blocker instead.
+-- The managed PostgreSQL databases that move with these apps: every
+-- database of the source organization bound to one of them that is not
+-- deleted (one being deleted moves too, so undoing the delete finds it beside
+-- its apps), and the sources those were restored from that are being deleted
+-- and kept only for their restore copies: a restored database shares its
+-- source's organization while the source exists. One also bound to an app
+-- that stays behind is a blocker instead. A database of another organization
+-- the apps are bound to stays where it is: that organization did not agree
+-- to the move.
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION public.org_resource_move_databases(p_apps uuid[])
+CREATE OR REPLACE FUNCTION public.org_resource_move_databases(p_apps uuid[], p_from uuid)
     RETURNS uuid[]
     LANGUAGE sql STABLE
     AS $$
- SELECT coalesce(array_agg(DISTINCT d.id ORDER BY d.id), '{}')
- FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
- WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted'
+ WITH RECURSIVE moving(id, source) AS (
+   SELECT d.id, d.restore_source_database_id
+   FROM managed_postgres_bindings b JOIN managed_postgres_databases d ON d.id = b.database_id
+   WHERE b.app_id = ANY (p_apps) AND b.deleted_at IS NULL AND d.state <> 'deleted' AND d.org_id = p_from
+   UNION
+   SELECT s.id, s.restore_source_database_id
+   FROM moving m JOIN managed_postgres_databases s ON s.id = m.source
+   WHERE s.state = 'deleting' AND s.org_id = p_from)
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id), '{}') FROM moving
 $$;
 -- +goose StatementEnd
 
@@ -165,7 +177,7 @@ CREATE OR REPLACE FUNCTION public.org_resource_move_blockers(p_from uuid, p_to u
     RETURNS TABLE (kind text, name text)
     LANGUAGE sql STABLE
     AS $$
- WITH dbs AS (SELECT unnest(org_resource_move_databases(p_apps)) AS id)
+ WITH dbs AS (SELECT unnest(org_resource_move_databases(p_apps, p_from)) AS id)
  SELECT 'domain_redirect', d.domain FROM custom_domains d
   WHERE d.app_id_redirect IS NOT NULL AND (d.app_id = ANY (p_apps)) <> (d.app_id_redirect = ANY (p_apps))
  UNION ALL
@@ -246,6 +258,13 @@ BEGIN
         RAISE EXCEPTION 'already in that organization' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_same_org';
     END IF;
     PERFORM 1 FROM orgs WHERE id IN (p_from, p_to) ORDER BY id FOR SHARE;
+    -- A suspended, past-due or closing organization keeps what it holds:
+    -- moving out must not get around the hold.
+    IF EXISTS (SELECT 1 FROM orgs o LEFT JOIN accounts a ON o.personal_org AND a.id = o.personal_owner_account_id
+               WHERE o.id = p_from AND (o.deleted_pending OR o.status <> 'active'
+                     OR (o.personal_org AND a.status IS DISTINCT FROM 'active'))) THEN
+        RAISE EXCEPTION 'source organization is not active' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_source_unavailable';
+    END IF;
     IF p_kind = 'project' THEN
         SELECT id INTO project FROM projects WHERE id = p_subject AND org_id = p_from FOR UPDATE;
         IF NOT FOUND THEN
@@ -270,7 +289,7 @@ BEGIN
     IF blocked IS NOT NULL THEN
         RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
     END IF;
-    SELECT org_resource_move_databases(moving) INTO databases;
+    SELECT org_resource_move_databases(moving, p_from) INTO databases;
     PERFORM 1 FROM managed_postgres_databases WHERE id = ANY (databases) ORDER BY id FOR UPDATE;
     INSERT INTO org_resource_moves (id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids)
     VALUES (p_move_id, p_kind, p_subject, p_from, p_to, p_actor, moving, databases);

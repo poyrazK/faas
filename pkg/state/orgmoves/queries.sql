@@ -30,17 +30,16 @@ ORDER BY created_at DESC, id
 LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: MovingDatabases :many
--- The live managed PostgreSQL databases bound to these apps, which move with
--- them.
-SELECT d.id, d.name, d.service_class
+-- The source organization's managed PostgreSQL databases bound to these
+-- apps, which move with them.
+SELECT d.id, d.account_id, d.name, d.service_class
 FROM managed_postgres_databases d
-WHERE d.id = ANY (org_resource_move_databases(sqlc.arg(app_ids)::uuid[]))
+WHERE d.id = ANY (org_resource_move_databases(sqlc.arg(app_ids)::uuid[], sqlc.arg(from_org_id)::uuid))
 ORDER BY d.name, d.id;
 
--- name: LiveDatabases :one
--- The databases an organization's plan counts: every one not being deleted.
-SELECT count(*) FROM managed_postgres_databases
-WHERE org_id = sqlc.arg(org_id)::uuid AND state NOT IN ('deleting', 'deleted');
+-- name: MoveRecord :one
+-- What a move recorded, read back in its own transaction.
+SELECT app_ids, database_ids FROM org_resource_moves WHERE id = $1;
 
 -- name: LockMoveNamespaces :many
 -- The moving apps' storage namespaces, locked first, as every cron write and
@@ -51,10 +50,10 @@ SELECT id FROM resource_namespaces WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER 
 -- The target organization, locked as alert rule admission locks an app's
 -- organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
 -- subject; otherwise the namespace is.
-SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted FROM orgs WHERE id = $1 FOR UPDATE;
+SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan FROM orgs WHERE id = $1 FOR UPDATE;
 
--- name: LockMoveAccount :many
-SELECT id FROM accounts WHERE id = $1 FOR UPDATE;
+-- name: LockMoveAccount :one
+SELECT plan FROM accounts WHERE id = $1 FOR UPDATE;
 
 -- name: MovedAppCrons :many
 -- Crons per moving app with any.

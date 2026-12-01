@@ -4,6 +4,7 @@ package state_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -366,14 +367,17 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 		ActorAccountID: f.alice.ID, PersonalLimits: pro,
 	}
 
+	// The company has not adopted resource ownership, so the database
+	// counts toward its namespace account's plan, as creation counts it.
 	refused := errors.New("plan does not fit")
-	var seenLive, seenMoving int
-	req.DatabaseFit = func(live int, moving []state.OrgResourceMoveDatabase) error {
-		seenLive, seenMoving = live, len(moving)
+	var seenPlan api.Plan
+	var seenHeld, seenMoving int
+	req.DatabaseFit = func(plan api.Plan, held int, moving []state.OrgResourceMoveDatabase) error {
+		seenPlan, seenHeld, seenMoving = plan, held, len(moving)
 		return refused
 	}
-	if _, err := store.MoveOrgResources(ctx, req); !errors.Is(err, refused) || seenLive != 0 || seenMoving != 1 {
-		t.Fatalf("fit refusal = %v (live %d, moving %d)", err, seenLive, seenMoving)
+	if _, err := store.MoveOrgResources(ctx, req); !errors.Is(err, refused) || seenPlan != api.PlanPro || seenHeld != 1 || seenMoving != 1 {
+		t.Fatalf("fit refusal = %v (plan %s, held %d, moving %d)", err, seenPlan, seenHeld, seenMoving)
 	}
 	if org := databaseOrg(orders); org != f.alicePersonal {
 		t.Fatalf("a refused move changed the database's org to %s", org)
@@ -407,5 +411,58 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 	var blocked *state.OrgResourceMoveBlockedError
 	if !errors.As(err, &blocked) || blocked.Blockers[0].Kind != "shared_database" || blocked.Blockers[0].Name != "orders" {
 		t.Fatalf("err = %v", err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET deleted_at = now() WHERE app_id = $1`, solo.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A database another organization holds stays there: that organization
+	// did not agree to the move.
+	labs, err := store.CreateOrg(ctx, state.Org{Slug: "dbmoves-labs", Name: "Labs", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_databases(id,account_id,org_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint)
+VALUES($1,$2,$3,'labs-shared','eu',17,'development','single_zone','test',$4)`, shared, f.alice.ID, labs.ID, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	bind(shared, app.ID, "LABS_URL")
+	move, err = store.MoveOrgResources(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if databaseOrg(shared) != labs.ID || databaseOrg(orders) != f.company.ID || slices.Contains(move.DatabaseIDs, shared) {
+		t.Fatalf("labs database org %s, orders org %s, moved %v", databaseOrg(shared), databaseOrg(orders), move.DatabaseIDs)
+	}
+	if _, err := store.MoveOrgResources(ctx, back); err != nil {
+		t.Fatal(err)
+	}
+
+	// A source being deleted, kept only for its restore copy, moves with
+	// the copy rather than blocking it.
+	source := database("orders-old")
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET restore_source_database_id = $1, restore_source_resource_id = $1::text,
+restore_point_in_time = now() WHERE id = $2`, source, orders); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_databases SET state = 'deleting' WHERE id = $1`, source); err != nil {
+		t.Fatal(err)
+	}
+	move, err = store.MoveOrgResources(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if databaseOrg(source) != f.company.ID || databaseOrg(orders) != f.company.ID || !slices.Contains(move.DatabaseIDs, source) {
+		t.Fatalf("held source org %s, copy org %s, moved %v", databaseOrg(source), databaseOrg(orders), move.DatabaseIDs)
+	}
+
+	// A suspended organization keeps what it holds.
+	if _, err := pool.Exec(ctx, `UPDATE orgs SET status = 'suspended' WHERE id = $1`, f.company.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MoveOrgResources(ctx, back); !errors.Is(err, state.ErrOrgResourceMoveSourceUnavailable) {
+		t.Fatalf("move out of a suspended org = %v", err)
 	}
 }

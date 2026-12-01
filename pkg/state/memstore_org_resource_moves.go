@@ -51,6 +51,9 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 	if blockers := m.orgResourceMoveBlockersLocked(req, project, moving); len(blockers) > 0 {
 		return OrgResourceMove{}, &OrgResourceMoveBlockedError{Blockers: blockers}
 	}
+	if !m.orgResourceMoveSourceActiveLocked(req.FromOrgID) {
+		return OrgResourceMove{}, ErrOrgResourceMoveSourceUnavailable
+	}
 	probe := App{OrgID: req.ToOrgID, AccountID: namespace}
 	limits, personal, err := m.resolveAppQuotaLocked(&probe, req.PersonalLimits)
 	if err != nil {
@@ -121,6 +124,24 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 	}
 	m.orgResourceMoves = append(m.orgResourceMoves, move)
 	return move, nil
+}
+
+// orgResourceMoveSourceActiveLocked mirrors org_resource_move_apply's source
+// check: a suspended, past-due or closing organization, or a personal one
+// whose owner's account is not active, keeps what it holds.
+func (m *MemStore) orgResourceMoveSourceActiveLocked(orgID string) bool {
+	from, ok := m.orgs[orgID]
+	if !ok || from.DeletedPending || from.Status != OrgStatusActive {
+		return false
+	}
+	if !from.Personal {
+		return true
+	}
+	if from.PersonalOwnerAccountID == nil {
+		return false
+	}
+	owner, ok := m.accounts[*from.PersonalOwnerAccountID]
+	return ok && owner.Status == AccountActive
 }
 
 // orgResourceMoveBlockersLocked mirrors org_resource_move_blockers.

@@ -17,14 +17,14 @@ CREATE TABLE managed_postgres_databases (
     id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, name text NOT NULL,
     service_class text NOT NULL, state text NOT NULL
 );
-CREATE FUNCTION org_resource_move_databases(p_apps uuid[])
+CREATE FUNCTION org_resource_move_databases(p_apps uuid[], p_from uuid)
     RETURNS uuid[] LANGUAGE sql STABLE AS $$ SELECT '{}'::uuid[] $$;
 CREATE FUNCTION org_resource_move_blockers(p_from uuid, p_to uuid, p_project uuid, p_apps uuid[])
     RETURNS TABLE (kind text, name text) LANGUAGE sql STABLE AS $$ SELECT ''::text, ''::text $$;
 CREATE FUNCTION org_resource_move_apply(p_move_id uuid, p_kind text, p_subject uuid, p_from uuid, p_to uuid, p_actor uuid)
     RETURNS uuid[] LANGUAGE sql AS $$ SELECT '{}'::uuid[] $$;
 CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
-CREATE TABLE accounts (id uuid PRIMARY KEY);
-CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, resource_ownership_enabled boolean NOT NULL);
+CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL);
+CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, resource_ownership_enabled boolean NOT NULL, plan text NOT NULL);
 CREATE TABLE crons (id uuid PRIMARY KEY, app_id uuid NOT NULL, org_id uuid);
 CREATE TABLE alert_rules (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid, org_id uuid);
