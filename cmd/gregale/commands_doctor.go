@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -89,6 +90,18 @@ type doctorCheck struct {
 	Detail string `json:"detail,omitempty"`
 	// Output is the tail of a booted container's output (doctor --boot).
 	Output string `json:"output,omitempty"`
+	// Service is the Compose service a project boot check is about
+	// (doctor_boot_compose.go); empty for every other check.
+	Service string `json:"service,omitempty"`
+}
+
+// label is the check's name as the human report prints it, prefixed with
+// its Compose service.
+func (c doctorCheck) label() string {
+	if c.Service == "" {
+		return c.Name
+	}
+	return c.Service + ": " + c.Name
 }
 
 // doctorReport is the top-level JSON shape. Always emits a
@@ -268,6 +281,10 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 	if _, err := os.ReadDir(abs); err != nil {
 		return printErr("Could not read source directory", err)
 	}
+	if imageFlags.boot && composeFileIn(abs) == "" {
+		PrintUsage(osStderr, "--boot runs an image (--image REF) or a Compose project, and "+abs+" has no Compose file\n"+doctorUsage, "doctor")
+		return 1
+	}
 	var report doctorReport
 	if hasDeployableSource(abs) {
 		appEnv := loadDoctorAppEnv(context.Background(), *appFlag, abs)
@@ -278,6 +295,11 @@ func cmdDoctorWithImageInspector(args []string, inspector doctorImageInspector) 
 	}
 	if check, found := doctorCheckCapabilities(context.Background(), abs); found {
 		report.Checks = append([]doctorCheck{check}, report.Checks...)
+	}
+	if imageFlags.boot {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		report.Checks = append(report.Checks, runComposeBootChecks(ctx, composeBootFlags{dir: abs, envFile: imageFlags.envFile, ramMB: imageFlags.ramMB})...)
+		stop()
 	}
 	// Honour --strict: a warn under strict promotes to exit 1.
 	// Use the doctorReport helpers so the standalone cmdDoctor
@@ -1187,16 +1209,16 @@ func renderDoctorReport(w io.Writer, rep doctorReport, failing, compact, doctorS
 				result = c.Detail
 			}
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ✓ %s — %s\n", c.Name, result)
+				_, _ = fmt.Fprintf(w, "  ✓ %s — %s\n", c.label(), result)
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.Name, result)
+				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.label(), result)
 			}
 		case "warn":
 			hasFinding = true
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ! %s — warn\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  ! %s — warn\n", c.label())
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — warn\n", c.Name)
+				_, _ = fmt.Fprintf(w, "  %s — warn\n", c.label())
 			}
 			if c.Hint != "" {
 				RenderHintRow(w, c.Hint)
@@ -1210,9 +1232,9 @@ func renderDoctorReport(w io.Writer, rep doctorReport, failing, compact, doctorS
 		case "error":
 			hasFinding = true
 			if Enabled() {
-				_, _ = fmt.Fprintf(w, "  ✗ %s — %s\n", c.Name, c.Code)
+				_, _ = fmt.Fprintf(w, "  ✗ %s — %s\n", c.label(), c.Code)
 			} else {
-				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.Name, c.Code)
+				_, _ = fmt.Fprintf(w, "  %s — %s\n", c.label(), c.Code)
 			}
 			if c.Hint != "" {
 				RenderHintRow(w, c.Hint)
@@ -1230,7 +1252,7 @@ func renderDoctorReport(w io.Writer, rep doctorReport, failing, compact, doctorS
 			if compact {
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "  %s — skipped\n", c.Name)
+			_, _ = fmt.Fprintf(w, "  %s — skipped\n", c.label())
 			if c.Reason != "" {
 				_, _ = fmt.Fprintf(w, "    reason: %s\n", c.Reason)
 			}

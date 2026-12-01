@@ -60,6 +60,23 @@ type doctorBootOptions struct {
 	// (doctor_boot_grpc.go).
 	grpcHealth  bool
 	grpcService string
+
+	// The fields below are set by the Compose project boot
+	// (doctor_boot_compose.go). service names the Compose service, which
+	// every check it returns carries; name is the container name (default: a
+	// fresh one); network and aliases attach the container to the project's
+	// boot network; env are KEY=VALUE pairs; entrypoint (nil keeps the
+	// image's), command, user and workdir are the service's process
+	// overrides.
+	service    string
+	name       string
+	network    string
+	aliases    []string
+	env        []string
+	entrypoint []string
+	command    []string
+	user       string
+	workdir    string
 }
 
 // protocol is what the boot expects the app to serve on $PORT.
@@ -94,9 +111,18 @@ func newDoctorDocker() (doctorDocker, error) {
 }
 
 func (d doctorDocker) run(ctx context.Context, args ...string) (string, error) {
+	return d.runEnv(ctx, nil, args...)
+}
+
+// runEnv runs the client with env (KEY=VALUE pairs) added to its environment,
+// which `docker run --env KEY` passes on to the container.
+func (d doctorDocker) runEnv(ctx context.Context, env []string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, d.bin, args...) //nolint:gosec // argv only, no shell; the binary is the customer's Docker client.
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if err := cmd.Run(); err != nil {
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {
@@ -148,14 +174,36 @@ func (d doctorDocker) remove(ctx context.Context, name string) {
 func runDoctorBootChecks(ctx context.Context, opts doctorBootOptions) []doctorCheck {
 	docker, err := newDoctorDocker()
 	if err != nil {
-		return []doctorCheck{{Name: "boot-start", Status: "error", Code: "boot_docker_missing", Hint: err.Error() + "; --boot runs the image with your local Docker client.", Fix: "Install and start Docker (or set GREGALE_DOCKER to a compatible client such as podman), or drop --boot."}}
+		return []doctorCheck{doctorBootDockerMissing(err)}
 	}
-	name := doctorBootContainerName()
+	b, failed := startDoctorBoot(ctx, docker, opts)
+	// A failed run can still leave a created container behind.
+	defer docker.remove(ctx, b.name)
+	if failed != nil {
+		return []doctorCheck{*failed}
+	}
+	return b.check(ctx)
+}
+
+func doctorBootDockerMissing(err error) doctorCheck {
+	return doctorCheck{Name: "boot-start", Status: "error", Code: "boot_docker_missing", Hint: err.Error() + "; --boot runs the image with your local Docker client.", Fix: "Install and start Docker (or set GREGALE_DOCKER to a compatible client such as podman), or drop --boot."}
+}
+
+// doctorBootRunArgs is the `docker run` argv for opts. Env values are not in
+// it: each key is passed by name and its value through the client's
+// environment, so values never appear in a process list.
+func doctorBootRunArgs(name string, opts doctorBootOptions) []string {
 	portSpec := strconv.Itoa(opts.port)
 	args := []string{"run", "--detach", "--name", name, "--platform", "linux/amd64", "--label", "dev.gregale.doctor=boot",
 		"--env", "PORT=" + portSpec}
 	if !doctorBootNoListener(opts.mode) {
 		args = append(args, "--publish", "127.0.0.1::"+portSpec)
+	}
+	if opts.network != "" {
+		args = append(args, "--network", opts.network)
+		for _, alias := range opts.aliases {
+			args = append(args, "--network-alias", alias)
+		}
 	}
 	if opts.memoryMB > 0 {
 		// Without --memory-swap Docker allows as much swap again, and an app
@@ -169,22 +217,51 @@ func runDoctorBootChecks(ctx context.Context, opts doctorBootOptions) []doctorCh
 	if opts.envFile != "" {
 		args = append(args, "--env-file", opts.envFile)
 	}
-	args = append(args, opts.image)
+	for _, kv := range opts.env {
+		key, _, _ := strings.Cut(kv, "=")
+		args = append(args, "--env", key)
+	}
+	if opts.user != "" {
+		args = append(args, "--user", opts.user)
+	}
+	if opts.workdir != "" {
+		args = append(args, "--workdir", opts.workdir)
+	}
+	if opts.entrypoint == nil {
+		return append(append(args, opts.image), opts.command...)
+	}
+	// Docker takes one --entrypoint word; the rest go before the command.
+	entry := ""
+	if len(opts.entrypoint) > 0 {
+		entry = opts.entrypoint[0]
+	}
+	args = append(args, "--entrypoint", entry, opts.image)
+	if len(opts.entrypoint) > 1 {
+		args = append(args, opts.entrypoint[1:]...)
+	}
+	return append(args, opts.command...)
+}
+
+// startDoctorBoot starts opts' container. The boot it returns names the
+// container even when the start failed: the caller removes it either way,
+// since a failed run can still leave a created container behind.
+func startDoctorBoot(ctx context.Context, docker doctorDocker, opts doctorBootOptions) (doctorBoot, *doctorCheck) {
+	name := opts.name
+	if name == "" {
+		name = doctorBootContainerName()
+	}
 	if doctorBootNoListener(opts.mode) {
 		doctorBootRealRunNote(opts.mode)
 	}
 	_, _ = fmt.Fprintf(osStderr, "Starting %s with %s (pulls the image if it is not local)…\n", opts.image, docker.bin)
 	runCtx, cancel := context.WithTimeout(ctx, doctorBootRunTimeout)
-	_, err = docker.run(runCtx, args...)
+	_, err := docker.runEnv(runCtx, opts.env, doctorBootRunArgs(name, opts)...)
 	cancel()
-	// A failed run can still leave a created container behind.
-	defer docker.remove(ctx, name)
+	b := doctorBoot{docker: docker, name: name, opts: opts, started: time.Now()}
 	if err != nil {
-		return []doctorCheck{{Name: "boot-start", Status: "error", Code: "boot_run_failed", Hint: "Could not start the image: " + err.Error(), Fix: "Check that Docker is running and the image can be pulled (`docker pull --platform linux/amd64 " + opts.image + "`)."}}
+		return b, &doctorCheck{Name: "boot-start", Status: "error", Code: "boot_run_failed", Hint: "Could not start the image: " + err.Error(), Fix: "Check that Docker is running and the image can be pulled (`docker pull --platform linux/amd64 " + opts.image + "`)."}
 	}
-	started := time.Now()
-	b := doctorBoot{docker: docker, name: name, opts: opts, started: started}
-	return b.check(ctx)
+	return b, nil
 }
 
 type doctorBoot struct {

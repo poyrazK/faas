@@ -165,6 +165,60 @@ registry: deploy such an image with `gregale deploy --local-image`. The size
 check uses the unpacked size Docker reports. A registry that has the image but
 answers with the wrong platform or a malformed manifest is reported as is.
 
+### Boot a Compose project locally
+
+In a directory with a Compose file, `--boot` checks the whole project with
+your local Docker (ADR-20261201213731):
+
+```sh
+gregale doctor --boot                          # every service Gregale would deploy
+gregale doctor --boot --env-file boot.env      # plus values for the boot only
+gregale deploy --local-images --boot           # the same check before anything is uploaded
+```
+
+It builds the `build:` services for linux/amd64, pulls the `image:` ones, and
+runs each service as Gregale would start it, with the checks above per
+service: it starts, listens on `0.0.0.0:$PORT`, answers its readiness probe or
+`/` (a worker must keep running and a job exit 0), passes its Compose or image
+HEALTHCHECK and stays up. Each service runs under its Compose memory limit,
+else `--ram` (`--size` for deploy), else the plan default. Every check names
+its service. A service Gregale builds from source, with no Dockerfile or
+image, is skipped with a "not checked locally" note.
+
+The project's datastores (Postgres, MySQL, Redis and the other images Gregale
+treats as datastores) run as throwaway containers from their Compose
+definitions, on a private network, with no volumes and no published ports.
+The boot waits for a datastore's healthcheck when it has one. Every
+container and the network are removed afterwards, also on failure or Ctrl-C.
+
+Each service gets:
+
+- its Compose environment (resolved by `docker compose config`, `env_file`
+  included), less `PORT` and the `GREGALE_` keys Gregale sets;
+- for a datastore it reaches only by the conventional key (`DATABASE_URL`
+  with `depends_on: [db]`), a URL to the local datastore built from the
+  datastore's own environment (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
+  `POSTGRES_DB`, the MySQL/MariaDB equivalents, or `redis://db:6379`);
+- `GREGALE_SERVICE_<NAME>_URL` and `_HOST` for each service it depends on;
+- `PORT`, the serving port (the first Compose `ports:` target, else the
+  image's exposed port, else 8080);
+- the values from `--env-file` (`--boot-env-file` for deploy), which win over
+  the Compose ones. Env values are passed to Docker through its environment,
+  never on its command line, and nothing in the file is uploaded.
+
+A service that booted with Compose values Gregale does not import (values
+without `x-gregale-env-import: true`, `env_file` values, secrets) gets a
+`boot-env` warning naming them, so a project that works only because of local
+values says so. Set them with `gregale env set --app APP KEY=VALUE`.
+
+The local boot differs from Gregale in a few ways. `GREGALE_SERVICE_<NAME>_URL`
+points at the service's own port (`http://api.svc.gregale:8080`) instead of
+Gregale's service proxy port 10081, and `_HTTPS_URL` is not set; an app that
+reads the injected variable works either way. Each service also answers as
+`<name>` and `<name>.svc.gregale` on the boot network. Managed datastore
+versions and extensions, scale-to-zero, snapshots and private HTTPS are not
+reproduced.
+
 Gregale preserves the OCI/Docker process model. Image metadata supplies the
 entrypoint, command, environment, working directory, user, health check, stop
 signal, and exposed ports. Deployment overrides can replace the start command,
