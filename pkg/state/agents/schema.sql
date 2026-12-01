@@ -469,6 +469,7 @@ CREATE TABLE sandbox_ports (
  port integer NOT NULL,
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
+ tcp_public_port integer,
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (

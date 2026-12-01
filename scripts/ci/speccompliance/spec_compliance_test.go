@@ -508,6 +508,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/pause":                             true, // ADR-20261122132055, dark behind FAAS_SANDBOX_PERSISTENT
 	"POST /v1/sandboxes/{id}/resume":                            true,
 	"POST /v1/sandboxes/{id}/fork":                              true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandbox-storage":                                   true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,
@@ -516,6 +517,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true, // ADR-20261027090013 amendment "file links"
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,

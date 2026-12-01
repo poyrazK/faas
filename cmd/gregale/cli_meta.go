@@ -5223,8 +5223,16 @@ var cliCommands = []cliCommand{
 		// ADR-20261122132055 step 10.
 		Name:    "sandbox-sessions",
 		DocSlug: "sandbox-sessions",
-		Short:   "List, pause, resume, fork and close sandbox sessions",
+		Short:   "Create, list, pause, resume, fork and close sandbox sessions",
 		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Queue sessions alike; --count above 1 is one batch, admitted whole or not at all", Flags: []cliFlag{
+				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
+				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
+				{Name: "template", Short: "start from this sandbox template's newest build", Value: "T"},
+				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
+				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -5243,6 +5251,12 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
+				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
+				Flags: []cliFlag{
+					{Name: "local-port", Short: "local port to listen on (default: the session port, or any free one)", Value: "N"},
+					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
+				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
 		},
 	},

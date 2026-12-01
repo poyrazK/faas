@@ -2805,7 +2805,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	tracing := receivers.TracingReleased(srv.tracingReleased)
 	spans := spansIngest{limiter: spansLimiter, tracing: tracing, sessions: sessions, agents: srv.agentRequestsForGateways(),
 		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, links: &srv.consumerSignup,
-		accountTools: &srv.consumerSignup}
+		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways()}
 	// ADR-958: one in-guest span ingester shared by both SpansWriter listeners.
 	// Its flush loop writes back through WriteSpansSummary so guest spans share
 	// that path's validation, rate cap and outcome metrics.
@@ -3693,4 +3693,7 @@ type spansIngest struct {
 	// accountTools answers the MCP account tools gateways add for OAuth
 	// consumers (ADR-20261125194510).
 	accountTools receivers.AccountTools
+	// sandboxResumer answers gateways' implicit sandbox resumes
+	// (ADR-20261122132055 §1).
+	sandboxResumer receivers.SandboxResumer
 }

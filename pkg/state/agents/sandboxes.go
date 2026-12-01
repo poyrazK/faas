@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -173,6 +174,45 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 	return s.Sandbox(ctx, a.AccountID, id)
 }
 
+// CreateSandboxes inserts n queued sessions alike in one transaction under
+// the account's lock: each insert counts the ones before it against the
+// queued and persistent caps, and one refusal admits none. The sessions are
+// read back in the same transaction, so a failed read admits none either:
+// an error never leaves sessions the caller has no IDs for.
+func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) ([]Sandbox, error) {
+	if n < 1 {
+		return nil, fmt.Errorf("create sandboxes: count %d", n)
+	}
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return nil, fmt.Errorf("encode labels: %w", err)
+	}
+	var out []Sandbox
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		ids := make([]string, 0, n)
+		for range n {
+			id, err := s.insertSandbox(ctx, tx, a, labels)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		out = make([]Sandbox, 0, n)
+		for _, id := range ids {
+			sb, err := s.sandboxIn(ctx, tx, a.AccountID, id)
+			if err != nil {
+				return err
+			}
+			out = append(out, sb)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
@@ -261,10 +301,15 @@ func (s *Store) checkTenant(ctx context.Context, tx pgx.Tx, accountID, tenantID 
 
 // Sandbox reads one session of the account.
 func (s *Store) Sandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
+	return s.sandboxIn(ctx, s.pool, accountID, id)
+}
+
+// sandboxIn reads a session through db, a transaction or the pool.
+func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id string) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
-	row, err := s.q.GetSandboxSession(ctx, s.pool, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
+	row, err := s.q.GetSandboxSession(ctx, db, sqlc.GetSandboxSessionParams{SessionID: id, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Sandbox{}, ErrNotFound
 	}
@@ -338,6 +383,12 @@ func (s *Store) CloseSandbox(ctx context.Context, accountID, id string) (Sandbox
 // persistent one, or a resume of one that is not paused.
 var ErrSandboxNotPausable = errors.New("sandbox session cannot be paused or resumed in its state")
 
+// ErrSandboxPlanNoPersistent is a resume on a plan without persistent
+// sessions (SandboxPersistentMax 0), as after a downgrade to Free: the
+// session stays paused with its capture until the account upgrades or its
+// paused retention ends.
+var ErrSandboxPlanNoPersistent = errors.New("the account's plan has no persistent sandbox sessions")
+
 // PauseSandbox asks agentd to pause a running persistent session
 // (ADR-20261122132055 §1). A session already pausing or paused is answered
 // as it is.
@@ -373,6 +424,13 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		switch sb.State {
 		case SandboxResuming, SandboxReady, SandboxFrozen, SandboxQueued, SandboxStarting:
 			return sb, nil
+		}
+		load, loadErr := s.q.AccountAgentLoad(ctx, s.pool, accountID)
+		if loadErr != nil {
+			return sb, fmt.Errorf("read the account's plan: %w", loadErr)
+		}
+		if plan := api.Plan(load.Plan); !plan.Valid() || api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
+			return sb, ErrSandboxPlanNoPersistent
 		}
 		n, err = s.q.RequestSandboxSessionResume(ctx, s.pool, sqlc.RequestSandboxSessionResumeParams{SessionID: id, AccountID: accountID})
 	}
