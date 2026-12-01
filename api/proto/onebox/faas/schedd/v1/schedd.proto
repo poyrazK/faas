@@ -659,6 +659,11 @@ message WakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 9;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 10;
 }
 
 // AdmitInstanceRequest mirrors WakeRequest for the schedule scale-out
@@ -764,6 +769,11 @@ message AdmitInstanceResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 11;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 12;
 }
 
 // Touch is one instance's most-recent request time.
@@ -1247,6 +1257,9 @@ message InstanceTelemetry {
   // Billing review R8-2: vmmd's InstanceStats.internal_tx_bytes, the
   // cumulative part of net_tx_bytes the guest sent to internal destinations.
   google.protobuf.Int64Value internal_tx_bytes = 26;
+  // vmmd's InstanceStats.open_inbound_conns: the open flows a peer opened
+  // toward the instance. Absent on older nodes; zero is a real value.
+  google.protobuf.Int64Value open_inbound_conns = 27;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -1325,6 +1338,11 @@ message EnsureWakeResponse {
   // gateway files the wake as an app fault, not platform wake latency.
   // Older schedd never sets it.
   bool startup_oom = 10;
+  // snapshot_grace: the wake cold-booted within api.PlatformWakeSnapshotGrace
+  // of the first cold boot since its deployment's snapshot on that node
+  // stopped being usable, while the platform makes the snapshot again, so the
+  // gateway keeps it out of the platform wake SLO. Older schedd never sets it.
+  bool snapshot_grace = 11;
 }
 
 message FrameworkReadyReport { string instance_id = 1; }

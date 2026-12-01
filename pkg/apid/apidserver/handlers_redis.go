@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -79,7 +80,25 @@ func (s *server) getRedisCache(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		response.BoundApps = bound
 	}
+	response.Usage = s.redisCacheUsage(r.Context(), app.ID)
 	writeJSON(w, http.StatusOK, response)
+}
+
+// redisCacheUsage is the cache's latest usage sample, or nil when there is
+// none yet or the store keeps none.
+func (s *server) redisCacheUsage(ctx context.Context, appID string) *api.RedisCacheUsage {
+	stats, ok := s.store.(state.ManagedValkeyStatsStore)
+	if !ok {
+		return nil
+	}
+	sample, err := stats.LatestManagedValkeyCacheSample(ctx, appID)
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(ctx, "apid: read managed cache usage", "cache_app_id", appID, "err", err)
+		}
+		return nil
+	}
+	return rediscache.Usage(sample)
 }
 
 // loadRedisCache resolves {name} to the caller's cache app.

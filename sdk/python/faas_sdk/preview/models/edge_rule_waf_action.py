@@ -38,6 +38,11 @@ class EdgeRuleWAFAction:
     inspect_body_bytes: int | Unset = 8192
     """Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values
     use more of the app's inspection budget."""
+    graphql_paths: list[str] | Unset = UNSET
+    """Exact decoded request paths served by a GraphQL endpoint, besides /graphql and /api/graphql. On these paths
+    checks score a GraphQL request's values (string literals in the query, and variables) instead of its query text,
+    which the Core Rule Set reads as SQL. Query text that is not valid GraphQL, and a body that is not well-formed
+    GraphQL-over-HTTP JSON, are still scored as sent. Trailing slashes are ignored."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +60,10 @@ class EdgeRuleWAFAction:
 
         inspect_body_bytes = self.inspect_body_bytes
 
+        graphql_paths: list[str] | Unset = UNSET
+        if not isinstance(self.graphql_paths, Unset):
+            graphql_paths = self.graphql_paths
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -68,6 +77,8 @@ class EdgeRuleWAFAction:
             field_dict["exclude_rule_ids"] = exclude_rule_ids
         if inspect_body_bytes is not UNSET:
             field_dict["inspect_body_bytes"] = inspect_body_bytes
+        if graphql_paths is not UNSET:
+            field_dict["graphql_paths"] = graphql_paths
 
         return field_dict
 
@@ -89,12 +100,15 @@ class EdgeRuleWAFAction:
 
         inspect_body_bytes = d.pop("inspect_body_bytes", UNSET)
 
+        graphql_paths = cast(list[str], d.pop("graphql_paths", UNSET))
+
         edge_rule_waf_action = cls(
             mode=mode,
             paranoia_level=paranoia_level,
             anomaly_threshold=anomaly_threshold,
             exclude_rule_ids=exclude_rule_ids,
             inspect_body_bytes=inspect_body_bytes,
+            graphql_paths=graphql_paths,
         )
 
         edge_rule_waf_action.additional_properties = d

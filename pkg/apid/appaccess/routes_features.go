@@ -463,6 +463,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// health
 	"GET /v1/apps/{slug}/health":         authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/health/history": authz.OrgActionReadAppLogs,
+	// image-base
+	"GET /v1/apps/{slug}/image-base": authz.OrgActionDeployApp,
 	// image-published
 	"POST /v1/apps/{slug}/image-published": authz.OrgActionConfigureApp,
 	// inbound-webhooks

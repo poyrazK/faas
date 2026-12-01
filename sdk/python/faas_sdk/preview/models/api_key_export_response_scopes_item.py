@@ -2,6 +2,7 @@ from typing import Literal
 
 APIKeyExportResponseScopesItem = Literal[
     "admin",
+    "apps:invoke",
     "apps:read",
     "data:read",
     "delayed_tasks:read",
@@ -33,6 +34,7 @@ APIKeyExportResponseScopesItem = Literal[
 
 API_KEY_EXPORT_RESPONSE_SCOPES_ITEM_VALUES: set[APIKeyExportResponseScopesItem] = {
     "admin",
+    "apps:invoke",
     "apps:read",
     "data:read",
     "delayed_tasks:read",

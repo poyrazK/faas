@@ -37,6 +37,20 @@ const (
 	CapabilityGrantsPerKindMax                 = capgrant.MaxGrantsPerKind
 )
 
+// EnvExecOpensPerHour bounds `gregale env exec` opens per person per rolling
+// hour on every plan (ADR-20261128195037 §3); secretd counts its own audit
+// rows.
+const EnvExecOpensPerHour = 30
+
+// Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
+// removed value is kept at most SecretVersionRetentionDays, and at most
+// SecretVersionsPerKey per key. The app_secrets version trigger and the
+// retained-versions query carry the same numbers; pkg/state tests pin them.
+const (
+	SecretVersionRetentionDays = 30
+	SecretVersionsPerKey       = 10
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
@@ -1417,12 +1431,16 @@ const ManagedPostgresSuspendTimeoutDocsURL = "https://gregale.dev/docs/postgres#
 // lists. ManagedPostgresAwakeNoticeHoursPerDay is the 7-day average awake
 // time at which the weekly notice names the cause, when one cause holds at
 // least ManagedPostgresAwakeNoticeCauseSharePercent of the starts.
+// ManagedPostgresAwakeNoticeSettle is how long after a week ends its notices
+// wait, so the idle-tail reads (which lag the windows) have recorded its last
+// starts and suspends.
 const (
 	ManagedPostgresActivityRetention            = 30 * 24 * time.Hour
 	ManagedPostgresActivityDefaultPeriod        = 24 * time.Hour
 	ManagedPostgresActivityMaxStarts            = 200
 	ManagedPostgresAwakeNoticeHoursPerDay       = 6
 	ManagedPostgresAwakeNoticeCauseSharePercent = 50
+	ManagedPostgresAwakeNoticeSettle            = 12 * time.Hour
 )
 
 // ManagedPostgresActivityDocsURL documents `postgres activity`.
@@ -2158,6 +2176,14 @@ const (
 	MCPContractReasonMax               = 512
 	MCPContractChecksMax               = 20
 	MCPContractChangelogMax            = 20
+	// Behavior checks (ADR-20261129075023): a listing carries at most
+	// MCPBehaviorChecksMax example calls in at most
+	// MCPBehaviorChecksMaxBytes of JSON; the deploy gate runs them within
+	// MCPBehaviorChecksBudget, at most MCPBehaviorCaseTimeout each.
+	MCPBehaviorChecksMax      = 20
+	MCPBehaviorChecksMaxBytes = 64 << 10
+	MCPBehaviorChecksBudget   = 60 * time.Second
+	MCPBehaviorCaseTimeout    = 15 * time.Second
 	// Tool safety scan (ADR-20261128135329): a scan keeps at most
 	// MCPToolScanFindingsMax findings, each quoting at most
 	// MCPToolScanExcerptMaxRunes of the text it matched. A description or
@@ -5064,6 +5090,13 @@ const (
 	// queued recapture gets (after 1, 5 and 15 minutes) before it is
 	// dropped; the app's next park queues it again.
 	SnapshotCleanRecaptureMaxAttempts = 3
+	// PlatformWakeSnapshotGrace is how long after the first cold boot since a
+	// deployment's snapshot on a node stopped being usable (a release, a
+	// failed restore, an eviction, a park that queued a clean recapture) its
+	// wakes stay out of the platform wake SLO, while the platform makes the
+	// snapshot again: a clean recapture usually lands within a minute. A
+	// cold boot after it counts, so a snapshot that never comes back shows.
+	PlatformWakeSnapshotGrace = time.Minute
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off
@@ -10586,6 +10619,10 @@ const (
 	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
 	// W1's 2 ms. Stock Coraza managed 6.
 	EdgeWAFMaxInlineBodyFields = 12
+	// MaxEdgeWAFGraphQLPaths bounds a kind=waf rule's graphql_paths, and
+	// MaxEdgeWAFGraphQLPathBytes each entry (ADR-831 amendment 26).
+	MaxEdgeWAFGraphQLPaths     = 8
+	MaxEdgeWAFGraphQLPathBytes = 256
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
@@ -12367,6 +12404,12 @@ var (
 	SandboxBrowserUploadPathsMax  = 10
 	SandboxBrowserValueMaxChars   = 256
 	SandboxBrowserTabsMax         = 10
+	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
+	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
+	// actions a page unless limit asks for up to SandboxActionListMax.
+	SandboxActionWaitMaxSec  = 30
+	SandboxActionListDefault = 50
+	SandboxActionListMax     = 200
 	// ADR-20261128180713 §1: a browser session's live view admits at most
 	// SandboxLiveViewersMax viewers at once and streams at most
 	// SandboxLiveViewFPS frames a second; a holder who disconnects keeps
@@ -18081,6 +18124,35 @@ const (
 	// MemoryRightSizeStepMB rounds app health's suggested ram_mb for an app
 	// under memory pressure (ADR-20261102124306 step 3).
 	MemoryRightSizeStepMB = 64
+	// Down-sizing advice (ADR-20261107122928 amendment 8). An app whose
+	// guests' memory peak over the last MemoryDownsizeWindowHours, measured
+	// for at least MemoryDownsizeMinCoverageHours, fits in a smaller ram_mb
+	// with MemoryDownsizeHeadroomPercent of that peak gets a suggestion:
+	// the guest kernel's share plus the headroom, rounded up to
+	// MemoryRightSizeStepMB, never below MemoryDownsizeFloorMB (the peak is
+	// mostly measured on snapshot restores and never sees a cold boot, which
+	// must always work, ADR-005; small guests
+	// have OOM-killed on cold boot) and only when it saves at least
+	// MemoryDownsizeMinSavingMB. MemoryDownsizeMaxRows bounds the minutes
+	// read per app; newest first, so a busier app is judged on fewer days.
+	MemoryDownsizeWindowHours      = 7 * 24
+	MemoryDownsizeMinCoverageHours = 24
+	MemoryDownsizeHeadroomPercent  = 200
+	MemoryDownsizeFloorMB          = 256
+	MemoryDownsizeMinSavingMB      = 64
+	MemoryDownsizeMaxRows          = 20000
+	// A guest limit further below ram_mb than the larger of
+	// MemoryDownsizeKernelMaxMB and MemoryDownsizeKernelMaxPercent of it was
+	// measured at another size, and gives no advice.
+	MemoryDownsizeKernelMaxMB      = 64
+	MemoryDownsizeKernelMaxPercent = 12
+	// Awake share (ADR-20261107122928 amendment 9): app health and debug
+	// status report how much of the last AwakeShareWindowHours an app had an
+	// instance awake, from the same resource minutes, once the minutes reach
+	// back past the window. At AwakeShareNeverSleepsPercent or more, app
+	// health names what kept it awake.
+	AwakeShareWindowHours        = 24
+	AwakeShareNeverSleepsPercent = 90
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost

@@ -2538,12 +2538,13 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 
 const insertSandboxAPIAction = `-- name: InsertSandboxAPIAction :one
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
-SELECT sb.id, sb.account_id,
-  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sb.id), 0) + 1,
+SELECT sb.id, sb.account_id, n.next_seq,
   $1::text, $2::jsonb, $3::text
  FROM sandbox_sessions sb
+ CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $4::text::uuid AND sb.account_id = $5::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
+ AND n.next_seq <= $6::integer
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq
 `
@@ -2554,6 +2555,7 @@ type InsertSandboxAPIActionParams struct {
 	IdempotencyKey string
 	SessionID      string
 	AccountID      string
+	MaxActions     int32
 }
 
 type InsertSandboxAPIActionRow struct {
@@ -2562,8 +2564,11 @@ type InsertSandboxAPIActionRow struct {
 }
 
 // ADR-20261128180713 §3: the HTTP API records an action as the session's
-// next, once per Idempotency-Key, while the session is live. A session
-// that ended inserts nothing (no row, like a repeat).
+// next, once per Idempotency-Key, while the session is live and has fewer
+// than max_actions. Seqs run 1..n, so the next seq past max_actions is
+// the cap, checked in the same statement that takes the seq: two actions
+// racing for the last one cannot both pass. A session that ended or is
+// full inserts nothing (no row, like a repeat).
 func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg InsertSandboxAPIActionParams) (InsertSandboxAPIActionRow, error) {
 	row := db.QueryRow(ctx, insertSandboxAPIAction,
 		arg.Kind,
@@ -2571,6 +2576,7 @@ func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg Inser
 		arg.IdempotencyKey,
 		arg.SessionID,
 		arg.AccountID,
+		arg.MaxActions,
 	)
 	var i InsertSandboxAPIActionRow
 	err := row.Scan(&i.ID, &i.Seq)
@@ -5935,7 +5941,7 @@ func (q *Queries) SandboxActionByCall(ctx context.Context, db DBTX, arg SandboxA
 }
 
 const sandboxActionByIdempotencyKey = `-- name: SandboxActionByIdempotencyKey :one
-SELECT id::text AS id, seq, kind FROM sandbox_actions
+SELECT id::text AS id, seq, kind, args FROM sandbox_actions
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  AND idempotency_key = $3::text
 `
@@ -5950,12 +5956,18 @@ type SandboxActionByIdempotencyKeyRow struct {
 	ID   string
 	Seq  int32
 	Kind string
+	Args []byte
 }
 
 func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, arg SandboxActionByIdempotencyKeyParams) (SandboxActionByIdempotencyKeyRow, error) {
 	row := db.QueryRow(ctx, sandboxActionByIdempotencyKey, arg.SessionID, arg.AccountID, arg.IdempotencyKey)
 	var i SandboxActionByIdempotencyKeyRow
-	err := row.Scan(&i.ID, &i.Seq, &i.Kind)
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Kind,
+		&i.Args,
+	)
 	return i, err
 }
 

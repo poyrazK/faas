@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.mcp_listing_tool import MCPListingTool
+    from ..models.put_mcp_listing_request_behavior_checks import PutMCPListingRequestBehaviorChecks
     from ..models.put_mcp_listing_request_contract import PutMCPListingRequestContract
 
 
@@ -43,6 +44,15 @@ class PutMCPListingRequest:
     scan_review_reason: str | Unset = UNSET
     """Publish despite high-severity tool safety scan findings: the seller's audited reason the flagged text is
     safe. Without it such findings refuse the publish (422 mcp_tool_scan_blocked)."""
+    behavior_checks: PutMCPListingRequestBehaviorChecks | Unset = UNSET
+    """Example calls with expected results, in the gregale-mcp.tests.json format (version 1, at most 20 cases,
+    65,536 bytes), that every production deploy must pass; a deploy that fails one is refused with
+    mcp_behavior_failed unless a behavior override admits it. Cases are tool, resource or prompt calls (no auth
+    cases). Tool cases may call only tools whose annotations declare readOnlyHint: true. Results match as a JSON
+    subset unless a case sets match: exact. Needs a contract. Without it (or with null) a republish keeps the stored
+    checks, unless drop_behavior_checks is set."""
+    drop_behavior_checks: bool | Unset = UNSET
+    """Remove the listing's behavior checks. Exclusive with behavior_checks."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +81,12 @@ class PutMCPListingRequest:
 
         scan_review_reason = self.scan_review_reason
 
+        behavior_checks: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.behavior_checks, Unset):
+            behavior_checks = self.behavior_checks.to_dict()
+
+        drop_behavior_checks = self.drop_behavior_checks
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -94,12 +110,17 @@ class PutMCPListingRequest:
             field_dict["probe_secret"] = probe_secret
         if scan_review_reason is not UNSET:
             field_dict["scan_review_reason"] = scan_review_reason
+        if behavior_checks is not UNSET:
+            field_dict["behavior_checks"] = behavior_checks
+        if drop_behavior_checks is not UNSET:
+            field_dict["drop_behavior_checks"] = drop_behavior_checks
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.mcp_listing_tool import MCPListingTool
+        from ..models.put_mcp_listing_request_behavior_checks import PutMCPListingRequestBehaviorChecks
         from ..models.put_mcp_listing_request_contract import PutMCPListingRequestContract
 
         d = dict(src_dict)
@@ -133,6 +154,15 @@ class PutMCPListingRequest:
 
         scan_review_reason = d.pop("scan_review_reason", UNSET)
 
+        _behavior_checks = d.pop("behavior_checks", UNSET)
+        behavior_checks: PutMCPListingRequestBehaviorChecks | Unset
+        if isinstance(_behavior_checks, Unset):
+            behavior_checks = UNSET
+        else:
+            behavior_checks = PutMCPListingRequestBehaviorChecks.from_dict(_behavior_checks)
+
+        drop_behavior_checks = d.pop("drop_behavior_checks", UNSET)
+
         put_mcp_listing_request = cls(
             title=title,
             endpoint=endpoint,
@@ -144,6 +174,8 @@ class PutMCPListingRequest:
             drop_contract=drop_contract,
             probe_secret=probe_secret,
             scan_review_reason=scan_review_reason,
+            behavior_checks=behavior_checks,
+            drop_behavior_checks=drop_behavior_checks,
         )
 
         put_mcp_listing_request.additional_properties = d

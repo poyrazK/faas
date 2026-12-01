@@ -201,6 +201,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
+	{"env exec", "env exec"},
+	{"environment env list", "projects environments env list"},
+	{"environment env set", "projects environments env set"},
+	{"environment env push", "projects environments env push"},
+	{"environment env unset", "projects environments env unset"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -732,6 +737,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres resize status", "postgres resize-status"},
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
+	// A saved route regression is read with get.
+	{"api route regression get", "routes monitor regression"},
 	// #8278's diagnosis and restore drill commands: drills are a group, an
 	// incident report is read with get, and a preflight is `check`.
 	{"postgres drill run", "postgres restore-drill-run"},

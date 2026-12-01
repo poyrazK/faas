@@ -293,14 +293,14 @@ func cmdStatus(args []string) int {
 func cmdEnv(args []string) int {
 	if len(args) == 0 || args[0] == "clone-status" && !fullEnvironmentCloneCLI() ||
 		args[0] == "resume-automation" && !fullEnvironmentCloneCLI() && !environmentBranchCLI() {
-		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback>"
+		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback|exec>"
 		switch {
 		case fullEnvironmentCloneCLI():
-			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback|exec>"
 		case environmentBranchCLI():
 			// Branches copy their parent's automation paused too
 			// (ADR-20261031193635 amendment 2026-11-17).
-			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback>"
+			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback|exec>"
 		}
 		PrintUsage(osStderr, usage, "env")
 		return 1
@@ -310,6 +310,8 @@ func cmdEnv(args []string) int {
 		return envHistory(args[1:])
 	case "rollback":
 		return envRollback(args[1:])
+	case "exec":
+		return envExec(args[1:])
 	case "create":
 		return envCreate(args[1:])
 	case "clone-status":
@@ -353,11 +355,13 @@ func envAssignmentKeys(data []byte) map[string]struct{} {
 }
 
 type envPushReceipt struct {
-	AppSlug                  string           `json:"app_slug"`
-	Scope                    string           `json:"scope"`
-	Result                   string           `json:"result"`
-	UpdatedKeys              []string         `json:"updated_keys"`
-	UpdatedKeyCount          int              `json:"updated_key_count"`
+	AppSlug         string   `json:"app_slug"`
+	Scope           string   `json:"scope"`
+	Result          string   `json:"result"`
+	UpdatedKeys     []string `json:"updated_keys"`
+	UpdatedKeyCount int      `json:"updated_key_count"`
+	// Plain reports `env push --plain`: the keys were written readable.
+	Plain                    bool             `json:"plain,omitempty"`
 	ApplyMode                string           `json:"apply_mode"`
 	RestartRequested         bool             `json:"restart_requested"`
 	WakeID                   string           `json:"wake_id,omitempty"`
@@ -400,6 +404,7 @@ func envPush(args []string) int {
 	// --secret-scan=off for local-dev sandbox keys (e.g. sk_test_…).
 	secretScan := fs.String("secret-scan", "on", "scan pairs for known credential patterns before pushing (on|off|strict|source-tree; default on)")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for these changes (ADR-1451)")
+	plain := fs.Bool("plain", false, "store the pairs as readable, non-secret variables; refuses values that look like credentials")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -414,6 +419,9 @@ func envPush(args []string) int {
 	})
 	if *timeout <= 0 || (timeoutSpecified && !*waitForAck) {
 		return printErr("Invalid env wait options", errors.New("--timeout must be positive and requires --wait-for-ack when supplied"))
+	}
+	if *plain && *waitForAck {
+		return printErr("Invalid --plain", errors.New("--wait-for-ack waits for sealed secret delivery; plain variables apply on the next cold wake or with --restart"))
 	}
 	secretScanMode, secretScanErr := parseSecretScanFlag(*secretScan)
 	if secretScanErr != nil {
@@ -519,6 +527,17 @@ func envPush(args []string) int {
 			return printErr("Invalid secret key", fmt.Errorf("pair %d (%s): %s; nothing was written", i+1, p.k, problem.Detail))
 		}
 	}
+	// ADR-20261128195037 §1.4: a plain value is readable, so --plain refuses
+	// the whole push when any value looks like a credential.
+	if *plain && secretScanMode.isScanEnabled() {
+		values := make([][2]string, len(pairs))
+		for i, p := range pairs {
+			values[i] = [2]string{p.k, p.v}
+		}
+		if err := refusePlainCredentials(values); err != nil {
+			return printErr("Refusing to store a credential as plain", fmt.Errorf("%w; nothing was written", err))
+		}
+	}
 	if *dryRun {
 		previewPairs := make([]secretsPair, len(pairs))
 		for i, p := range pairs {
@@ -536,7 +555,7 @@ func envPush(args []string) int {
 	// and a stderr warning to be rendered. The origin string is the
 	// input path or "<stdin>" so the warning says `File: <stdin>` for
 	// pipe input (matches how envPush surfaces other parse errors).
-	if secretScanMode.isScanEnabled() {
+	if secretScanMode.isScanEnabled() && !*plain {
 		origin := envPushOrigin(*in, *fromStdin)
 		scanPairs := make([]secretscan.Pair, len(pairs))
 		for i, p := range pairs {
@@ -619,10 +638,16 @@ func envPush(args []string) int {
 	printMutationTarget(*app, *scope, appSource, scopeSource)
 	receipt := envPushReceipt{
 		AppSlug: *app, Scope: scopeOrDefault(*scope), Result: "applied",
-		UpdatedKeys: []string{}, ApplyMode: "next_cold_wake",
+		UpdatedKeys: []string{}, ApplyMode: "next_cold_wake", Plain: *plain,
+	}
+	write := client.SetSecretWithScope
+	if *plain {
+		write = func(ctx context.Context, app, key, value, scope string) error {
+			return client.PutAppEnvInScope(ctx, app, scope, key, value)
+		}
 	}
 	for _, p := range pairs {
-		if err := client.SetSecretWithScope(context.Background(), *app, p.k, p.v, *scope); err != nil {
+		if err := write(context.Background(), *app, p.k, p.v, *scope); err != nil {
 			receipt.Result, receipt.FailedKey = "partial", p.k
 			return envPushFailure(receipt, "Set "+p.k+" failed", err)
 		}

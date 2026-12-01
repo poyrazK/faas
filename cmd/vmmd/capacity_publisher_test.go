@@ -80,6 +80,7 @@ func TestBuildCapacityReport_BatchesLocalTelemetry(t *testing.T) {
 				InflightRequests:  3,
 				RequestCountTotal: wrapperspb.Int64(123),
 				OpenConns:         5,
+				OpenInboundConns:  wrapperspb.Int64(2),
 				DiskUsedBytes:     wrapperspb.Int64(80),
 				DiskCapacityBytes: wrapperspb.Int64(100),
 
@@ -109,7 +110,7 @@ func TestBuildCapacityReport_BatchesLocalTelemetry(t *testing.T) {
 		t.Fatalf("telemetry rows = %d, want 1", len(got.GetInstances()))
 	}
 	row := got.GetInstances()[0]
-	if row.GetInstanceId() != "vm-1" || row.GetInflightRequests() != 3 || row.GetOpenConns() != 5 || row.GetRequestCountTotal() == nil || row.GetRequestCountTotal().GetValue() != 123 || row.GetCpuPct().GetValue() != 12.5 || row.GetDiskUsedBytes().GetValue() != 80 || row.GetDiskCapacityBytes().GetValue() != 100 {
+	if row.GetInstanceId() != "vm-1" || row.GetInflightRequests() != 3 || row.GetOpenConns() != 5 || row.GetOpenInboundConns().GetValue() != 2 || row.GetRequestCountTotal() == nil || row.GetRequestCountTotal().GetValue() != 123 || row.GetCpuPct().GetValue() != 12.5 || row.GetDiskUsedBytes().GetValue() != 80 || row.GetDiskCapacityBytes().GetValue() != 100 {
 		t.Fatalf("telemetry row = %+v, want vm-1 cpu=12.5 inflight=3 open_conns=5", row)
 	}
 	if len(row.GetFlowSummaries()) != 1 || row.GetFlowSummaries()[0].GetRemoteIp() != "203.0.113.10" || row.GetFlowSummaries()[0].GetCount() != 2 {

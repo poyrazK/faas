@@ -618,6 +618,7 @@ type MemStore struct {
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
+	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
 	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
@@ -1531,6 +1532,10 @@ type MemStore struct {
 	// secrets is keyed by (app_id, key) per the schema's PRIMARY KEY.
 	// Value carries account_id for the ownership check on delete.
 	secrets map[secretKey]AppSecret
+	// secretVersions mirrors app_secret_versions (ADR-20261128195037 §2),
+	// newest first per key.
+	secretVersions   map[secretKey][]SecretVersion
+	secretVersionSeq int64
 	// sidecarSecretReloadSignals mirrors the image-derived opt-in table,
 	// keyed by deployment ID + NUL + workload name.
 	sidecarSecretReloadSignals map[string]string
@@ -4638,6 +4643,12 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		}
 		if app, ok := m.apps[key.AppID]; ok && app.ProjectID == projectID {
 			m.deleteRuntimeAppSecretLocked(key)
+		}
+	}
+	// Teardown takes retained sealed values too (ADR-20261128195037 §2.5).
+	for key := range m.secretVersions {
+		if app, ok := m.apps[key.AppID]; ok && key.Scope == slug && app.ProjectID == projectID {
+			delete(m.secretVersions, key)
 		}
 	}
 	for domain, customDomain := range m.domains {
@@ -23550,6 +23561,9 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
+	if secretUpdateIsVersion(existing, ciphertext, existing.Kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.SecretVersion++
 	existing.DeliveryVersion++
@@ -23601,6 +23615,9 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23671,6 +23688,9 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, valueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23943,6 +23963,7 @@ func (m *MemStore) deleteAppSecretInScopeWithRevocationLocked(ctx context.Contex
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, true, revocation.CreatedAt); err != nil {
 		return AppSecretRevocation{}, err
 	}
+	m.recordSecretVersionLocked(row, "delete")
 	m.deleteRuntimeAppSecretLocked(k)
 	m.secretRevocations[revocation.ID] = cloneAppSecretRevocation(revocation)
 	return revocation, nil
@@ -30195,10 +30216,7 @@ func (m *MemStore) ListExpiredInvocationsForReaper(_ context.Context, now time.T
 		}
 		// Terminal rows only, matching PgStore: a past horizon on a live
 		// row must never delete pending or dispatching work.
-		if inv.ResultRetentionUntil == nil || !invocationTerminalStates[inv.State] {
-			continue
-		}
-		if inv.ResultRetentionUntil.After(now) {
+		if !invocationRetentionDue(inv, now) {
 			continue
 		}
 		ids = append(ids, id)
