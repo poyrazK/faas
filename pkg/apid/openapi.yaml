@@ -50671,6 +50671,8 @@ paths:
       responses:
         '200':
           description: The edge rule.
+          headers:
+            ETag: { $ref: '#/components/headers/EdgeRuleSetETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EdgeRuleResponse' }

@@ -118,3 +118,63 @@ func TestEdgeRuleUpdateWAFRefusesOtherKind(t *testing.T) {
 		t.Fatalf("update of a throttle rule with --kind waf: exit %d, patched %v; want a refusal before the PATCH", code, patched.Load())
 	}
 }
+
+// The merge PATCH carries If-Match with the ETag the rule was read with.
+// When the rules changed in between (a dashboard Exclude), the CLI re-reads
+// the rule and merges again, keeping that change.
+func TestEdgeRuleUpdateWAFRetriesOnConcurrentChange(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		gets     int
+		ifMatch  []string
+		lastSent json.RawMessage
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			gets++
+			if gets == 1 {
+				w.Header().Set("ETag", `"v1"`)
+				_, _ = w.Write([]byte(`{"id":"rule-1","kind":"waf","action":{"mode":"observe","paranoia_level":1}}`))
+				return
+			}
+			// An Exclude landed between the first read and the PATCH.
+			w.Header().Set("ETag", `"v2"`)
+			_, _ = w.Write([]byte(`{"id":"rule-1","kind":"waf","action":{"mode":"observe","paranoia_level":1,"exclude_rule_ids":[942100]}}`))
+		case http.MethodPatch:
+			ifMatch = append(ifMatch, r.Header.Get("If-Match"))
+			body, _ := io.ReadAll(r.Body)
+			var req struct {
+				Action json.RawMessage `json:"action"`
+			}
+			_ = json.Unmarshal(body, &req)
+			lastSent = req.Action
+			if r.Header.Get("If-Match") != `"v2"` {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"type":"about:blank","title":"Edge rules changed","status":412,"code":"edge_rules_version_mismatch"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"rule-1","kind":"waf"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"edge", "rule", "update", "rule-1", "--kind", "waf", "--waf-mode", "block"}); code != 0 {
+		t.Fatalf("update exit = %d: %s", code, stderr())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{`"v1"`, `"v2"`}; strings.Join(ifMatch, " ") != strings.Join(want, " ") {
+		t.Errorf("If-Match sent = %q, want %q", ifMatch, want)
+	}
+	if !strings.Contains(string(lastSent), `"exclude_rule_ids":[942100]`) || !strings.Contains(string(lastSent), `"mode":"block"`) {
+		t.Errorf("final action = %s, want mode block with the concurrent exclusion kept", lastSent)
+	}
+}
