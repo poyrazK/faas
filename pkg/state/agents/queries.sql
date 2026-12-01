@@ -1467,7 +1467,7 @@ SELECT id::text AS id, seq, kind, args FROM sandbox_actions
 -- ADR-20261128180713 §3: a session's actions, newest first, for GET
 -- /v1/sandboxes/{id}/actions.
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
  FROM sandbox_actions a
  WHERE a.session_id = sqlc.arg(session_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
  AND a.seq < sqlc.arg(before_seq)::integer

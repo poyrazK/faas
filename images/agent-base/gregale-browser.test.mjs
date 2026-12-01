@@ -352,9 +352,11 @@ test('segments close on age, carry the events, and are taken and acknowledged', 
   assert.throws(() => rec.recordingAck(['x1'], area), /segment numbers/);
 });
 
-test('an action carries its seq to the timeline', () => {
-  assert.equal(rec.actArgs(['snapshot', '--seq', '7']).seq, 7);
+test('an action carries its ID to the timeline', () => {
+  const id = '6f1c1c0e-1111-4222-8333-944444444444';
+  assert.equal(rec.actArgs(['snapshot', '--action-id', id]).actionId, id);
+  assert.throws(() => rec.actArgs(['snapshot', '--action-id', '7']), /must be a UUID/);
   const area = mkdtempSync(join(tmpdir(), 'rec-'));
-  rec.recordEvent('action', { seq: 1 }, area, 0);
+  rec.recordEvent('action', { action_id: id }, area, 0);
   assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
 });

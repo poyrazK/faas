@@ -519,6 +519,14 @@ export function actArgs(argv) {
       out.direction = raw;
       continue;
     }
+    if (flag === '--action-id') {
+      // The action's ID, for the session recording's timeline only.
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
+        throw new Error('gregale-browser act: --action-id must be a UUID');
+      }
+      out.actionId = raw;
+      continue;
+    }
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 1) {
       throw new Error(`gregale-browser act: ${flag} needs a positive integer`);
@@ -533,9 +541,6 @@ export function actArgs(argv) {
       out.ms = value;
     } else if (flag === '--tab') {
       out.tab = value;
-    } else if (flag === '--seq') {
-      // The action's number, for the session recording's timeline only.
-      out.seq = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
@@ -1599,10 +1604,10 @@ async function actMain(argv) {
   let timer;
   let code = 0;
   let began = false;
-  let seq;
+  let actionId;
   try {
     const args = actArgs(argv);
-    seq = args.seq;
+    actionId = args.actionId;
     if (!(await waitFor(CDP_PORT, 2))) {
       throw new Error('the session browser is not running');
     }
@@ -1613,7 +1618,7 @@ async function actMain(argv) {
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
     });
-    recordEvent('action', { seq: args.seq, kind: args.kind });
+    recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
     const page = await Promise.race([actOn(CDP_PORT, args), late]);
     process.stdout.write(JSON.stringify(page) + '\n');
@@ -1624,7 +1629,7 @@ async function actMain(argv) {
     clearTimeout(timer);
   }
   if (began) {
-    recordEvent('action_end', { seq: seq, exit_code: code });
+    recordEvent('action_end', { action_id: actionId, exit_code: code });
   }
   process.exit(code);
 }

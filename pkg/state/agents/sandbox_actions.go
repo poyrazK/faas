@@ -250,6 +250,9 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID strin
 // SandboxActionSummary is one action as GET /v1/sandboxes/{id}/actions
 // lists it.
 type SandboxActionSummary struct {
+	// ID is the action's ID, which a recording's timeline names
+	// (ADR-20261201081510 §5).
+	ID              string
 	Seq             int
 	Kind            string
 	Args            SandboxActionArgs
@@ -276,7 +279,7 @@ func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID str
 	}
 	out := make([]SandboxActionSummary, 0, len(rows))
 	for _, row := range rows {
-		a := SandboxActionSummary{Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
+		a := SandboxActionSummary{ID: row.ID, Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
 			ScreenshotBytes: row.ScreenshotBytes}
 		if err := json.Unmarshal(row.Args, &a.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %d: %w", row.Seq, err)

@@ -3720,7 +3720,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq < $3::integer
@@ -3743,6 +3743,7 @@ type ListSandboxActionsRow struct {
 	CreatedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
 	ScreenshotBytes int64
+	ID              string
 }
 
 // ADR-20261128180713 §3: a session's actions, newest first, for GET
@@ -3770,6 +3771,7 @@ func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandb
 			&i.CreatedAt,
 			&i.FinishedAt,
 			&i.ScreenshotBytes,
+			&i.ID,
 		); err != nil {
 			return nil, err
 		}
