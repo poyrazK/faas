@@ -29698,6 +29698,105 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
+  /v1/apps/{slug}/routes/verdicts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: saveAppRouteReleaseVerdict
+      summary: Save the exact verdict for a candidate release.
+      description: Save a settled comparison using its evidence digest and exact time bounds. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Exact gateway route label without its method prefix.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          required: true
+          description: Inclusive RFC3339 lower bound returned by the comparison.
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          description: Exclusive RFC3339 upper bound returned by the comparison.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Select the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: baseline
+          in: query
+          required: true
+          description: Baseline deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: candidate
+          in: query
+          required: true
+          description: Candidate deployment UUID.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveRouteReleaseVerdictRequest'
+      responses:
+        '200':
+          description: The saved verdict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseVerdictSnapshot'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+
+  /v1/apps/{slug}/deployments/{id}/route-verdicts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppRouteReleaseVerdicts
+      summary: List saved route verdicts for the candidate release.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: before
+          in: query
+          description: Cursor returned by the preceding page.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Up to 20 saved verdicts ordered newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseVerdictSnapshotPage'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/apps/{slug}/audit/requests:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -138994,6 +139093,7 @@ components:
         baseline: { $ref: '#/components/schemas/RouteTrafficWindow' }
         candidate: { $ref: '#/components/schemas/RouteTrafficWindow' }
         verdict: { $ref: '#/components/schemas/RouteReleaseVerdict' }
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Digest of the settled comparison evidence. }
 
     RouteReleaseVerdict:
       type: object
@@ -139026,6 +139126,44 @@ components:
         baseline: { type: number }
         candidate: { type: number }
         delta: { type: number }
+
+    RouteReleaseVerdictEvidence:
+      type: object
+      required: [version, app_id, scope, method, path, from, until, comparison]
+      properties:
+        version: { type: integer }
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        comparison: { $ref: '#/components/schemas/RouteReleaseComparison' }
+
+    RouteReleaseVerdictSnapshot:
+      type: object
+      description: Immutable route release comparison evidence as saved for the candidate release.
+      required: [evidence_sha256, saved_at, evidence]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        saved_at: { type: string, format: date-time }
+        evidence: { $ref: '#/components/schemas/RouteReleaseVerdictEvidence' }
+
+    RouteReleaseVerdictSnapshotPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseVerdictSnapshot' }
+        next_before: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    SaveRouteReleaseVerdictRequest:
+      type: object
+      required: [evidence_sha256]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
 
     RouteReleaseTraffic:
       type: object

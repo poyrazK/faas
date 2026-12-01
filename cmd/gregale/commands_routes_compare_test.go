@@ -64,19 +64,40 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 	until := from.Add(time.Hour)
 	known := true
 	baseRequests, candidateRequests := int64(120), int64(10)
+	digest := strings.Repeat("a", 64)
+	comparison := api.RouteReleaseComparison{
+		BaselineDeployment: baseline, CandidateDeployment: candidate,
+		Baseline:  api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &baseRequests},
+		Candidate: api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &candidateRequests},
+		Verdict:   &api.RouteReleaseVerdict{Status: "regressed", Reason: "candidate_exceeds_budget_and_worsened", SharedMinutes: 2},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/demo/routes/releases" ||
-			q.Get("baseline") != baseline || q.Get("candidate") != candidate || q.Get("environment") != "staging" ||
+		if q.Get("baseline") != baseline || q.Get("candidate") != candidate || q.Get("environment") != "staging" ||
 			q.Get("method") != "GET" || q.Get("path") != "/orders" || q.Has("compare") {
 			t.Errorf("unexpected release request: %s %s", r.Method, r.URL)
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/routes/verdicts" {
+			var body api.SaveRouteReleaseVerdictRequest
+			if q.Get("since") != from.Format(time.RFC3339) || q.Get("until") != until.Format(time.RFC3339) ||
+				json.NewDecoder(r.Body).Decode(&body) != nil || body.EvidenceSHA256 != digest {
+				t.Errorf("save did not pin the reviewed bounds and digest: %s %+v", r.URL, body)
+			}
+			main.WriteJSONTest(w, api.RouteReleaseVerdictSnapshot{
+				EvidenceSHA256: digest, SavedAt: until.Add(time.Hour),
+				Evidence: api.RouteReleaseVerdictEvidence{Version: 1, AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging",
+					Method: "GET", Path: "/orders", From: from, Until: until, Comparison: comparison},
+			})
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/demo/routes/releases" {
+			t.Errorf("unexpected release request: %s %s", r.Method, r.URL)
+		}
+		pair := comparison
+		pair.EvidenceSHA256 = digest
 		main.WriteJSONTest(w, api.RouteReleaseTraffic{
 			AppID: "app-id", EnvironmentID: "stage-id", Scope: "staging", Method: "GET", Path: "/orders", From: from, Until: until,
-			Comparison: &api.RouteReleaseComparison{BaselineDeployment: baseline, CandidateDeployment: candidate,
-				Baseline:  api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &baseRequests},
-				Candidate: api.RouteTrafficWindow{From: from, Until: until, TelemetryComplete: &known, Requests: &candidateRequests},
-				Verdict:   &api.RouteReleaseVerdict{Status: "regressed", Reason: "candidate_exceeds_budget_and_worsened", SharedMinutes: 2}},
+			Comparison: &pair,
 		})
 	}))
 	defer server.Close()
@@ -100,5 +121,13 @@ func TestRouteReleaseCompareCLIUsesSharedWindow(t *testing.T) {
 	if code != 1 || json.Unmarshal(output.Bytes(), &report) != nil || report.Comparison == nil ||
 		report.Comparison.Verdict == nil || report.Comparison.Verdict.Status != "regressed" {
 		t.Fatalf("flag must preserve the payload and exit 1: %d %s", code, &output)
+	}
+	output.Reset()
+	code = main.Run([]string{"api", "route", "compare", "demo", "--route", "GET /orders", "--environment", "staging",
+		"--baseline", baseline, "--candidate", candidate, "--save-verdict", "--fail-on-regression", "--json"})
+	var saved api.RouteReleaseVerdictSnapshot
+	if code != 1 || json.Unmarshal(output.Bytes(), &saved) != nil || saved.EvidenceSHA256 != digest ||
+		!saved.SavedAt.Equal(until.Add(time.Hour)) || saved.Evidence.Comparison.Verdict == nil || saved.Evidence.Comparison.Verdict.Status != "regressed" {
+		t.Fatalf("saved artifact must stay on stdout when the guard exits 1: %d %s", code, &output)
 	}
 }

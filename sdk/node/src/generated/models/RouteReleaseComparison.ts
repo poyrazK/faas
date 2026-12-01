@@ -10,5 +10,9 @@ export type RouteReleaseComparison = {
   baseline: RouteTrafficWindow;
   candidate: RouteTrafficWindow;
   verdict?: RouteReleaseVerdict;
+  /**
+   * Digest of the settled comparison evidence.
+   */
+  evidence_sha256?: string;
 };
 

@@ -63162,6 +63162,22 @@ CREATE TABLE public.route_regression_evidence (
 
 
 --
+-- Name: route_release_verdict_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.route_release_verdict_snapshots (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    candidate_deployment_id uuid NOT NULL,
+    evidence_sha256 text NOT NULL,
+    saved_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    evidence jsonb NOT NULL,
+    CONSTRAINT route_release_verdict_snapshots_digest_check CHECK ((evidence_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT route_release_verdict_snapshots_size_check CHECK ((octet_length((evidence)::text) <= 65536))
+);
+
+
+--
 -- Name: route_removal_approvals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81720,6 +81736,14 @@ ALTER TABLE ONLY public.route_regression_evidence
 
 
 --
+-- Name: route_release_verdict_snapshots route_release_verdict_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_release_verdict_snapshots
+    ADD CONSTRAINT route_release_verdict_snapshots_pkey PRIMARY KEY (app_id, evidence_sha256);
+
+
+--
 -- Name: route_removal_approvals route_removal_approvals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95016,6 +95040,13 @@ CREATE INDEX route_probe_rounds_window_idx ON public.route_probe_rounds USING bt
 --
 
 CREATE INDEX route_regression_evidence_app_saved ON public.route_regression_evidence USING btree (app_id, saved_at DESC, id);
+
+
+--
+-- Name: route_release_verdict_snapshots_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX route_release_verdict_snapshots_history_idx ON public.route_release_verdict_snapshots USING btree (app_id, candidate_deployment_id, saved_at DESC, evidence_sha256 DESC);
 
 
 --
@@ -121220,6 +121251,22 @@ ALTER TABLE ONLY public.route_regression_evidence
 
 ALTER TABLE ONLY public.route_regression_evidence
     ADD CONSTRAINT route_regression_evidence_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_release_verdict_snapshots route_release_verdict_snapshots_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_release_verdict_snapshots
+    ADD CONSTRAINT route_release_verdict_snapshots_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: route_release_verdict_snapshots route_release_verdict_snapshots_candidate_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.route_release_verdict_snapshots
+    ADD CONSTRAINT route_release_verdict_snapshots_candidate_deployment_id_fkey FOREIGN KEY (candidate_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

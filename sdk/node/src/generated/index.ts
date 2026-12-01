@@ -3558,7 +3558,10 @@ export type { RouteRegressionSnapshot } from './models/RouteRegressionSnapshot.j
 export type { RouteReleaseComparison } from './models/RouteReleaseComparison.js';
 export type { RouteReleaseTraffic } from './models/RouteReleaseTraffic.js';
 export type { RouteReleaseVerdict } from './models/RouteReleaseVerdict.js';
+export type { RouteReleaseVerdictEvidence } from './models/RouteReleaseVerdictEvidence.js';
 export type { RouteReleaseVerdictSignal } from './models/RouteReleaseVerdictSignal.js';
+export type { RouteReleaseVerdictSnapshot } from './models/RouteReleaseVerdictSnapshot.js';
+export type { RouteReleaseVerdictSnapshotPage } from './models/RouteReleaseVerdictSnapshotPage.js';
 export type { RouteRemovalApproval } from './models/RouteRemovalApproval.js';
 export type { RouteRemovalCheck } from './models/RouteRemovalCheck.js';
 export type { RouteRemovalMapping } from './models/RouteRemovalMapping.js';
@@ -3607,6 +3610,7 @@ export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.j
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
+export type { SaveRouteReleaseVerdictRequest } from './models/SaveRouteReleaseVerdictRequest.js';
 export type { SavedInsight } from './models/SavedInsight.js';
 export type { SavedInsightAlert } from './models/SavedInsightAlert.js';
 export type { SavedInsightList } from './models/SavedInsightList.js';

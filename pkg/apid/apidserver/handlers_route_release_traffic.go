@@ -70,7 +70,7 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC(), retention, "24h")
+	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC().Truncate(time.Microsecond), retention, "24h")
 	if err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
@@ -83,6 +83,11 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 	if problem := s.scopedTelemetryIdentity(r.Context(), acct, app, env); problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	if out.Comparison != nil && out.Comparison.Verdict != nil && !out.Until.After(window.AsOf.Add(-api.RequestAnalyticsSettleLag)) {
+		if _, digest, err := routeVerdictEvidence(out); err == nil {
+			out.Comparison.EvidenceSHA256 = digest
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)

@@ -210,6 +210,8 @@ import type { RoutePolicyReceipt } from '../models/RoutePolicyReceipt.js';
 import type { RoutePrioritiesResponse } from '../models/RoutePrioritiesResponse.js';
 import type { RouteRegressionEvidence } from '../models/RouteRegressionEvidence.js';
 import type { RouteReleaseTraffic } from '../models/RouteReleaseTraffic.js';
+import type { RouteReleaseVerdictSnapshot } from '../models/RouteReleaseVerdictSnapshot.js';
+import type { RouteReleaseVerdictSnapshotPage } from '../models/RouteReleaseVerdictSnapshotPage.js';
 import type { RouteRemovalApproval } from '../models/RouteRemovalApproval.js';
 import type { RouteRemovalCheck } from '../models/RouteRemovalCheck.js';
 import type { RouteRemovalPolicy } from '../models/RouteRemovalPolicy.js';
@@ -220,6 +222,7 @@ import type { RouteSplitsResponse } from '../models/RouteSplitsResponse.js';
 import type { RouteTraffic } from '../models/RouteTraffic.js';
 import type { RuntimeConfigRestartStatusResponse } from '../models/RuntimeConfigRestartStatusResponse.js';
 import type { RuntimePolicyStatusResponse } from '../models/RuntimePolicyStatusResponse.js';
+import type { SaveRouteReleaseVerdictRequest } from '../models/SaveRouteReleaseVerdictRequest.js';
 import type { SavedRouteRequirements } from '../models/SavedRouteRequirements.js';
 import type { SaveProfileDeploymentPolicyRequest } from '../models/SaveProfileDeploymentPolicyRequest.js';
 import type { SaveProfileInvestigationRequest } from '../models/SaveProfileInvestigationRequest.js';
@@ -4882,6 +4885,147 @@ export class AppsService {
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Save the exact verdict for a candidate release.
+   * Save a settled comparison using its evidence digest and exact time bounds. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+   * @returns RouteReleaseVerdictSnapshot The saved verdict.
+   * @throws ApiError
+   */
+  public static saveAppRouteReleaseVerdict({
+    slug,
+    method,
+    path,
+    since,
+    until,
+    baseline,
+    candidate,
+    requestBody,
+    environment,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    method: string,
+    /**
+     * Exact gateway route label without its method prefix.
+     */
+    path: string,
+    /**
+     * Inclusive RFC3339 lower bound returned by the comparison.
+     */
+    since: string,
+    /**
+     * Exclusive RFC3339 upper bound returned by the comparison.
+     */
+    until: string,
+    /**
+     * Baseline deployment UUID.
+     */
+    baseline: string,
+    /**
+     * Candidate deployment UUID.
+     */
+    candidate: string,
+    requestBody: SaveRouteReleaseVerdictRequest,
+    /**
+     * Registered environment slug. Mutually exclusive with scope.
+     */
+    environment?: string,
+    /**
+     * Select the default lane. Mutually exclusive with environment.
+     */
+    scope?: 'default',
+  }): CancelablePromise<RouteReleaseVerdictSnapshot> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/routes/verdicts',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'since': since,
+        'until': until,
+        'environment': environment,
+        'scope': scope,
+        'baseline': baseline,
+        'candidate': candidate,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List saved route verdicts for the candidate release.
+   * @returns RouteReleaseVerdictSnapshotPage Up to 20 saved verdicts ordered newest first.
+   * @throws ApiError
+   */
+  public static listAppRouteReleaseVerdicts({
+    slug,
+    id,
+    before,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    id: string,
+    /**
+     * Cursor returned by the preceding page.
+     */
+    before?: string,
+  }): CancelablePromise<RouteReleaseVerdictSnapshotPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/deployments/{id}/route-verdicts',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'before': before,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

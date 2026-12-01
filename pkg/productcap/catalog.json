@@ -5525,7 +5525,9 @@
         "/v1/apps/{}/discovered-routes",
         "/v1/apps/{}/routes",
         "/v1/apps/{}/routes/traffic",
-        "/v1/apps/{}/routes/releases"
+        "/v1/apps/{}/routes/releases",
+        "/v1/apps/{}/routes/verdicts",
+        "/v1/apps/{}/deployments/{}/route-verdicts"
       ],
       "cli": [
         "app routes",

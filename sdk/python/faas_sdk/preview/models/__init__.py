@@ -6613,9 +6613,12 @@ from .route_regression_snapshot import RouteRegressionSnapshot
 from .route_release_comparison import RouteReleaseComparison
 from .route_release_traffic import RouteReleaseTraffic
 from .route_release_verdict import RouteReleaseVerdict
+from .route_release_verdict_evidence import RouteReleaseVerdictEvidence
 from .route_release_verdict_signal import RouteReleaseVerdictSignal
 from .route_release_verdict_signal_metric import RouteReleaseVerdictSignalMetric
 from .route_release_verdict_signal_status import RouteReleaseVerdictSignalStatus
+from .route_release_verdict_snapshot import RouteReleaseVerdictSnapshot
+from .route_release_verdict_snapshot_page import RouteReleaseVerdictSnapshotPage
 from .route_release_verdict_status import RouteReleaseVerdictStatus
 from .route_removal_approval import RouteRemovalApproval
 from .route_removal_approval_coverage import RouteRemovalApprovalCoverage
@@ -6701,8 +6704,10 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
 from .save_profile_deployment_policy_request import SaveProfileDeploymentPolicyRequest
 from .save_profile_investigation_request import SaveProfileInvestigationRequest
+from .save_route_release_verdict_request import SaveRouteReleaseVerdictRequest
 from .save_route_requirements_request import SaveRouteRequirementsRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
@@ -14128,9 +14133,12 @@ __all__ = (
     "RouteReleaseComparison",
     "RouteReleaseTraffic",
     "RouteReleaseVerdict",
+    "RouteReleaseVerdictEvidence",
     "RouteReleaseVerdictSignal",
     "RouteReleaseVerdictSignalMetric",
     "RouteReleaseVerdictSignalStatus",
+    "RouteReleaseVerdictSnapshot",
+    "RouteReleaseVerdictSnapshotPage",
     "RouteReleaseVerdictStatus",
     "RouteRemovalApproval",
     "RouteRemovalApprovalCoverage",
@@ -14216,6 +14224,8 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SaveAppRouteReleaseVerdictScope",
+    "SaveRouteReleaseVerdictRequest",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",

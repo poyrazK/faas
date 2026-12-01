@@ -28,6 +28,7 @@ type RouteReleaseComparison struct {
 	Baseline            RouteTrafficWindow   `json:"baseline"`
 	Candidate           RouteTrafficWindow   `json:"candidate"`
 	Verdict             *RouteReleaseVerdict `json:"verdict,omitempty"`
+	EvidenceSHA256      string               `json:"evidence_sha256,omitempty"`
 }
 
 // RouteReleaseVerdict applies the current route budget to shared settled
@@ -72,6 +73,13 @@ type RouteReleaseTraffic struct {
 }
 
 func (c *Client) GetAppRouteReleases(ctx context.Context, slug string, opts RouteReleaseOptions) (RouteReleaseTraffic, error) {
+	query := routeReleaseQueryValues(opts)
+	var out RouteReleaseTraffic
+	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/routes/releases?"+query.Encode(), nil, &out)
+	return out, err
+}
+
+func routeReleaseQueryValues(opts RouteReleaseOptions) url.Values {
 	query := routeTrafficQueryValues(opts.RouteTrafficOptions)
 	if opts.BaselineDeployment != "" {
 		query.Set("baseline", opts.BaselineDeployment)
@@ -79,7 +87,5 @@ func (c *Client) GetAppRouteReleases(ctx context.Context, slug string, opts Rout
 	if opts.CandidateDeployment != "" {
 		query.Set("candidate", opts.CandidateDeployment)
 	}
-	var out RouteReleaseTraffic
-	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/routes/releases?"+query.Encode(), nil, &out)
-	return out, err
+	return query
 }

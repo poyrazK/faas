@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "save-verdict")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}
@@ -25,13 +25,14 @@ func cmdRoutesCompare(args []string) int {
 	baseline := fs.String("baseline", "", "baseline deployment UUID")
 	candidate := fs.String("candidate", "", "candidate deployment UUID")
 	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
+	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
 	if len(positional) != 1 || !validCLISlug(positional[0]) || method == "" || !strings.HasPrefix(path, "/") {
-		PrintUsage(osStderr, "usage: gregale api route compare APP --route 'GET /path' [--environment ENV | --scope default] [--baseline ID --candidate ID [--fail-on-regression]] [--since 24h] [--until RFC3339]", "cli")
+		PrintUsage(osStderr, "usage: gregale api route compare APP --route 'GET /path' [--environment ENV | --scope default] [--baseline ID --candidate ID [--fail-on-regression] [--save-verdict]] [--since 24h] [--until RFC3339]", "cli")
 		return 1
 	}
 	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
@@ -41,6 +42,9 @@ func cmdRoutesCompare(args []string) int {
 	releaseMode := *baseline != "" || *candidate != ""
 	if *failOnRegression && !releaseMode {
 		return printErr("Invalid route comparison", errors.New("--fail-on-regression requires --baseline and --candidate"))
+	}
+	if *saveVerdict && !releaseMode {
+		return printErr("Invalid route comparison", errors.New("--save-verdict requires --baseline and --candidate"))
 	}
 	if releaseMode && (!canonicalRouteHealthID(*baseline) || !canonicalRouteHealthID(*candidate) ||
 		*baseline == *candidate || (opts.Environment == "" && opts.Scope == "")) {
@@ -55,7 +59,7 @@ func cmdRoutesCompare(args []string) int {
 	if releaseMode {
 		return cmdRouteReleaseComparison(ctx, client, positional[0], api.RouteReleaseOptions{
 			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
-		}, *failOnRegression)
+		}, *failOnRegression, *saveVerdict)
 	}
 	report, err := client.GetAppRouteTraffic(ctx, positional[0], opts)
 	if err != nil {
@@ -122,7 +126,7 @@ func renderRouteComparisonTable(w io.Writer, leftLabel, rightLabel string, left,
 	}
 }
 
-func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, failOnRegression bool) int {
+func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, failOnRegression, saveVerdict bool) int {
 	report, err := client.GetAppRouteReleases(ctx, slug, opts)
 	if err != nil {
 		return printErr("Could not compare releases", err)
@@ -140,8 +144,30 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		!pair.Candidate.From.Equal(report.From) || !pair.Candidate.Until.Equal(report.Until) {
 		return printErr("Invalid release comparison response", errors.New("response did not match the selected releases, route, scope and shared window"))
 	}
+	var output any = report
+	savedDigest := ""
+	if saveVerdict {
+		if pair.Verdict == nil || pair.EvidenceSHA256 == "" {
+			return printErr("Could not save route verdict", errors.New("the selected window has no savable verdict"))
+		}
+		opts.Since = report.From.UTC().Format(time.RFC3339Nano)
+		opts.Until = report.Until.UTC().Format(time.RFC3339Nano)
+		saved, err := client.SaveAppRouteReleaseVerdict(ctx, slug, opts, api.SaveRouteReleaseVerdictRequest{EvidenceSHA256: pair.EvidenceSHA256})
+		if err != nil {
+			return printErr("Could not save route verdict", err)
+		}
+		evidence := saved.Evidence
+		if saved.EvidenceSHA256 != pair.EvidenceSHA256 || evidence.AppID != report.AppID || evidence.Scope != report.Scope ||
+			evidence.EnvironmentID != report.EnvironmentID || evidence.Method != report.Method || evidence.Path != report.Path ||
+			!evidence.From.Equal(report.From) || !evidence.Until.Equal(report.Until) ||
+			evidence.Comparison.BaselineDeployment != pair.BaselineDeployment ||
+			evidence.Comparison.CandidateDeployment != pair.CandidateDeployment || evidence.Comparison.Verdict == nil {
+			return printErr("Invalid saved route verdict", errors.New("the artifact did not match the selected comparison"))
+		}
+		output, savedDigest = saved, saved.EvidenceSHA256
+	}
 	if jsonOutput {
-		if code := jsonOut(writeJSON(report)); code != 0 {
+		if code := jsonOut(writeJSON(output)); code != 0 {
 			return code
 		}
 	} else {
@@ -150,6 +176,9 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		_, _ = fmt.Fprintf(osStdout, "Baseline  %s\nCandidate %s\n\n", pair.BaselineDeployment, pair.CandidateDeployment)
 		renderRouteComparisonTable(osStdout, "Baseline", "Candidate", pair.Baseline, pair.Candidate)
 		renderRouteReleaseVerdict(osStdout, pair.Verdict)
+		if savedDigest != "" {
+			_, _ = fmt.Fprintf(osStdout, "Saved verdict  %s\n", savedDigest)
+		}
 	}
 	if failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
 		return 1
