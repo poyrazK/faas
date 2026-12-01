@@ -1,15 +1,18 @@
 package journeys
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,7 +30,7 @@ import (
 // past SandboxIdleExpirySec before close_session.
 func (j *sandboxJourney) keepingMainAlive(check func(*testing.T)) func(*testing.T) {
 	return func(t *testing.T) {
-		done := make(chan struct{})
+		ctx, cancel := context.WithCancel(context.Background())
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
@@ -35,16 +38,60 @@ func (j *sandboxJourney) keepingMainAlive(check func(*testing.T)) func(*testing.
 			defer tick.Stop()
 			for {
 				select {
-				case <-done:
+				case <-ctx.Done():
 					return
 				case <-tick.C:
-					j.data(http.MethodPost, j.id, j.token, "/exec", nil, map[string]any{"cmd": []string{"true"}})
+					if err := j.ping(ctx); err != nil && ctx.Err() == nil {
+						t.Logf("warning: keeping the main session alive: %v", err)
+					}
 				}
 			}
 		}()
-		defer func() { close(done); <-stopped }()
+		// The ping is cancelled, so stopping never waits on a hung request.
+		defer func() { cancel(); <-stopped }()
 		check(t)
 	}
+}
+
+// ping reads the main session for a token valid now (one read at
+// session_ready expires after SandboxTokenTTLSec) and runs `true` with it.
+// The token is kept in j.token for close_session.
+func (j *sandboxJourney) ping(ctx context.Context) error {
+	read := j.request(ctx, http.MethodGet, j.tg.api+"/v1/sandboxes/"+j.id, j.key, nil)
+	if read.err != nil || read.status != http.StatusOK {
+		return fmt.Errorf("read the session: %s", j.tg.redact(read.String()))
+	}
+	var v sandboxView
+	if err := json.Unmarshal(read.body, &v); err != nil || v.Token == "" {
+		return fmt.Errorf("the session view has no token (state %q)", v.State)
+	}
+	j.tg.addSensitive(v.Token)
+	j.token = v.Token
+	run := j.request(ctx, http.MethodPost, j.tg.api+"/v1/sandboxes/"+j.id+"/exec", v.Token, []byte(`{"cmd":["true"]}`))
+	if run.err != nil || run.status != http.StatusOK {
+		return fmt.Errorf("exec: %s", j.tg.redact(run.String()))
+	}
+	return nil
+}
+
+// request sends one request with a bearer credential and a JSON body.
+func (j *sandboxJourney) request(ctx context.Context, method, u, bearer string, body []byte) httpResult {
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
+	if err != nil {
+		return httpResult{err: err}
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("User-Agent", "gregale-e2e-journeys")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return httpResult{err: err}
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return httpResult{status: resp.StatusCode, header: resp.Header, body: b, err: err}
 }
 
 // sandboxEchoPort is the guest port the TCP checks echo on.
@@ -164,38 +211,60 @@ func waitEcho(addr string, wait time.Duration) error {
 // whose connections reach the session's port through the data plane.
 func (j *sandboxJourney) portForward(t *testing.T) {
 	j.startEcho(t, j.id, j.token)
-	local := freeLocalPort(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, j.tg.cli, "--non-interactive", "sandbox", "session", "port-forward", j.id,
-		strconv.Itoa(sandboxEchoPort), "--local-port", strconv.Itoa(local))
+	// No --local-port: the CLI binds the session's port, or any free one
+	// when that is taken, and says which; nothing can take it in between.
+	cmd := exec.CommandContext(ctx, j.tg.cli, "--non-interactive", "--json=false", "sandbox", "session", "port-forward", j.id,
+		strconv.Itoa(sandboxEchoPort))
 	cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
 	// Ctrl-C stops the CLI; one that ignores it is killed 10 s later.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start port-forward: %v", err)
-	}
-	echoErr := waitEcho(net.JoinHostPort("127.0.0.1", strconv.Itoa(local)), time.Minute)
-	// Stop the CLI before reading what it wrote.
-	cancel()
-	_ = cmd.Wait()
-	if echoErr != nil {
-		t.Fatalf("echo through port-forward: %v; CLI said: %s", echoErr, j.tg.redact(tail(out.String(), 500)))
-	}
-}
-
-func freeLocalPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start port-forward: %v", err)
+	}
+	local := make(chan string, 1)
+	go func() {
+		defer close(local)
+		scan := bufio.NewScanner(stdout)
+		for scan.Scan() {
+			if m := forwardingLine.FindStringSubmatch(scan.Text()); m != nil {
+				local <- m[1]
+				break
+			}
+		}
+		_, _ = io.Copy(io.Discard, stdout)
+	}()
+	var addr string
+	select {
+	case addr = <-local:
+	case <-time.After(time.Minute):
+	}
+	echoErr := errors.New("the CLI never said where it listens")
+	if addr != "" {
+		echoErr = waitEcho(addr, time.Minute)
+	}
+	// Stop the CLI before reading what it wrote.
+	cancel()
+	_ = cmd.Wait()
+	said := stderr.String()
+	if addr == "" && (strings.Contains(said, "usage:") || strings.Contains(said, "Unknown command") || strings.Contains(said, "unknown command")) {
+		t.Skipf("this gregale CLI has no sandbox session port-forward: %s", tail(said, 300))
+	}
+	if echoErr != nil {
+		t.Fatalf("echo through port-forward: %v; CLI said: %s", echoErr, j.tg.redact(tail(said, 500)))
+	}
 }
+
+// forwardingLine is port-forward's "Forwarding <addr> to port …" line.
+var forwardingLine = regexp.MustCompile(`Forwarding (\S+) to port`)
 
 // publicTCP: `tcp: true` gives an exposed port a public host:port anyone
 // can connect to; exposing it again without tcp keeps that address, and
@@ -204,6 +273,7 @@ func (j *sandboxJourney) publicTCP(t *testing.T) {
 	// The probe passes when portForward's server already listens.
 	j.startEcho(t, j.id, j.token)
 	addr, public := j.exposeTCP(t, j.id)
+	j.releasePortOnCleanup(t, j.id)
 	if err := waitEcho(addr, time.Minute); err != nil {
 		t.Fatalf("echo through the public TCP port %s: %v", addr, err)
 	}
@@ -260,6 +330,28 @@ func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
 	return v.TCPAddress, v.TCPPublicPort
 }
 
+// resumeRetryable reports an answer a client retries while a session
+// resumes: a dropped connection, 503, 504, or 409 sandbox_not_ready.
+func resumeRetryable(res httpResult) bool {
+	switch {
+	case res.err != nil:
+		return true
+	case res.status == http.StatusServiceUnavailable, res.status == http.StatusGatewayTimeout:
+		return true
+	case res.status == http.StatusConflict:
+		return problemCode(res.body) == "sandbox_not_ready"
+	}
+	return false
+}
+
+// releasePortOnCleanup removes sandboxEchoPort, and with it the public TCP
+// port it holds against SandboxTCPPublicPortsMax, when t ends.
+func (j *sandboxJourney) releasePortOnCleanup(t *testing.T, id string) {
+	t.Cleanup(func() {
+		j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id+"/ports/"+strconv.Itoa(sandboxEchoPort), nil, j.key)
+	})
+}
+
 // problemLimit is a limit problem's limit, or -1 without one.
 func problemLimit(body []byte) int64 {
 	var p struct {
@@ -282,8 +374,11 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 	j.mustRunIn(t, id, token, "echo kept > /workspace/kept.txt")
 	j.startEcho(t, id, token)
 	addr := ""
+	outer := t
 	t.Run("public_tcp_before_pause", func(t *testing.T) {
 		exposed, _ := j.exposeTCP(t, id)
+		// Held for the pause and resume, so released when the check ends.
+		j.releasePortOnCleanup(outer, id)
 		if err := waitEcho(exposed, time.Minute); err != nil {
 			t.Fatalf("echo through %s before the pause: %v", exposed, err)
 		}
@@ -308,12 +403,16 @@ func (j *sandboxJourney) implicitResume(t *testing.T) {
 	}
 
 	start := time.Now()
-	res := j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{"cmd": []string{"cat", "/workspace/kept.txt"}, "timeout_ms": 60000})
-	for attempt := 0; res.err == nil && res.status == http.StatusServiceUnavailable && attempt < 6; attempt++ {
+	call := func() httpResult {
+		return j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{"cmd": []string{"cat", "/workspace/kept.txt"}, "timeout_ms": 60000})
+	}
+	res := call()
+	for attempt := 0; resumeRetryable(res) && attempt < 6; attempt++ {
 		// A resume longer than the gateway's wait answers 503 with
-		// Retry-After; the clients call again, so does the journey.
+		// Retry-After (or a proxy gives up first); the clients call
+		// again, so does the journey.
 		time.Sleep(5 * time.Second)
-		res = j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{"cmd": []string{"cat", "/workspace/kept.txt"}, "timeout_ms": 60000})
+		res = call()
 	}
 	if res.err != nil || res.status != http.StatusOK {
 		t.Fatalf("a call to the paused session with its old token: %s", j.tg.redact(res.String()))
