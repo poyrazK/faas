@@ -214,6 +214,28 @@ func projectLocalImageUpload(ctx context.Context, workload string) string {
 	return uploads[strings.ToLower(workload)]
 }
 
+// withProjectLocalImageApps adds to changed every selected app whose service
+// names a local image upload and that neither added nor changed already
+// holds.
+func withProjectLocalImageApps(selected, added, changed []state.App, uploads map[string]string) []state.App {
+	touched := make(map[string]bool, len(added)+len(changed))
+	for _, app := range added {
+		touched[app.ID] = true
+	}
+	for _, app := range changed {
+		touched[app.ID] = true
+	}
+	out := changed
+	for _, app := range selected {
+		if touched[app.ID] || uploads[strings.ToLower(app.WorkloadName)] == "" {
+			continue
+		}
+		out = append(out, app)
+		touched[app.ID] = true
+	}
+	return out
+}
+
 // projectLocalImage is a staged upload the apply accepted for one service.
 type projectLocalImage struct {
 	uploadID string

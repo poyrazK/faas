@@ -2996,6 +2996,11 @@ func (s *server) scanService(
 			}
 		}
 	}
+	if len(req.LocalImages) > 0 {
+		// A service supplied from local Docker deploys its new image even
+		// when the Compose source left its app unchanged (ADR-20261130140000).
+		buildChanged = withProjectLocalImageApps(selectedProjectManifestApps(filteredW, currentProjectApps), rec.Added, buildChanged, req.LocalImages)
+	}
 	if len(req.InitialSecrets) > 0 {
 		apps, err := s.store.AppsForProject(r.Context(), acct.ID, project.ID)
 		if err != nil {
