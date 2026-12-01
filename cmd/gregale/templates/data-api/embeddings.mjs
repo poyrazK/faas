@@ -108,6 +108,35 @@ export async function embed(settings, target, inputs, { fetchImpl = fetch, signa
   return vectors
 }
 
+// Progress reports ride on usage reporting's workload identity
+// (ADR-20261129170000).
+const reportingFor = config => config.usage ? { endpoint: new URL('/v1/runtime/data-api/embedding-status', config.usage.endpoint).href, identity: config.usage.identity } : null
+
+// postReport sends one report and answers the platform's status, or 0 when
+// it was not sent. It never logs tokens or platform errors.
+async function postReport(reporting, fetchImpl, signature) {
+  try {
+    const signal = AbortSignal.timeout(limits.changeEventsPublishMs)
+    const identity = await fetchImpl(reporting.identity, { signal, redirect: 'error' })
+    if (!identity.ok) { await identity.body?.cancel(); return 0 }
+    const token = await identity.json()
+    if (token?.token_type !== 'Bearer' || typeof token.access_token !== 'string' || !token.access_token) return 0
+    const response = await fetchImpl(reporting.endpoint, { method: 'POST', redirect: 'error', signal,
+      headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' }, body: signature })
+    await response.body?.cancel()
+    return response.status
+  } catch { return 0 }
+}
+
+// reportNoEmbeddings tells the platform, once at start, that a runtime
+// without an embedding queue embeds no tables. A report left by an earlier
+// release would otherwise say the drain schedule is still needed.
+export async function reportNoEmbeddings(config, { fetchImpl = fetch } = {}) {
+  const reporting = reportingFor(config)
+  if (!reporting || config.embeddingsInstalled) return 0
+  return postReport(reporting, fetchImpl, JSON.stringify({ version: 1, tables: [] }))
+}
+
 // createEmbedder starts the embedder. tryAcquire lends it a free engine
 // slot; it never queues behind client requests.
 export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = fetch, now = Date.now, monotonic = () => performance.now(),
@@ -124,10 +153,9 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   let tokens = limits.embedRowsPerMinute, refilledAt = monotonic()
   const cache = new Map()
   if (!settings) runtimeFailure('data_api_embeddings_unconfigured')
-  // Progress reports ride on usage reporting's workload identity
-  // (ADR-20261129170000): the last one sent, when, and whether the platform
+  // Progress reports: the last one sent, when, and whether the platform
   // takes them.
-  const reporting = config.usage ? { endpoint: new URL('/v1/runtime/data-api/embedding-status', config.usage.endpoint).href, identity: config.usage.identity } : null
+  const reporting = reportingFor(config)
   let reported = null, reportedAt = -Infinity, reportsRefused = false, embeddedAt = null
   // emptied is set by a cycle that found nothing to claim; a drain stops on it.
   let emptied = false
@@ -188,6 +216,23 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   }
   const rpc = (name, body) => loopback('POST', `/rpc/${name}`, body)
 
+  // readStatus reads the queue counts and remembers the last good answer.
+  // With wait set it retries while every engine slot is busy, for up to
+  // admissionWaitMs, then answers with the last counts it read.
+  let lastStatus = null
+  async function readStatus(wait = false) {
+    const until = monotonic() + (wait ? limits.admissionWaitMs : 0)
+    for (;;) {
+      const result = await rpc('gregale_embed_status', {})
+      if (result.status === 200 && result.json?.version === 1 && Array.isArray(result.json.tables)) {
+        lastStatus = result.json
+        return result.json
+      }
+      if (!result.busy || stopped || monotonic() >= until) return wait ? lastStatus : null
+      await new Promise(resolve => setTimer(resolve, Math.min(50, Math.max(until - monotonic(), 0))))
+    }
+  }
+
   // loadTargets reads what each table embeds, at most once a refresh interval.
   async function loadTargets(force = false) {
     if (!force && monotonic() - targetsAt < limits.embedTargetsRefreshMs) return targets
@@ -212,28 +257,19 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
     if (!reporting || reportsRefused) return
     const at = monotonic()
     if (!force && at - reportedAt < limits.embedReportIntervalMs) return
-    const status = await rpc('gregale_embed_status', {})
-    if (status.status !== 200 || status.json?.version !== 1 || !Array.isArray(status.json.tables)) return
-    const body = { version: 1, tables: status.json.tables.slice(0, limits.embedReportTables).map(t => ({ table: t.table, model: t.model, pending: t.pending, failed: t.failed,
+    const status = await readStatus()
+    if (!status) return
+    const body = { version: 1, tables: status.tables.slice(0, limits.embedReportTables).map(t => ({ table: t.table, model: t.model, pending: t.pending, failed: t.failed,
       ...(t.pending && t.oldest_pending_at ? { oldest_pending_at: new Date(t.oldest_pending_at).toISOString() } : {}), ...(t.last_failure_code ? { last_failure_code: t.last_failure_code } : {}) })),
       ...(embeddedAt ? { last_embedded_at: embeddedAt } : {}) }
     const signature = JSON.stringify(body)
     if (Buffer.byteLength(signature) > limits.embedReportBytes) return
     if (signature === reported && at - reportedAt < limits.embedReportHeartbeatMs) return
     reportedAt = at
-    try {
-      const signal = AbortSignal.timeout(limits.changeEventsPublishMs)
-      const identity = await fetchImpl(reporting.identity, { signal, redirect: 'error' })
-      if (!identity.ok) { await identity.body?.cancel(); return }
-      const token = await identity.json()
-      if (token?.token_type !== 'Bearer' || typeof token.access_token !== 'string' || !token.access_token) return
-      const response = await fetchImpl(reporting.endpoint, { method: 'POST', redirect: 'error', signal,
-        headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' }, body: signature })
-      await response.body?.cancel()
-      // An older platform without the route is not asked again until restart.
-      if (response.status === 404 || response.status === 403) reportsRefused = true
-      else if (response.ok) reported = signature
-    } catch { /* Never log tokens or platform errors; the next interval retries. */ }
+    const sent = await postReport(reporting, fetchImpl, signature)
+    // An older platform without the route is not asked again until restart.
+    if (sent === 404 || sent === 403) reportsRefused = true
+    else if (sent >= 200 && sent < 300) reported = signature
   }
 
   function takeTokens(wanted) {
@@ -317,7 +353,9 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
   // was searched recently.
   async function queryHeader(target, text, signal) {
     if (!settings) throw new EmbeddingError(503, 'data_api_embeddings_unconfigured', true)
-    const cacheKey = queryKey(target.model, text)
+    // Two tables may embed with one model at different dimensions; a vector
+    // cached for one never answers the other.
+    const cacheKey = queryKey(`${target.model}\n${target.dimensions}`, text)
     const hit = cache.get(cacheKey)
     if (hit && monotonic() - hit.at < limits.embedQueryCacheMs) return hit.header
     const [vector] = await embed(settings, target, [text], { fetchImpl, signal, kind: 'search' })
@@ -345,8 +383,9 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
     }
     if (stopped) return null
     await report(true)
-    const result = await rpc('gregale_embed_status', {})
-    return result.status === 200 && result.json?.version === 1 && Array.isArray(result.json.tables) ? result.json : null
+    // A busy engine at the end of a drain does not fail the caller: it gets
+    // the last counts read, or null only when none were ever read.
+    return readStatus(true)
   }
 
   schedule(0)
@@ -361,8 +400,7 @@ export function createEmbedder(config, { upstreamPort, tryAcquire, fetchImpl = f
     stop: () => { stopped = true; clearTimer(timer) },
     cycle,
     status: async () => {
-      const result = await rpc('gregale_embed_status', {})
-      return result.status === 200 && result.json?.version === 1 && Array.isArray(result.json.tables) ? result.json : null
+      return readStatus()
     },
   })
 }

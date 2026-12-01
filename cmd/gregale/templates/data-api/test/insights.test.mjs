@@ -93,9 +93,16 @@ test('the index inventory lists exposed tables only, from the live catalog', { s
       CREATE INDEX orders_customer_created ON insights_api.orders (customer, created_at DESC);
       CREATE INDEX orders_lower_status ON insights_api.orders (lower(status)) WHERE status IS NOT NULL;
       CREATE TABLE insights_api.hidden (id int PRIMARY KEY);
+      CREATE TABLE insights_api.a1 (id int); CREATE TABLE insights_api.a2 (id int); CREATE TABLE insights_api.a3 (id int);
       INSERT INTO insights_api.orders SELECT g, 'c' || (g % 10), 'new', now() FROM generate_series(1, 50) g; ANALYZE insights_api.orders`)
-    const inventory = await readIndexes(process.env.DATA_API_TEST_DATABASE_URL, { tables: [{ schema: 'insights_api', name: 'orders' }] })
+    // More unexposed tables than the cap sort before the exposed one: it is
+    // still listed, and the answer is not truncated.
+    const snapshot = { tables: [{ schema: 'insights_api', name: 'orders' }] }
+    const first = readIndexes(process.env.DATA_API_TEST_DATABASE_URL, snapshot, 2)
+    assert.equal(readIndexes(process.env.DATA_API_TEST_DATABASE_URL, snapshot, 2), first, 'concurrent reads share one catalog read')
+    const inventory = await first
     assert.equal(inventory.version, 1)
+    assert.equal(inventory.truncated, false)
     assert.deepEqual(inventory.tables.map(t => t.name), ['orders'])
     const [orders] = inventory.tables
     assert.equal(orders.rows, 50)

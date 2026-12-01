@@ -26,7 +26,7 @@ import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAl
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
-import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, EmbeddingError } from './embeddings.mjs'
+import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
 
@@ -645,6 +645,7 @@ export async function main(env = process.env) {
   }
   engine.start()
   server = createServer(config, verify)
+  void reportNoEmbeddings(config)
   const stopReporting = startConnectionReporter(config)
   server.on('close', stopReporting)
   server.on('close', () => { void refresh?.close() })

@@ -48,8 +48,20 @@ CREATE INDEX IF NOT EXISTS gregale_history_entries_age ON gregale_history.entrie
 ALTER TABLE gregale_history.entries ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON gregale_history.entries TO PUBLIC;
 
+-- The Data API's own login. Only it may read deleted rows' entries (server
+-- keys and jobs): the claim that marks them, request.jwt.claims, is a
+-- setting any SQL session can give itself, so it is trusted only from the
+-- session the Data API opened. Set below.
+CREATE TABLE IF NOT EXISTS gregale_history.runtime (
+  only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+  login name NOT NULL
+);
+REVOKE ALL ON gregale_history.runtime FROM PUBLIC;
+GRANT SELECT ON gregale_history.runtime TO PUBLIC;
+
 -- row_exists says whether the row is still there, whoever may read it. Only
--- visible() calls it, for server and cron callers reading deleted rows.
+-- visible() calls it, for server and cron callers reading deleted rows, and
+-- only the Data API login may execute it.
 CREATE OR REPLACE FUNCTION gregale_history.row_exists(rel_schema text, rel_name text, key jsonb) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -63,7 +75,6 @@ BEGIN
   RETURN found;
 END $$;
 REVOKE ALL ON FUNCTION gregale_history.row_exists(text, text, jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gregale_history.row_exists(text, text, jsonb) TO PUBLIC;
 
 -- visible runs as the caller: an entry is readable when the caller can read
 -- its row now under the row's own policies. A deleted row's history is
@@ -84,10 +95,40 @@ BEGIN
     found := false;
   END;
   IF found THEN RETURN true; END IF;
-  RETURN access IN ('server', 'cron') AND NOT gregale_history.row_exists(rel_schema, rel_name, key);
+  IF access NOT IN ('server', 'cron') OR session_user IS DISTINCT FROM (SELECT login FROM gregale_history.runtime) THEN
+    RETURN false;
+  END IF;
+  RETURN NOT gregale_history.row_exists(rel_schema, rel_name, key);
 END $$;
 REVOKE ALL ON FUNCTION gregale_history.visible(text, text, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gregale_history.visible(text, text, jsonb) TO PUBLIC;
+
+-- Record the Data API login: the one named by gregale.data_api_role (SET
+-- LOCAL before this migration), the data_api role paired with this
+-- migration binding's marker, or the local development role
+-- gregale_data_api.
+DO $$
+DECLARE
+  runtime text := nullif(current_setting('gregale.data_api_role', true), '');
+  binding text := substring(coalesce(shobj_description((SELECT oid FROM pg_roles WHERE rolname = session_user), 'pg_authid'), '')
+    FROM '^gregale:credential:v1:([0-9a-f]{40}):migration$');
+BEGIN
+  IF runtime IS NULL AND binding IS NOT NULL THEN
+    SELECT rolname INTO runtime FROM pg_roles
+     WHERE rolcanlogin AND shobj_description(oid, 'pg_authid') = 'gregale:credential:v1:' || binding || ':data_api';
+  END IF;
+  IF runtime IS NULL THEN
+    SELECT rolname INTO runtime FROM pg_roles WHERE rolname = 'gregale_data_api' AND rolcanlogin;
+  END IF;
+  IF runtime IS NULL OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime AND rolcanlogin) THEN
+    RAISE EXCEPTION 'cannot tell which role the Data API logs in as'
+      USING ERRCODE = '42704', HINT = 'Run this migration with the API''s migration binding, or SET LOCAL gregale.data_api_role = ''<role>'' first.';
+  END IF;
+  INSERT INTO gregale_history.runtime (login) VALUES (runtime)
+    ON CONFLICT (only_row) DO UPDATE SET login = EXCLUDED.login;
+  EXECUTE format('GRANT EXECUTE ON FUNCTION gregale_history.row_exists(text, text, jsonb) TO %I', runtime);
+END
+$$;
 
 DROP POLICY IF EXISTS gregale_history_readers ON gregale_history.entries;
 CREATE POLICY gregale_history_readers ON gregale_history.entries FOR SELECT

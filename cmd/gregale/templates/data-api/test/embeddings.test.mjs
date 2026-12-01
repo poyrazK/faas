@@ -4,7 +4,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { runtimeConfig, embeddingsConfig, limits } from '../config.mjs'
 import { createServer } from '../server.mjs'
-import { createEmbedder, embed, vectorHeader, queryKey, queryEmbeddingHeader, EmbeddingError } from '../embeddings.mjs'
+import { createEmbedder, reportNoEmbeddings, embed, vectorHeader, queryKey, queryEmbeddingHeader, EmbeddingError } from '../embeddings.mjs'
 
 // Embeddings (ADR-20261129170000). The SQL side (queue, version guard,
 // claim checks, header-bound query vectors, HNSW use) was run on
@@ -153,6 +153,25 @@ test('the embedder spends at most its rows per minute', async t => {
   assert.ok(rpc.slice(before).some(call => call.path === '/rpc/gregale_embed_claim'), 'tokens refill with time')
 })
 
+// One model may embed two tables at different dimensions: a query vector
+// cached for one is never sent to the other's match function.
+test('the query cache keeps one model\'s dimensions apart', async t => {
+  const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://ai.test/i/abc' })
+  config.embeddingsInstalled = true
+  const calls = []
+  const embedder = createEmbedder(config, { upstreamPort: 9, tryAcquire: () => null,
+    fetchImpl: async (_, o) => { const body = JSON.parse(o.body); calls.push(body.dimensions); return new Response(JSON.stringify({ data: [{ index: 0, embedding: Array(body.dimensions).fill(0.5) }] })) },
+    setTimer: () => ({}), clearTimer: () => {} })
+  t.after(() => embedder.stop())
+  const small = await embedder.queryHeader({ model: 'text-embedding-3-small', dimensions: 2 }, 'refund')
+  const large = await embedder.queryHeader({ model: 'text-embedding-3-small', dimensions: 3 }, 'refund')
+  assert.deepEqual(calls, [2, 3])
+  assert.equal(small.split(':')[1].split(',').length, 2)
+  assert.equal(large.split(':')[1].split(',').length, 3)
+  await embedder.queryHeader({ model: 'text-embedding-3-small', dimensions: 3 }, 'refund')
+  assert.deepEqual(calls, [2, 3], 'the same table\'s repeat comes from the cache')
+})
+
 test('without an AI integration the embedder waits and searches answer 503', async t => {
   const config = runtimeConfig(baseEnv)
   config.embeddingsInstalled = true
@@ -245,6 +264,25 @@ test('the embedder reports progress through usage reporting, at most once an int
   assert.equal(silent.reports.length, 0, 'no usage reporting, no progress reports')
 })
 
+test('a runtime without an embedding queue reports no embedded tables once', async () => {
+  const usageEnv = { DATA_API_USAGE_URL: 'https://api.gregale.test/', FAAS_WORKLOAD_IDENTITY_ENDPOINT: 'http://127.0.0.1:9/oidc/token' }
+  const sent = []
+  const fetchImpl = async (url, options) => {
+    if (String(url).includes('/oidc/token')) return Response.json({ token_type: 'Bearer', access_token: 't' })
+    sent.push({ url: String(url), body: JSON.parse(options.body) })
+    return new Response(null, { status: 204 })
+  }
+  const config = runtimeConfig({ ...baseEnv, ...usageEnv })
+  config.embeddingsInstalled = false
+  assert.equal(await reportNoEmbeddings(config, { fetchImpl }), 204)
+  assert.deepEqual(sent, [{ url: 'https://api.gregale.test/v1/runtime/data-api/embedding-status', body: { version: 1, tables: [] } }],
+    'a report left by an earlier release no longer keeps the drain schedule')
+  config.embeddingsInstalled = true
+  assert.equal(await reportNoEmbeddings(config, { fetchImpl }), 0, 'the embedder reports for itself')
+  assert.equal(await reportNoEmbeddings(runtimeConfig(baseEnv), { fetchImpl }), 0, 'no usage reporting, no report')
+  assert.equal(sent.length, 1)
+})
+
 // Amendment 1: the drain schedule's cron wakes a parked API to embed.
 test('a drain embeds until the queue is empty, then returns its counts', async t => {
   const rows = [{ id: 1, version: 1, model: 'text-embedding-3-small', dimensions: 2, content: 'a' }]
@@ -269,6 +307,34 @@ test('a drain embeds until the queue is empty, then returns its counts', async t
   assert.ok(claims >= 3, `claimed ${claims} times: a drain runs until a claim comes back empty`)
   embedder.stop()
   assert.equal(await embedder.drain(5000), null, 'a stopped embedder does not drain')
+})
+
+test('a drain that ends with every engine slot busy answers with the last counts', async t => {
+  const status = { version: 1, tables: [{ table: 'docs', model: 'text-embedding-3-small', pending: 3, failed: 0 }] }
+  let statusReads = 0
+  const upstream = await listen(t, async (req, res) => {
+    await readJSON(req)
+    res.setHeader('content-type', 'application/json')
+    if (req.url.startsWith('/gregale_embed_targets')) return res.end('[]')
+    if (req.url === '/rpc/gregale_embed_status') { statusReads++; return res.end(JSON.stringify(status)) }
+    res.end('[]')
+  })
+  const config = runtimeConfig({ ...baseEnv, GREGALE_AI_BASE_URL: 'http://ai.test/i/abc' })
+  config.embeddingsInstalled = true
+  let busy = false
+  const embedder = createEmbedder(config, { upstreamPort: upstream.address().port, tryAcquire: () => busy ? null : () => {}, fetchImpl: async (_, o) => okAI(JSON.parse(o.body)),
+    setTimer: (work, delay) => setTimeout(work, delay), clearTimer: clearTimeout })
+  t.after(() => embedder.stop())
+  assert.deepEqual(await embedder.drain(1000), status)
+  busy = true
+  const reads = statusReads
+  assert.deepEqual(await embedder.drain(0), status, 'the cron is not failed because the engine is busy')
+  assert.equal(statusReads, reads, 'no slot, no read')
+
+  const cold = createEmbedder(config, { upstreamPort: upstream.address().port, tryAcquire: () => null, fetchImpl: async () => { throw new Error('unused') },
+    setTimer: (work, delay) => setTimeout(work, delay), clearTimer: clearTimeout })
+  t.after(() => cold.stop())
+  assert.equal(await cold.drain(0), null, 'with no counts ever read the drain says so')
 })
 
 test('the drain route embeds for the platform cron, with or without change hooks', async t => {

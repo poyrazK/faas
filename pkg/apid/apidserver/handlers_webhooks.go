@@ -35,6 +35,7 @@ import (
 	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -319,7 +320,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := appWebhookDataChangeProblem(req.EventFilter, req.DataChange); prob != nil {
+	if prob := dataapievents.DataChangeProblem(req.EventFilter, req.DataChange); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -622,7 +623,7 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	if req.Enabled != nil {
 		params.Enabled = req.Enabled
 	}
-	if prob := updatedAppWebhookDataChange(existing, req, &params); prob != nil {
+	if prob := dataapievents.UpdatedDataChange(existing, req, &params); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

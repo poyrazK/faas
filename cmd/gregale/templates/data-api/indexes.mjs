@@ -7,11 +7,19 @@ import { limits } from './config.mjs'
 // method, uniqueness, whether an index is partial, and the planner's row
 // estimate and on-disk size. Never predicates, expressions or data.
 export const indexesPath = '/__gregale/indexes'
-const maxTables = limits.indexesMaxTables
 
-export async function readIndexes(connection, snapshot) {
-  const exposed = new Set((snapshot?.tables ?? []).map(table => `${table.schema}.${table.name}`))
-  const schemas = [...new Set((snapshot?.tables ?? []).map(table => table.schema))]
+// One inventory reads the catalog at a time, on one connection of its own:
+// requests that arrive while it runs share its answer, so owner reads never
+// open more than one connection beside the engine pool.
+let inFlight = null
+
+export function readIndexes(connection, snapshot, maxTables = limits.indexesMaxTables) {
+  if (!inFlight) inFlight = readCatalog(connection, snapshot, maxTables).finally(() => { inFlight = null })
+  return inFlight
+}
+
+async function readCatalog(connection, snapshot, maxTables) {
+  const tables = snapshot?.tables ?? []
   const client = new pg.Client({ connectionString: connection, connectionTimeoutMillis: limits.queryMs, query_timeout: limits.queryMs })
   await client.connect()
   try {
@@ -28,11 +36,11 @@ export async function readIndexes(connection, snapshot) {
           FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam
           WHERE i.indrelid = c.oid AND i.indisvalid), '[]'::json) AS indexes
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('r', 'p')
-      ORDER BY 1, 2 LIMIT ${maxTables + 1}`, [schemas])).rows
+      JOIN unnest($1::text[], $2::text[]) AS exposed(schema, name) ON exposed.schema = n.nspname AND exposed.name = c.relname
+      WHERE c.relkind IN ('r', 'p')
+      ORDER BY 1, 2 LIMIT $3`, [tables.map(table => table.schema), tables.map(table => table.name), maxTables + 1])).rows
     await client.query('COMMIT')
-    const tables = rows.filter(row => exposed.has(`${row.schema}.${row.name}`)).slice(0, maxTables)
-      .map(row => ({ schema: row.schema, name: row.name, rows: Number(row.rows), size_bytes: Number(row.size_bytes), indexes: row.indexes }))
-    return { version: 1, tables, truncated: rows.length > maxTables }
+    return { version: 1, truncated: rows.length > maxTables, tables: rows.slice(0, maxTables)
+      .map(row => ({ schema: row.schema, name: row.name, rows: Number(row.rows), size_bytes: Number(row.size_bytes), indexes: row.indexes })) }
   } finally { await client.end() }
 }
