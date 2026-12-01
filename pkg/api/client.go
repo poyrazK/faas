@@ -2137,6 +2137,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2278,6 +2281,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectTenantPolicy(w, platformTenantRequired); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build tenant policy field: %w", err)
+	}
+	if err := writeProjectLocalImages(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
