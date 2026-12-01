@@ -45537,7 +45537,7 @@ paths:
       tags: [projects]
       operationId: startProjectImageUpload
       summary: Stage a local image for one service of a project apply.
-      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker (ADR-20261130140000). Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
       requestBody:
         required: true
         content:
@@ -77521,7 +77521,7 @@ paths:
       tags: [projects]
       operationId: startOrgProjectImageUpload
       summary: Stage a local image for one service of a project apply.
-      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker (ADR-20261130140000). Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
+      description: "Opens a resumable image-archive upload session for a Compose service that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability."
       requestBody:
         required: true
         content:
@@ -116727,7 +116727,7 @@ components:
     # PR-2 wires the CLI; PR-3 deprecates the legacy single-shot
     # source-tarball endpoint with RFC 9745/RFC 8594 lifecycle headers.
     ProjectImageUploadRequest:
-      description: "Body of POST /v1/projects/image-uploads: a local image staged for one Compose service of a project apply (ADR-20261130140000). `total_size` must be within the plan's image cap."
+      description: "Body of POST /v1/projects/image-uploads: a local image staged for one Compose service of a project apply. `total_size` must be within the plan's image cap."
       type: object
       required: [project_slug, workload, total_size]
       properties:
@@ -128671,7 +128671,7 @@ components:
         local_images:
           type: object
           additionalProperties: { type: string }
-          description: "Services `gregale deploy --local-images` supplies from local Docker instead of a builder VM or registry pull, mapped to empty upload IDs on a scan. The plan marks them `image_source: local_upload` and its token binds the list. Multipart clients send this field as JSON (ADR-20261130140000)."
+          description: "Services `gregale deploy --local-images` supplies from local Docker instead of a builder VM or registry pull, mapped to empty upload IDs on a scan. The plan marks them `image_source: local_upload` and its token binds the list. Multipart clients send this field as JSON."
         app_slugs:
           type: object
           additionalProperties: { type: string }
@@ -131317,7 +131317,7 @@ components:
         local_images:
           type: object
           additionalProperties: { type: string }
-          description: "Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON (ADR-20261130140000)."
+          description: "Each local-image service the plan names, mapped to its staged upload ID from POST /v1/projects/image-uploads. The names must equal the plan's local-image services. Multipart clients send this field as JSON."
         app_slugs:
           type: object
           additionalProperties: { type: string }
@@ -131491,7 +131491,7 @@ components:
         image_source:
           type: string
           enum: [local_upload]
-          description: "local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is neither built in a builder VM nor pulled from a registry (ADR-20261130140000)."
+          description: "local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is neither built in a builder VM nor pulled from a registry."
         image_healthcheck:
           $ref: '#/components/schemas/ComposeHealthcheck'
           description: "Compose healthcheck override for prebuilt image workloads, captured per deployment."

@@ -2262,6 +2262,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	fs := newFlagSet("deploy", flag.ContinueOnError)
 	image := fs.String("image", "", "digest-pinned image reference")
 	localImageName := fs.String("local-image", "", "deploy a linux/amd64 image from this machine's Docker without a registry")
+	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
 	bootLocalImage := fs.Bool("boot", false, "with --local-image, first run the image with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
 	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
@@ -2558,6 +2559,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if err := deployBootFlagProblem(*localImageName, *bootLocalImage, *createOnly, explicit); err != nil {
 		return printErr("Invalid flags", err)
 	}
+	if *localImages {
+		if err := localImagesFlagProblem(explicit); err != nil {
+			return printErr("Invalid flags", err)
+		}
+	}
 	if localImage != nil {
 		*image = localImage.displayName
 	}
@@ -2700,7 +2706,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// --project spelling; otherwise --exclude/--show-affected silently fell
 	// through to the single-app upload path and were ignored.
 	projectRequested := *deployOnly != "" || *deployExclude != "" ||
-		*deployPersistExclude || *deployShowAffected || explicit["project-slug"] || *projectDeploy
+		*deployPersistExclude || *deployShowAffected || explicit["project-slug"] || *projectDeploy ||
+		*localImages // a Compose project from local images (ADR-20261130140000)
 	if *postgresCapacity && projectRequested {
 		return printErr("Invalid PostgreSQL capacity flags", errors.New("the rollout capacity check requires a single-app deploy preview"))
 	}
@@ -4335,10 +4342,23 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				ctx = api.ContextWithProjectStabilization(ctx)
 			}
 		}
+		var composeImages []composeLocalImage
+		if *localImages {
+			composeImages, err = prepareComposeLocalImages(ctx, sourceDir, onlyList, excludeList)
+			if err != nil {
+				return printErr("Could not prepare local images", err)
+			}
+			ctx = localImagesScanContext(ctx, composeImages)
+		}
 		plan, err := client.ScanProjectWithBindingEnvironment(ctx, openTarball, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, platformTenantRequiredPtr)
 		if err != nil {
 			return printErr("Scan failed", err)
+		}
+		if *localImages {
+			if err := localImagesPlanProblem(plan, composeImages); err != nil {
+				return printErr("Local images unavailable", err)
+			}
 		}
 		if *safeProjectDeploy && (plan.SafeRelease == nil || *stabilizeProjectDeploy && (plan.SafeRelease.Verification == nil || plan.SafeRelease.Verification.Stabilization == nil || !plan.SafeRelease.Verification.Stabilization.Enabled) || *progressiveProjectDeploy && (plan.SafeRelease.Verification == nil || !plan.SafeRelease.Verification.Progressive || plan.SafeRelease.Configuration == nil) || *workerHealthProjectDeploy && (plan.SafeRelease.Verification == nil || plan.SafeRelease.Verification.WorkerHealth == nil) || *workersProjectDeploy && (plan.SafeRelease.Worker == nil || plan.SafeRelease.Worker.AppID == "" || len(plan.SafeRelease.Worker.BindingHash) != 64) || *migrateProjectDeploy && (plan.SafeRelease.ReleaseCommand == nil || plan.SafeRelease.ReleaseCommand.Compatibility != "backward-compatible" || !plan.SafeRelease.ReleaseCommand.VerifyBaseline || len(plan.SafeRelease.ReleaseCommand.CommandHash) != 64) || *verifyProjectDeploy && plan.SafeRelease.Verification == nil || (*releaseConfigFile != "" || releaseSecretValues != nil) && (plan.SafeRelease.Configuration == nil || plan.SafeRelease.Configuration.RequestHash != releaseConfigRequestHash) || releaseSecretValues != nil && (plan.SafeRelease.Configuration == nil || plan.SafeRelease.Configuration.Secrets == nil)) {
 			return printErr("Safe deploy unavailable", errors.New("server did not provide a safe release plan; no project apply was submitted"))
@@ -4384,6 +4404,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				return printErr("Protected environment approval failed", approvalErr)
 			}
 			approvalToken = approval.ApprovalToken
+		}
+		if *localImages {
+			// The reviewed plan named these services; stage their images
+			// for the project, then name each upload on the apply.
+			uploads, stageErr := stageComposeLocalImages(ctx, client, plan.ProjectSlug, composeImages)
+			if stageErr != nil {
+				return printErr("Could not upload local images; no project apply was submitted", stageErr)
+			}
+			ctx = api.ContextWithProjectLocalImages(ctx, uploads)
 		}
 		// Re-open because the previous reader consumed the body.
 		// openCustomerFile is the same helper used in the scan call

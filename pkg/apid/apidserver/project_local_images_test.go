@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,8 +110,14 @@ func stageProjectImage(t *testing.T, e apidserver.TestEnv, project, workload str
 
 func localImagesRequest(t *testing.T, e apidserver.TestEnv, path string, source []byte, fields map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
+	// The apply reads plan_token from the query string, as the client sends it.
+	token := fields["plan_token"]
+	delete(fields, "plan_token")
 	req := scanAuditRegressionRequest(t, *e.Key(), source, fields)
 	req.URL.Path = path
+	if token != "" {
+		req.URL.RawQuery = "plan_token=" + url.QueryEscape(token)
+	}
 	rec := httptest.NewRecorder()
 	(*e.H()).ServeHTTP(rec, req)
 	return rec
@@ -165,7 +172,8 @@ func TestProjectLocalImages_ScanMarksAndApplyDeploysUploadedImages(t *testing.T)
 		if b.Error != "" {
 			t.Fatalf("build %s: %s", b.Slug, b.Error)
 		}
-		deployed[b.Slug] = b.DeploymentID
+		// Project apps are named <project>-<service>.
+		deployed[strings.TrimPrefix(b.Slug, "shop-")] = b.DeploymentID
 	}
 	for slug, upload := range map[string]string{"api": apiUpload, "web": webUpload} {
 		dep, err := (*e.Store()).DeploymentByID(t.Context(), deployed[slug])
