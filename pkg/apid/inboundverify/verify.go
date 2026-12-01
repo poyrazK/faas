@@ -56,6 +56,20 @@ func requestError(format string, args ...any) error {
 	return &RequestError{Detail: fmt.Sprintf(format, args...)}
 }
 
+// SignatureHeader names the header that carries provider's signature, for a
+// refusal that tells the sender which one did not verify.
+func SignatureHeader(provider string) string {
+	switch provider {
+	case ProviderStandardWebhooks:
+		return "webhook-signature"
+	case ProviderGitHub:
+		return "X-Hub-Signature-256"
+	case ProviderShopify:
+		return "X-Shopify-Hmac-Sha256"
+	}
+	return ""
+}
+
 // Handles reports whether provider is one Verify checks.
 func Handles(provider string) bool {
 	switch provider {

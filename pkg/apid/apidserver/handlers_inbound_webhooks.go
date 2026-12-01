@@ -510,8 +510,9 @@ func verifyInboundWebhook(_ context.Context, endpoint state.InboundWebhookEndpoi
 }
 
 // verifyProviderInboundWebhook checks a Standard Webhooks, GitHub or Shopify
-// delivery. A bad signature is the provider-neutral 401 Stripe deliveries
-// get; a malformed or stale delivery is a 400 naming what to fix.
+// delivery. A bad signature is the 400 inbound_webhook_bad_signature naming
+// the provider's signature header; a malformed or stale delivery is a 400
+// naming what to fix.
 func verifyProviderInboundWebhook(provider state.InboundWebhookProvider, headers http.Header, body []byte, secrets []string, now time.Time) (string, string, *api.Problem) {
 	event, err := inboundverify.Verify(string(provider), headers, body, secrets, now, inboundWebhookSignatureTolerance)
 	var reqErr *inboundverify.RequestError
@@ -521,7 +522,8 @@ func verifyProviderInboundWebhook(provider state.InboundWebhookProvider, headers
 	case errors.As(err, &reqErr):
 		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook delivery", reqErr.Detail)
 	case errors.Is(err, inboundverify.ErrBadSignature):
-		return "", "", api.ErrInboundWebhookBadSignature()
+		return "", "", api.NewProblem(http.StatusBadRequest, api.CodeInboundWebhookBadSignature, "Invalid webhook signature",
+			"the "+inboundverify.SignatureHeader(string(provider))+" header did not verify with the endpoint's signing secret")
 	default:
 		return "", "", api.ErrCapacity("inbound webhook provider is unavailable")
 	}

@@ -39,7 +39,8 @@ prints the endpoint URL once.
 
 These providers sign deliveries their own way. Gregale checks the signature
 with the endpoint's signing secret, takes the event id and type from the
-delivery, and rejects a bad signature with `401` like a Stripe delivery.
+delivery, and rejects a bad signature with `400 inbound_webhook_bad_signature`
+naming the signature header that did not verify.
 
 | Provider | Signing secret | Event id (deduplicated) | Event type |
 |---|---|---|---|

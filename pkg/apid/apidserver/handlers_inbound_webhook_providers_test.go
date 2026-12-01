@@ -11,11 +11,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/apid/inboundverify"
 )
 
 func providerTestHMAC(key, message []byte) []byte {
@@ -26,7 +28,8 @@ func providerTestHMAC(key, message []byte) []byte {
 
 // TestInboundWebhookProvidersVerifyAndDeduplicate drives a Standard Webhooks,
 // a GitHub and a Shopify endpoint through create, a bad signature, a good
-// delivery and the provider's retry.
+// delivery and the provider's retry; a wrong secret is a 400 naming the
+// provider's signature header.
 func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 	standardKey := []byte("standard-webhooks-test-key-32byte")
 	standardSecret := "whsec_" + base64.StdEncoding.EncodeToString(standardKey)
@@ -89,8 +92,10 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 				t.Fatalf("create response = %s (%v)", rec.Body.String(), err)
 			}
 
-			if bad := postProviderWebhook(t, e, endpoint.EndpointURL, body, c.sign("not-the-secret")); bad.Code != http.StatusUnauthorized {
-				t.Fatalf("wrong secret = %d %s, want 401", bad.Code, bad.Body.String())
+			bad := postProviderWebhook(t, e, endpoint.EndpointURL, body, c.sign("not-the-secret"))
+			if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), api.CodeInboundWebhookBadSignature) ||
+				!strings.Contains(bad.Body.String(), inboundverify.SignatureHeader(c.provider)) {
+				t.Fatalf("wrong secret = %d %s, want 400 naming %s", bad.Code, bad.Body.String(), inboundverify.SignatureHeader(c.provider))
 			}
 			first := postProviderWebhook(t, e, endpoint.EndpointURL, body, c.sign(c.secret))
 			var receipt api.InboundWebhookReceiptResponse
