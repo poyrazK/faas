@@ -940,6 +940,13 @@ export async function actOn(port, args) {
       case 'navigate':
       case 'tab_open': {
         const nav = await cdp.send('Page.navigate', { url: args.value });
+        if (nav.errorText === 'net::ERR_ABORTED') {
+          // The URL answered with a download (or no content): the page stays
+          // where it was and the result's downloads report the file
+          // (ADR-20261201180101 §2).
+          await settle(500);
+          break;
+        }
         if (nav.errorText) {
           throw new Error(`could not load ${args.value}: ${nav.errorText}`);
         }
