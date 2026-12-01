@@ -333,6 +333,27 @@ type RedisCache struct {
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
+	// Usage is the cache's latest usage sample. Only GET /v1/redis/{name}
+	// fills it, and only once a client has used the cache: samples are
+	// taken on client connections, at most once a minute
+	// (ADR-20261116192126 amendment 2).
+	Usage *RedisCacheUsage `json:"usage,omitempty"`
+}
+
+// RedisCacheUsage is one usage sample of a cache. The counters run from the
+// cache's last start.
+type RedisCacheUsage struct {
+	SampledAt        time.Time `json:"sampled_at"`
+	UsedMemoryBytes  int64     `json:"used_memory_bytes"`
+	MaxMemoryBytes   int64     `json:"max_memory_bytes"`
+	UsedMemoryPct    float64   `json:"used_memory_pct"`
+	Keys             int64     `json:"keys"`
+	EvictedKeys      int64     `json:"evicted_keys"`
+	ExpiredKeys      int64     `json:"expired_keys"`
+	KeyspaceHits     int64     `json:"keyspace_hits"`
+	KeyspaceMisses   int64     `json:"keyspace_misses"`
+	ConnectedClients int       `json:"connected_clients"`
+	UptimeSeconds    int64     `json:"uptime_seconds"`
 }
 
 // CreateRedisCacheRequest is POST /v1/redis.
