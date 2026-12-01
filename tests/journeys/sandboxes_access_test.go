@@ -1,0 +1,288 @@
+package journeys
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Ways into a running session besides exec (ADR-20261027090013 amendment
+// "file links" and item 17, ADR-20261122132055 amendment "implicit
+// resume"): a file link anyone can use without a token, a local port
+// forwarded by the CLI, a public TCP port, and a data-plane call that
+// resumes a paused session.
+
+// sandboxEchoPort is the guest port the TCP checks echo on.
+const sandboxEchoPort = 7000
+
+// fileLinks: a read link downloads a workspace file and a write link
+// uploads one, each with no credential but the link itself.
+func (j *sandboxJourney) fileLinks(t *testing.T) {
+	j.mustRun(t, "", "printf link-ok > /workspace/link.txt")
+	read := j.fileLink(t, "link.txt", "read")
+	status, body := j.linkRequest(t, http.MethodGet, read, nil)
+	if status != http.StatusOK || body != "link-ok" {
+		t.Errorf("read link = %d %q, want 200 link-ok", status, tail(body, 200))
+	}
+	write := j.fileLink(t, "uploaded.txt", "write")
+	if status, body := j.linkRequest(t, http.MethodPut, write, []byte("uploaded-ok")); status/100 != 2 {
+		t.Fatalf("write link = %d %s", status, tail(body, 300))
+	}
+	if got := j.mustRun(t, "", "cat /workspace/uploaded.txt"); got != "uploaded-ok" {
+		t.Errorf("after the write link /workspace/uploaded.txt holds %q, want uploaded-ok", got)
+	}
+	// A read link is for its own file only: the path in the query is ignored.
+	if status, body := j.linkRequest(t, http.MethodGet, read+"&path=uploaded.txt", nil); status != http.StatusOK || body != "link-ok" {
+		t.Errorf("read link with another path = %d %q, want its own file", status, tail(body, 200))
+	}
+}
+
+// fileLink creates a link and answers its absolute URL.
+func (j *sandboxJourney) fileLink(t *testing.T, path, op string) string {
+	t.Helper()
+	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+j.id+"/file-links", map[string]any{"path": path, "op": op}, j.key)
+	if res.err == nil && res.status == http.StatusNotFound && problemCode(res.body) == "" {
+		t.Skip("file links are not deployed on this installation")
+	}
+	if res.err != nil || res.status/100 != 2 {
+		t.Fatalf("create %s link: %s", op, j.tg.redact(res.String()))
+	}
+	var link struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(res.body, &link); err != nil || link.URL == "" {
+		t.Fatalf("create %s link answered %s", op, tail(string(res.body), 300))
+	}
+	u := link.URL
+	if strings.HasPrefix(u, "/") {
+		u = strings.TrimRight(j.tg.api, "/") + u
+	}
+	j.tg.addSensitive(u)
+	return u
+}
+
+// linkRequest sends a file-link request with no Authorization header.
+func (j *sandboxJourney) linkRequest(t *testing.T, method, u string, body []byte) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, u, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "gregale-e2e-journeys")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s file link: %v", method, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	return resp.StatusCode, string(b)
+}
+
+// startEcho runs a TCP echo server on sandboxEchoPort in a session and
+// waits until it listens.
+func (j *sandboxJourney) startEcho(t *testing.T, id, token string) {
+	t.Helper()
+	res := j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{
+		"cmd":        []string{"node", "-e", `require("net").createServer(s=>s.pipe(s)).listen(` + strconv.Itoa(sandboxEchoPort) + `)`},
+		"background": true,
+	})
+	if res.err != nil || res.status/100 != 2 {
+		t.Fatalf("start an echo server in the guest: %s", j.tg.redact(res.String()))
+	}
+	j.mustRunIn(t, id, token, `for i in $(seq 50); do node -e 'require("net").connect(`+strconv.Itoa(sandboxEchoPort)+`).on("connect",()=>process.exit(0)).on("error",()=>process.exit(1))' && exit 0; sleep 0.2; done; exit 1`)
+}
+
+// echoes dials addr and reports whether a line sent comes back.
+func echoes(addr string) error {
+	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := conn.Write([]byte("echo-ok\n")); err != nil {
+		return err
+	}
+	got := make([]byte, len("echo-ok\n"))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		return err
+	}
+	if string(got) != "echo-ok\n" {
+		return fmt.Errorf("echo answered %q", got)
+	}
+	return nil
+}
+
+// waitEcho retries echoes until it succeeds or wait passes.
+func waitEcho(addr string, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := echoes(addr)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// portForward: `gregale sandbox session port-forward` serves a local port
+// whose connections reach the session's port through the data plane.
+func (j *sandboxJourney) portForward(t *testing.T) {
+	j.startEcho(t, j.id, j.token)
+	local := freeLocalPort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, j.tg.cli, "--non-interactive", "sandbox", "session", "port-forward", j.id,
+		strconv.Itoa(sandboxEchoPort), "--local-port", strconv.Itoa(local))
+	cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start port-forward: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		_ = cmd.Wait()
+	}()
+	if err := waitEcho(net.JoinHostPort("127.0.0.1", strconv.Itoa(local)), time.Minute); err != nil {
+		t.Fatalf("echo through port-forward: %v; CLI said: %s", err, j.tg.redact(tail(out.String(), 500)))
+	}
+}
+
+func freeLocalPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// publicTCP: `tcp: true` gives an exposed port a public host:port anyone
+// can connect to; exposing it again without tcp keeps that address, and
+// removing the port closes it. It runs after portForward, whose echo
+// server it reuses.
+func (j *sandboxJourney) publicTCP(t *testing.T) {
+	addr, public := j.exposeTCP(t, j.id)
+	if err := waitEcho(addr, time.Minute); err != nil {
+		t.Fatalf("echo through the public TCP port %s: %v", addr, err)
+	}
+	// The SDKs' expose helpers send no tcp: the address must survive them.
+	again := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+j.id+"/ports", map[string]any{"port": sandboxEchoPort, "visibility": "private"}, j.key)
+	var view struct {
+		TCPPublicPort int `json:"tcp_public_port"`
+	}
+	if again.err != nil || again.status/100 != 2 || json.Unmarshal(again.body, &view) != nil || view.TCPPublicPort != public {
+		t.Errorf("exposed again without tcp: %s; want tcp_public_port %d kept", j.tg.redact(again.String()), public)
+	}
+	if res := j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+j.id+"/ports/"+strconv.Itoa(sandboxEchoPort), nil, j.key); res.err != nil || res.status/100 != 2 {
+		t.Fatalf("remove the port: %s", j.tg.redact(res.String()))
+	}
+	// The edge drops the port within its route cache and listener refresh.
+	deadline := time.Now().Add(time.Minute)
+	for echoes(addr) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("the public TCP port %s still reaches the session a minute after the port was removed", addr)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// exposeTCP exposes sandboxEchoPort with a public TCP port and answers its
+// address and number, skipping where the installation or plan has none.
+func (j *sandboxJourney) exposeTCP(t *testing.T, id string) (string, int) {
+	t.Helper()
+	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/ports", map[string]any{"port": sandboxEchoPort, "tcp": true}, j.key)
+	switch code := problemCode(res.body); {
+	case res.err != nil:
+		t.Fatalf("expose a public TCP port: %v", res.err)
+	case code == "sandbox_unsupported":
+		t.Skipf("public TCP ports are off on this installation: %s", tail(string(res.body), 300))
+	case code == "sandbox_previews_off":
+		t.Skip("exposed ports are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
+	case code == "agent_limit" && strings.Contains(string(res.body), "SandboxTCPPublicPortsMax"):
+		t.Skipf("this account's plan has no public TCP ports: %s", tail(string(res.body), 300))
+	case res.status/100 != 2:
+		t.Fatalf("expose a public TCP port: %s", j.tg.redact(res.String()))
+	}
+	var v struct {
+		TCPPublicPort int    `json:"tcp_public_port"`
+		TCPAddress    string `json:"tcp_address"`
+	}
+	if err := json.Unmarshal(res.body, &v); err != nil || v.TCPAddress == "" || v.TCPPublicPort < 50000 || v.TCPPublicPort > 59999 {
+		t.Fatalf("expose a public TCP port answered %s", tail(string(res.body), 300))
+	}
+	return v.TCPAddress, v.TCPPublicPort
+}
+
+// implicitResume: a data-plane call with the token a session had before it
+// paused resumes it and runs, answering a fresh token for the new VM; a
+// public TCP port refuses connections while the session is paused (it does
+// not resume it) and reaches the session again after. It runs on its own
+// persistent session, skipping where those are off.
+func (j *sandboxJourney) implicitResume(t *testing.T) {
+	id := j.createPersistent(t)
+	token := j.waitReady(t, id)
+	j.mustRunIn(t, id, token, "echo kept > /workspace/kept.txt")
+	j.startEcho(t, id, token)
+	addr := ""
+	t.Run("public_tcp_while_paused", func(t *testing.T) {
+		addr, _ = j.exposeTCP(t, id)
+		if err := waitEcho(addr, time.Minute); err != nil {
+			t.Fatalf("echo through %s before the pause: %v", addr, err)
+		}
+	})
+	if res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/pause", map[string]any{}, j.key); res.err != nil || res.status/100 != 2 {
+		t.Fatalf("pause: %s", j.tg.redact(res.String()))
+	}
+	j.waitState(t, id, "paused", sandboxPauseWait, "pausing", "ready", "frozen")
+	if addr != "" {
+		if err := echoes(addr); err == nil {
+			t.Errorf("the public TCP port %s reached a paused session", addr)
+		}
+		if v := j.persistentView(t, id); v.State != "paused" {
+			t.Errorf("a public TCP connection moved a paused session to %s; it must not resume it", v.State)
+		}
+	}
+
+	start := time.Now()
+	res := j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{"cmd": []string{"cat", "/workspace/kept.txt"}, "timeout_ms": 60000})
+	for attempt := 0; res.err == nil && res.status == http.StatusServiceUnavailable && attempt < 6; attempt++ {
+		// A resume longer than the gateway's wait answers 503 with
+		// Retry-After; the clients call again, so does the journey.
+		time.Sleep(5 * time.Second)
+		res = j.data(http.MethodPost, id, token, "/exec", nil, map[string]any{"cmd": []string{"cat", "/workspace/kept.txt"}, "timeout_ms": 60000})
+	}
+	if res.err != nil || res.status != http.StatusOK {
+		t.Fatalf("a call to the paused session with its old token: %s", j.tg.redact(res.String()))
+	}
+	t.Logf("a call resumed the paused session in %s", time.Since(start).Round(time.Millisecond))
+	fresh := res.header.Get("X-Gregale-Sandbox-Token")
+	if fresh == "" {
+		t.Errorf("the resuming call answered no fresh token (X-Gregale-Sandbox-Token)")
+	} else {
+		j.tg.addSensitive(fresh)
+	}
+	var out sandboxExec
+	if err := json.Unmarshal(res.body, &out); err != nil || strings.TrimSpace(out.Stdout) != "kept" {
+		t.Errorf("the resuming call answered %s, want kept", tail(string(res.body), 300))
+	}
+	if addr != "" {
+		// The echo server was paused with the session's memory.
+		if err := waitEcho(addr, time.Minute); err != nil {
+			t.Errorf("the public TCP port %s after the resume: %v", addr, err)
+		}
+	}
+	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
+}
