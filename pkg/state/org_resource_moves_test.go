@@ -15,13 +15,17 @@ import (
 )
 
 func TestMemOrgResourceMoves(t *testing.T) {
-	exerciseOrgResourceMoves(t, state.NewMemStore())
+	exerciseOrgResourceMoves(t, state.NewMemStore(), func(string) {})
 }
 
 func TestPgOrgResourceMoves(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	store := state.NewPgStore(pool)
-	exerciseOrgResourceMoves(t, store)
+	exerciseOrgResourceMoves(t, store, func(orgID string) {
+		if _, err := pool.Exec(t.Context(), `UPDATE orgs SET resource_ownership_enabled = true WHERE id = $1`, orgID); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// Only a recorded move may change a project's organization.
 	ctx := t.Context()
@@ -70,7 +74,9 @@ func newOrgResourceMoveFixture(t *testing.T, store state.Store, prefix string) o
 	return orgResourceMoveFixture{alice: alice.Account, bob: bob.Account, alicePersonal: alice.PersonalOrg.ID, company: company}
 }
 
-func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
+// adopt makes an organization created with ResourceOwnershipEnabled its apps'
+// billing subject.
+func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID string)) {
 	t.Helper()
 	ctx := t.Context()
 	moves, ok := store.(state.OrgResourceMoveStore)
@@ -88,6 +94,14 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		t.Fatal(err)
 	}
 	if err := store.UpsertAppSecretInScope(ctx, api1.AccountID, api1.ID, "production", "TOKEN", []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	// A deleted app moves with its project but is not listed.
+	gone, err := store.CreateApp(ctx, state.App{AccountID: f.alice.ID, OrgID: f.alicePersonal, ProjectID: project.ID, Slug: "shop-old", WorkloadName: "old", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteApp(ctx, gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	move := func(kind state.OrgResourceMoveKind, subject, from, to string) (state.OrgResourceMove, error) {
@@ -138,6 +152,9 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		}
 		if org := appOrg("shop-api"); org != f.company.ID {
 			t.Fatalf("app org = %s", org)
+		}
+		if org := appOrg("shop-old"); org != f.company.ID {
+			t.Fatalf("deleted app org = %s, want it to follow its project", org)
 		}
 		listed, err := moves.ListOrgResourceMoves(ctx, f.company.ID, 10)
 		if err != nil || len(listed) != 1 || listed[0].FromOrgID != f.alicePersonal {
@@ -252,20 +269,36 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store) {
 		if org := appOrg("small-worker"); org != f.alicePersonal {
 			t.Fatalf("a refused move changed the app's org to %s", org)
 		}
-		empty, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-empty", Name: "Free", Plan: api.PlanFree})
+		// An organization that pays for its apps counts their crons on its
+		// own plan.
+		empty, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-empty", Name: "Free", Plan: api.PlanFree, ResourceOwnershipEnabled: true})
 		if err != nil {
 			t.Fatal(err)
 		}
+		adopt(empty.ID)
 		if _, err := store.CreateCron(ctx, small.ID, "0 * * * *", "/hourly", true); err != nil {
 			t.Fatal(err)
 		}
 		_, err = move(state.OrgResourceMoveApp, small.ID, f.alicePersonal, empty.ID)
 		var crons *state.CronQuotaError
-		if !errors.As(err, &crons) || crons.Limit != 0 || crons.Observed != 1 {
+		var subject *state.OrgResourceMovePlanError
+		if !errors.As(err, &crons) || crons.Limit != 0 || crons.Observed != 1 || !errors.As(err, &subject) || subject.Plan != api.PlanFree {
 			t.Fatalf("err = %v", err)
 		}
 		if org := appOrg("small-worker"); org != f.alicePersonal {
 			t.Fatalf("a refused move changed the app's org to %s", org)
+		}
+		// One that does not still bills its apps' namespace: the crons keep
+		// counting on alice's Pro plan, so the move goes through.
+		legacy, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-legacy", Name: "Free", Plan: api.PlanFree})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// (The MemStore adopts every organization it creates.)
+		if !legacy.ResourceOwnershipEnabled {
+			if _, err := move(state.OrgResourceMoveApp, small.ID, f.alicePersonal, legacy.ID); err != nil {
+				t.Fatalf("move into a legacy-billed org = %v", err)
+			}
 		}
 	})
 }

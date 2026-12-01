@@ -46,24 +46,26 @@ SELECT app_ids, database_ids FROM org_resource_moves WHERE id = $1;
 -- project apply lock a namespace before its organization (LockCronAccountForApp).
 SELECT id FROM resource_namespaces WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR UPDATE;
 
--- name: LockMoveTargetOrg :one
--- The target organization, locked as alert rule admission locks an app's
--- organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
--- subject; otherwise the namespace is.
-SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan FROM orgs WHERE id = $1 FOR UPDATE;
+-- name: LockMoveOrgs :many
+-- The source and target organizations, locked in id order as alert rule
+-- admission locks an app's organization (lockQuotaSubjectTx), so two moves
+-- in opposite directions queue instead of deadlocking. Adopted means the
+-- organization is its apps' billing subject; otherwise the namespace is.
+SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan
+FROM orgs WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR UPDATE;
 
 -- name: LockMoveAccount :one
 SELECT plan FROM accounts WHERE id = $1 FOR UPDATE;
 
 -- name: MovedAppCrons :many
 -- Crons per moving app with any.
-SELECT a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
-WHERE c.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1;
+SELECT a.account_id, a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2;
 
 -- name: MovedAppAlertRules :many
 -- Alert rules per moving app with any.
-SELECT a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
-WHERE r.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1;
+SELECT a.account_id, a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE r.app_id = ANY (sqlc.arg(app_ids)::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2;
 
 -- name: SubjectAlertRules :one
 -- A billing subject's alert rules: its account-wide rules and the rules of its

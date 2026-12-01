@@ -115,10 +115,20 @@ resources.
   already keep a database in its app's organization, so a binding across
   organizations (only possible in old rows) blocks the move. A source being
   deleted and kept only for its restore copies moves with a copy that moves.
-- **Databases count as creation counts them** (amends slice 2): against the
-  target organization's plan once it has adopted resource ownership,
-  otherwise against each database's namespace account and its plan, with the
-  same lifecycle count database creation uses.
+- **Allowances count as creation counts them** (amends slices 2 and 3):
+  databases, crons and alert rules count against the target organization's
+  plan once it has adopted resource ownership, otherwise against each
+  namespace account and its plan, with the counts creation uses. A move
+  where neither organization has adopted changes no subject, so it checks
+  none of these (an account already over a limit can still move).
+- **Locks.** Both organizations are locked FOR UPDATE in id order before the
+  quota fence, so moves in opposite directions queue; a deadlock or
+  serialization failure answers as a concurrent change. The fit reads the
+  apps again after the procedure locks them.
+- **Deleted apps** in a project move with it (the project stays whole and a
+  restore finds them there) but block nothing and are not listed.
+- An app from before organizations (org_id NULL) is in its creator's
+  personal organization.
 - **Checked rows are the moved rows.** If an app joins or leaves the
   project, or a database binding changes, between the checks and the
   procedure's row locks, the move is refused and nothing moves; trying

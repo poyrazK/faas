@@ -243,7 +243,10 @@ $$;
 
 -- Move a project with all its apps, or one app that is not in a project, from
 -- p_from to p_to. The caller has checked who may move it and that the target
--- plan fits, under the target's app quota fence. Returns the moved app IDs.
+-- plan fits, under the target's app quota fence, and has locked both
+-- organizations FOR UPDATE in id order. Returns the moved app IDs. A deleted
+-- app in the project moves with it, so the project stays whole and a restore
+-- finds it there, but nothing bound to it blocks the move.
 -- Rows that record what happened (usage, invocations, instances, builds,
 -- activity) keep the organization they had.
 -- +goose StatementBegin
@@ -256,6 +259,7 @@ DECLARE
     project uuid;
     moving uuid[];
     databases uuid[];
+    live uuid[];
     blocked text;
 BEGIN
     IF p_from = p_to THEN
@@ -288,8 +292,9 @@ BEGIN
     ELSE
         RAISE EXCEPTION 'unknown move kind %', p_kind USING ERRCODE = '22023';
     END IF;
+    SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO live FROM apps WHERE id = ANY (moving) AND status <> 'deleted';
     SELECT string_agg(b.kind || ':' || b.name, ',' ORDER BY b.kind, b.name) INTO blocked
-    FROM org_resource_move_blockers(p_from, p_to, project, moving) b;
+    FROM org_resource_move_blockers(p_from, p_to, project, live) b;
     IF blocked IS NOT NULL THEN
         RAISE EXCEPTION 'move blocked' USING ERRCODE = '23514', CONSTRAINT = 'org_resource_move_blocked', DETAIL = blocked;
     END IF;

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -80,10 +81,10 @@ func sourceOrg(ctx context.Context, store Store, actor state.Account, kind, name
 		from, err = store.OrgBySlug(ctx, fromSlug)
 	case kind == api.OrgMoveKindApp:
 		app, appErr := store.AppBySlug(ctx, name)
-		if appErr != nil || app.OrgID == "" {
+		if appErr != nil {
 			return state.Org{}, notFound("app " + name)
 		}
-		from, err = store.OrgByID(ctx, app.OrgID)
+		from, err = appOrg(ctx, store, app)
 	default:
 		from, err = store.OrgByPersonalAccount(ctx, actor.ID)
 	}
@@ -155,7 +156,14 @@ func resolveSubject(ctx context.Context, store Store, from state.Org, kind, name
 		return project.ID, nil
 	}
 	app, err := store.AppBySlug(ctx, name)
-	if err != nil || app.OrgID != from.ID {
+	if err == nil {
+		var org state.Org
+		org, err = appOrg(ctx, store, app)
+		if err == nil && org.ID != from.ID {
+			err = state.ErrNotFound
+		}
+	}
+	if err != nil {
 		return "", notFound(fmt.Sprintf("app %s in %s", name, from.Slug))
 	}
 	if app.ProjectID != "" {
@@ -165,8 +173,23 @@ func resolveSubject(ctx context.Context, store Store, from state.Org, kind, name
 	return app.ID, nil
 }
 
-// Problem maps a refused move to its answer.
+// appOrg is the organization an app is in. An app from before organizations
+// carried one (org_id NULL) is in its creator's personal organization, as
+// the move procedure reads it.
+func appOrg(ctx context.Context, store Store, app state.App) (state.Org, error) {
+	if app.OrgID == "" {
+		return store.OrgByPersonalAccount(ctx, app.AccountID)
+	}
+	return store.OrgByID(ctx, app.OrgID)
+}
+
+// Problem maps a refused move to its answer. plan is the target's; a cron
+// or alert rule refusal names the plan of the subject it counts toward.
 func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api.Problem {
+	var subjectPlan *state.OrgResourceMovePlanError
+	if errors.As(err, &subjectPlan) && subjectPlan.Plan != "" {
+		plan = subjectPlan.Plan
+	}
 	var crons *state.CronQuotaError
 	var rules *state.AlertRuleQuotaError
 	var blocked *state.OrgResourceMoveBlockedError
@@ -182,9 +205,7 @@ func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api
 		return api.ErrPlanLimitRAM(ram.Limits, ram.RAMMB).
 			WithHint(fmt.Sprintf("Lower %s's RAM to %d MB or less, or move it to an organization on a larger plan.", ram.AppSlug, ram.Limits.RAMMB))
 	case errors.As(err, &quota):
-		limits, _ := api.LimitsFor(quota.Plan)
-		return api.ErrPlanLimitApps(limits, quota.Observed).
-			WithHint(fmt.Sprintf("%s would have %d apps; upgrade it or delete apps there first.", target.Slug, quota.Observed))
+		return quotaProblem(quota, target)
 	case errors.As(err, &crons) && crons.Limit == 0:
 		return api.ErrPlanCronsNotAllowed(plan).WithHint(fmt.Sprintf("Delete the crons of %s %s, or move it to an organization whose plan includes crons.", kind, name))
 	case errors.As(err, &crons):
@@ -222,6 +243,22 @@ func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api
 		WithHint("Try again in a moment; if it keeps failing, contact support.")
 }
 
+// quotaProblem answers an app quota refusal with the limit of the kind it
+// hit and the plan the admission observed.
+func quotaProblem(quota *state.QuotaError, target state.Org) *api.Problem {
+	limits, _ := api.LimitsFor(quota.Plan)
+	hint := fmt.Sprintf("%s would have %d; upgrade it or delete some there first.", target.Slug, quota.Observed)
+	switch quota.Kind {
+	case state.QuotaErrorKindSandboxTemplates:
+		return api.ErrAgentLimit(quota.Plan, "SandboxTemplatesMax", quota.Limit, quota.Observed).WithHint(hint)
+	case state.QuotaErrorKindPreviewApps:
+		limits.PreviewApps = quota.Limit
+		return api.ErrPlanLimitPreviewEnvironments(limits, quota.Observed).WithHint(hint)
+	default:
+		return appaccess.QuotaProblem(quota, limits).WithHint(hint)
+	}
+}
+
 var blockerLabels = map[string]string{
 	"domain_redirect":   "custom domain redirecting between a moving and a staying app:",
 	"environment_clone": "project held for an environment clone:",
@@ -252,6 +289,46 @@ func blockedProblem(blocked *state.OrgResourceMoveBlockedError, kind, name strin
 		fmt.Sprintf("%s %s cannot move to %s yet: %s.", kind, name, target.Slug, strings.Join(items, "; "))).
 		WithHint("Remove or detach each one, then move again. Databases, caches, domains, crons, queues, buckets and alert rules move with their apps.").
 		WithDocs(docsURL)
+}
+
+// Notifier records and mails a committed move.
+type Notifier interface {
+	RecordMoveActivity(ctx context.Context, orgID, resourceType string, data map[string]any)
+	OrgOwners(ctx context.Context, orgID string) []string
+	MemberLabel(ctx context.Context, accountID string) string
+	// MailMove mails change to exactly these accounts about orgID.
+	MailMove(ctx context.Context, orgID, change string, accountIDs []string)
+}
+
+// Announce records a committed move in both organizations' activity feeds
+// and mails both organizations' owners and the actor (ADR-20261129140000
+// rule 7), each person once: the target's mail first, then the source's to
+// the owners who did not get it.
+func Announce(ctx context.Context, store Store, n Notifier, actorID, targetID string, out api.OrgMoveResponse) {
+	data := map[string]any{"move_id": out.ID, "kind": out.Kind, "name": out.Name, "from_org": out.FromOrg, "to_org": out.ToOrg, "app_ids": out.AppIDs}
+	change := out.Kind + " " + out.Name + " moved from " + out.FromOrg + " to " + out.ToOrg + " by " + n.MemberLabel(ctx, actorID)
+	orgIDs := []string{targetID}
+	if from, err := store.OrgBySlug(ctx, out.FromOrg); err == nil {
+		orgIDs = append(orgIDs, from.ID)
+	}
+	mailed := map[string]bool{}
+	for i, orgID := range orgIDs {
+		n.RecordMoveActivity(ctx, orgID, out.Kind, data)
+		recipients := n.OrgOwners(ctx, orgID)
+		if i == 0 {
+			recipients = append(recipients, actorID)
+		}
+		var to []string
+		for _, id := range recipients {
+			if id != "" && !mailed[id] {
+				mailed[id] = true
+				to = append(to, id)
+			}
+		}
+		if len(to) > 0 {
+			n.MailMove(ctx, orgID, change, to)
+		}
+	}
 }
 
 func notFound(what string) *api.Problem {

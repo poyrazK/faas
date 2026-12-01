@@ -328,9 +328,10 @@ running instances keep running. Usage up to the move stays with the old
 organization; usage after it bills the new one.
 
 The target plan must fit what moves: app count, RAM per app, crons, alert
-rules and managed PostgreSQL databases and classes. Databases count against
-the same plan as databases created there: the organization's once it pays for
-its resources, otherwise the plan of the account that created them. Otherwise
+rules and managed PostgreSQL databases and classes. Databases, crons and
+alert rules count against the same plan as ones created there: the
+organization's once it pays for its resources, otherwise the plan of the
+account that created them. Otherwise
 the move is refused with the limit it exceeds. Nothing moves out of an
 organization that is suspended, past due or being deleted. If an app or
 database is added or removed while the move runs, nothing moves and you can

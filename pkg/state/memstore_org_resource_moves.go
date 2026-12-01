@@ -48,7 +48,15 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		moving, namespace = []App{app}, app.AccountID
 	}
 	sort.Slice(moving, func(i, j int) bool { return moving[i].ID < moving[j].ID })
-	if blockers := m.orgResourceMoveBlockersLocked(req, project, moving); len(blockers) > 0 {
+	// A deleted app moves with its project but blocks nothing and is not
+	// listed.
+	live := make([]App, 0, len(moving))
+	for _, app := range moving {
+		if app.Status != AppDeleted {
+			live = append(live, app)
+		}
+	}
+	if blockers := m.orgResourceMoveBlockersLocked(req, project, live); len(blockers) > 0 {
 		return OrgResourceMove{}, &OrgResourceMoveBlockedError{Blockers: blockers}
 	}
 	if !m.orgResourceMoveSourceActiveLocked(req.FromOrgID) {
@@ -78,12 +86,16 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		return OrgResourceMove{}, err
 	}
 	ids, slugs := make([]string, 0, len(moved)), make([]string, 0, len(moved))
+	movedIDs := make([]string, 0, len(moved))
 	for _, app := range moved {
 		m.apps[app.ID] = app
-		ids = append(ids, app.ID)
-		slugs = append(slugs, app.Slug)
+		movedIDs = append(movedIDs, app.ID)
+		if app.Status != AppDeleted {
+			ids = append(ids, app.ID)
+			slugs = append(slugs, app.Slug)
+		}
 	}
-	err = m.checkOrgResourceMoveSchedulesLocked(limits, ids)
+	err = m.checkOrgResourceMoveSchedulesLocked(req, ids)
 	if err != nil || req.DryRun {
 		for _, app := range moving {
 			m.apps[app.ID] = app
@@ -105,19 +117,19 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 		m.projects[project.ID] = *project
 	}
 	for id, b := range m.objectBuckets {
-		if slices.Contains(ids, b.AppID) {
+		if slices.Contains(movedIDs, b.AppID) {
 			b.OrgID = req.ToOrgID
 			m.objectBuckets[id] = b
 		}
 	}
 	for id, q := range m.queueBindings {
-		if slices.Contains(ids, q.AppID) {
+		if slices.Contains(movedIDs, q.AppID) {
 			q.OrgID = req.ToOrgID
 			m.queueBindings[id] = q
 		}
 	}
 	for id, freeze := range m.releaseFreezes {
-		if freeze.OrgID != "" && slices.Contains(ids, freeze.AppID) {
+		if freeze.OrgID != "" && slices.Contains(movedIDs, freeze.AppID) {
 			freeze.OrgID = req.ToOrgID
 			m.releaseFreezes[id] = freeze
 		}
@@ -227,9 +239,31 @@ func (m *MemStore) ListOrgResourceMoves(_ context.Context, orgID string, limit i
 	return out, nil
 }
 
+// orgResourceMoveSubjectLimitsLocked is a billing subject's plan limits: an
+// organization's plan, else the namespace account's. An unknown plan allows
+// nothing.
+func (m *MemStore) orgResourceMoveSubjectLimitsLocked(subject string) api.Limits {
+	plan := m.accounts[subject].Plan
+	if org, ok := m.orgs[subject]; ok {
+		plan = org.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return api.Limits{Plan: plan}
+	}
+	return limits
+}
+
 // checkOrgResourceMoveSchedulesLocked mirrors checkOrgResourceMoveSchedulesTx
 // over the apps already moved to the target.
-func (m *MemStore) checkOrgResourceMoveSchedulesLocked(limits api.Limits, ids []string) error {
+func (m *MemStore) checkOrgResourceMoveSchedulesLocked(req OrgResourceMoveRequest, ids []string) error {
+	adopted := func(orgID string) bool {
+		org, ok := m.orgs[orgID]
+		return ok && !org.Personal && org.ResourceOwnershipEnabled
+	}
+	if !adopted(req.FromOrgID) && !adopted(req.ToOrgID) {
+		return nil
+	}
 	crons, rules := map[string]int{}, map[string]int{}
 	for _, c := range m.crons {
 		if slices.Contains(ids, c.AppID) {
@@ -241,29 +275,37 @@ func (m *MemStore) checkOrgResourceMoveSchedulesLocked(limits api.Limits, ids []
 			rules[r.AppID]++
 		}
 	}
+	subjectOf := func(appID string) string {
+		app := m.apps[appID]
+		return m.billingSubjectLocked(app.AccountID, app.OrgID)
+	}
 	subjects := map[string]bool{}
 	for _, id := range ids {
-		app := m.apps[id]
-		subjects[m.billingSubjectLocked(app.AccountID, app.OrgID)] = true
+		subjects[subjectOf(id)] = true
+	}
+	refuse := func(subject string, err error) error {
+		return &OrgResourceMovePlanError{Plan: m.orgResourceMoveSubjectLimitsLocked(subject).Plan, Err: err}
 	}
 	if len(crons) > 0 {
-		for _, n := range crons {
-			if n > limits.CronLimitPerApp {
-				return &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: n}
+		for appID, n := range crons {
+			subject := subjectOf(appID)
+			if limit := m.orgResourceMoveSubjectLimitsLocked(subject).CronLimitPerApp; n > limit {
+				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limit, Observed: n})
 			}
 		}
 		for subject := range subjects {
-			if n := m.quotaSubjectCronsLocked(subject); n > limits.CronLimitPerAccount {
-				return &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limits.CronLimitPerAccount, Observed: n}
+			if n, limit := m.quotaSubjectCronsLocked(subject), m.orgResourceMoveSubjectLimitsLocked(subject).CronLimitPerAccount; n > limit {
+				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limit, Observed: n})
 			}
 		}
 	}
 	if len(rules) == 0 {
 		return nil
 	}
-	for _, n := range rules {
-		if n > limits.AlertRuleLimitPerApp {
-			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limits.AlertRuleLimitPerApp, Observed: n}
+	for appID, n := range rules {
+		subject := subjectOf(appID)
+		if limit := m.orgResourceMoveSubjectLimitsLocked(subject).AlertRuleLimitPerApp; n > limit {
+			return refuse(subject, &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limit, Observed: n})
 		}
 	}
 	for subject := range subjects {
@@ -273,8 +315,8 @@ func (m *MemStore) checkOrgResourceMoveSchedulesLocked(limits api.Limits, ids []
 				n++
 			}
 		}
-		if n > limits.AlertRuleLimitPerAccount {
-			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limits.AlertRuleLimitPerAccount, Observed: n}
+		if limit := m.orgResourceMoveSubjectLimitsLocked(subject).AlertRuleLimitPerAccount; n > limit {
+			return refuse(subject, &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limit, Observed: n})
 		}
 	}
 	return nil

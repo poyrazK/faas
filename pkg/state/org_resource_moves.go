@@ -122,6 +122,17 @@ var ErrOrgResourceMoveSameOrg = errors.New("state: already in that organization"
 // again checks what is there now.
 var ErrOrgResourceMoveChanged = errors.New("state: the project changed during the move")
 
+// OrgResourceMovePlanError names the plan whose cron or alert rule allowance
+// a move would exceed: the target organization's once it has adopted
+// resource ownership, otherwise the namespace account's.
+type OrgResourceMovePlanError struct {
+	Plan api.Plan
+	Err  error
+}
+
+func (e *OrgResourceMovePlanError) Error() string { return e.Err.Error() }
+func (e *OrgResourceMovePlanError) Unwrap() error { return e.Err }
+
 // ErrOrgResourceMoveSourceUnavailable refuses a move out of an organization
 // that is suspended, past due or being deleted: it keeps what it holds.
 var ErrOrgResourceMoveSourceUnavailable = errors.New("state: the source organization is not active")
@@ -204,14 +215,15 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	} else {
 		namespace = pgUUIDString(rows[0].AccountID)
 	}
-	if err := checkOrgResourceMoveBlockersTx(ctx, tx, req, projectID, rows); err != nil {
+	// A deleted app moves with its project but blocks nothing.
+	if err := checkOrgResourceMoveBlockersTx(ctx, tx, req, projectID, liveOrgResourceMoveRows(rows)); err != nil {
 		return OrgResourceMove{}, err
 	}
 	databases, err := readOrgResourceMoveDatabasesTx(ctx, tx, req, rows)
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
-	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.ToOrgID, namespace, rows, databases)
+	subjects, err := lockOrgResourceMoveSubjectsTx(ctx, tx, req.FromOrgID, req.ToOrgID, namespace, rows, databases)
 	if err != nil {
 		return OrgResourceMove{}, err
 	}
@@ -233,6 +245,12 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	if err := checkOrgResourceMoveUnchangedTx(ctx, tx, moveID, rows, databases); err != nil {
 		return OrgResourceMove{}, err
 	}
+	// The procedure holds the app rows now: read them again so the fit
+	// sees any RAM or status change committed before the lock.
+	rows, err = q.MoveSubject(ctx, tx, movesql.MoveSubjectParams{Kind: string(req.Kind), SubjectID: mustPgUUID(req.SubjectID)})
+	if err != nil {
+		return OrgResourceMove{}, fmt.Errorf("state: reread moved apps: %w", err)
+	}
 	apps := make([]App, 0, len(rows))
 	for _, row := range rows {
 		apps = append(apps, orgResourceMoveApp(row, req.ToOrgID))
@@ -249,7 +267,7 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}); err != nil {
 		return OrgResourceMove{}, err
 	}
-	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, limits, subjects.billing, moved); err != nil {
+	if err := checkOrgResourceMoveSchedulesTx(ctx, tx, req.ToOrgID, subjects, moved); err != nil {
 		return OrgResourceMove{}, err
 	}
 	if err := checkOrgResourceMoveDatabaseFitTx(ctx, tx, req, subjects, databases); err != nil {
@@ -259,14 +277,11 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	for _, d := range databases {
 		databaseIDs, databaseNames = append(databaseIDs, d.ID), append(databaseNames, d.Name)
 	}
-	slugs := make(map[string]string, len(rows))
-	for _, row := range rows {
-		slugs[pgUUIDString(row.ID)] = row.Slug
-	}
-	ids, appSlugs := make([]string, 0, len(moved)), make([]string, 0, len(moved))
-	for _, id := range moved {
-		ids = append(ids, pgUUIDString(id))
-		appSlugs = append(appSlugs, slugs[pgUUIDString(id)])
+	live := liveOrgResourceMoveRows(rows)
+	ids, appSlugs := make([]string, 0, len(live)), make([]string, 0, len(live))
+	for _, row := range live {
+		ids = append(ids, pgUUIDString(row.ID))
+		appSlugs = append(appSlugs, row.Slug)
 	}
 	return OrgResourceMove{
 		ID: moveID, Kind: req.Kind, SubjectID: req.SubjectID, FromOrgID: req.FromOrgID, ToOrgID: req.ToOrgID,
@@ -275,12 +290,29 @@ func moveOrgResourcesTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveReque
 	}, nil
 }
 
+// liveOrgResourceMoveRows leaves out deleted apps: they move with their
+// project but block nothing and are not listed.
+func liveOrgResourceMoveRows(rows []movesql.MoveSubjectRow) []movesql.MoveSubjectRow {
+	out := make([]movesql.MoveSubjectRow, 0, len(rows))
+	for _, row := range rows {
+		if AppStatus(row.Status) != AppDeleted {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 // orgResourceMoveSubjects are the billing subjects a move's apps and
 // databases join in the target.
 type orgResourceMoveSubjects struct {
 	// adopted is set when the target organization is its apps' billing
 	// subject; otherwise each namespace account is.
 	adopted bool
+	// changes is set when the move changes a billing subject: the source or
+	// the target has adopted resource ownership. Otherwise every cron, alert
+	// rule and database keeps counting toward the namespace account it
+	// counted toward, on the same plan.
+	changes bool
 	// billing are the subjects whose cron and alert rule allowances the
 	// moved apps join.
 	billing []string
@@ -289,11 +321,31 @@ type orgResourceMoveSubjects struct {
 	plans map[string]api.Plan
 }
 
+// subject is the billing subject an app or database of namespace counts
+// toward after the move.
+func (s orgResourceMoveSubjects) subject(toOrgID, namespace string) string {
+	if s.adopted {
+		return toOrgID
+	}
+	return namespace
+}
+
+// limits are subject's plan limits; an unknown plan allows nothing.
+func (s orgResourceMoveSubjects) limits(subject string) api.Limits {
+	plan := s.plans[subject]
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return api.Limits{Plan: plan}
+	}
+	return limits
+}
+
 // lockOrgResourceMoveSubjectsTx takes the locks cron and alert rule admission
-// take, in their order: the moving apps' and databases' namespaces, then the
-// target organization, then each namespace's account when the target has not
+// take, in their order: the moving apps' and databases' namespaces, then both
+// organizations in id order (two moves in opposite directions queue rather
+// than deadlock), then each namespace's account when the target has not
 // adopted billing.
-func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, namespace string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) (orgResourceMoveSubjects, error) {
+func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, fromOrgID, toOrgID, namespace string, rows []movesql.MoveSubjectRow, databases []OrgResourceMoveDatabase) (orgResourceMoveSubjects, error) {
 	q := movesql.New()
 	appSubjects := map[string]bool{namespace: true}
 	for _, row := range rows {
@@ -318,17 +370,28 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, name
 	if _, err := q.LockMoveNamespaces(ctx, tx, ids); err != nil {
 		return orgResourceMoveSubjects{}, fmt.Errorf("state: lock moving namespaces: %w", err)
 	}
-	target, err := q.LockMoveTargetOrg(ctx, tx, mustPgUUID(toOrgID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	orgs, err := q.LockMoveOrgs(ctx, tx, []pgtype.UUID{mustPgUUID(fromOrgID), mustPgUUID(toOrgID)})
+	if err != nil {
+		return orgResourceMoveSubjects{}, fmt.Errorf("state: lock move organizations: %w", err)
+	}
+	var target, source *movesql.LockMoveOrgsRow
+	for i := range orgs {
+		switch pgUUIDString(orgs[i].ID) {
+		case toOrgID:
+			target = &orgs[i]
+		case fromOrgID:
+			source = &orgs[i]
+		}
+	}
+	if target == nil || source == nil {
 		return orgResourceMoveSubjects{}, ErrNotFound
 	}
-	if err != nil {
-		return orgResourceMoveSubjects{}, fmt.Errorf("state: lock target organization: %w", err)
-	}
+	out := orgResourceMoveSubjects{adopted: target.Adopted, changes: target.Adopted || source.Adopted}
 	if target.Adopted {
-		return orgResourceMoveSubjects{adopted: true, billing: []string{toOrgID}, plans: map[string]api.Plan{toOrgID: api.Plan(target.Plan)}}, nil
+		out.billing, out.plans = []string{toOrgID}, map[string]api.Plan{toOrgID: api.Plan(target.Plan)}
+		return out, nil
 	}
-	out := orgResourceMoveSubjects{plans: make(map[string]api.Plan, len(order))}
+	out.plans = make(map[string]api.Plan, len(order))
 	for _, id := range order {
 		plan, err := q.LockMoveAccount(ctx, tx, mustPgUUID(id))
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -343,25 +406,35 @@ func lockOrgResourceMoveSubjectsTx(ctx context.Context, tx pgx.Tx, toOrgID, name
 }
 
 // checkOrgResourceMoveSchedulesTx refuses a move whose crons or alert rules
-// do not fit the target plan once moved: per app, and per billing subject.
-// It runs after the rows moved, so the subject counts include them.
-func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, limits api.Limits, subjects []string, apps []pgtype.UUID) error {
+// do not fit their billing subject's plan once moved: per app, and per
+// subject. It runs after the rows moved, so the subject counts include them.
+// A move that changes no billing subject changes no count, so it passes.
+func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, toOrgID string, subjects orgResourceMoveSubjects, apps []pgtype.UUID) error {
+	if !subjects.changes {
+		return nil
+	}
 	q := movesql.New()
+	refuse := func(subject string, err error) error {
+		return &OrgResourceMovePlanError{Plan: subjects.limits(subject).Plan, Err: err}
+	}
 	crons, err := q.MovedAppCrons(ctx, tx, apps)
 	if err != nil {
 		return fmt.Errorf("state: count moving crons: %w", err)
 	}
 	if len(crons) > 0 {
-		if int(crons[0].Crons) > limits.CronLimitPerApp {
-			return &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: int(crons[0].Crons)}
+		for _, c := range crons {
+			subject := subjects.subject(toOrgID, pgUUIDString(c.AccountID))
+			if limit := subjects.limits(subject).CronLimitPerApp; int(c.Crons) > limit {
+				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeApp, Limit: limit, Observed: int(c.Crons)})
+			}
 		}
-		for _, subject := range subjects {
+		for _, subject := range subjects.billing {
 			n, err := countQuotaSubjectCronsTx(ctx, tx, subject)
 			if err != nil {
 				return err
 			}
-			if n > limits.CronLimitPerAccount {
-				return &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limits.CronLimitPerAccount, Observed: n}
+			if limit := subjects.limits(subject).CronLimitPerAccount; n > limit {
+				return refuse(subject, &CronQuotaError{Scope: CronQuotaScopeAccount, Limit: limit, Observed: n})
 			}
 		}
 	}
@@ -372,16 +445,19 @@ func checkOrgResourceMoveSchedulesTx(ctx context.Context, tx pgx.Tx, limits api.
 	if len(rules) == 0 {
 		return nil
 	}
-	if int(rules[0].Rules) > limits.AlertRuleLimitPerApp {
-		return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limits.AlertRuleLimitPerApp, Observed: int(rules[0].Rules)}
+	for _, r := range rules {
+		subject := subjects.subject(toOrgID, pgUUIDString(r.AccountID))
+		if limit := subjects.limits(subject).AlertRuleLimitPerApp; int(r.Rules) > limit {
+			return refuse(subject, &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeApp, Limit: limit, Observed: int(r.Rules)})
+		}
 	}
-	for _, subject := range subjects {
+	for _, subject := range subjects.billing {
 		n, err := q.SubjectAlertRules(ctx, tx, mustPgUUID(subject))
 		if err != nil {
 			return fmt.Errorf("state: count alert rules of %s: %w", subject, err)
 		}
-		if int(n) > limits.AlertRuleLimitPerAccount {
-			return &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limits.AlertRuleLimitPerAccount, Observed: int(n)}
+		if limit := subjects.limits(subject).AlertRuleLimitPerAccount; int(n) > limit {
+			return refuse(subject, &AlertRuleQuotaError{Scope: AlertRuleQuotaScopeAccount, Limit: limit, Observed: int(n)})
 		}
 	}
 	return nil
@@ -448,15 +524,14 @@ func sameOrgResourceMoveIDs(checked []string, recorded []pgtype.UUID) bool {
 // whose database limit the moved databases now count toward, with that
 // subject's count after the move.
 func checkOrgResourceMoveDatabaseFitTx(ctx context.Context, tx pgx.Tx, req OrgResourceMoveRequest, subjects orgResourceMoveSubjects, databases []OrgResourceMoveDatabase) error {
-	if req.DatabaseFit == nil || len(databases) == 0 {
+	// A move that changes no billing subject leaves every count and plan as
+	// it was: a namespace already over its limit can still move.
+	if req.DatabaseFit == nil || len(databases) == 0 || !subjects.changes {
 		return nil
 	}
 	groups := map[string][]OrgResourceMoveDatabase{}
 	for _, d := range databases {
-		subject := d.AccountID
-		if subjects.adopted {
-			subject = req.ToOrgID
-		}
+		subject := subjects.subject(req.ToOrgID, d.AccountID)
 		groups[subject] = append(groups[subject], d)
 	}
 	order := make([]string, 0, len(groups))
@@ -568,6 +643,11 @@ func mapOrgResourceMoveErr(err error) error {
 			blocked.Blockers = append(blocked.Blockers, OrgResourceMoveBlocker{Kind: kind, Name: name})
 		}
 		return blocked
+	}
+	// A deadlock or serialization failure is a concurrent change: trying
+	// again sees what is there now.
+	if pgErr.Code == "40P01" || pgErr.Code == "40001" {
+		return ErrOrgResourceMoveChanged
 	}
 	if mapped := mapErr(err); mapped != err {
 		return mapped

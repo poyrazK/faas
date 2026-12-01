@@ -120,23 +120,39 @@ func (q *Queries) LockMoveNamespaces(ctx context.Context, db DBTX, ids []pgtype.
 	return items, nil
 }
 
-const lockMoveTargetOrg = `-- name: LockMoveTargetOrg :one
-SELECT (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan FROM orgs WHERE id = $1 FOR UPDATE
+const lockMoveOrgs = `-- name: LockMoveOrgs :many
+SELECT id, (NOT personal_org AND resource_ownership_enabled)::boolean AS adopted, plan
+FROM orgs WHERE id = ANY ($1::uuid[]) ORDER BY id FOR UPDATE
 `
 
-type LockMoveTargetOrgRow struct {
+type LockMoveOrgsRow struct {
+	ID      pgtype.UUID
 	Adopted bool
 	Plan    string
 }
 
-// The target organization, locked as alert rule admission locks an app's
-// organization (lockQuotaSubjectTx). Adopted means it is its apps' billing
-// subject; otherwise the namespace is.
-func (q *Queries) LockMoveTargetOrg(ctx context.Context, db DBTX, id pgtype.UUID) (LockMoveTargetOrgRow, error) {
-	row := db.QueryRow(ctx, lockMoveTargetOrg, id)
-	var i LockMoveTargetOrgRow
-	err := row.Scan(&i.Adopted, &i.Plan)
-	return i, err
+// The source and target organizations, locked in id order as alert rule
+// admission locks an app's organization (lockQuotaSubjectTx), so two moves
+// in opposite directions queue instead of deadlocking. Adopted means the
+// organization is its apps' billing subject; otherwise the namespace is.
+func (q *Queries) LockMoveOrgs(ctx context.Context, db DBTX, ids []pgtype.UUID) ([]LockMoveOrgsRow, error) {
+	rows, err := db.Query(ctx, lockMoveOrgs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockMoveOrgsRow
+	for rows.Next() {
+		var i LockMoveOrgsRow
+		if err := rows.Scan(&i.ID, &i.Adopted, &i.Plan); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const moveBlockers = `-- name: MoveBlockers :many
@@ -277,13 +293,14 @@ func (q *Queries) MoveSubject(ctx context.Context, db DBTX, arg MoveSubjectParam
 }
 
 const movedAppAlertRules = `-- name: MovedAppAlertRules :many
-SELECT a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
-WHERE r.app_id = ANY ($1::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1
+SELECT a.account_id, a.slug, count(*)::integer AS rules FROM alert_rules r JOIN apps a ON a.id = r.app_id
+WHERE r.app_id = ANY ($1::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2
 `
 
 type MovedAppAlertRulesRow struct {
-	Slug  string
-	Rules int32
+	AccountID pgtype.UUID
+	Slug      string
+	Rules     int32
 }
 
 // Alert rules per moving app with any.
@@ -296,7 +313,7 @@ func (q *Queries) MovedAppAlertRules(ctx context.Context, db DBTX, appIds []pgty
 	var items []MovedAppAlertRulesRow
 	for rows.Next() {
 		var i MovedAppAlertRulesRow
-		if err := rows.Scan(&i.Slug, &i.Rules); err != nil {
+		if err := rows.Scan(&i.AccountID, &i.Slug, &i.Rules); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -308,13 +325,14 @@ func (q *Queries) MovedAppAlertRules(ctx context.Context, db DBTX, appIds []pgty
 }
 
 const movedAppCrons = `-- name: MovedAppCrons :many
-SELECT a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
-WHERE c.app_id = ANY ($1::uuid[]) GROUP BY a.slug ORDER BY 2 DESC, 1
+SELECT a.account_id, a.slug, count(*)::integer AS crons FROM crons c JOIN apps a ON a.id = c.app_id
+WHERE c.app_id = ANY ($1::uuid[]) GROUP BY a.account_id, a.slug ORDER BY 3 DESC, 2
 `
 
 type MovedAppCronsRow struct {
-	Slug  string
-	Crons int32
+	AccountID pgtype.UUID
+	Slug      string
+	Crons     int32
 }
 
 // Crons per moving app with any.
@@ -327,7 +345,7 @@ func (q *Queries) MovedAppCrons(ctx context.Context, db DBTX, appIds []pgtype.UU
 	var items []MovedAppCronsRow
 	for rows.Next() {
 		var i MovedAppCronsRow
-		if err := rows.Scan(&i.Slug, &i.Crons); err != nil {
+		if err := rows.Scan(&i.AccountID, &i.Slug, &i.Crons); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
