@@ -54,11 +54,17 @@
 //                                            scroll, back or snapshot;
 //                                            --screenshot also writes the
 //                                            viewport as a JPEG to PATH
-//                                            (ADR-20261117065818 §5)
+//                                            (ADR-20261117065818 §5); its
+//                                            downloads lists the files the
+//                                            browser downloaded since the
+//                                            last report (ADR-20261201180101)
+//
+// start saves downloads into /workspace/downloads, each at most
+// GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { spawn } from 'node:child_process';
-import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -260,6 +266,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
     });
   });
   relay();
+  watchDownloads().catch((err) => console.error(`gregale-browser: downloads: ${err.message}`));
   if (live.viewers > 0) {
     liveServer(LIVE_PORT, live);
   }
@@ -882,7 +889,6 @@ export async function actOn(port, args) {
     const enable = async (c) => {
       await c.send('Page.enable');
       await c.send('Network.enable');
-      await c.send('Page.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
     };
     listen(cdp);
     await enable(cdp);
@@ -1607,6 +1613,7 @@ async function actMain(argv) {
   let actionId;
   try {
     const args = actArgs(argv);
+    const deadline = Date.now() + args.timeout * 1000 - 1000;
     actionId = args.actionId;
     if (!(await waitFor(CDP_PORT, 2))) {
       throw new Error('the session browser is not running');
@@ -1621,6 +1628,10 @@ async function actMain(argv) {
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
     const page = await Promise.race([actOn(CDP_PORT, args), late]);
+    const downloads = await actionDownloads(deadline);
+    if (downloads.length > 0) {
+      page.downloads = downloads;
+    }
     process.stdout.write(JSON.stringify(page) + '\n');
   } catch (err) {
     console.log(err.message);
@@ -2128,6 +2139,232 @@ function profileHandback() {
   const handed = existsSync(marker);
   rmSync(marker, { force: true });
   process.stdout.write(JSON.stringify({ handback: handed }) + '\n');
+}
+
+// ---- Downloads (ADR-20261201180101 §2) -------------------------------------
+//
+// start saves the browser's downloads into the workspace's downloads/ (a
+// CDP client that sets its own download behavior for its context keeps
+// it). Chromium writes each download under downloads/.incoming/<guid>; the
+// watcher renames a finished one to the name the site suggested, and
+// cancels and deletes one past the plan's cap or the workspace's free
+// space. downloads.json in the state dir logs them; act reports the ones
+// it has not reported yet in its snapshot's downloads.
+
+const MB = 1 << 20;
+export const DOWNLOAD_DEFAULT_MB = 100;
+const DOWNLOAD_MAX_MB = 4096;
+// DOWNLOADS_KEPT bounds downloads.json; DOWNLOAD_FREE_RESERVE is the space
+// a download leaves free in the workspace.
+const DOWNLOADS_KEPT = 100;
+const DOWNLOAD_FREE_RESERVE = 16 * MB;
+const DOWNLOAD_NAME_MAX = 200;
+
+export function downloadsDir() {
+  return process.env.GREGALE_BROWSER_DOWNLOADS || '/workspace/downloads';
+}
+
+// downloadMaxBytes is the plan's cap vmmd puts in the start command's
+// environment; a browser started without it (from an SDK) uses the default.
+export function downloadMaxBytes(env = process.env) {
+  const raw = env.GREGALE_BROWSER_DOWNLOAD_MAX_MB;
+  const n = raw === undefined || raw === '' ? DOWNLOAD_DEFAULT_MB : Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > DOWNLOAD_MAX_MB) {
+    return DOWNLOAD_DEFAULT_MB * MB;
+  }
+  return n * MB;
+}
+
+// downloadName makes a site's suggested name a plain file name: no
+// directories, control characters or leading dots, at most
+// DOWNLOAD_NAME_MAX bytes, keeping its extension.
+export function downloadName(suggested) {
+  let name = String(suggested || '')
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/^[.\s]+/, '')
+    .trim();
+  if (!name) {
+    return 'download';
+  }
+  if (Buffer.byteLength(name) > DOWNLOAD_NAME_MAX) {
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : '';
+    let stem = ext ? name.slice(0, dot) : name;
+    while (Buffer.byteLength(stem + ext) > DOWNLOAD_NAME_MAX) {
+      stem = stem.slice(0, -1);
+    }
+    name = stem + ext;
+  }
+  return name;
+}
+
+// uniqueName is name, or name (1), (2)... when dir already has it.
+export function uniqueName(dir, name, exists = existsSync) {
+  if (!exists(join(dir, name))) {
+    return name;
+  }
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 1; ; i++) {
+    const candidate = `${stem} (${i})${ext}`;
+    if (!exists(join(dir, candidate))) {
+      return candidate;
+    }
+  }
+}
+
+// workspacePath is a download's path as the files API names it: relative
+// to /workspace when it is inside it.
+export function workspacePath(path) {
+  return path.startsWith('/workspace/') ? path.slice('/workspace/'.length) : path;
+}
+
+function downloadLogPath(dir = stateDir()) {
+  return join(dir, 'downloads.json');
+}
+
+export function readDownloads(dir = stateDir()) {
+  const v = readJSON(downloadLogPath(dir), []);
+  return Array.isArray(v) ? v : [];
+}
+
+function writeDownloads(list, dir = stateDir()) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeJSONAtomic(downloadLogPath(dir), list.slice(-DOWNLOADS_KEPT));
+}
+
+// downloadTracker decides what each CDP download event does; the watcher
+// carries it out. free() is the workspace's free bytes.
+export function downloadTracker({ dir, maxBytes, free, now = Date.now, log = { read: readDownloads, write: writeDownloads } }) {
+  const update = (guid, fields) => {
+    const list = log.read();
+    const i = list.findIndex((d) => d.guid === guid);
+    if (i < 0) {
+      return undefined;
+    }
+    list[i] = { ...list[i], ...fields };
+    log.write(list);
+    return list[i];
+  };
+  return {
+    begin({ guid, suggestedFilename }) {
+      const list = log.read();
+      list.push({ guid, name: downloadName(suggestedFilename), state: 'in_progress', bytes: 0, started_at: now() });
+      log.write(list);
+    },
+    // progress answers {cancel: reason}, {done: {name}} or nothing.
+    progress({ guid, receivedBytes = 0, totalBytes = 0, state }) {
+      const entry = log.read().find((d) => d.guid === guid);
+      if (!entry || entry.state !== 'in_progress') {
+        return {};
+      }
+      if (state === 'canceled') {
+        update(guid, { state: 'canceled', reason: 'canceled', bytes: receivedBytes });
+        return {};
+      }
+      if (receivedBytes > maxBytes || totalBytes > maxBytes) {
+        update(guid, { state: 'canceled', reason: 'too_large', bytes: receivedBytes });
+        return { cancel: 'too_large' };
+      }
+      if (state !== 'completed' && free() - Math.max(0, totalBytes - receivedBytes) < DOWNLOAD_FREE_RESERVE) {
+        update(guid, { state: 'canceled', reason: 'workspace_full', bytes: receivedBytes });
+        return { cancel: 'workspace_full' };
+      }
+      if (state === 'completed') {
+        const name = uniqueName(dir, entry.name);
+        update(guid, { state: 'completed', name, path: workspacePath(join(dir, name)), bytes: receivedBytes });
+        return { done: { name } };
+      }
+      update(guid, { bytes: receivedBytes });
+      return {};
+    },
+  };
+}
+
+function freeBytes(dir) {
+  try {
+    const s = statfsSync(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+
+// watchDownloads keeps the browser saving downloads into the workspace,
+// reconnecting after Chromium restarts (a profile load). A cap of 0 denies
+// downloads.
+async function watchDownloads(port = CDP_PORT, dir = downloadsDir(), maxBytes = downloadMaxBytes()) {
+  const incoming = join(dir, '.incoming');
+  for (;;) {
+    try {
+      const version = await cdpJSON(port, 'GET', '/json/version');
+      const ws = await connect(version);
+      const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
+      const cdp = cdpSession(ws);
+      if (maxBytes === 0) {
+        await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+      } else {
+        mkdirSync(incoming, { recursive: true });
+        const tracker = downloadTracker({ dir, maxBytes, free: () => freeBytes(dir) });
+        cdp.on('Browser.downloadWillBegin', (p) => tracker.begin(p));
+        cdp.on('Browser.downloadProgress', (p) => {
+          const r = tracker.progress(p);
+          const partial = join(incoming, p.guid);
+          if (r.cancel) {
+            cdp.send('Browser.cancelDownload', { guid: p.guid }).catch(() => {});
+            rmSync(partial, { force: true });
+            recordEvent('download', { name: readDownloads().find((d) => d.guid === p.guid)?.name, state: 'canceled', reason: r.cancel });
+          } else if (r.done) {
+            try {
+              renameSync(partial, join(dir, r.done.name));
+            } catch (err) {
+              console.error(`gregale-browser: keep download: ${err.message}`);
+            }
+            const d = readDownloads().find((x) => x.guid === p.guid);
+            recordEvent('download', { path: d?.path, bytes: d?.bytes, state: 'completed' });
+          }
+        });
+        await cdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: incoming, eventsEnabled: true });
+      }
+      await closed;
+    } catch {
+      // Chromium is starting or restarting.
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+// actionDownloads is what act reports: downloads it has not reported in a
+// final state. It waits, until deadline, for ones still in progress.
+export async function actionDownloads(deadline, dir = stateDir(), now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  const reportedPath = join(dir, 'downloads-reported.json');
+  const reported = new Set(readJSON(reportedPath, []));
+  let pending = readDownloads(dir).filter((d) => !reported.has(d.guid));
+  while (pending.some((d) => d.state === 'in_progress') && now() < deadline) {
+    await sleep(200);
+    pending = readDownloads(dir).filter((d) => !reported.has(d.guid));
+  }
+  const out = pending.map((d) => {
+    const v = { state: d.state, bytes: d.bytes };
+    if (d.path) {
+      v.path = d.path;
+    } else {
+      v.name = d.name;
+    }
+    if (d.reason) {
+      v.reason = d.reason;
+    }
+    return v;
+  });
+  const final = pending.filter((d) => d.state !== 'in_progress').map((d) => d.guid);
+  if (final.length > 0) {
+    const kept = new Set(readDownloads(dir).map((d) => d.guid));
+    writeJSONAtomic(reportedPath, [...reported, ...final].filter((g) => kept.has(g)));
+  }
+  return out;
 }
 
 async function main(argv) {
