@@ -87,6 +87,8 @@ func (f *fakeRedis) attach(ctx context.Context, conn net.Conn) (bool, error) {
 			}
 		case "SUBSCRIBE":
 			reply = "*3\r\n$9\r\nsubscribe\r\n$" + strconv.Itoa(len(args[1])) + "\r\n" + args[1] + "\r\n:1\r\n"
+		case "INFO":
+			reply = "$" + strconv.Itoa(len(testRedisInfo)) + "\r\n" + testRedisInfo + "\r\n"
 		case "BLPOP":
 			select {
 			case <-f.block:

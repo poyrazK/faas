@@ -113,6 +113,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricAIBudgetAlerts,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
+	AlertMetricCacheMemoryUsedPct, AlertMetricCacheEvictedKeys, AlertMetricCacheResets,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
 	"event_recovery_notification_admission_unknown_jobs",
@@ -370,7 +371,7 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns || IsCacheAlertMetric(metric) {
 		return action == "" || action == "webhook"
 	}
 	if metric == AlertMetricBootFailures {
@@ -764,7 +765,7 @@ func ValidateRouteAlert(metric, windowSpec, appID string) *Problem {
 	if metric == AlertMetricAIBudgetAlerts {
 		return ValidateAIBudgetAlert(metric, windowSpec, appID)
 	}
-	if !IsRouteAlertMetric(metric) {
+	if !IsRouteAlertMetric(metric) && !IsCacheAlertMetric(metric) {
 		return nil
 	}
 	if appID == "" {
@@ -806,6 +807,28 @@ const AlertMetricBootFailures = "boot_failures"
 // on any app counts every job, like account_spend_eur. Webhook action only:
 // a failing job is no reason to roll back an app.
 const AlertMetricJobFailures = "job_failures"
+
+// Managed cache alerts (ADR-20261116192126 amendment 2) read the usage
+// samples gatewayd-internal takes on client connections, at most once a
+// minute. A cache nobody uses has no samples and never fires. Set on the
+// cache's app (the cache name); webhook action only.
+const (
+	// AlertMetricCacheMemoryUsedPct is the highest used memory, as a
+	// percentage of maxmemory, sampled within the window.
+	AlertMetricCacheMemoryUsedPct = "cache_memory_used_pct"
+	// AlertMetricCacheEvictedKeys counts the keys the cache evicted within
+	// the window to stay under maxmemory.
+	AlertMetricCacheEvictedKeys = "cache_evicted_keys"
+	// AlertMetricCacheResets counts the times the cache came back empty
+	// within the window without a resize or update: its VM restarted
+	// rather than resuming from a snapshot.
+	AlertMetricCacheResets = "cache_resets"
+)
+
+// IsCacheAlertMetric reports whether metric is a managed cache alert metric.
+func IsCacheAlertMetric(metric string) bool {
+	return metric == AlertMetricCacheMemoryUsedPct || metric == AlertMetricCacheEvictedKeys || metric == AlertMetricCacheResets
+}
 
 // AIBudgetAlertNotes caps how many crossings one notification lists.
 const AIBudgetAlertNotes = 5

@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,27 @@ type profileVMM struct {
 	argv  [][]string
 	// copied is what profile-save prints; {} when empty.
 	copied string
+	// oldGuest answers like a guest-init older than Request.Area.
+	oldGuest bool
+}
+
+// DialSandboxSession serves the session; an old guest refuses every request
+// the way strict decoding refuses an unknown field, as Serve did before
+// Area.
+func (v *profileVMM) DialSandboxSession(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
+	if !v.oldGuest {
+		return v.workspaceVMM.DialSandboxSession(ctx, instance, sandboxID)
+	}
+	host, guest := net.Pipe()
+	go func() {
+		defer func() { _ = guest.Close() }()
+		c := sandboxproto.NewConn(guest)
+		if _, _, err := c.Read(ctx); err != nil {
+			return
+		}
+		_ = c.WriteJSON(ctx, sandboxproto.FrameError, sandboxproto.ErrorFrame{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"})
+	}()
+	return host, nil
 }
 
 func newProfileVMM(t *testing.T) *profileVMM {
@@ -285,5 +307,32 @@ func TestSessionBootsOnItsSavedProfile(t *testing.T) {
 	}
 	if got := vmm.commands(); len(got) != 1 || got[0] != "gregale-browser profile-load" {
 		t.Fatalf("guest commands %v", got)
+	}
+}
+
+// A guest older than Request.Area refuses the profile's unpack; the session
+// does not start, and the problem names the old image rather than an
+// invalid request.
+func TestOldGuestRefusesProfileLoad(t *testing.T) {
+	store := &memStorage{blob: map[string][]byte{}}
+	vmm := newProfileVMM(t)
+	vmm.oldGuest = true
+	saveID := uuid.NewString()
+	identity, sealed, err := vmm.SealBrowserProfileKey(saveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), profileKey(saveID),
+		strings.NewReader("a profile archive")); err != nil {
+		t.Fatal(err)
+	}
+	cli := newWorkspaceClient(t, vmm, store)
+	_, _, err = openProfileSession(t, cli, profileStart("read_only", profileKey(saveID), sealed))
+	p, _ := grpcerr.FromStatus(err)
+	if p == nil || p.Code != api.CodeBrowserProfileUnavailable || !strings.Contains(p.Detail, "too old") {
+		t.Fatalf("start = %v, want browser_profile_unavailable naming the old image", err)
+	}
+	if len(vmm.extracted) != 0 || len(vmm.commands()) != 0 {
+		t.Fatalf("unpacked %q, ran %v", vmm.extracted, vmm.commands())
 	}
 }

@@ -24152,6 +24152,29 @@
     "kind": "operational"
   },
   {
+    "table": "managed_valkey_cache_samples",
+    "columns": [
+      "app_id",
+      "connected_clients",
+      "deployment_id",
+      "evicted_delta",
+      "evicted_keys",
+      "expired_keys",
+      "instance_id",
+      "keys",
+      "keyspace_hits",
+      "keyspace_misses",
+      "maxmemory_bytes",
+      "reset",
+      "rss_bytes",
+      "run_id",
+      "sampled_at",
+      "uptime_seconds",
+      "used_memory_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "execution_admissions",
     "columns": [
       "account_id",
