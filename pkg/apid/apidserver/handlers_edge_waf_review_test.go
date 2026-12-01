@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -173,7 +174,9 @@ func TestDashboardEdgeWAFReview(t *testing.T) {
 // keeping the exclusions it has.
 func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
 	ctx := context.Background()
-	h, cookie, store, sessions := apidserver.NewAuthedDashboardServerFull(t)
+	_, cookie, store, sessions := apidserver.NewAuthedDashboardServerFull(t)
+	srv := apidserver.NewServerWithDeps(store, apidserver.DiscardLogger(), "gregale.dev", apidserver.NoopNotifier{}, "", apidserver.NoopMailer{}, apidserver.StubGithubdClient{}, sessions, nil, 15*time.Minute, "")
+	h := srv.Handler()
 	acct, err := store.AccountByEmail(ctx, "alice@example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -196,8 +199,17 @@ func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := apidserver.DashboardPOST(t, h, cookie, path, map[string]string{middleware.FormFieldName: token},
-		&http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	post := func() *httptest.ResponseRecorder {
+		return apidserver.DashboardPOST(t, h, cookie, path, map[string]string{middleware.FormFieldName: token},
+			&http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	}
+	// The API's release gate holds: block is refused until edge_waf_blocking
+	// is released to the account.
+	if rec := post(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "edge_feature_unavailable") {
+		t.Fatalf("unreleased switch to block = %d %s", rec.Code, rec.Body.String())
+	}
+	srv.SeedPlatformFlag(platformflags.EdgeWAFBlocking, platformflags.Definition{Enabled: true, Default: true})
+	rec := post()
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "action=waf_blocking") {
 		t.Fatalf("switch to block = %d %q\n%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
 	}
