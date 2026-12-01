@@ -19,6 +19,12 @@ import (
 )
 
 func cmdDeployCheck(args []string) int {
+	if slices.ContainsFunc(args, func(arg string) bool {
+		return arg == "--supabase" || arg == "--supabase=true"
+	}) {
+		return cmdDeployCheckSupabase(args)
+	}
+
 	// ADR-20261026145832: deploy check is the one pre-deploy check. Without
 	// --project it checks local source or an image, as `gregale doctor` does.
 	if !slices.ContainsFunc(args, func(arg string) bool { return arg == "--project" || arg == "--project=true" }) {

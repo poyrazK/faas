@@ -1570,6 +1570,14 @@ func testEnvCommon(dbURL string) []string {
 		// Tests for the writer opt in with a per-test socket path.
 		"FAAS_OTEL_SPANS_WRITER_ENABLED=false",
 		"FAAS_REQUEST_TELEMETRY_ENABLED=false",
+		// apid's domain doctor (on by default) probes real DNS every 30 s
+		// and revokes a verified custom domain as dns_drifted after two
+		// mismatches. Tests seed verified domains with no DNS
+		// (seedRouteSubstitute), so a test running past about a minute had
+		// its hosts turn into 404s mid-run. A test of the doctor passes
+		// FAAS_DOMAIN_DOCTOR_ENABLED=true in its extra env; the last value
+		// wins (os/exec keeps the last duplicate).
+		"FAAS_DOMAIN_DOCTOR_ENABLED=false",
 		// ADR-115 D5 / PR #1191 C2: pkg/mail/factory refuses to boot
 		// when FAAS_MAIL_TRANSPORT is unset on a non-dev box. Every
 		// e2e boot is a dev box for this purpose; without the
