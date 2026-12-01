@@ -83,6 +83,12 @@ var destructivePosts = map[string]bool{
 	"POST /v1/triggers/{}/records/{}/drop":        true,
 	// MCP data tool deletes (ADR-20261129150000) remove customer rows.
 	"POST /v1/apps/{}/data-api/mcp/delete": true,
+	// An object deletion batch and a purge destroy data (prod hunt r84,
+	// r86); a registry cleanup or retirement removes entities.
+	"POST /v1/apps/{}/buckets/{}/objects/deletions":    true,
+	"POST /v1/deleted-apps/{}/purge":                   true,
+	"POST /v1/apps/{}/entities/registry/cleanup/start": true,
+	"POST /v1/apps/{}/entities/retirement/start":       true,
 }
 
 // production routes deploy, roll back, restart or move traffic. Edge-rule
@@ -90,6 +96,8 @@ var destructivePosts = map[string]bool{
 // maintenance, rewrite or async rule moves or stops a production app's
 // traffic as surely as a rollback, and a gate edit opens or closes it.
 var production = map[string]Target{
+	// A tenant hostname exposes traffic, under a prefix Safe passes.
+	"POST /v1/platform-tenant-self/hostnames":              TargetNone,
 	"POST /v1/apps/{}/deployments":                         TargetApp,
 	"POST /v1/apps/{}/deployments/source-ref":              TargetApp,
 	"POST /v1/apps/{}/deployments/source-tarball":          TargetApp,
@@ -220,6 +228,13 @@ var credentials = map[string]bool{
 	"POST /v1/apps/{}/realtime/endpoints/{}/auth/rotate/finalize":              true,
 	// Hands apid a Data API server key for MCP data tools (ADR-20261129150000).
 	"PUT /v1/apps/{}/data-api/mcp": true,
+	// Under prefixes Safe otherwise passes: these mint a credential or a
+	// grant (code review of the r84 default-deny gate).
+	"POST /v1/platform-tenant-self/credentials/apply": true,
+	"POST /v1/platform-tenant-self/consumers":         true,
+	"POST /v1/platform-tenant-self/consumers/apply":   true,
+	"POST /v1/execution-files/{}/agent-grants":        true,
+	"POST /v1/executions/{}/artifact-grants":          true,
 }
 
 // billing routes change plans, subscriptions, payment and spending settings.
@@ -400,7 +415,10 @@ func classify(pattern string) (Rule, bool) {
 	if target, ok := productionRouteOnly[key]; ok {
 		return Rule{Category: api.AgentApprovalProduction, Target: target}, true
 	}
-	return Rule{}, false
+	if Safe(key) {
+		return Rule{}, false
+	}
+	return Rule{Category: api.AgentApprovalProduction, Target: defaultTarget(path)}, true
 }
 
 // Effective is the set of categories a key must have approved: its own set

@@ -221,6 +221,15 @@ func validateWebhookURL(rawURL string) *api.Problem {
 		return api.ErrAppWebhookInvalid("target_url must not contain credentials (user:password@); " +
 			"verify deliveries with the webhook signing secret, or check a token in the URL path")
 	}
+	// Gregale app hosts serve only HTTPS to the delivery worker, so an
+	// http:// target there failed every delivery on a port-80 timeout
+	// (prod hunt r88).
+	if u, err := url.Parse(rawURL); err == nil && u.Scheme == "http" {
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if apex := strings.ToLower(strings.TrimSuffix(appsDomainFunc(), ".")); apex != "" && (host == apex || strings.HasSuffix(host, "."+apex)) {
+			return api.ErrAppWebhookInvalid("target_url on " + apex + " must use https://; Gregale apps are not reachable over plain HTTP from webhook delivery")
+		}
+	}
 	return nil
 }
 

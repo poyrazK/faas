@@ -119,6 +119,21 @@ func runInsights(verb string, positionals []string, f *insightsFlags, from, unti
 		printCommandValidation(os.Stderr, "gregale insight: unknown subcommand %q (%s)\n", verb, insightsVerbs)
 		return 1
 	}
+	if verb == "requests" && len(positionals) == 1 && (positionals[0] == "list" || positionals[0] == "ls") {
+		// Prod hunt r84: `insight request list` printed only usage.
+		positionals = nil
+	}
+	if verb == "requests" && len(positionals) == 0 && (*f.project == "" || *f.flag == "") {
+		var missing []string
+		if *f.flag == "" {
+			missing = append(missing, "--flag KEY (the flag whose request split to show)")
+		}
+		if *f.project == "" {
+			missing = append(missing, "--project SLUG")
+		}
+		printCommandValidation(os.Stderr, "gregale %s needs %s\n", cliTreeSpellPath("insights "+verb), strings.Join(missing, " and "))
+		return 1
+	}
 	// Literal counts, so the positional guard sees the check before any call.
 	if *f.project == "" || (verb == "events" && len(positionals) != 1) || (verb == "funnel" && len(positionals) < 2) ||
 		(verb == "retention" && len(positionals) != 2) || (verb == "requests" && (len(positionals) != 0 || *f.flag == "")) {

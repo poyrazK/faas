@@ -648,7 +648,12 @@ gregale key create ci-agent --scopes agent,deploy:write --approvals delete,billi
 ```
 
 `--approvals` takes `delete`, `production`, `credentials`, `billing`, `all`
-(the default) or `none`. An organization can require categories for every
+(the default) or `none`. A change the categories do not name otherwise,
+such as renaming or parking a production app, adding a domain, webhook or
+log drain, or changing account and network settings, asks as `production`.
+Building inside your account does not ask: creating apps, buckets, jobs,
+crons and alerts, uploading, sending queue and realtime traffic, and plans,
+previews and checks. An organization can require categories for every
 agent acting in it with `gregale org agent policy set --approvals`.
 
 An agent you connect through the hosted MCP server with **Deploy and manage

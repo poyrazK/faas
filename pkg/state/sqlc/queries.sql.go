@@ -46717,7 +46717,9 @@ func (q *Queries) ListAllEventsPaged(ctx context.Context, db DBTX, arg ListAllEv
 }
 
 const listAppDeploymentAuditBetween = `-- name: ListAppDeploymentAuditBetween :many
-SELECT da.id, da.deployment_id::text AS deployment_id, da.kind, da.at
+SELECT da.id, da.deployment_id::text AS deployment_id, da.kind, da.at,
+       coalesce(da.data->>'phase', '')::text AS phase,
+       coalesce(da.data->>'error_code', '')::text AS error_code
 FROM deployment_audit da
 JOIN deployments d ON d.id = da.deployment_id
 JOIN apps a ON a.id = d.app_id
@@ -46742,6 +46744,8 @@ type ListAppDeploymentAuditBetweenRow struct {
 	DeploymentID string
 	Kind         string
 	At           pgtype.Timestamptz
+	Phase        string
+	ErrorCode    string
 }
 
 // ADR-751 change timeline: one app's deployment_audit rows in [since, until).
@@ -46765,6 +46769,8 @@ func (q *Queries) ListAppDeploymentAuditBetween(ctx context.Context, db DBTX, ar
 			&i.DeploymentID,
 			&i.Kind,
 			&i.At,
+			&i.Phase,
+			&i.ErrorCode,
 		); err != nil {
 			return nil, err
 		}

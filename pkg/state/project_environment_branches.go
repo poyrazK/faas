@@ -632,23 +632,7 @@ func (m *MemStore) DeleteProjectEnvironmentBranch(ctx context.Context, accountID
 		m.mu.Unlock()
 		return err
 	}
-	now := time.Now().UTC()
-	for id, d := range m.deployments {
-		app, ok := m.apps[d.AppID]
-		if !ok || app.ProjectID != projectID || normalizedDeploymentScope(d.Scope) != slug {
-			continue
-		}
-		switch d.Status {
-		case DeployPending, DeployBuilding, DeployImaging, DeploySnapshotting:
-			d.Status = DeployCancelled
-			d.CancelledAt = &now
-		case DeployLive:
-			d.Status, d.TrafficPercent = DeploySuperseded, 0
-		default:
-			continue
-		}
-		m.putDeploymentLocked(id, d)
-	}
+	m.retireProjectEnvironmentDeploymentsLocked(projectID, slug)
 	m.mu.Unlock()
 	return m.DeleteProjectEnvironment(ctx, accountID, projectID, slug)
 }
