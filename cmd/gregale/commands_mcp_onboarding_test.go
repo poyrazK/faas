@@ -103,8 +103,9 @@ func TestMCPTaskStackReservationPreservesExecutionRoles(t *testing.T) {
 			var mode string
 			stub := main.NewZeroConfigStubServer(t, func(w http.ResponseWriter, r *http.Request, z *main.ZeroConfigStubServer) {
 				// The deploy's best-effort env check (#8251) also reads the
-				// new app's secrets and env; it has none yet.
-				if r.Method == http.MethodGet && (r.URL.Path == "/v1/apps/reports-"+role || strings.HasPrefix(r.URL.Path, "/v1/apps/reports-"+role+"/")) {
+				// new app's secrets and env; it has none yet. The manifest
+				// caches sync (#8327) lists caches; none are declared.
+				if r.Method == http.MethodGet && (r.URL.Path == "/v1/apps/reports-"+role || strings.HasPrefix(r.URL.Path, "/v1/apps/reports-"+role+"/") || r.URL.Path == "/v1/redis") {
 					http.NotFound(w, r)
 					return
 				}
