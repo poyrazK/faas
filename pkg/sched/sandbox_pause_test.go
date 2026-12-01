@@ -50,7 +50,12 @@ func TestSandboxRunnerPersistentShapesAndResumeRefusals(t *testing.T) {
 	resume := &sched.SandboxResume{Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture}}
 	idx := api.PlanPro.PlanIndex()
 	for name, edit := range map[string]func(*sched.SandboxAdmission){
-		"an ephemeral session at the persistent RAM": func(a *sched.SandboxAdmission) { a.RAMMB = api.SandboxPersistentRAMMBMax[idx] },
+		// apid's hot sandbox_ephemeral_shape caps an ephemeral session's plan
+		// RAM; schedd refuses one above the policy's bound
+		// (ADR-20261128180407 §3).
+		"an ephemeral session above the ephemeral bound": func(a *sched.SandboxAdmission) {
+			a.RAMMB = api.SandboxEphemeralRAMMBBound + api.AgentRunRAMMBMin
+		},
 		"a persistent session above its RAM": func(a *sched.SandboxAdmission) {
 			a.Persistent, a.RAMMB = true, api.SandboxPersistentRAMMBMax[idx]+512
 		},

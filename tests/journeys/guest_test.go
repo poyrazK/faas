@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -55,6 +56,45 @@ func TestGuestGuarantees(t *testing.T) {
 				t.Errorf("tenant egress reached %s (%s); it must be refused", name, str(egress, name+".target"))
 			}
 		}
+	})
+
+	// The refused attempts above are logged as blocked rows (vmmd polls
+	// the instance's netns every 15 s) and listed to the app's owner with
+	// a reason. Instances from before blocked-attempt logging log none.
+	s.check("blocked_attempts_listed", func(t *testing.T) {
+		if egress == nil {
+			t.Skip("blocked: no /egress result")
+		}
+		// private_10 is a fixed address; smtp_25 resolves to a mail host,
+		// so only its port and reason are known.
+		want := []struct {
+			ip     string
+			port   float64
+			reason string
+		}{{"10.10.0.2", 22, "internal_address"}, {"", 25, "mail_port"}}
+		eventually(t, "probe's refused destinations listed by `network blocked`", 90*time.Second, 5*time.Second, func() (bool, string) {
+			docs, err := tg.cliJSON("app", slug, "network", "blocked", "--since", "1h", "--json")
+			if err != nil || len(docs) == 0 {
+				return false, fmt.Sprintf("network blocked: %v", err)
+			}
+			dests, _ := docs[0]["destinations"].([]any)
+			var seen []string
+			found := 0
+			for _, w := range want {
+				for _, raw := range dests {
+					d, _ := raw.(map[string]any)
+					if (w.ip == "" || str(d, "remote_ip") == w.ip) && num(d, "remote_port") == w.port && str(d, "reason") == w.reason {
+						found++
+						break
+					}
+				}
+			}
+			for _, raw := range dests {
+				d, _ := raw.(map[string]any)
+				seen = append(seen, fmt.Sprintf("%s:%v %s", str(d, "remote_ip"), num(d, "remote_port"), str(d, "reason")))
+			}
+			return found == len(want), strings.Join(seen, ", ")
+		})
 	})
 
 	wakes := 3

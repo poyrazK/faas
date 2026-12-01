@@ -192,7 +192,8 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 			Access:         dependency.EffectiveAccess(),
 		})
 		if err != nil {
-			return fmt.Errorf("database dependency %d (%q): create binding: %w", i+1, dependency.Database, err)
+			return &postgresDeployBindingError{fmt.Errorf("database dependency %d (%q): create binding: %w", i+1, dependency.Database, err),
+				app.ID, plan.scope, database.ID, dependency.EffectiveEnvironmentKey()}
 		}
 		if binding.State != "ready" {
 			if plan.create != "" && binding.State == "provisioning" {
@@ -201,7 +202,12 @@ func deployManifestPostgresBindings(ctx context.Context, client manifestPostgres
 				PrintWarn(osStderr, "%s: database %s is still provisioning; %s arrives when it is ready and the app reads it on its next start", slug, database.Name, binding.EnvironmentKey)
 				continue
 			}
-			return fmt.Errorf("database dependency %d (%q): binding %s is %s; retry after the database becomes ready", i+1, dependency.Database, binding.ID, binding.State)
+			scope := binding.Scope
+			if scope == "" {
+				scope = plan.scope
+			}
+			return &postgresDeployBindingError{fmt.Errorf("database dependency %d (%q): binding %s is %s; retry after the database becomes ready", i+1, dependency.Database, binding.ID, binding.State),
+				app.ID, scope, database.ID, dependency.EffectiveEnvironmentKey()}
 		}
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStdout, "  ✓ %s: database %s attached as %s\n", slug, database.Name, binding.EnvironmentKey)

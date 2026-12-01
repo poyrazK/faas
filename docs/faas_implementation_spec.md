@@ -1149,7 +1149,11 @@ app's own wake latency; a rising exclusion rate is itself a signal to check
 guest memory overhead. Wakes admitted by a deployment smoke verification are
 excluded the same way (`reason="deployment_smoke"`, ADR-20261123170000
 amendment 1): the smoke restores a candidate whose first-boot snapshot is
-still being captured, so its wait belongs to the deploy pipeline. `gateway_platform_wake_latency_seconds` is the canonical
+still being captured, so its wait belongs to the deploy pipeline. A wake that
+cold-boots in the first minute after its deployment's snapshot on that node
+stopped being usable is excluded too (`reason="snapshot_grace"`,
+ADR-20261123170000 amendment 2), while the platform makes the snapshot again;
+a cold boot after that minute counts. `gateway_platform_wake_latency_seconds` is the canonical
 fleet series; public probes remain separate end-to-end diagnostics.
 
 `wake.proxy_first_byte.data.latency_ms` records request/queue acceptance to

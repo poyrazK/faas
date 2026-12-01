@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.canary_preset_spec import CanaryPresetSpec
+    from ..models.scheduled_cache_preparation import ScheduledCachePreparation
 
 
 T = TypeVar("T", bound="ScheduleReleaseRequest")
@@ -37,6 +38,8 @@ class ScheduleReleaseRequest:
     notify_channels: list[str] | Unset = UNSET
     override_freeze: str | Unset = UNSET
     """Release into the deploy freezes active at release_at; audited when the release starts."""
+    cache_preparation: ScheduledCachePreparation | Unset = UNSET
+    """Prepare a saved GET route group for a scheduled cutover to all traffic."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -52,6 +55,10 @@ class ScheduleReleaseRequest:
 
         override_freeze = self.override_freeze
 
+        cache_preparation: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cache_preparation, Unset):
+            cache_preparation = self.cache_preparation.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -65,12 +72,15 @@ class ScheduleReleaseRequest:
             field_dict["notify_channels"] = notify_channels
         if override_freeze is not UNSET:
             field_dict["override_freeze"] = override_freeze
+        if cache_preparation is not UNSET:
+            field_dict["cache_preparation"] = cache_preparation
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.canary_preset_spec import CanaryPresetSpec
+        from ..models.scheduled_cache_preparation import ScheduledCachePreparation
 
         d = dict(src_dict)
         release_at = datetime.datetime.fromisoformat(d.pop("release_at"))
@@ -86,11 +96,19 @@ class ScheduleReleaseRequest:
 
         override_freeze = d.pop("override_freeze", UNSET)
 
+        _cache_preparation = d.pop("cache_preparation", UNSET)
+        cache_preparation: ScheduledCachePreparation | Unset
+        if isinstance(_cache_preparation, Unset):
+            cache_preparation = UNSET
+        else:
+            cache_preparation = ScheduledCachePreparation.from_dict(_cache_preparation)
+
         schedule_release_request = cls(
             release_at=release_at,
             canary=canary,
             notify_channels=notify_channels,
             override_freeze=override_freeze,
+            cache_preparation=cache_preparation,
         )
 
         schedule_release_request.additional_properties = d

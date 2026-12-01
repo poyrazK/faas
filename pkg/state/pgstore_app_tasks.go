@@ -35,7 +35,7 @@ const appTaskSelectColumns = `id, account_id, app_id, deployment_id, kind,
        stdout_tail, stderr_tail, output_truncated, exit_code,
        failure_code, failure_message, started_at, finished_at,
        created_at, updated_at, cron_id, scheduled_for,
-       failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification`
+       failure_rules, occurrence_id, start_deadline_at, work_decision, outcome_code, exclusive_operation_id, exclusive_generation, binding_verification, run_limit`
 
 type appTaskRowScanner interface {
 	Scan(dest ...any) error
@@ -51,7 +51,7 @@ func scanAppTask(row appTaskRowScanner) (AppTask, error) {
 	var leaseToken pgtype.UUID
 	var leaseOwner, failureCode, failureMessage pgtype.Text
 	var leaseExpiresAt, cancelRequestedAt, startedAt, finishedAt, scheduledFor, retryAt, startDeadlineAt pgtype.Timestamptz
-	var exitCode pgtype.Int4
+	var exitCode, runLimit pgtype.Int4
 	var failureRules, workDecision, bindingVerification []byte
 	if err := row.Scan(
 		&id, &accountID, &appID, &deploymentID, &task.Kind,
@@ -64,11 +64,12 @@ func scanAppTask(row appTaskRowScanner) (AppTask, error) {
 		&task.CreatedAt, &task.UpdatedAt, &cronID, &scheduledFor,
 		&failureRules, &occurrenceID, &startDeadlineAt, &workDecision, &task.OutcomeCode,
 		&exclusiveOperationID, &exclusiveGeneration,
-		&bindingVerification,
+		&bindingVerification, &runLimit,
 	); err != nil {
 		return AppTask{}, err
 	}
 	task.ID = pgUUIDString(id)
+	task.RunLimit = executionIntPtr(runLimit)
 	if len(bindingVerification) > 0 {
 		if err := json.Unmarshal(bindingVerification, &task.BindingVerification); err != nil {
 			return AppTask{}, err
@@ -174,8 +175,8 @@ func (s *PgStore) createCappedAppTask(ctx context.Context, resolved CreateAppTas
 				active++
 			}
 		}
-		if active >= resolved.MaxActiveTasks {
-			return &AppTaskConcurrencyError{Limit: resolved.MaxActiveTasks, Active: active}
+		if err := admitCappedAppTask(&resolved, active); err != nil {
+			return err
 		}
 		task, err = createAppTaskOnDB(ctx, tx, resolved)
 		return err
@@ -201,12 +202,14 @@ func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTask
 			account_id, app_id, deployment_id, kind, command, command_shell,
 			deployment_scope, artifact_key, image_digest, timeout_seconds,
 			max_output_bytes, created_at, updated_at, cron_id, scheduled_for,
-			failure_rules, occurrence_id, start_deadline_at, exclusive_operation_id, exclusive_generation
+			failure_rules, occurrence_id, start_deadline_at, exclusive_operation_id, exclusive_generation,
+			run_limit
 		)
 		select $1, a.id, d.id, $4, $5, $6,
 		       coalesce(nullif(d.scope, ''), 'default'), d.rootfs_key, d.image_digest,
 		       $7, $8, $9, $9, $10::uuid, $11::timestamptz,
-		       $12::jsonb, $13::uuid, $14::timestamptz, $15::uuid, $16::bigint
+		       $12::jsonb, $13::uuid, $14::timestamptz, $15::uuid, $16::bigint,
+		       $19::integer
 		  from apps a
 		  join deployments d on d.app_id = a.id
 		 where a.id = $2
@@ -236,7 +239,7 @@ func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTask
 		resolved.MaxOutputBytes, resolved.CreatedAt, nullableCronID(resolved.CronID), resolved.ScheduledFor,
 		policyJSON(resolved.FailureRules), nullableCronID(resolved.OccurrenceID), resolved.StartDeadlineAt,
 		nullableCronID(resolved.ExclusiveOperationID), nullableGeneration(resolved.ExclusiveGeneration),
-		interactiveTTY, attachDigest)
+		interactiveTTY, attachDigest, nullableRunLimit(resolved.runLimit))
 	task, err := scanAppTask(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if resolved.ExclusiveOperationID != "" {
@@ -248,6 +251,13 @@ func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTask
 		return AppTask{}, mapErr(err)
 	}
 	return task, nil
+}
+
+func nullableRunLimit(limit int) any {
+	if limit <= 0 {
+		return nil
+	}
+	return limit
 }
 
 func nullableGeneration(generation int64) any {
@@ -817,13 +827,60 @@ func (s *PgStore) ClaimNextAppTaskForNode(ctx context.Context, owner, nodeID str
 	if err := q.CancelExpiredAppTasksForClaim(ctx, s.pool, pgtype.Timestamptz{Time: claimedAt, Valid: true}); err != nil {
 		return AppTask{}, mapErr(err)
 	}
-	row, err := q.ClaimNextUnfencedAppTask(ctx, s.pool, sqlc.ClaimNextUnfencedAppTaskParams{
+	params := sqlc.ClaimNextUnfencedAppTaskParams{
 		Owner: owner, ClaimedAt: pgtype.Timestamptz{Time: claimedAt, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
 		NodeID:    node,
+	}
+	// A claim that lost the run-limit race to another worker is undone; by
+	// then the winner has committed, so the next attempt skips that account.
+	for range appTaskClaimRunLimitAttempts {
+		task, err := s.claimNextAppTaskOnce(ctx, params)
+		if !errors.Is(err, errAppTaskRunLimitRace) {
+			return task, err
+		}
+	}
+	return AppTask{}, ErrNotFound
+}
+
+const appTaskClaimRunLimitAttempts = 3
+
+var errAppTaskRunLimitRace = errors.New("state: app task claim lost the run-limit race")
+
+// claimNextAppTaskOnce claims one task. The claim query skips a task whose
+// account already has RunLimit capped tasks restoring or running (ADR-230),
+// but two workers can each claim one of the account's tasks at once; a
+// capped claim therefore recounts under the account's admission lock before
+// it commits and returns errAppTaskRunLimitRace past the limit.
+func (s *PgStore) claimNextAppTaskOnce(ctx context.Context, params sqlc.ClaimNextUnfencedAppTaskParams) (AppTask, error) {
+	var row sqlc.AppTask
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		row, err = sqlc.New().ClaimNextUnfencedAppTask(ctx, tx, params)
+		if err != nil || !row.RunLimit.Valid {
+			return err
+		}
+		accountID := pgUUIDString(row.AccountID)
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended('gregale.app-task-concurrency.' || $1::text, 0))`, accountID); err != nil {
+			return fmt.Errorf("lock app task concurrency: %w", err)
+		}
+		var running int
+		if err := tx.QueryRow(ctx, `
+			select count(*) from app_tasks
+			 where account_id = $1 and kind = 'manual' and run_limit is not null
+			   and status in ('restoring', 'running')`, accountID).Scan(&running); err != nil {
+			return fmt.Errorf("count running app tasks: %w", err)
+		}
+		if running > int(row.RunLimit.Int32) {
+			return errAppTaskRunLimitRace
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AppTask{}, ErrNotFound
+	}
+	if errors.Is(err, errAppTaskRunLimitRace) {
+		return AppTask{}, err
 	}
 	if err != nil {
 		return AppTask{}, mapErr(err)

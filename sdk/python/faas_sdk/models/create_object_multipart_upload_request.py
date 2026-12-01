@@ -5,6 +5,14 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 
+from ..models.create_object_multipart_upload_request_checksum_algorithm import (
+    CreateObjectMultipartUploadRequestChecksumAlgorithm,
+    check_create_object_multipart_upload_request_checksum_algorithm,
+)
+from ..models.create_object_multipart_upload_request_if_none_match import (
+    CreateObjectMultipartUploadRequestIfNoneMatch,
+    check_create_object_multipart_upload_request_if_none_match,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -22,6 +30,15 @@ class CreateObjectMultipartUploadRequest:
     key: str
     size_bytes: int
     content_type: str | Unset = UNSET
+    resume_fingerprint: str | Unset = UNSET
+    """Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload."""
+    checksum_algorithm: CreateObjectMultipartUploadRequestChecksumAlgorithm | Unset = UNSET
+    """Require SHA-256 for every part on a supported bucket."""
+    if_match: str | Unset = UNSET
+    """A single strong quoted ETag. The provider must match it at completion. Mutually exclusive with
+    if_none_match."""
+    if_none_match: CreateObjectMultipartUploadRequestIfNoneMatch | Unset = UNSET
+    """The provider must find no current object at completion. Mutually exclusive with if_match."""
     protection: ObjectWriteProtection | Unset = UNSET
     """Fixed or enrolled event retention and an independent legal hold for a new object version. Omitted retention
     inherits the immutable admitted bucket default. Event hold ON requires one days or years duration and permits an
@@ -38,6 +55,18 @@ class CreateObjectMultipartUploadRequest:
         size_bytes = self.size_bytes
 
         content_type = self.content_type
+
+        resume_fingerprint = self.resume_fingerprint
+
+        checksum_algorithm: str | Unset = UNSET
+        if not isinstance(self.checksum_algorithm, Unset):
+            checksum_algorithm = self.checksum_algorithm
+
+        if_match = self.if_match
+
+        if_none_match: str | Unset = UNSET
+        if not isinstance(self.if_none_match, Unset):
+            if_none_match = self.if_none_match
 
         protection: dict[str, Any] | Unset = UNSET
         if not isinstance(self.protection, Unset):
@@ -57,6 +86,14 @@ class CreateObjectMultipartUploadRequest:
         )
         if content_type is not UNSET:
             field_dict["content_type"] = content_type
+        if resume_fingerprint is not UNSET:
+            field_dict["resume_fingerprint"] = resume_fingerprint
+        if checksum_algorithm is not UNSET:
+            field_dict["checksum_algorithm"] = checksum_algorithm
+        if if_match is not UNSET:
+            field_dict["if_match"] = if_match
+        if if_none_match is not UNSET:
+            field_dict["if_none_match"] = if_none_match
         if protection is not UNSET:
             field_dict["protection"] = protection
         if encryption is not UNSET:
@@ -76,6 +113,24 @@ class CreateObjectMultipartUploadRequest:
 
         content_type = d.pop("content_type", UNSET)
 
+        resume_fingerprint = d.pop("resume_fingerprint", UNSET)
+
+        _checksum_algorithm = d.pop("checksum_algorithm", UNSET)
+        checksum_algorithm: CreateObjectMultipartUploadRequestChecksumAlgorithm | Unset
+        if isinstance(_checksum_algorithm, Unset):
+            checksum_algorithm = UNSET
+        else:
+            checksum_algorithm = check_create_object_multipart_upload_request_checksum_algorithm(_checksum_algorithm)
+
+        if_match = d.pop("if_match", UNSET)
+
+        _if_none_match = d.pop("if_none_match", UNSET)
+        if_none_match: CreateObjectMultipartUploadRequestIfNoneMatch | Unset
+        if isinstance(_if_none_match, Unset):
+            if_none_match = UNSET
+        else:
+            if_none_match = check_create_object_multipart_upload_request_if_none_match(_if_none_match)
+
         _protection = d.pop("protection", UNSET)
         protection: ObjectWriteProtection | Unset
         if isinstance(_protection, Unset):
@@ -94,6 +149,10 @@ class CreateObjectMultipartUploadRequest:
             key=key,
             size_bytes=size_bytes,
             content_type=content_type,
+            resume_fingerprint=resume_fingerprint,
+            checksum_algorithm=checksum_algorithm,
+            if_match=if_match,
+            if_none_match=if_none_match,
             protection=protection,
             encryption=encryption,
         )

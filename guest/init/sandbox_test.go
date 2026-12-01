@@ -453,3 +453,32 @@ func TestSandboxArchiveRoundTrip(t *testing.T) {
 		t.Fatal("an archive entry reached outside the workspace")
 	}
 }
+
+// The browser profile area (ADR-20261128180713 §2) is outside the
+// workspace: an archive extracted into it is not in the workspace, and an
+// archive of it carries what is there.
+func TestSandboxArchiveBrowserProfileArea(t *testing.T) {
+	f := newSandboxFixture(t)
+	f.srv.profileArea = filepath.Join(filepath.Dir(f.workspace), "run", "faas", "browser-profile")
+	var extracted sandboxproto.ArchiveResult
+	f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Area: sandboxproto.AreaBrowserProfile, Path: "load",
+		MaxBytes: 1 << 20, MaxEntries: 10}, bytes.NewReader(tarGz(t, map[string]string{"Default/Cookies": "c"})), nil).decode(t, &extracted)
+	if got, err := os.ReadFile(filepath.Join(f.srv.profileArea, "load", "Default", "Cookies")); err != nil || string(got) != "c" {
+		t.Fatalf("profile file %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, "load")); !os.IsNotExist(err) {
+		t.Fatalf("the profile landed in the workspace: %v", err)
+	}
+	r := f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile, Path: "load", MaxBytes: 1 << 20}, nil, nil)
+	var created sandboxproto.ArchiveResult
+	r.decode(t, &created)
+	if created.Entries < 1 {
+		t.Fatalf("profile archive %+v", created)
+	}
+	if err := (sandboxproto.Request{Op: sandboxproto.OpFileRead, Area: sandboxproto.AreaBrowserProfile, Path: "x", MaxBytes: 1}).Validate(); err == nil {
+		t.Fatal("a files operation took an area")
+	}
+	if !(sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile}).HostOnlyFields() {
+		t.Fatal("the area is not host-only")
+	}
+}

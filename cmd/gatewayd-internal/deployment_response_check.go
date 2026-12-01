@@ -126,11 +126,15 @@ func (c deploymentResponseChecker) validateTarget(ctx context.Context, target ga
 	if _, _, err := deploymentcheck.Resolve(ctx, c.store, request, target.DeploymentID); err != nil {
 		return err
 	}
+	return c.validateRunningResponseInstance(ctx, target, request.AppID)
+}
+
+func (c deploymentResponseChecker) validateRunningResponseInstance(ctx context.Context, target gateway.Target, appID string) error {
 	instance, err := c.store.InstanceByID(ctx, target.InstanceID)
 	if err != nil {
 		return err
 	}
-	if instance.AppID != request.AppID || instance.DeploymentID != target.DeploymentID || instance.State != string(state.StateRunning) || instance.NodeID == "" || instance.NodeID != target.NodeID || instance.WakeID != target.WakeID {
+	if instance.AppID != appID || instance.DeploymentID != target.DeploymentID || instance.State != string(state.StateRunning) || instance.NodeID == "" || instance.NodeID != target.NodeID || instance.WakeID != target.WakeID {
 		return state.ErrConflict
 	}
 	return nil

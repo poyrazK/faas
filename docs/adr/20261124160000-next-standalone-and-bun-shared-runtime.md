@@ -136,6 +136,59 @@ with the rest of the shared runtime.
   the standalone tree. A Bun app without it carries Bun (88 MB) plus its
   `node_modules`.
 
+## Amendment 5 (2026-11-29): `next build` reached through another script
+
+ixartz/Next-js-Boilerplate (13k stars) builds with `run-s db:migrate
+build:next`, and its `build:next` script is `next build`. The stamp looked
+for `next build` in the build script itself, so the app got no adapter and
+shipped whole: Free refused it as too large. Chaining a script that runs by
+name is common (`npm run gen && npm run build:app`, `npm-run-all -s lint
+build`).
+
+- The stamp also applies when one script the build script runs by name
+  contains `next build`. It reads `npm run`/`npm run-script`, `pnpm [run]`,
+  `yarn [run]`, `bun run`, `run-s`, `run-p` and `npm-run-all`, in every
+  command of a `&&`, `||` or `;` chain. Options before the name are
+  skipped (`npm run -s build:app`), quotes don't matter, and runners match
+  by base name (`npx run-s`, `cross-env … npm run`). The names come from
+  the same parser (`scriptsNamedIn`) that the Bun start walker uses.
+- Only one hop. Globs (`run-s build:*`) don't count, since a glob may match
+  scripts the build doesn't run. Other tools (`turbo`, `nx`) don't count either.
+- A child script that runs `next build` in another directory (`cd web &&
+  next build`) is stamped but changes nothing. The post-build step acts only
+  on `.next/standalone/server.js` at the app root, so the app ships whole,
+  as it did before this amendment.
+- The build command is unchanged (`env NEXT_ADAPTER_PATH=… npm run build`).
+  Every child process inherits the variable, so the `next build` that a
+  child script runs reads the adapter. The other conditions still hold:
+  Next 15.4 or later, `next start`, and no lifecycle hooks around the start.
+- `TestStampNextStandaloneIndirectBuild` covers each runner and the cases
+  that stay unstamped.
+
+## Amendment 4 (2026-11-29): Next 16.3.0 to 16.3.4
+
+Sizing real templates on 2026-11-29 found an app pinned to Next 16.3.4
+(mickasmt/next-saas-stripe-starter) whose `next build` passes on its own and
+fails under the builder with `ENOENT .next/next-server.js.nft.json`. A
+minimal app reproduces it: on 16.3.0 to 16.3.4, `next build` fails whenever
+an adapter's `modifyConfig` sets `output: "standalone"`; an app that sets
+the same output in its own config builds, and so does an adapter that
+changes nothing. Every other release from 15.4.0 to 16.4.6 builds (endpoints
+of each minor and every 16.3 patch were checked); 16.3.5 fixed it upstream.
+Since the stamp applies on every plan, those apps failed to build on
+Gregale at all.
+
+- The adapter reads the installed `next/package.json` (resolved from the
+  build's working directory) and leaves the config alone on 16.3.0 to
+  16.3.4, including their prereleases. The flag is not written, so the
+  post-build step does nothing and the app builds and ships whole, as it
+  did before this decision: it fits Hobby and above, and on Free it fails
+  `app_layer_too_large` as before. Upgrading to 16.3.5 or later gets the
+  standalone build.
+- `TestNextAdapterSkipsBrokenNext` runs the adapter against fake installs of
+  each version; real builds of 16.3.4 (whole) and 16.3.5 (standalone) with
+  the builder's adapter pass on the EC2 box.
+
 ## Amendment 3 (2026-11-28): Next 15.4 and 15.5
 
 Next 15.5 is about 16 % of Next.js downloads and needed Hobby. The build

@@ -6,7 +6,7 @@ CREATE TABLE org_memberships (
 );
 CREATE TABLE api_keys (
     id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
-    status text NOT NULL, expires_at timestamptz
+    status text NOT NULL, expires_at timestamptz, org_role text
 );
 CREATE TABLE deploy_tokens (
     id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL,

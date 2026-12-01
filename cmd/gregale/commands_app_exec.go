@@ -175,6 +175,7 @@ func cmdAppExec(slug string, args []string) int {
 	defer stop()
 	waitContext, cancel := context.WithTimeout(interruptContext, *waitTimeout)
 	defer cancel()
+	queued := appTaskQueuedNote{slug: slug, since: time.Now()}
 	for (managed && operationID != "") || (!managed && !task.Status.Terminal()) {
 		select {
 		case <-waitContext.Done():
@@ -235,6 +236,7 @@ func cmdAppExec(slug string, args []string) int {
 				}
 				return printErr("App command status failed", err)
 			}
+			queued.observe(task)
 		}
 	}
 	if jsonOutput {
@@ -244,6 +246,27 @@ func cmdAppExec(slug string, args []string) int {
 		return appTaskExitCode(task)
 	}
 	return renderAppTaskTerminal(task)
+}
+
+// appTaskQueuedNoteAfter is how long an attached task may stay queued before
+// the CLI says why it has not started.
+const appTaskQueuedNoteAfter = 10 * time.Second
+
+// appTaskQueuedNote prints, once, that an attached task is still waiting: the
+// account may be at its plan's running-task limit (ADR-230), so the task
+// starts when one of its other tasks finishes.
+type appTaskQueuedNote struct {
+	slug  string
+	since time.Time
+	shown bool
+}
+
+func (n *appTaskQueuedNote) observe(task api.AppTaskResponse) {
+	if n.shown || jsonOutput || task.Status != api.AppTaskStatusQueued || time.Since(n.since) < appTaskQueuedNoteAfter {
+		return
+	}
+	n.shown = true
+	PrintProgress(osStderr, "Task %s is still queued: it starts when one of the account's running tasks finishes or node capacity frees. See them with gregale app tasks %s", task.ID, quoteCLIArg(n.slug))
 }
 
 func validJSONScalar(value string) bool {

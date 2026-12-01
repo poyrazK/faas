@@ -38,6 +38,8 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
@@ -654,6 +656,7 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
 
 // AppScalePlanWarnings returns the checks `app scale --plan` prints.
@@ -2114,7 +2117,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -3332,6 +3335,9 @@ var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
 
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
 // gregale auth init (ADR-1190 amendment "Quickstart").
 type AuthProject = authProject
 type AuthFile = authFile
@@ -3355,3 +3361,13 @@ var (
 
 var EmptyBucket = emptyBucket
 var CommittedProjectName = committedProjectName
+
+// MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
+var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}

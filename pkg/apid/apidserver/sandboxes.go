@@ -33,12 +33,30 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
+		// ADR-20261128180407: the Ubuntu sandbox computer is on once the
+		// operator names its published image.
+		UbuntuImage: strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_IMAGE")),
+		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
+		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
+		EphemeralShape: s.sandboxEphemeralShape,
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
 		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
+		// ADR-20261128180713 rollout: the browser actions API is on once
+		// vmmd, schedd and agentd carry its kinds.
+		BrowserActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_ACTIONS_API")) == "1",
+		// ADR-20261128180713 rollout: the live view is on once vmmd starts
+		// the browser's live server and gateways name the preview mode.
+		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_LIVE")) == "1",
+		// ADR-20261128180713 rollout: browser profiles are on once vmmd
+		// loads and saves them and agentd reserves their saves.
+		BrowserProfiles: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_PROFILES")) == "1",
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
@@ -83,4 +101,17 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 		}
 		next(s.sandboxAPI, w, r, acct)
 	}
+}
+
+// sandboxEphemeralShape is plan's ephemeral sandbox caps from the hot
+// sandbox_ephemeral_shape key (ADR-20261128180407 §3); without runtime config,
+// or with a stored value that no longer parses, the defaults apply.
+func (s *server) sandboxEphemeralShape(plan api.Plan) api.SandboxEphemeralShape {
+	var policy api.SandboxEphemeralShapePolicy
+	if s.runtimeConfig != nil {
+		if parsed, err := api.ParseSandboxEphemeralShapePolicy(s.runtimeConfig.Value(runtimeConfigSandboxEphemeralShape)); err == nil {
+			policy = parsed
+		}
+	}
+	return policy.For(plan)
 }

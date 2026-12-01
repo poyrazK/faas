@@ -229,8 +229,8 @@ egress:
 # (gregale-customer-storage-us-1, ADR-20261029174627), backend
 # ovh-bhs-prod-v1; its users and policies are in
 # deploy/ovh/customer-object-storage-policies/. The gateway stays on the
-# control plane behind Cloudflare: `public_edge.entry: direct` runs no tunnel,
-# so the compute variant (ADR-20261031122757) cannot run here.
+# control plane behind Cloudflare. A compute S3 pilot can use its own tunnel
+# alongside the direct app entry (ADR-20261031122757).
 object_storage:
   gateway: managed
   config_src: /operator/config/object-storage.json

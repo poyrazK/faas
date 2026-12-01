@@ -37,6 +37,20 @@ const (
 	CapabilityGrantsPerKindMax                 = capgrant.MaxGrantsPerKind
 )
 
+// EnvExecOpensPerHour bounds `gregale env exec` opens per person per rolling
+// hour on every plan (ADR-20261128195037 §3); secretd counts its own audit
+// rows.
+const EnvExecOpensPerHour = 30
+
+// Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
+// removed value is kept at most SecretVersionRetentionDays, and at most
+// SecretVersionsPerKey per key. The app_secrets version trigger and the
+// retained-versions query carry the same numbers; pkg/state tests pin them.
+const (
+	SecretVersionRetentionDays = 30
+	SecretVersionsPerKey       = 10
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
@@ -552,7 +566,11 @@ const (
 	// CredentialNoticeMailsPerHour caps "a new credential was created"
 	// notices to one account. They have no minimum gap, so each of several
 	// keys minted together gets its own mail (ADR-20261114120000).
-	CredentialNoticeMailsPerHour   = 20
+	CredentialNoticeMailsPerHour = 20
+	// OrgInvitationMailsPerHour caps the invitation mails one inviter sends;
+	// past it the invitation is still created and its link printed
+	// (ADR-20261129120000).
+	OrgInvitationMailsPerHour      = 20
 	SecurityMailTrackedAccountsMax = 100_000
 )
 
@@ -1413,12 +1431,16 @@ const ManagedPostgresSuspendTimeoutDocsURL = "https://gregale.dev/docs/postgres#
 // lists. ManagedPostgresAwakeNoticeHoursPerDay is the 7-day average awake
 // time at which the weekly notice names the cause, when one cause holds at
 // least ManagedPostgresAwakeNoticeCauseSharePercent of the starts.
+// ManagedPostgresAwakeNoticeSettle is how long after a week ends its notices
+// wait, so the idle-tail reads (which lag the windows) have recorded its last
+// starts and suspends.
 const (
 	ManagedPostgresActivityRetention            = 30 * 24 * time.Hour
 	ManagedPostgresActivityDefaultPeriod        = 24 * time.Hour
 	ManagedPostgresActivityMaxStarts            = 200
 	ManagedPostgresAwakeNoticeHoursPerDay       = 6
 	ManagedPostgresAwakeNoticeCauseSharePercent = 50
+	ManagedPostgresAwakeNoticeSettle            = 12 * time.Hour
 )
 
 // ManagedPostgresActivityDocsURL documents `postgres activity`.
@@ -2154,6 +2176,14 @@ const (
 	MCPContractReasonMax               = 512
 	MCPContractChecksMax               = 20
 	MCPContractChangelogMax            = 20
+	// Behavior checks (ADR-20261129075023): a listing carries at most
+	// MCPBehaviorChecksMax example calls in at most
+	// MCPBehaviorChecksMaxBytes of JSON; the deploy gate runs them within
+	// MCPBehaviorChecksBudget, at most MCPBehaviorCaseTimeout each.
+	MCPBehaviorChecksMax      = 20
+	MCPBehaviorChecksMaxBytes = 64 << 10
+	MCPBehaviorChecksBudget   = 60 * time.Second
+	MCPBehaviorCaseTimeout    = 15 * time.Second
 	// Tool safety scan (ADR-20261128135329): a scan keeps at most
 	// MCPToolScanFindingsMax findings, each quoting at most
 	// MCPToolScanExcerptMaxRunes of the text it matched. A description or
@@ -2647,6 +2677,17 @@ const (
 	AppOutageMinRequests   = 20
 	PlatformAlertCooldown  = 24 * time.Hour
 	PlatformAlertRetention = 30 * 24 * time.Hour
+)
+
+// cron_missed_runs alerts (ADR-045 amendment 2). A scheduled time counts as
+// missed once CronMissedRunGrace has passed (plus a command cron's timeout)
+// without a successful run since; runs normally start within seconds. The
+// count stops at CronMissedRunsMax, which also bounds a rule's threshold, so
+// a minute cron down for a week costs the evaluator 1,000 schedule steps,
+// not 10,000.
+const (
+	CronMissedRunGrace = 15 * time.Minute
+	CronMissedRunsMax  = 1000
 )
 
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,
@@ -4717,6 +4758,16 @@ const (
 	OperationWorkflowDispatchResponseMaxBytes int64 = 2*OperationSubmissionMaxBytes + OperationReportBodyMaxBytes
 )
 
+// MaxAsyncInvocationResultBytes caps the result gatewayd-internal keeps for
+// an async invocation that is not a workflow step or operation (async
+// invoke, queue, delayed task, cron, event). It leaves room for the dispatch
+// envelope inside schedd's 1 MiB reply bound. A larger response still
+// completes the invocation: its stored result becomes a result_truncated
+// marker instead of the body, so a finished run is not retried. Workflow
+// steps and operations keep MaxExclusiveResultBytes and fail permanently
+// above it (2026-11-29 async review).
+const MaxAsyncInvocationResultBytes = 1<<20 - 4096
+
 // ObjectUploadAccountSlotSharePercent caps one account's share of the
 // gateway's concurrent staged transfers (at least one), so a single tenant's
 // parallel uploads leave room for others (ADR-20261023223000).
@@ -5039,6 +5090,13 @@ const (
 	// queued recapture gets (after 1, 5 and 15 minutes) before it is
 	// dropped; the app's next park queues it again.
 	SnapshotCleanRecaptureMaxAttempts = 3
+	// PlatformWakeSnapshotGrace is how long after the first cold boot since a
+	// deployment's snapshot on a node stopped being usable (a release, a
+	// failed restore, an eviction, a park that queued a clean recapture) its
+	// wakes stay out of the platform wake SLO, while the platform makes the
+	// snapshot again: a clean recapture usually lands within a minute. A
+	// cold boot after it counts, so a snapshot that never comes back shows.
+	PlatformWakeSnapshotGrace = time.Minute
 )
 
 // Elastic builder slots (ADR-20261118154632). `builder_elastic_slots` is off
@@ -5160,6 +5218,12 @@ const (
 
 func ValidObjectInventoryQuiet(v string) bool {
 	return v == ObjectInventoryQuietOff || v == ObjectInventoryQuietShadow || v == ObjectInventoryQuietOn
+}
+
+// ValidQuietPauseAfterMillis reports whether v is a valid quiet_pause_after_ms
+// setting (ADR-20261107122928 amendment 6).
+func ValidQuietPauseAfterMillis(v int) bool {
+	return v >= QuietPauseAfterMillisMin && v <= QuietPauseAfterMillis
 }
 
 // ValidSnapshotRefreshWindowHours reports whether v is a valid
@@ -6369,12 +6433,20 @@ type Limits struct {
 	CronLimitPerAccount int
 
 	// AppTaskConcurrency caps how many app tasks (`app exec`, interactive
-	// sessions, `app cp`, `app port-forward`) one account may have queued or
-	// running at once, across all its apps. Each holds a VM of the app's size.
-	// Release commands, command crons and platform probes are not counted.
-	// The hot `app_task_concurrency` runtime-config key overrides it per plan
+	// sessions, `app cp`, `app port-forward`) one account may have running at
+	// once, across all its apps. Each holds a VM of the app's size. Release
+	// commands, command crons and platform probes are not counted. The hot
+	// `app_task_concurrency` runtime-config key overrides it per plan
 	// (pkg/api/app_task_concurrency.go).
 	AppTaskConcurrency int
+
+	// AppTaskQueueDepth is how many more of the account's batch commands
+	// (`app exec` without -i/-t) may wait queued once AppTaskConcurrency are
+	// active; schedd starts each as a slot frees. A queued task holds no VM.
+	// Interactive sessions, `app cp` and `app port-forward` never wait: at
+	// the cap they are refused. The hot `app_task_queue_depth` key overrides
+	// it per plan; 0 refuses at the cap as before.
+	AppTaskQueueDepth int
 
 	// AppTaskRetentionDays is how long a finished manual or cron app task
 	// (its record and output tail) is kept before schedd deletes it. Release
@@ -7704,6 +7776,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              0,
 		CronLimitPerAccount:          0,
 		AppTaskConcurrency:           2,
+		AppTaskQueueDepth:            10,
 		AppTaskRetentionDays:         7,
 		EventSubscriptionsPerApp:     0,
 		EventSubscriptionsPerAccount: 0,
@@ -8158,6 +8231,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              5,
 		CronLimitPerAccount:          10,
 		AppTaskConcurrency:           4,
+		AppTaskQueueDepth:            25,
 		AppTaskRetentionDays:         30,
 		EventSubscriptionsPerApp:     5,
 		EventSubscriptionsPerAccount: 10,
@@ -8613,6 +8687,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              20,
 		CronLimitPerAccount:          50,
 		AppTaskConcurrency:           10,
+		AppTaskQueueDepth:            100,
 		AppTaskRetentionDays:         90,
 		EventSubscriptionsPerApp:     20,
 		EventSubscriptionsPerAccount: 50,
@@ -9042,6 +9117,7 @@ var planLimits = map[Plan]Limits{
 		CronLimitPerApp:              100,
 		CronLimitPerAccount:          500,
 		AppTaskConcurrency:           25,
+		AppTaskQueueDepth:            250,
 		AppTaskRetentionDays:         180,
 		EventSubscriptionsPerApp:     100,
 		EventSubscriptionsPerAccount: 500,
@@ -9410,6 +9486,11 @@ const (
 	// request (ADR-1151). The instance stays RUNNING and billed. In the
 	// ADR's simulation 2 s fit 2.5x the function apps per node.
 	QuietPauseAfterMillis = 2000
+	// QuietPauseAfterMillisMin is the least schedd's hot quiet_pause_after_ms
+	// setting accepts (ADR-20261107122928 amendment 6). vmmd's pause pass runs
+	// every 250 ms, so a shorter delay would not pause any sooner.
+	// QuietPauseAfterMillis is the setting's default and its upper bound.
+	QuietPauseAfterMillisMin = 250
 	// The idle ladder (ADR-20261107122928, proposed): how long a
 	// request-serving instance has had nothing in flight when it reaches
 	// each level. L1 quiet pause, L2 a vmmd-local freeze, L3 and L4 compress
@@ -10538,6 +10619,10 @@ const (
 	// 100-500 req/s; 16 fields reached 2.2 ms at 500 req/s, past criterion
 	// W1's 2 ms. Stock Coraza managed 6.
 	EdgeWAFMaxInlineBodyFields = 12
+	// MaxEdgeWAFGraphQLPaths bounds a kind=waf rule's graphql_paths, and
+	// MaxEdgeWAFGraphQLPathBytes each entry (ADR-831 amendment 26).
+	MaxEdgeWAFGraphQLPaths     = 8
+	MaxEdgeWAFGraphQLPathBytes = 256
 	// EdgeWAFInlineAccountSharePercent is the share of the node's check
 	// slots (at least one) an account's waiting checks are served first
 	// for (ADR-831 amendment 16). An account may use every free slot, but a
@@ -10567,6 +10652,14 @@ const (
 	// stays `review`: a few addresses probing one endpoint look the same
 	// (ADR-831 amendment 21).
 	EdgeWAFReviewMinClients = 3
+	// EdgeWAFReviewMinNetworks and EdgeWAFReviewMinSpan are the rest of the
+	// evidence a documented false positive needs before the review calls it
+	// likely and offers to exclude it (ADR-831 amendment 25): its clients on
+	// at least this many /24 (IPv6 /48) networks, its detections spread over
+	// at least this long. One attacker rotating addresses in one network, or
+	// one burst, stays `review`.
+	EdgeWAFReviewMinNetworks = 3
+	EdgeWAFReviewMinSpan     = 2 * time.Hour
 	// EdgeWAFReviewScannerPaths is how many distinct paths a client must be
 	// flagged on in the window before the review treats it as a scanner.
 	EdgeWAFReviewScannerPaths = 5
@@ -11123,6 +11216,14 @@ const (
 	// EgressFlowLogPageMax rows.
 	EgressFlowLogRetentionDays = 30
 	EgressFlowLogPageMax       = 1000
+	// An app's own blocked egress view (GET /v1/apps/{slug}/egress/blocked)
+	// looks back at most AppBlockedEgressWindowMaxDays, summarises at most
+	// EgressFlowLogPageMax blocked rows and returns at most
+	// AppBlockedEgressDestinationsMax destinations (default
+	// AppBlockedEgressDestinationsDefault).
+	AppBlockedEgressWindowMaxDays       = 7
+	AppBlockedEgressDestinationsDefault = 50
+	AppBlockedEgressDestinationsMax     = 200
 	// ScaleUpMaxBurstPerTick bounds the number of additional instances a
 	// signal-driven scale-up decision may request in one scheduler tick. The
 	// desired-capacity calculation can ask for more when a large burst arrives,
@@ -12294,6 +12395,39 @@ var (
 	SandboxBrowserActionTimeoutSec     = [4]int{0, 30, 30, 30}
 	SandboxBrowserSnapshotDefaultChars = 4000
 	SandboxBrowserTypeMaxChars         = 2048
+	// ADR-20261128180713 §3: a select sets at most
+	// SandboxBrowserSelectValuesMax options and an upload hands at most
+	// SandboxBrowserUploadPathsMax files, each value at most
+	// SandboxBrowserValueMaxChars; a wait waits at most the action's
+	// timeout; a session keeps at most SandboxBrowserTabsMax tabs.
+	SandboxBrowserSelectValuesMax = 20
+	SandboxBrowserUploadPathsMax  = 10
+	SandboxBrowserValueMaxChars   = 256
+	SandboxBrowserTabsMax         = 10
+	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
+	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
+	// actions a page unless limit asks for up to SandboxActionListMax.
+	SandboxActionWaitMaxSec  = 30
+	SandboxActionListDefault = 50
+	SandboxActionListMax     = 200
+	// ADR-20261128180713 §1: a browser session's live view admits at most
+	// SandboxLiveViewersMax viewers at once and streams at most
+	// SandboxLiveViewFPS frames a second; a holder who disconnects keeps
+	// control for SandboxLiveControlGraceSec. Free has no live view.
+	SandboxLiveViewersMax      = [4]int{0, 2, 5, 10}
+	SandboxLiveViewFPS         = [4]int{0, 5, 10, 10}
+	SandboxLiveControlGraceSec = 60
+	// ADR-20261128180713 §2: an account keeps at most
+	// SandboxBrowserProfilesMax browser profiles, each saved at most
+	// SandboxBrowserProfileMaxMB (a save over it fails and keeps the last
+	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted.
+	// A plan with no profiles (idle days 0) keeps a downgraded account's
+	// profiles for SandboxBrowserProfileDowngradeGraceDays unused instead.
+	// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces.
+	SandboxBrowserProfilesMax               = [4]int{0, 5, 50, 200}
+	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
+	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
+	SandboxBrowserProfileDowngradeGraceDays = 30
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -12385,6 +12519,12 @@ var (
 	// above either runs only on the nodes that declare large shapes.
 	SandboxLargeShapeRAMMB = 4096
 	SandboxLargeShapeVCPU  = 2
+	// SandboxEphemeralRAMMBBound and SandboxEphemeralVCPUBound are the
+	// largest caps the operator's sandbox_ephemeral_shape may give an
+	// ephemeral session (ADR-20261128180407 §3): the largest persistent
+	// shape.
+	SandboxEphemeralRAMMBBound = 16_384
+	SandboxEphemeralVCPUBound  = 8
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
@@ -12508,6 +12648,16 @@ const (
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).
 	SandboxTemplateSnapshotSweepSec = 300
+	// SandboxPrewarmEverySec is how often schedd captures the operator's
+	// prewarm shapes on agent-pool nodes whose slot is empty
+	// (ADR-20261128180407 amendment 2 §5).
+	SandboxPrewarmEverySec = 300
+	// SandboxPrewarmMaxResidencyPct is the share of a node's admission
+	// ceiling its admitted RAM, the capture included, may reach for schedd
+	// to prewarm there: a capture holds its reservation for minutes, so it
+	// leaves room for sessions arriving meanwhile (ADR-20261128180407
+	// amendment 2 §5).
+	SandboxPrewarmMaxResidencyPct = 50
 	// Measured charge and reservation of agent run VMs on agent nodes
 	// (ADR-20261027090015 §3, proposed; schedd agent_measured_charge). A run
 	// is charged max(memory, its version's p95 private peak,
@@ -17255,6 +17405,8 @@ const (
 	MaxObjectLifecycleXMLNodes               = MaxObjectLifecycleRules*(MaxObjectTags*3+24) + 1
 	ObjectLifecycleBatch                     = 32
 	ObjectLifecycleDiscoveryPageSize   int32 = 1
+	ObjectLifecyclePreviewPageSize     int32 = 50
+	ObjectLifecyclePreviewTimeout            = 10 * time.Second
 	ObjectLifecycleMultipartPageSize   int32 = 32
 	ObjectLifecycleActionsPerStep            = 32
 	ObjectLifecycleLease                     = 2 * time.Minute
@@ -17262,6 +17414,8 @@ const (
 	ObjectLifecycleFinishTimeout             = 5 * time.Second
 	ObjectLifecycleRetry                     = 30 * time.Second
 	ObjectLifecycleSweepInterval             = time.Hour
+	ObjectLifecycleHistoryPageDefault        = 10
+	ObjectLifecycleHistoryPageMax            = 25
 )
 
 // Notification configuration is bounded independently of object upload bodies.
@@ -17970,6 +18124,35 @@ const (
 	// MemoryRightSizeStepMB rounds app health's suggested ram_mb for an app
 	// under memory pressure (ADR-20261102124306 step 3).
 	MemoryRightSizeStepMB = 64
+	// Down-sizing advice (ADR-20261107122928 amendment 8). An app whose
+	// guests' memory peak over the last MemoryDownsizeWindowHours, measured
+	// for at least MemoryDownsizeMinCoverageHours, fits in a smaller ram_mb
+	// with MemoryDownsizeHeadroomPercent of that peak gets a suggestion:
+	// the guest kernel's share plus the headroom, rounded up to
+	// MemoryRightSizeStepMB, never below MemoryDownsizeFloorMB (the peak is
+	// mostly measured on snapshot restores and never sees a cold boot, which
+	// must always work, ADR-005; small guests
+	// have OOM-killed on cold boot) and only when it saves at least
+	// MemoryDownsizeMinSavingMB. MemoryDownsizeMaxRows bounds the minutes
+	// read per app; newest first, so a busier app is judged on fewer days.
+	MemoryDownsizeWindowHours      = 7 * 24
+	MemoryDownsizeMinCoverageHours = 24
+	MemoryDownsizeHeadroomPercent  = 200
+	MemoryDownsizeFloorMB          = 256
+	MemoryDownsizeMinSavingMB      = 64
+	MemoryDownsizeMaxRows          = 20000
+	// A guest limit further below ram_mb than the larger of
+	// MemoryDownsizeKernelMaxMB and MemoryDownsizeKernelMaxPercent of it was
+	// measured at another size, and gives no advice.
+	MemoryDownsizeKernelMaxMB      = 64
+	MemoryDownsizeKernelMaxPercent = 12
+	// Awake share (ADR-20261107122928 amendment 9): app health and debug
+	// status report how much of the last AwakeShareWindowHours an app had an
+	// instance awake, from the same resource minutes, once the minutes reach
+	// back past the window. At AwakeShareNeverSleepsPercent or more, app
+	// health names what kept it awake.
+	AwakeShareWindowHours        = 24
+	AwakeShareNeverSleepsPercent = 90
 	// AppHealthCollectorQuietInterval spaces observations of a quiet app: an
 	// unchanged assessment with no instances, no required capacity and no
 	// requests in the metrics window (ADR-734 amendment 1). It plus a lost
@@ -18415,10 +18598,21 @@ const (
 	// gregale_auth.invite accepts 300 s to AuthMaxInvitationTTLSeconds.
 	AuthInvitationTTLSeconds    = 7 * 24 * 3600
 	AuthMaxInvitationTTLSeconds = 14 * 24 * 3600
+	AuthMinInvitationTTLSeconds = 300
+	// GoTrue's defaults that gregale auth dev (pkg/authdev) mirrors: how long
+	// a sent code or link lasts, how long a replaced refresh token still
+	// works, how long an MFA challenge lasts, and a sent code's digits.
+	AuthOTPTTLSeconds          = 3600
+	AuthRefreshReuseSeconds    = 10
+	AuthMFAChallengeTTLSeconds = 300
+	AuthOTPDigits              = 6
 	// AuthMaxOrganizationsPerUser and AuthMaxPendingInvitationsPerOrg bound
 	// what one end user can create in the customer's database.
 	AuthMaxOrganizationsPerUser     = 100
 	AuthMaxPendingInvitationsPerOrg = 500
+	// AuthOrgNameMaxChars bounds an organization's name in characters
+	// (gregale_auth.organizations CHECK char_length(name) BETWEEN 1 AND 200).
+	AuthOrgNameMaxChars = 200
 	// AuthInvitationsPerInviterPerHour and AuthInvitationsPerAddressPerDay
 	// bound the invitation emails any signed-in member can make the app send,
 	// through the customer's own email provider.
@@ -18598,6 +18792,11 @@ const (
 	// never addresses, and live in the owner's own database.
 	AuthSecurityLogDaysDefault = 30
 	AuthSecurityLogMaxDays     = 365
+	// AuthTestCodeMinDigits and AuthTestCodeMaxDigits bound an Auth app's
+	// test code, the fixed code its test addresses sign in with outside
+	// production (ADR-20261129091127); `gregale auth dev` defaults to 424242.
+	AuthTestCodeMinDigits = 6
+	AuthTestCodeMaxDigits = 10
 	// AuthSecurityEventsQueued bounds the security-event rows an Auth app
 	// instance holds waiting for its one writer; alike events merge into a
 	// waiting row's count, and past the bound events are dropped (and the

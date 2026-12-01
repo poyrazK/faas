@@ -194,7 +194,7 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 	}
 	var backlog *state.InvocationBacklogBytesError
 	if errors.As(err, &backlog) {
-		api.WriteProblem(w, api.ErrPlanQueueBacklogBytes(backlog.Limit, backlog.Observed).WithHeader("Retry-After", "60"))
+		api.WriteProblem(w, api.ErrPlanQueueBacklogBytes(backlog.Limit, backlog.Observed))
 		h.observeAsyncRule(rule, "blocked", "error")
 		return true
 	}
@@ -315,20 +315,26 @@ func readAsyncRoutePayload(r *http.Request, limit int64) (json.RawMessage, *api.
 	return append(json.RawMessage(nil), body...), nil
 }
 
+// asyncRouteHeaders keeps the request headers a deferred call replays. Spec
+// §4.1.2.16: credentials are never persisted, so every header the mirror
+// always strips (Authorization, Cookie, X-API-Key, ...) is dropped too.
 func asyncRouteHeaders(in http.Header) map[string]string {
 	out := make(map[string]string)
-	connectionHeaders := make(map[string]struct{})
+	dropped := make(map[string]struct{}, len(alwaysStrippedHeaders))
+	for _, name := range alwaysStrippedHeaders {
+		dropped[strings.ToLower(name)] = struct{}{}
+	}
 	for _, value := range in.Values("Connection") {
 		for _, token := range strings.Split(value, ",") {
 			if token = strings.ToLower(strings.TrimSpace(token)); token != "" {
-				connectionHeaders[token] = struct{}{}
+				dropped[token] = struct{}{}
 			}
 		}
 	}
 	for name, values := range in {
 		canonical := http.CanonicalHeaderKey(name)
 		lower := strings.ToLower(canonical)
-		if _, hopByHop := connectionHeaders[lower]; hopByHop {
+		if _, drop := dropped[lower]; drop {
 			continue
 		}
 		if lower == "x-gregale-event-acknowledgment-token" || lower == "authorization" || lower == "cookie" || lower == "content-length" ||

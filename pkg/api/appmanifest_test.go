@@ -124,10 +124,15 @@ func TestManifestValidate(t *testing.T) {
 			Entrypoint: []string{"x"},
 			EnvSecrets: map[string]string{"DB_URL": "plaintext"},
 		}, false},
-		{"env_secrets bad ref name (lowercase)", AppManifest{
+		{"env_secrets bad ref name (leading digit)", AppManifest{
+			Entrypoint: []string{"x"},
+			EnvSecrets: map[string]string{"DB_URL": "secret:1bad"},
+		}, false},
+		// Sealed keys take mixed case (ADR-20261128195037 §1.1).
+		{"env_secrets lower-case ref name", AppManifest{
 			Entrypoint: []string{"x"},
 			EnvSecrets: map[string]string{"DB_URL": "secret:lowercase"},
-		}, false},
+		}, true},
 		{"env_secrets empty value", AppManifest{
 			Entrypoint: []string{"x"},
 			EnvSecrets: map[string]string{"DB_URL": ""},

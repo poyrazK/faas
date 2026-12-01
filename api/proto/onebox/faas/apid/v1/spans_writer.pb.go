@@ -530,8 +530,12 @@ type InstanceResourceMinute struct {
 	CpuMs              int64                  `protobuf:"varint,11,opt,name=cpu_ms,json=cpuMs,proto3" json:"cpu_ms,omitempty"`
 	CpuPeakMillicores  int32                  `protobuf:"varint,12,opt,name=cpu_peak_millicores,json=cpuPeakMillicores,proto3" json:"cpu_peak_millicores,omitempty"`
 	CpuLimitMillicores int32                  `protobuf:"varint,13,opt,name=cpu_limit_millicores,json=cpuLimitMillicores,proto3" json:"cpu_limit_millicores,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// awake_reason is why the idle ladder saw the instance awake for most of
+	// the minute: requests, cpu, net, pausable or not_paused; empty when vmmd
+	// did not measure it (ADR-20261107122928 amendment 9).
+	AwakeReason   string `protobuf:"bytes,14,opt,name=awake_reason,json=awakeReason,proto3" json:"awake_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstanceResourceMinute) Reset() {
@@ -653,6 +657,13 @@ func (x *InstanceResourceMinute) GetCpuLimitMillicores() int32 {
 		return x.CpuLimitMillicores
 	}
 	return 0
+}
+
+func (x *InstanceResourceMinute) GetAwakeReason() string {
+	if x != nil {
+		return x.AwakeReason
+	}
+	return ""
 }
 
 type IngestInstanceResourceMinutesRequest struct {
@@ -809,7 +820,7 @@ const file_onebox_faas_apid_v1_spans_writer_proto_rawDesc = "" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12'\n" +
 	"\x0faccepted_points\x18\x02 \x01(\x03R\x0eacceptedPoints\x12'\n" +
 	"\x0frejected_points\x18\x03 \x01(\x03R\x0erejectedPoints\x12$\n" +
-	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\"\xca\x03\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\"\xed\x03\n" +
 	"\x16InstanceResourceMinute\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -830,7 +841,8 @@ const file_onebox_faas_apid_v1_spans_writer_proto_rawDesc = "" +
 	"memLimitMb\x12\x15\n" +
 	"\x06cpu_ms\x18\v \x01(\x03R\x05cpuMs\x12.\n" +
 	"\x13cpu_peak_millicores\x18\f \x01(\x05R\x11cpuPeakMillicores\x120\n" +
-	"\x14cpu_limit_millicores\x18\r \x01(\x05R\x12cpuLimitMillicores\"m\n" +
+	"\x14cpu_limit_millicores\x18\r \x01(\x05R\x12cpuLimitMillicores\x12!\n" +
+	"\fawake_reason\x18\x0e \x01(\tR\vawakeReason\"m\n" +
 	"$IngestInstanceResourceMinutesRequest\x12E\n" +
 	"\aminutes\x18\x01 \x03(\v2+.onebox.faas.apid.v1.InstanceResourceMinuteR\aminutes\"\xa1\x01\n" +
 	"%IngestInstanceResourceMinutesResponse\x12\x18\n" +

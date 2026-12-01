@@ -71,6 +71,20 @@ const (
 	// KeySnapshotCleanRecapture is schedd's clean init snapshot recapture:
 	// on or off (ADR-20261115113000). The default is in pkg/api/limits.go.
 	KeySnapshotCleanRecapture = "snapshot_clean_recapture"
+	// The idle ladder's schedd switches (ADR-20261107122928 amendment 6).
+	// KeyIdleLadderIdleOut and KeyCronPrewake override schedd's
+	// idle_ladder_idle_out and cron_prewake (FAAS_IDLE_LADDER_IDLE_OUT,
+	// FAAS_CRON_PREWAKE), which stay the values a schedd starts with.
+	// KeyQuietPauseAfterMillis is the quiet pause delay schedd asks vmmd for
+	// on functions and between_requests apps; the bounds and default are in
+	// pkg/api/limits.go.
+	KeyIdleLadderIdleOut     = "idle_ladder_idle_out_enabled"
+	KeyCronPrewake           = "cron_prewake_enabled"
+	KeyQuietPauseAfterMillis = "quiet_pause_after_ms"
+	// KeyIdleInboundFlowsOnly overrides schedd's idle_inbound_flows_only
+	// (FAAS_IDLE_INBOUND_FLOWS_ONLY): G7 counts only the open flows a peer
+	// opened toward an instance (ADR-20261107122928 amendment 10).
+	KeyIdleInboundFlowsOnly = "idle_inbound_flows_only_enabled"
 	// KeyBuilderElasticSlots (off or on) and KeyBuilderSlots (each node's
 	// reserved and total builder slots) are elastic builder slots
 	// (ADR-20261118154632). builderd and vmmd read them; the default and

@@ -13,9 +13,11 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.debug_regression_item import DebugRegressionItem
     from ..models.debug_rollout_explanation import DebugRolloutExplanation
+    from ..models.debug_status_awake import DebugStatusAwake
     from ..models.debug_status_deployment import DebugStatusDeployment
     from ..models.debug_status_health import DebugStatusHealth
     from ..models.debug_status_memory import DebugStatusMemory
+    from ..models.debug_status_memory_size import DebugStatusMemorySize
     from ..models.debug_status_oom_kill import DebugStatusOOMKill
     from ..models.debug_telemetry_request_item import DebugTelemetryRequestItem
 
@@ -52,6 +54,14 @@ class DebugStatusResponse:
     memory_pressure: DebugStatusMemory | Unset = UNSET
     """Present when the app's guests ran short of memory in the last day: the low point and the RAM that would have
     kept 30% of the guest's memory free. Shown where Gregale has released memory warnings to the account."""
+    memory_size: DebugStatusMemorySize | Unset = UNSET
+    """Present when the app's guest memory peak over the last 7 days, measured for at least a day at its current
+    size, fits a smaller ram_mb with room for twice that peak. Advice only. Shown where Gregale has released memory
+    warnings to the account."""
+    awake: DebugStatusAwake | Unset = UNSET
+    """How much of the last day the app had an instance awake (running, not paused, frozen or parked), from per-
+    second guest samples. Present once the measurements cover the whole window. Shown where Gregale has released
+    memory warnings to the account."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,6 +117,14 @@ class DebugStatusResponse:
         if not isinstance(self.memory_pressure, Unset):
             memory_pressure = self.memory_pressure.to_dict()
 
+        memory_size: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.memory_size, Unset):
+            memory_size = self.memory_size.to_dict()
+
+        awake: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.awake, Unset):
+            awake = self.awake.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -135,6 +153,10 @@ class DebugStatusResponse:
             field_dict["oom_fix"] = oom_fix
         if memory_pressure is not UNSET:
             field_dict["memory_pressure"] = memory_pressure
+        if memory_size is not UNSET:
+            field_dict["memory_size"] = memory_size
+        if awake is not UNSET:
+            field_dict["awake"] = awake
 
         return field_dict
 
@@ -142,9 +164,11 @@ class DebugStatusResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.debug_regression_item import DebugRegressionItem
         from ..models.debug_rollout_explanation import DebugRolloutExplanation
+        from ..models.debug_status_awake import DebugStatusAwake
         from ..models.debug_status_deployment import DebugStatusDeployment
         from ..models.debug_status_health import DebugStatusHealth
         from ..models.debug_status_memory import DebugStatusMemory
+        from ..models.debug_status_memory_size import DebugStatusMemorySize
         from ..models.debug_status_oom_kill import DebugStatusOOMKill
         from ..models.debug_telemetry_request_item import DebugTelemetryRequestItem
 
@@ -215,6 +239,20 @@ class DebugStatusResponse:
         else:
             memory_pressure = DebugStatusMemory.from_dict(_memory_pressure)
 
+        _memory_size = d.pop("memory_size", UNSET)
+        memory_size: DebugStatusMemorySize | Unset
+        if isinstance(_memory_size, Unset):
+            memory_size = UNSET
+        else:
+            memory_size = DebugStatusMemorySize.from_dict(_memory_size)
+
+        _awake = d.pop("awake", UNSET)
+        awake: DebugStatusAwake | Unset
+        if isinstance(_awake, Unset):
+            awake = UNSET
+        else:
+            awake = DebugStatusAwake.from_dict(_awake)
+
         debug_status_response = cls(
             verdict=verdict,
             headline=headline,
@@ -233,6 +271,8 @@ class DebugStatusResponse:
             oom_kills_total=oom_kills_total,
             oom_fix=oom_fix,
             memory_pressure=memory_pressure,
+            memory_size=memory_size,
+            awake=awake,
         )
 
         debug_status_response.additional_properties = d

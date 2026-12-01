@@ -398,7 +398,11 @@ type CanaryAdvanceParams struct {
 	// Decision is the validated api.RolloutDecision behind this advance
 	// (ADR-1447). It is written to deployments.rollout_decision in the same
 	// UPDATE as the traffic change; nil clears the column.
-	Decision json.RawMessage
+	// An explicit manual advance may retry a failed final-step preparation.
+	RetryCachePreparation bool
+	CacheRecovery         *api.CanaryCacheRecovery
+	CacheCutover          *api.CanaryCachePreparation
+	Decision              json.RawMessage
 }
 
 // CanaryAdvancer is intentionally separate from Store so existing narrow test
@@ -626,6 +630,11 @@ var (
 	ErrOrgMemberCapExceeded = errors.New("state: org member cap exceeded")
 	ErrOrgInvitationInvalid = errors.New("state: org invitation invalid")
 	ErrOrgInvitationExpired = errors.New("state: org invitation expired")
+	// ErrOrgInvitationEmailMismatch is ErrOrgInvitationInvalid for a live
+	// invitation made for another email, so apid can tell the invitee
+	// which account to use (ADR-20261128120000). It wraps
+	// ErrOrgInvitationInvalid for callers that do not tell them apart.
+	ErrOrgInvitationEmailMismatch = fmt.Errorf("%w: accepting account email differs", ErrOrgInvitationInvalid)
 )
 
 // ConsumeAccountCreditParams is the FIFO consumption request (issue

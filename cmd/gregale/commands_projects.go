@@ -99,6 +99,8 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentConfig(args[1:])
 	case "secrets":
 		return cmdProjectsEnvironmentSecrets(args[1:])
+	case "env":
+		return cmdEnvironmentEnv(args[1:])
 	case "routes":
 		return cmdProjectsEnvironmentRoutes(args[1:])
 	case "policies":

@@ -316,9 +316,48 @@ closed by a later slice:
 - **No password** (see "Addressing and auth"). A binding writes
   `redis://<name>.svc.gregale:6379`. An earlier build derived a per-cache
   password from apid's host HMAC key; it was removed with this decision.
-- **Hobby's largest cache is 448 MB, not 512.** Hobby's largest instance is
-  512 MB, and the VM needs 64 MB on top of `maxmemory`. Pro and Scale get
-  512 MB. `api.ManagedValkeyMaxMemoryFor` derives this from plan RAM.
+- **Hobby's largest cache is 384 MB, not 512.** Hobby's largest instance is
+  512 MB, and the VM needs 64 MB plus `maxmemory`/8 on top of `maxmemory`.
+  Pro and Scale get 512 MB. `api.ManagedValkeyMaxMemoryFor` derives this
+  from plan RAM.
+- **Amendment 1 (2026-11-28): fragmentation headroom scales with size.**
+  A flat 64 MB was too little: a 128 MB cache filled with 1 MB values was
+  OOM-killed in its 192 MB VM at 138 MB RSS and restarted empty (prod hunt).
+  The VM is now `maxmemory + 64 + maxmemory/8` MB
+  (`api.ManagedValkeyVMRAMMB`): 128 → 208 MB, 512 → 640 MB. Billing and
+  admission follow the VM RAM, so a cache costs more per advertised MB; the
+  alternative, keeping the VM size and lowering Valkey's `maxmemory` below
+  the size the customer chose, would advertise memory the cache can't use.
+  Existing caches move to the new VM size on their next `redis update` or
+  resize (the handoff recomputes RAM).
+- **Amendment 2 (2026-11-30): usage samples and cache alerts.** Owner asked
+  for usage stats in `redis get` and alerts on memory, evictions and a cache
+  restarting empty. A sampler that opened its own connection would wake
+  parked caches and count as activity, so sampling rides on client sessions:
+  a `redisSession` whose leg is attached, with nothing outstanding and no
+  MULTI, WATCH or subscription, sends one `INFO server memory stats clients
+  keyspace` before forwarding the client's command, at most once a minute per
+  cache per gatewayd-internal, and reads that reply itself
+  (`pkg/gateway/redis_stats.go`). Samples go to
+  `managed_valkey_cache_samples` (7 days), written off the session path; a
+  full queue drops them. A cache nobody uses has no samples and its memory
+  cannot change. Each sample stores the eviction delta against the previous
+  sample of the same Valkey `run_id`, and marks a reset when a new `run_id`
+  appears on a deployment that already had another: a snapshot wake keeps
+  the `run_id`, and a resize or update is a new deployment. `GET
+  /v1/redis/{name}` returns the latest sample as `usage`. Alert metrics
+  `cache_memory_used_pct` (highest sample), `cache_evicted_keys` and
+  `cache_resets` are app-scoped on the cache's app, webhook action only, with
+  route-alert windows; presets `cache_memory_high` (≥ 90% over 15 min) and
+  `cache_reset` (any in 1 h). The cache guard allows the alert rule and
+  preset routes on a cache's app, and those routes accept only the cache
+  metrics there (and the cache metrics only on a cache), so no rule can roll
+  back, demote or promote a cache. The first sample of a run counts no
+  evictions (it has no baseline), an out-of-order insert re-bases the run's
+  next sample, and the memory metric reads only the newest deployment's
+  samples, so a resize clears it at once. The gateway picks where a reply
+  goes only once it starts arriving, so the INFO reply can never reach the
+  client.
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session

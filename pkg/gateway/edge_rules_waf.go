@@ -28,6 +28,8 @@ type EdgeRuleWAFResolved struct {
 	AnomalyThreshold int
 	ExcludeRuleIDs   []int
 	InspectBodyBytes int
+	// GraphQLPaths are the rule's graphql_paths (ADR-831 amendment 26).
+	GraphQLPaths []string
 	// Mode is observe, warn or block (api.EdgeWAFMode*).
 	Mode string
 }
@@ -85,6 +87,10 @@ type WAFSample struct {
 	// past the inspection bound reported as uninspected. Without it an
 	// in-path check scores the earlier rule set on the URI's first 8 KiB.
 	Strict bool
+	// GraphQL marks a request to a GraphQL endpoint under the platform flag
+	// edge_waf_graphql_values: checks score its values, not its query text
+	// (ADR-831 amendment 26).
+	GraphQL bool
 	// country resolves the client's country on demand for a detection
 	// event (ResolveCountry); nil when the request had no match context.
 	country func() string
@@ -203,6 +209,7 @@ func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app A
 func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, rule *EdgeRuleWAFResolved, body *wafInlineBody) (handled bool, submit func()) {
 	sample := newWAFSample(r, app, rule)
 	sample.Strict = h.edgeFeatureReleased(platformflags.EdgeWAFStrictInspection, app)
+	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
 			sample.Body, sample.BodyTruncated = body.read(w, r, app)
@@ -249,6 +256,15 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	return false, h.sampleEdgeRuleWAF(r, rule, sample)
+}
+
+// wafGraphQLRequest reports whether r reaches a GraphQL endpoint (ADR-831
+// amendment 26): a path in api.EdgeWAFGraphQLDefaultPaths or the rule's
+// graphql_paths. The path decides, never the Content-Type: a client picks
+// its own, and application/graphql on a REST route would stop the check
+// scoring that route's names and comments.
+func wafGraphQLRequest(r *http.Request, rule *EdgeRuleWAFResolved) bool {
+	return api.EdgeWAFGraphQLPath(r.URL.Path, rule.GraphQLPaths)
 }
 
 func requestHasBody(r *http.Request) bool {

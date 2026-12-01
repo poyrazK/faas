@@ -171,6 +171,25 @@
   when: faas_secretd_listen | length == 0
   notify: restart faas-apid postgres verifier
 
+# ADR-20261128195037 §3: `gregale env exec` stays off until the operator sets
+# faas_env_exec_enabled; without this drop-in apid answers env_exec_unavailable.
+- name: secretd_service — configure env exec
+  ansible.builtin.template:
+    src: 52-faas-env-exec.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_secretd_listen | length > 0 and faas_env_exec_enabled | bool
+  notify: restart faas-apid postgres verifier
+
+- name: secretd_service — remove env exec while it is off
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    state: absent
+  when: faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
+  notify: restart faas-apid postgres verifier
+
 # Without the drop-in the unit has no listener and no identity; CD's start
 # step reads its absence as "secretd off".
 - name: secretd_service — remove the drop-in while secretd is off

@@ -617,6 +617,8 @@ type MemStore struct {
 	apps                      map[string]App
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
+	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
+	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
 	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> account id (ADR-20261124174500)
 	appSlugHolds              map[string]appSlugHold // mirrors app_slug_holds (H80)
 	scenarioTestMembers       map[string]ScenarioTestMember
@@ -1530,6 +1532,10 @@ type MemStore struct {
 	// secrets is keyed by (app_id, key) per the schema's PRIMARY KEY.
 	// Value carries account_id for the ownership check on delete.
 	secrets map[secretKey]AppSecret
+	// secretVersions mirrors app_secret_versions (ADR-20261128195037 §2),
+	// newest first per key.
+	secretVersions   map[secretKey][]SecretVersion
+	secretVersionSeq int64
 	// sidecarSecretReloadSignals mirrors the image-derived opt-in table,
 	// keyed by deployment ID + NUL + workload name.
 	sidecarSecretReloadSignals map[string]string
@@ -3490,6 +3496,7 @@ func (m *MemStore) CreateOrgAPIKeyWithProvenance(_ context.Context, orgID, accou
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	m.assignOrgKeyRoleLocked(&k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3509,7 +3516,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -3539,6 +3546,7 @@ func (m *MemStore) RotateOrgAPIKeyWithProvenance(_ context.Context, orgID, oldKe
 		CreatedUA:       createdUA,
 		ParentKeyID:     parent,
 	}
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -3910,6 +3918,7 @@ func (m *MemStore) CreateOrgAPIKey(_ context.Context, orgID, accountID string, h
 		Status:          string(APIKeyStatusActive),
 		ExpiresAt:       expiresAt,
 	}
+	m.assignOrgKeyRoleLocked(&k)
 	m.keys[k.ID] = k
 	m.keyByHash[h] = k
 	return k, nil
@@ -3972,7 +3981,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 	if !ok || old.OrgID != orgID {
 		return APIKey{}, APIKey{}, ErrNotFound
 	}
-	if err := m.checkOrgCredentialMemberLocked(orgID, old.AccountID); err != nil {
+	if err := m.checkOrgKeyRotationLocked(orgID, old); err != nil {
 		return APIKey{}, APIKey{}, err
 	}
 	if old.Status == string(APIKeyStatusRevoked) {
@@ -3999,6 +4008,7 @@ func (m *MemStore) RotateOrgAPIKey(_ context.Context, orgID, oldKeyID string, ne
 		Status:          string(APIKeyStatusActive),
 		RotatedFromID:   &rotatedFrom,
 	}
+	m.assignOrgKeyRoleLocked(&newKey)
 	m.keys[newKey.ID] = newKey
 	m.keyByHash[hex.EncodeToString(newKey.Hash)] = newKey
 	m.copyObjectBucketAccessGrantsLocked(old.ID, newKey.ID)
@@ -4640,6 +4650,12 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 			m.deleteRuntimeAppSecretLocked(key)
 		}
 	}
+	// Teardown takes retained sealed values too (ADR-20261128195037 §2.5).
+	for key := range m.secretVersions {
+		if app, ok := m.apps[key.AppID]; ok && key.Scope == slug && app.ProjectID == projectID {
+			delete(m.secretVersions, key)
+		}
+	}
 	for domain, customDomain := range m.domains {
 		if customDomain.EnvironmentID == environmentID {
 			delete(m.domains, domain)
@@ -4667,8 +4683,16 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	for key, workflow := range m.storedWorkflows {
 		if workflow.EnvironmentID == environmentID {
 			delete(m.storedWorkflows, key)
-			delete(m.storedWorkflowRevisions, key)
 			m.deleteStageWorkflowScheduleLocked(environmentID, workflow.Name)
+		}
+	}
+	// Revisions outlive a deleted workflow; the stage's go with the stage.
+	for key, revisions := range m.storedWorkflowRevisions {
+		kept := slices.DeleteFunc(revisions, func(r StoredWorkflowRevision) bool { return r.EnvironmentID == environmentID })
+		if len(kept) == 0 {
+			delete(m.storedWorkflowRevisions, key)
+		} else {
+			m.storedWorkflowRevisions[key] = kept
 		}
 	}
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
@@ -6447,6 +6471,9 @@ func (m *MemStore) UpdateDeploymentMinInstances(ctx context.Context, id string, 
 // step is a compare-and-swap: concurrent meterd workers cannot both advance
 // the same row.
 func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdvanceParams) (Deployment, int64, error) {
+	if params.CacheRecovery != nil {
+		return Deployment{}, 0, ErrCanaryCacheHoldChanged
+	}
 	if params.ExpectedStep < 0 || params.TrafficPercent < 0 || params.TrafficPercent > 100 {
 		return Deployment{}, 0, ErrCanaryStateInvalid
 	}
@@ -23539,6 +23566,9 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
 	}
+	if secretUpdateIsVersion(existing, ciphertext, existing.Kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
+	}
 	existing.Ciphertext = ciphertext
 	existing.SecretVersion++
 	existing.DeliveryVersion++
@@ -23590,6 +23620,9 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, existing.ValueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23660,6 +23693,9 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	}
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 		return err
+	}
+	if secretUpdateIsVersion(existing, ciphertext, kid, valueHash) {
+		m.recordSecretVersionLocked(existing, "set")
 	}
 	existing.Ciphertext = ciphertext
 	existing.Kid = kid
@@ -23932,6 +23968,7 @@ func (m *MemStore) deleteAppSecretInScopeWithRevocationLocked(ctx context.Contex
 	if err := m.credentialChangeLocked(accountID, appID, scope, key, true, revocation.CreatedAt); err != nil {
 		return AppSecretRevocation{}, err
 	}
+	m.recordSecretVersionLocked(row, "delete")
 	m.deleteRuntimeAppSecretLocked(k)
 	m.secretRevocations[revocation.ID] = cloneAppSecretRevocation(revocation)
 	return revocation, nil
@@ -28753,10 +28790,13 @@ func (m *MemStore) CountActiveOrgMembers(_ context.Context, orgID string) (int, 
 }
 
 // OrgMemberByAccount looks up the (org, account) row.
-func (m *MemStore) OrgMemberByAccount(_ context.Context, orgID, accountID string) (OrgMembership, error) {
+func (m *MemStore) OrgMemberByAccount(ctx context.Context, orgID, accountID string) (OrgMembership, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mem, ok := m.memberships[orgAccountKey{OrgID: orgID, AccountID: accountID}]
+	if p, isKey := orgKeyPrincipalFor(ctx, orgID, accountID); isKey {
+		return p.actingMembership(mem, ok), nil
+	}
 	if !ok {
 		return OrgMembership{}, ErrNotFound
 	}
@@ -28814,7 +28854,7 @@ func (m *MemStore) ConsumeOrgInvitation(_ context.Context, hash []byte, acceptin
 		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationExpired
 	}
 	if !strings.EqualFold(inv.Email, acceptingAccount.Email) {
-		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationInvalid
+		return OrgMembership{}, OrgInvitation{}, ErrOrgInvitationEmailMismatch
 	}
 	if err := m.checkInviterLocked(inv); err != nil {
 		return OrgMembership{}, OrgInvitation{}, err
@@ -30181,10 +30221,7 @@ func (m *MemStore) ListExpiredInvocationsForReaper(_ context.Context, now time.T
 		}
 		// Terminal rows only, matching PgStore: a past horizon on a live
 		// row must never delete pending or dispatching work.
-		if inv.ResultRetentionUntil == nil || !invocationTerminalStates[inv.State] {
-			continue
-		}
-		if inv.ResultRetentionUntil.After(now) {
+		if !invocationRetentionDue(inv, now) {
 			continue
 		}
 		ids = append(ids, id)
