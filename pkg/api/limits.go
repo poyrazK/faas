@@ -47,6 +47,11 @@ const EnvExecOpensPerHour = 30
 // (ADR-20261201020000).
 const AsyncHopLimit = 16
 
+// MaxProjectLocalImages bounds how many services one `deploy --local-images`
+// may supply from local Docker, on every plan (ADR-20261130140000). Each
+// image still counts against the plan's app layer cap.
+const MaxProjectLocalImages = 32
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -21769,4 +21774,14 @@ const (
 	SandboxPersistentOverrunSec = 1800
 	SandboxCaptureUploadSec     = 86_400
 	SandboxResumeRetrySec       = 30
+)
+
+// On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on
+// every plan: the script is at most PostgresSchemaRunMaxBytes, and the task
+// runs PostgresSchemaRunDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresSchemaRunMaxTimeoutSeconds.
+const (
+	PostgresSchemaRunMaxBytes              = 1 << 20
+	PostgresSchemaRunDefaultTimeoutSeconds = 600
+	PostgresSchemaRunMaxTimeoutSeconds     = 1800
 )

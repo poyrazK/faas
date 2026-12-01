@@ -3482,7 +3482,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 

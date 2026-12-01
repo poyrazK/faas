@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/deploydiff"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 // adr: 122
@@ -86,6 +88,26 @@ func TestValidateSingleAppManifestTargets(t *testing.T) {
 	}
 	if err := main.ValidateProjectManifestConfig(write(t, "async_routes:\n  - app: reports\n    name: create-report\n    match_host: reports.example.com\n    match_path: /reports\n")); err != nil {
 		t.Fatalf("project deploy async_routes: %v", err)
+	}
+}
+
+// A project deploy attaches no gregale.yaml databases: entries; it used to
+// drop them silently. Each one now names the command that attaches it.
+func TestProjectManifestDatabaseWarnings(t *testing.T) {
+	manifest := &gregalemanifest.Manifest{Databases: []gregalemanifest.DatabaseDependency{
+		{Database: "shop", App: "api", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: "migration"},
+		{Database: "shop"},
+	}}
+	got := main.ProjectManifestDatabaseWarnings(manifest)
+	want := []string{
+		"databases: a project deploy does not attach shop; after it applies, run `gregale postgres attach shop api --env MIGRATION_DATABASE_URL --access migration` and redeploy that app",
+		"databases: a project deploy does not attach shop; after it applies, run `gregale postgres attach shop <app>` and redeploy that app",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("warnings = %q\nwant %q", got, want)
+	}
+	if got := main.ProjectManifestDatabaseWarnings(&gregalemanifest.Manifest{}); len(got) != 0 {
+		t.Fatalf("no databases warned %q", got)
 	}
 }
 
