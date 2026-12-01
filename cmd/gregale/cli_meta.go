@@ -753,7 +753,7 @@ var cliCommands = []cliCommand{
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
 			}},
-			{Name: "redis", Short: "Declare a managed Redis cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
+			{Name: "redis", Short: "Declare a Redis-compatible cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
 				"Adds a caches: entry to gregale.yaml (created when missing). Every production deploy creates the cache when it is missing and binds it before the upload, so a new app starts with REDIS_URL; removing the entry unbinds it at the next deploy.",
 				"When the app already exists, the cache is created and bound now too. The name defaults to <app>-redis.",
 			}, Examples: []string{
@@ -6692,16 +6692,16 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "redis",
 		DocSlug: "redis",
-		Short:   "Create and bind managed Redis-compatible (Valkey) caches",
+		Short:   "Create and bind Redis-compatible caches (Valkey)",
 		Subcommands: []cliSub{
-			{Name: "list", Short: "List managed Redis caches"},
-			{Name: "create", Short: "Create a managed Redis cache", Positionals: []string{"<name>"}, Flags: []cliFlag{
+			{Name: "list", Short: "List Redis-compatible caches"},
+			{Name: "create", Short: "Create a Redis-compatible cache", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "memory", Short: "data size in MB, a multiple of 32 up to 512 (default 128)", Value: "MB"},
 				{Name: "eviction-policy", Short: "what to evict when full (default allkeys-lru)", Value: "POLICY", ClosedSet: api.ManagedValkeyEvictionPolicies},
 				{Name: "idle-timeout", Short: "seconds without traffic before the cache parks (default 900)", Value: "SECONDS"},
 				{Name: "no-wait", Short: "return once the cache is created, without waiting until it is live"},
 			}, Examples: []string{"gregale redis create sessions --memory 128"}},
-			{Name: "get", Short: "Show one managed Redis cache", Positionals: []string{"<name>"}},
+			{Name: "get", Short: "Show one Redis-compatible cache", Positionals: []string{"<name>"}},
 			{Name: "bind", Short: "Let an app call the cache and set its connection URL", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app that receives the URL (defaults to the linked app)", Value: "APP"},
 				{Name: "env", Short: "environment variable (default REDIS_URL)", Value: "KEY"},
@@ -6724,8 +6724,8 @@ var cliCommands = []cliCommand{
 				"One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.",
 			}, Examples: []string{"gregale redis exec sessions PING", "gregale redis exec sessions --app web LRANGE queue 0 -1"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
-			{Name: "restart", Short: "Restart a managed Redis cache; its data is kept", Positionals: []string{"<name>"}},
-			{Name: "delete", Short: "Delete a managed Redis cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{
+			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},
+			{Name: "delete", Short: "Delete a Redis-compatible cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "yes", Short: "skip the typed confirmation"},
 			}},
 		},

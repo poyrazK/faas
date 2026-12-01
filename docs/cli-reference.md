@@ -928,7 +928,7 @@ Provision or attach object storage and inject sealed S3 settings
 
 ### add redis
 
-Declare a managed Redis cache in gregale.yaml and bind it to the app
+Declare a Redis-compatible cache in gregale.yaml and bind it to the app
 
 `gregale add redis [--app <APP>] [--environment-key <KEY>] [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-save] [--dry-run] [name]`
 
