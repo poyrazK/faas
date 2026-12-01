@@ -84,14 +84,31 @@ func (s *PgStore) ListSecretGroups(ctx context.Context, accountID string) ([]Sec
 }
 
 func (s *PgStore) DeleteSecretGroup(ctx context.Context, accountID, name string) error {
-	deleted, err := sqlc.New().DeleteSecretGroup(ctx, s.pool, sqlc.DeleteSecretGroupParams{AccountID: mustPgUUID(accountID), Name: name})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("state: begin secret group delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q, account := sqlc.New(), mustPgUUID(accountID)
+	groupID, err := q.LockSecretGroup(ctx, tx, sqlc.LockSecretGroupParams{AccountID: account, Name: name})
+	if err != nil {
+		return mapErr(err)
+	}
+	links, err := q.CountSecretGroupLinks(ctx, tx, groupID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if links > 0 {
+		return ErrSecretGroupLinked
+	}
+	deleted, err := q.DeleteSecretGroup(ctx, tx, sqlc.DeleteSecretGroupParams{AccountID: account, Name: name})
 	if err != nil {
 		return mapErr(err)
 	}
 	if deleted == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return mapErr(tx.Commit(ctx))
 }
 
 func (s *PgStore) SetSecretGroupValue(ctx context.Context, name string, value SecretGroupValue, max int) (SecretGroupValue, error) {
@@ -104,6 +121,11 @@ func (s *PgStore) SetSecretGroupValue(ctx context.Context, name string, value Se
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q, account := sqlc.New(), mustPgUUID(value.AccountID)
+	// The owner lock first, as LinkSecretGroup takes it, so a new key and a
+	// link never race into one target receiving a key from two groups.
+	if err := q.LockSecretGroupOwner(ctx, tx, account); err != nil {
+		return SecretGroupValue{}, mapErr(err)
+	}
 	groupID, err := q.LockSecretGroup(ctx, tx, sqlc.LockSecretGroupParams{AccountID: account, Name: name})
 	if err != nil {
 		return SecretGroupValue{}, mapErr(err)
@@ -114,6 +136,15 @@ func (s *PgStore) SetSecretGroupValue(ctx context.Context, name string, value Se
 	}
 	if !count.Exists && count.Keys >= int64(max) {
 		return SecretGroupValue{}, ErrSecretGroupKeyLimit
+	}
+	if !count.Exists {
+		others, err := q.SecretGroupKeyConflict(ctx, tx, sqlc.SecretGroupKeyConflictParams{Key: value.Key, GroupID: groupID})
+		if err != nil {
+			return SecretGroupValue{}, mapErr(err)
+		}
+		if len(others) > 0 {
+			return SecretGroupValue{}, &SecretGroupKeyConflict{Key: value.Key, OtherGroup: others[0]}
+		}
 	}
 	row, err := q.UpsertSecretGroupValue(ctx, tx, sqlc.UpsertSecretGroupValueParams{
 		GroupID: groupID, AccountID: account, Key: value.Key,

@@ -23,6 +23,10 @@ type ProjectEnvironmentSecret struct {
 	Kid, ValueHash                             string
 	SecretVersion                              int64
 	CreatedAt, UpdatedAt                       time.Time
+	// Source is empty for a project environment secret and "group:NAME" for
+	// a linked secret group's value in a runtime snapshot
+	// (ADR-20261130214124).
+	Source string
 }
 
 // ProjectEnvironmentSecretStore keeps project environment secrets. A set

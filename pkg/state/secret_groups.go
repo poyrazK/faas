@@ -47,7 +47,10 @@ type SecretGroupValue struct {
 // by owner and name. Creating a taken name is ErrConflict; a group over the
 // owner's max is ErrSecretGroupLimit. A set creates the key or replaces its
 // value and advances its version; a new key over max is
-// ErrSecretGroupKeyLimit. A missing group or key is ErrNotFound.
+// ErrSecretGroupKeyLimit, and a new key another group already gives one of
+// this group's link targets is a *SecretGroupKeyConflict. Deleting a group
+// that still has links is ErrSecretGroupLinked. A missing group or key is
+// ErrNotFound.
 type SecretGroupStore interface {
 	CreateSecretGroup(ctx context.Context, group SecretGroup, max int) (SecretGroup, error)
 	GetSecretGroup(ctx context.Context, accountID, name string) (SecretGroup, error)
@@ -128,6 +131,14 @@ func (m *MemStore) DeleteSecretGroup(_ context.Context, accountID, name string) 
 	if !ok {
 		return ErrNotFound
 	}
+	if m.secretGroupLinkedLocked(group.ID) {
+		return ErrSecretGroupLinked
+	}
+	for id, link := range m.secretGroupLinks {
+		if link.GroupID == group.ID {
+			delete(m.secretGroupLinks, id)
+		}
+	}
 	for id, v := range m.secretGroupValues {
 		if v.GroupID == group.ID {
 			delete(m.secretGroupValues, id)
@@ -161,6 +172,9 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	} else {
 		if len(m.secretGroupValuesLocked(group.ID)) >= max {
 			return SecretGroupValue{}, ErrSecretGroupKeyLimit
+		}
+		if err := m.secretGroupKeyConflictLocked(group.ID, value.Key); err != nil {
+			return SecretGroupValue{}, err
 		}
 		value.SecretVersion, value.CreatedAt = 1, now
 	}

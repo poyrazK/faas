@@ -34,6 +34,17 @@ func (q *Queries) CompareAndSwapSecretGroupEnvelope(ctx context.Context, db DBTX
 	return result.RowsAffected(), nil
 }
 
+const countSecretGroupLinks = `-- name: CountSecretGroupLinks :one
+SELECT count(*)::bigint FROM secret_group_links WHERE group_id = $1::uuid
+`
+
+func (q *Queries) CountSecretGroupLinks(ctx context.Context, db DBTX, groupID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countSecretGroupLinks, groupID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSecretGroupValues = `-- name: CountSecretGroupValues :one
 SELECT count(*)::bigint AS keys, coalesce(bool_or(key = $1::text), false)::bool AS exists
 FROM secret_group_values WHERE group_id = $2::uuid
@@ -79,6 +90,39 @@ type DeleteSecretGroupParams struct {
 
 func (q *Queries) DeleteSecretGroup(ctx context.Context, db DBTX, arg DeleteSecretGroupParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteSecretGroup, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSecretGroupLink = `-- name: DeleteSecretGroupLink :execrows
+DELETE FROM secret_group_links
+WHERE group_id = $1::uuid AND account_id = $2::uuid AND target_kind = $3::text
+  AND ((target_kind = 'environment' AND project_id = $4::uuid AND environment_slug = $5::text)
+    OR (target_kind = 'app' AND app_id = $6::uuid AND scope = $7::text))
+`
+
+type DeleteSecretGroupLinkParams struct {
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+}
+
+func (q *Queries) DeleteSecretGroupLink(ctx context.Context, db DBTX, arg DeleteSecretGroupLinkParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSecretGroupLink,
+		arg.GroupID,
+		arg.AccountID,
+		arg.TargetKind,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.AppID,
+		arg.Scope,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -166,6 +210,105 @@ func (q *Queries) InsertSecretGroup(ctx context.Context, db DBTX, arg InsertSecr
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertSecretGroupLink = `-- name: InsertSecretGroupLink :one
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug, app_id, scope, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid,
+        $5::text, $6::uuid, $7::text, $8::uuid)
+ON CONFLICT DO NOTHING
+RETURNING id, created_at
+`
+
+type InsertSecretGroupLinkParams struct {
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+	CreatedBy       pgtype.UUID
+}
+
+type InsertSecretGroupLinkRow struct {
+	ID        pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) InsertSecretGroupLink(ctx context.Context, db DBTX, arg InsertSecretGroupLinkParams) (InsertSecretGroupLinkRow, error) {
+	row := db.QueryRow(ctx, insertSecretGroupLink,
+		arg.GroupID,
+		arg.AccountID,
+		arg.TargetKind,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.AppID,
+		arg.Scope,
+		arg.CreatedBy,
+	)
+	var i InsertSecretGroupLinkRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
+	return i, err
+}
+
+const listSecretGroupLinks = `-- name: ListSecretGroupLinks :many
+SELECT l.id, l.target_kind, l.project_id, coalesce(p.slug, '')::text AS project_slug, l.environment_slug,
+    l.app_id, coalesce(a.slug, '')::text AS app_slug, l.scope, l.created_by, l.created_at
+FROM secret_group_links l
+LEFT JOIN projects p ON p.id = l.project_id
+LEFT JOIN apps a ON a.id = l.app_id
+WHERE l.group_id = $1::uuid AND l.account_id = $2::uuid
+ORDER BY l.target_kind, project_slug, l.environment_slug, app_slug, l.scope
+`
+
+type ListSecretGroupLinksParams struct {
+	GroupID   pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+type ListSecretGroupLinksRow struct {
+	ID              pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	ProjectSlug     string
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	AppSlug         string
+	Scope           pgtype.Text
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) ListSecretGroupLinks(ctx context.Context, db DBTX, arg ListSecretGroupLinksParams) ([]ListSecretGroupLinksRow, error) {
+	rows, err := db.Query(ctx, listSecretGroupLinks, arg.GroupID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSecretGroupLinksRow{}
+	for rows.Next() {
+		var i ListSecretGroupLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TargetKind,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.EnvironmentSlug,
+			&i.AppID,
+			&i.AppSlug,
+			&i.Scope,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSecretGroupValues = `-- name: ListSecretGroupValues :many
@@ -292,6 +435,147 @@ SELECT pg_advisory_xact_lock(hashtextextended('secret-groups:' || $1::uuid::text
 func (q *Queries) LockSecretGroupOwner(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
 	_, err := db.Exec(ctx, lockSecretGroupOwner, accountID)
 	return err
+}
+
+const secretGroupAppTarget = `-- name: SecretGroupAppTarget :one
+SELECT a.id FROM apps a
+WHERE a.id = $1::uuid AND a.account_id = $2::uuid AND a.status <> 'deleted'
+  AND CASE WHEN EXISTS (SELECT 1 FROM orgs o WHERE o.id = a.account_id AND NOT o.personal_org)
+      THEN a.org_id IS NOT DISTINCT FROM a.account_id
+      ELSE a.org_id IS NULL OR EXISTS (SELECT 1 FROM orgs o WHERE o.id = a.org_id AND o.personal_org) END
+`
+
+type SecretGroupAppTargetParams struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+func (q *Queries) SecretGroupAppTarget(ctx context.Context, db DBTX, arg SecretGroupAppTargetParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, secretGroupAppTarget, arg.AppID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const secretGroupEnvironmentTarget = `-- name: SecretGroupEnvironmentTarget :one
+SELECT e.id FROM project_environments e
+JOIN projects p ON p.id = e.project_id AND p.account_id = e.account_id
+WHERE p.id = $1::uuid AND p.account_id = $2::uuid
+  AND e.slug = $3::text
+  AND CASE WHEN EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.account_id AND NOT o.personal_org)
+      THEN p.org_id IS NOT DISTINCT FROM p.account_id
+      ELSE p.org_id IS NULL OR EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id AND o.personal_org) END
+FOR SHARE OF e
+`
+
+type SecretGroupEnvironmentTargetParams struct {
+	ProjectID       pgtype.UUID
+	AccountID       pgtype.UUID
+	EnvironmentSlug string
+}
+
+// A link target lives in the group's namespace, and an organization's group
+// reaches only that organization's resources while a personal group reaches
+// only resources with no organization or a personal one.
+func (q *Queries) SecretGroupEnvironmentTarget(ctx context.Context, db DBTX, arg SecretGroupEnvironmentTargetParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, secretGroupEnvironmentTarget, arg.ProjectID, arg.AccountID, arg.EnvironmentSlug)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const secretGroupKeyConflict = `-- name: SecretGroupKeyConflict :many
+SELECT og.name AS other_group
+FROM secret_group_links l
+JOIN secret_group_links ol ON ol.group_id <> l.group_id AND ol.target_kind = l.target_kind
+    AND ((l.target_kind = 'environment' AND ol.project_id = l.project_id AND ol.environment_slug = l.environment_slug)
+      OR (l.target_kind = 'app' AND ol.app_id = l.app_id AND ol.scope = l.scope))
+JOIN secret_group_values ov ON ov.group_id = ol.group_id AND ov.key = $1::text
+JOIN secret_groups og ON og.id = ol.group_id
+WHERE l.group_id = $2::uuid
+ORDER BY og.name
+LIMIT 1
+`
+
+type SecretGroupKeyConflictParams struct {
+	Key     string
+	GroupID pgtype.UUID
+}
+
+// Another group that provides key to a target this group is linked to.
+func (q *Queries) SecretGroupKeyConflict(ctx context.Context, db DBTX, arg SecretGroupKeyConflictParams) ([]string, error) {
+	rows, err := db.Query(ctx, secretGroupKeyConflict, arg.Key, arg.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var other_group string
+		if err := rows.Scan(&other_group); err != nil {
+			return nil, err
+		}
+		items = append(items, other_group)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const secretGroupLinkConflict = `-- name: SecretGroupLinkConflict :many
+SELECT v.key, og.name AS other_group
+FROM secret_group_values v
+JOIN secret_group_values ov ON ov.key = v.key AND ov.group_id <> v.group_id
+JOIN secret_group_links ol ON ol.group_id = ov.group_id AND ol.target_kind = $1::text
+    AND ((ol.target_kind = 'environment' AND ol.project_id = $2::uuid AND ol.environment_slug = $3::text)
+      OR (ol.target_kind = 'app' AND ol.app_id = $4::uuid AND ol.scope = $5::text))
+JOIN secret_groups og ON og.id = ov.group_id
+WHERE v.group_id = $6::uuid
+ORDER BY v.key, og.name
+LIMIT 1
+`
+
+type SecretGroupLinkConflictParams struct {
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+	GroupID         pgtype.UUID
+}
+
+type SecretGroupLinkConflictRow struct {
+	Key        string
+	OtherGroup string
+}
+
+// A key the group shares with another group already linked to the target.
+func (q *Queries) SecretGroupLinkConflict(ctx context.Context, db DBTX, arg SecretGroupLinkConflictParams) ([]SecretGroupLinkConflictRow, error) {
+	rows, err := db.Query(ctx, secretGroupLinkConflict,
+		arg.TargetKind,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.AppID,
+		arg.Scope,
+		arg.GroupID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecretGroupLinkConflictRow{}
+	for rows.Next() {
+		var i SecretGroupLinkConflictRow
+		if err := rows.Scan(&i.Key, &i.OtherGroup); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchSecretGroup = `-- name: TouchSecretGroup :exec

@@ -1654,6 +1654,7 @@ type MemStore struct {
 	projectEnvironmentSecrets                 map[string]ProjectEnvironmentSecret
 	secretGroups                              map[string]SecretGroup
 	secretGroupValues                         map[string]SecretGroupValue
+	secretGroupLinks                          map[string]SecretGroupLink
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string
 	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy

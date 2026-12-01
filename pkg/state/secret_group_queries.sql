@@ -71,3 +71,89 @@ WHERE g.account_id = split_part(sqlc.arg(document_id)::text, '/', 1)::uuid
  AND g.group_id = split_part(sqlc.arg(document_id)::text, '/', 2)::uuid
  AND g.key = split_part(sqlc.arg(document_id)::text, '/', 3)
  AND release_secret_group_document(g) = sqlc.arg(previous)::jsonb;
+
+-- name: CountSecretGroupLinks :one
+SELECT count(*)::bigint FROM secret_group_links WHERE group_id = sqlc.arg(group_id)::uuid;
+
+-- name: SecretGroupEnvironmentTarget :one
+-- A link target lives in the group's namespace, and an organization's group
+-- reaches only that organization's resources while a personal group reaches
+-- only resources with no organization or a personal one.
+SELECT e.id FROM project_environments e
+JOIN projects p ON p.id = e.project_id AND p.account_id = e.account_id
+WHERE p.id = sqlc.arg(project_id)::uuid AND p.account_id = sqlc.arg(account_id)::uuid
+  AND e.slug = sqlc.arg(environment_slug)::text
+  AND CASE WHEN EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.account_id AND NOT o.personal_org)
+      THEN p.org_id IS NOT DISTINCT FROM p.account_id
+      ELSE p.org_id IS NULL OR EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id AND o.personal_org) END
+FOR SHARE OF e;
+
+-- name: SecretGroupAppTarget :one
+SELECT a.id FROM apps a
+WHERE a.id = sqlc.arg(app_id)::uuid AND a.account_id = sqlc.arg(account_id)::uuid AND a.status <> 'deleted'
+  AND CASE WHEN EXISTS (SELECT 1 FROM orgs o WHERE o.id = a.account_id AND NOT o.personal_org)
+      THEN a.org_id IS NOT DISTINCT FROM a.account_id
+      ELSE a.org_id IS NULL OR EXISTS (SELECT 1 FROM orgs o WHERE o.id = a.org_id AND o.personal_org) END;
+
+-- name: SecretGroupLinkConflict :many
+-- A key the group shares with another group already linked to the target.
+SELECT v.key, og.name AS other_group
+FROM secret_group_values v
+JOIN secret_group_values ov ON ov.key = v.key AND ov.group_id <> v.group_id
+JOIN secret_group_links ol ON ol.group_id = ov.group_id AND ol.target_kind = sqlc.arg(target_kind)::text
+    AND ((ol.target_kind = 'environment' AND ol.project_id = sqlc.narg(project_id)::uuid AND ol.environment_slug = sqlc.narg(environment_slug)::text)
+      OR (ol.target_kind = 'app' AND ol.app_id = sqlc.narg(app_id)::uuid AND ol.scope = sqlc.narg(scope)::text))
+JOIN secret_groups og ON og.id = ov.group_id
+WHERE v.group_id = sqlc.arg(group_id)::uuid
+ORDER BY v.key, og.name
+LIMIT 1;
+
+-- name: SecretGroupKeyConflict :many
+-- Another group that provides key to a target this group is linked to.
+SELECT og.name AS other_group
+FROM secret_group_links l
+JOIN secret_group_links ol ON ol.group_id <> l.group_id AND ol.target_kind = l.target_kind
+    AND ((l.target_kind = 'environment' AND ol.project_id = l.project_id AND ol.environment_slug = l.environment_slug)
+      OR (l.target_kind = 'app' AND ol.app_id = l.app_id AND ol.scope = l.scope))
+JOIN secret_group_values ov ON ov.group_id = ol.group_id AND ov.key = sqlc.arg(key)::text
+JOIN secret_groups og ON og.id = ol.group_id
+WHERE l.group_id = sqlc.arg(group_id)::uuid
+ORDER BY og.name
+LIMIT 1;
+
+-- name: InsertSecretGroupLink :one
+INSERT INTO secret_group_links (group_id, account_id, target_kind, project_id, environment_slug, app_id, scope, created_by)
+VALUES (sqlc.arg(group_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(target_kind)::text, sqlc.narg(project_id)::uuid,
+        sqlc.narg(environment_slug)::text, sqlc.narg(app_id)::uuid, sqlc.narg(scope)::text, sqlc.narg(created_by)::uuid)
+ON CONFLICT DO NOTHING
+RETURNING id, created_at;
+
+-- name: DeleteSecretGroupLink :execrows
+DELETE FROM secret_group_links
+WHERE group_id = sqlc.arg(group_id)::uuid AND account_id = sqlc.arg(account_id)::uuid AND target_kind = sqlc.arg(target_kind)::text
+  AND ((target_kind = 'environment' AND project_id = sqlc.narg(project_id)::uuid AND environment_slug = sqlc.narg(environment_slug)::text)
+    OR (target_kind = 'app' AND app_id = sqlc.narg(app_id)::uuid AND scope = sqlc.narg(scope)::text));
+
+-- name: ListSecretGroupLinks :many
+SELECT l.id, l.target_kind, l.project_id, coalesce(p.slug, '')::text AS project_slug, l.environment_slug,
+    l.app_id, coalesce(a.slug, '')::text AS app_slug, l.scope, l.created_by, l.created_at
+FROM secret_group_links l
+LEFT JOIN projects p ON p.id = l.project_id
+LEFT JOIN apps a ON a.id = l.app_id
+WHERE l.group_id = sqlc.arg(group_id)::uuid AND l.account_id = sqlc.arg(account_id)::uuid
+ORDER BY l.target_kind, project_slug, l.environment_slug, app_slug, l.scope;
+
+-- name: LinkedSecretGroupValues :many
+-- Metadata of the group values an app's deployment in scope receives, as
+-- ReadRuntimeAppValuesForDeployment's group_secrets column selects them.
+SELECT l.target_kind AS layer, g.name AS group_name, v.key, v.secret_version, v.value_hash
+FROM apps a
+JOIN secret_group_links l ON l.account_id = a.account_id
+JOIN secret_groups g ON g.id = l.group_id AND g.account_id = a.account_id
+JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = a.account_id
+WHERE a.id = sqlc.arg(app_id)::uuid AND a.account_id = sqlc.arg(account_id)::uuid AND (
+    (l.target_kind = 'environment' AND a.project_id IS NOT NULL AND coalesce(a.preview_of_slug, '') = ''
+        AND l.project_id = a.project_id
+        AND l.environment_slug = CASE WHEN sqlc.arg(scope)::text = 'default' THEN 'production' ELSE sqlc.arg(scope)::text END)
+    OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = sqlc.arg(scope)::text))
+ORDER BY l.target_kind, v.key, g.name;
