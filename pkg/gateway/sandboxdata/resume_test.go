@@ -156,6 +156,23 @@ func TestUploadToAMovedSessionIsNotReplayed(t *testing.T) {
 	}
 }
 
+// An upload whose old node could not be reached was never read, so it goes
+// to the session's new VM instead of being refused.
+func TestUploadToAnUnreachableNodeLandsAfterTheResume(t *testing.T) {
+	res := &fakeResumer{}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	gone := placed()
+	gone.NodeID = "node-gone"
+	rec := f.do(t, http.MethodPut, "/v1/sandboxes/sbx-1/files?path=b.txt", f.token(t, gone), strings.NewReader("hello"))
+	if rec.Code/100 != 2 || rec.Header().Get(api.SandboxTokenHeader) != res.fresh {
+		t.Fatalf("status = %d, headers %v, body %s", rec.Code, rec.Header(), rec.Body)
+	}
+	if got := string(f.vmmd.files["b.txt"]); got != "hello" {
+		t.Fatalf("written %q", got)
+	}
+}
+
 // Calls waiting on one paused session with one token share apid's answers:
 // a burst costs apid about one ask per poll, not one per call.
 func TestConcurrentCallsShareResumeAsks(t *testing.T) {

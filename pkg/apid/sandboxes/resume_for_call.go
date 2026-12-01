@@ -9,7 +9,10 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -68,6 +71,14 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if !h.Persistent {
 			return CallState{}, ErrResumeOff
 		}
+		// The gateway asks every 500 ms while a call waits. A request
+		// already pending is left to agentd, and a session asked for within
+		// implicitResumeEvery and back to paused without one had its resume
+		// refused: neither is asked again, so a refusal is not retried in a
+		// loop nor audited per poll.
+		if sb.ResumeRequestedAt != nil || !h.implicitResumes.allow(sb.ID, h.now()) {
+			return CallState{State: sb.State}, nil
+		}
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
 		if errors.Is(err, agentstore.ErrSandboxNotPausable) {
 			// Another call's resume, or agentd, moved the session on
@@ -124,4 +135,39 @@ func (h *Handler) runningCallState(acct state.Account, sb agentstore.Sandbox, si
 		return CallState{}, errors.New("sandboxes: sign a session token")
 	}
 	return CallState{State: sb.State, Token: v.Token, TokenExpiresAt: *v.TokenExpiresAt, NodeID: sb.NodeID, InstanceID: sb.InstanceID}, nil
+}
+
+// implicitResumeEvery is how often implicit resume may request one
+// session's resume: once per gateway wait (SandboxResumeWaitSec).
+var implicitResumeEvery = time.Duration(api.SandboxResumeWaitSec) * time.Second
+
+// resumeThrottle remembers when implicit resume last requested each
+// session's resume. It is per apid process; a second apid may ask once more.
+type resumeThrottle struct {
+	mu    sync.Mutex
+	asked map[string]time.Time
+}
+
+// throttlePruneAt bounds the map; past it, entries older than the window go.
+const throttlePruneAt = 4096
+
+// allow reports whether id may be asked for now, and records the ask.
+func (t *resumeThrottle) allow(id string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.asked == nil {
+		t.asked = map[string]time.Time{}
+	}
+	if at, ok := t.asked[id]; ok && now.Sub(at) < implicitResumeEvery {
+		return false
+	}
+	if len(t.asked) >= throttlePruneAt {
+		for k, at := range t.asked {
+			if now.Sub(at) >= implicitResumeEvery {
+				delete(t.asked, k)
+			}
+		}
+	}
+	t.asked[id] = now
+	return true
 }

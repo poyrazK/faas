@@ -176,6 +176,13 @@ func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sand
 		}
 		c = resumed
 	}
+	// body tracks whether the upload was read: one never read (the node
+	// was not reached) can still go to the session's new VM.
+	var body *readTracker
+	if upload != nil {
+		body = &readTracker{r: upload}
+		upload = body
+	}
 	raw, prob, missed, guest := h.callOnce(ctx, c, req, upload, onFrame)
 	if !missed || !h.canResume(st) {
 		if !missed {
@@ -187,7 +194,7 @@ func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sand
 	if rprob != nil {
 		return nil, rprob, false
 	}
-	if upload != nil {
+	if body != nil && body.read {
 		// The upload went to the old VM's stream and cannot be replayed.
 		st.w.Header().Set("Retry-After", "0")
 		again := "send the upload again with the token in " + api.SandboxTokenHeader
@@ -197,11 +204,22 @@ func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sand
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resumed",
 			"the session resumed on another VM; "+again), false
 	}
-	raw, prob, missed, guest = h.callOnce(ctx, resumed, req, nil, onFrame)
+	raw, prob, missed, guest = h.callOnce(ctx, resumed, req, upload, onFrame)
 	if !missed {
 		markAnswered(st)
 	}
 	return raw, prob, guest
+}
+
+// readTracker records whether its reader was read at all.
+type readTracker struct {
+	r    io.Reader
+	read bool
+}
+
+func (t *readTracker) Read(p []byte) (int, error) {
+	t.read = true
+	return t.r.Read(p)
 }
 
 // callOnce runs the operation on the VM c names. missed reports that no VM

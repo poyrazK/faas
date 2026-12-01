@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -63,6 +64,42 @@ func TestResumeForCallResumesAPausedSession(t *testing.T) {
 	c, err := f.signer.Verify(got.Token, f.now)
 	if err != nil || c.SandboxID != sb.ID || c.NodeID != "node-b" || c.InstanceID != "vm-2" {
 		t.Fatalf("token claims %+v, %v", c, err)
+	}
+}
+
+// A resume agentd refused puts the session back to paused with no request.
+// The gateway's next polls do not ask again within the wait window, so the
+// refusal is neither retried in a loop nor audited per poll; after the
+// window a call may ask once more.
+func TestResumeForCallDoesNotLoopOnARefusedResume(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	now := f.now
+	s.State, s.PausedAt = agentstore.SandboxPaused, &now
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+		t.Fatalf("first ask: %v, requested %v", err, s.ResumeRequestedAt)
+	}
+	// agentd refuses without retry.
+	s.ResumeRequestedAt = nil
+	for range 5 {
+		f.now = f.now.Add(500 * time.Millisecond)
+		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID)
+		if err != nil || got.State != agentstore.SandboxPaused || s.ResumeRequestedAt != nil {
+			t.Fatalf("poll = %+v, %v; requested again %v", got, err, s.ResumeRequestedAt)
+		}
+	}
+	f.now = f.now.Add(time.Duration(api.SandboxResumeWaitSec) * time.Second)
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID); err != nil || s.ResumeRequestedAt == nil {
+		t.Fatalf("after the window: %v, requested %v", err, s.ResumeRequestedAt)
+	}
+	resumes := 0
+	for _, a := range f.audits {
+		if a == "sandbox.resume_requested" {
+			resumes++
+		}
+	}
+	if resumes != 2 {
+		t.Fatalf("audits %v, want one per request", f.audits)
 	}
 }
 

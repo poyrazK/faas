@@ -202,9 +202,12 @@ func (f *sandboxForward) dial(ctx context.Context) (*websocket.Conn, error) {
 			return ws, nil
 		}
 		if attempt == 0 && resp != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict) {
-			// A stale token: read the session again.
+			// A stale token: retry with the fresh one the refusal carried,
+			// or read the session again when it carried none.
 			_ = resp.Body.Close()
-			f.adopt("", time.Time{})
+			if resp.Header.Get(api.SandboxTokenHeader) == "" {
+				f.adopt("", time.Time{})
+			}
 			continue
 		}
 		if wait, ok := stillResuming(resp); ok && resumeRetries < sandboxTunnelResumeRetries {

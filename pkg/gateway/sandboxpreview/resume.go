@@ -5,7 +5,7 @@ package sandboxpreview
 // port's valid preview token, asks apid to resume the session, waits up to
 // SandboxResumeWaitSec and is then proxied to the session's new VM. Public
 // ports never resume a session: anyone can reach them, and a resumed VM is
-// billed. Concurrent requests to one session share each ask.
+// billed. Concurrent requests with one token share each ask.
 
 import (
 	"context"
@@ -60,7 +60,9 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, id, token strin
 	// does not cancel it (the apid client bounds it).
 	askCtx := context.WithoutCancel(r.Context())
 	for {
-		v, err, _ := h.group.Do("resume:"+id, func() (any, error) {
+		// Keyed by token, not the session alone: one waiter's expired
+		// token must not answer every other waiter "gone".
+		v, err, _ := h.group.Do("resume:"+id+":"+token, func() (any, error) {
 			return h.Resumer.ResumeForPreview(askCtx, token)
 		})
 		switch {

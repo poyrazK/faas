@@ -103,6 +103,9 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+
+	// implicitResumes throttles implicit resume requests per session.
+	implicitResumes resumeThrottle
 }
 
 // platformImage turns a preset the platform serves from its own image into

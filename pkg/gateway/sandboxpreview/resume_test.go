@@ -53,7 +53,7 @@ func (r *fakeResumer) asks() int {
 // paused fixes the route of a paused session: live, with no placement.
 func paused(f fixture) {
 	f.routes.mu.Lock()
-	f.routes.route.NodeID, f.routes.route.InstanceID = "", ""
+	f.routes.route.NodeID, f.routes.route.InstanceID, f.routes.route.Paused = "", "", true
 	f.routes.mu.Unlock()
 }
 
@@ -122,8 +122,22 @@ func TestPublicPreviewNeverResumes(t *testing.T) {
 	res := &fakeResumer{}
 	f.h.Resumer = res
 	rec := f.do(t, host(8080, sandboxID), "/")
-	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" || res.asks() != 0 {
-		t.Fatalf("public = %d Retry-After %q, %d asks", rec.Code, rec.Header().Get("Retry-After"), res.asks())
+	// Paused, not starting: no Retry-After, since retrying cannot resume it.
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "" || res.asks() != 0 ||
+		!strings.Contains(rec.Body.String(), "/resume") {
+		t.Fatalf("public = %d Retry-After %q, %d asks: %s", rec.Code, rec.Header().Get("Retry-After"), res.asks(), rec.Body.String())
+	}
+	// A session still starting is worth retrying.
+	f.routes.mu.Lock()
+	f.routes.route.Paused = false
+	f.routes.mu.Unlock()
+	g := newFixture(t)
+	g.routes.mu.Lock()
+	g.routes.route.NodeID, g.routes.route.InstanceID = "", ""
+	g.routes.mu.Unlock()
+	g.h.Resumer = res
+	if rec := g.do(t, host(8080, sandboxID), "/"); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("public starting = %d Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }
 

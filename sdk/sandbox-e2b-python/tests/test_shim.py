@@ -438,6 +438,12 @@ class ShimTest(unittest.TestCase):
             sbx.download_url("/etc/passwd")
         with self.assertRaises(UnsupportedException):
             sbx.upload_url("/workspace")
+        # E2B's order: path, user, use_signature_expiration. A user passed
+        # positionally is ignored, not sent as the expiry.
+        self.assertEqual(sbx.download_url("/workspace/out/report.pdf", "user"), f"{API}/v1/sandboxes/{ID}/files:download?gregale_file_token=sbxf1.tok")
+        self.assertEqual(self.fake.links[-1], {"path": "out/report.pdf", "op": "read"})
+        with self.assertRaises(UnsupportedException):
+            sbx.upload_url()
 
     def test_a_terminal_is_driven_through_its_input(self) -> None:
         sbx = Sandbox.create(**self.opts)

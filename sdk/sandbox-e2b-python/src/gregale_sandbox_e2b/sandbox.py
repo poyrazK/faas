@@ -495,17 +495,23 @@ class Sandbox:
         view = self._ports.get(port)
         return view.get("preview_token") if view else None
 
-    def download_url(self, path: str, use_signature_expiration: Optional[int] = None) -> str:
+    def download_url(self, path: str, user: Optional[str] = None, use_signature_expiration: Optional[int] = None) -> str:
         """A short-lived URL that downloads one file in /workspace with no API
-        key or session token. use_signature_expiration is its lifetime in
+        key or session token. user is E2B's and ignored: a Gregale session
+        has one user. use_signature_expiration is the URL's lifetime in
         seconds (default 900, at most 86400); it stops working when the
-        session ends."""
+        session ends. The parameters are in E2B's order."""
+        del user
         return self._file_link("download_url", path, "read", use_signature_expiration)
 
-    def upload_url(self, path: str, use_signature_expiration: Optional[int] = None) -> str:
+    def upload_url(self, path: Optional[str] = None, user: Optional[str] = None, use_signature_expiration: Optional[int] = None) -> str:
         """A short-lived URL that writes one file in /workspace: PUT the
         bytes, or POST them raw or as a multipart form's file. Parent
-        directories are created."""
+        directories are created. user is E2B's and ignored. A link names one
+        file, so path is required here although E2B's is optional."""
+        del user
+        if path is None:
+            raise UnsupportedException("upload_url()", "a Gregale upload link names one file; pass its path")
         return self._file_link("upload_url", path, "write", use_signature_expiration)
 
     def _file_link(self, call: str, path: str, op: str, expires_in_s: Optional[int]) -> str:

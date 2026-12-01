@@ -45,9 +45,12 @@ const CookieName = "__Host-gregale_preview"
 
 // Route is what serving a session's preview hosts needs.
 type Route struct {
-	AccountID  string
-	Plan       api.Plan
-	Live       bool
+	AccountID string
+	Plan      api.Plan
+	Live      bool
+	// Paused: the session is paused, pausing or resuming, so it runs on no
+	// VM until something resumes it.
+	Paused     bool
 	NodeID     string
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
@@ -218,6 +221,13 @@ func (h *Handler) forget(id string) {
 // reach it). A waiting request holds one of the session's
 // SandboxPreviewConnsPerSession, so a burst cannot park unbounded requests.
 func (h *Handler) waitPlaced(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
+	if token == "" && route.Paused {
+		// A public port never resumes a session, so retrying cannot help.
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox paused",
+			"the session is paused, and a public port does not resume it; resume it with POST /v1/sandboxes/"+id+
+				"/resume, or open one of its private ports' previews"))
+		return route, false
+	}
 	if token == "" || h.Resumer == nil {
 		w.Header().Set("Retry-After", "1")
 		writeUnavailable(w, "the sandbox session is still starting")

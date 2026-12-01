@@ -165,7 +165,9 @@ func (c *Conn) sendErr(err error) error {
 	defer timer.Stop()
 	select {
 	case <-c.ended:
-		if errors.Is(c.endErr, ErrPortClosed) || errors.Is(c.endErr, ErrGuest) {
+		// ErrNoSession too: a write that lost the race to the node's refusal
+		// must report the VM gone, or a preview cannot resume the session.
+		if errors.Is(c.endErr, ErrPortClosed) || errors.Is(c.endErr, ErrGuest) || errors.Is(c.endErr, ErrNoSession) {
 			return c.endErr
 		}
 	case <-timer.C:

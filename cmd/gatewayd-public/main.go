@@ -321,7 +321,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// the operator turns them on beside tcpd.
 	var sandboxTCP sandboxtcp.Store
 	if envBoolOr("FAAS_SANDBOX_TCPD_ENABLED", false) {
-		sandboxTCP = agentstore.New(pool)
+		// Only the two reads it makes, as with pgStore.
+		sandboxTCP = agentstore.NewSandboxTCPEdgeStore(pool)
 	}
 	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, sandboxTCP, tcpMetrics)
 	if err != nil {
