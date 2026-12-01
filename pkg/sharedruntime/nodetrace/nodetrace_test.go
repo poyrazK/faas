@@ -31,8 +31,9 @@ func TestScriptMatchesInputs(t *testing.T) {
 }
 
 // The build runs the bundle alone, with no node_modules of its own: a module
-// it leaves outside the bundle fails every trace (ADR-20261130205742). It
-// runs only where node is installed.
+// it leaves outside the bundle fails every trace (ADR-20261130205742). A data
+// file the app is handed (settings.env, like a .env dotenv reads) is not code
+// the trace must parse. It runs only where node is installed.
 func TestScriptRunsAlone(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -41,8 +42,9 @@ func TestScriptRunsAlone(t *testing.T) {
 	dir := t.TempDir()
 	app := filepath.Join(dir, "app")
 	files := map[string]string{
-		"app/package.json":                     `{"name":"t","scripts":{"start":"node server.js"},"dependencies":{"ms":"1.0.0","unused":"1.0.0"}}`,
+		"app/package.json":                     `{"name":"t","scripts":{"start":"node server.js settings.env"},"dependencies":{"ms":"1.0.0","unused":"1.0.0"}}`,
 		"app/server.js":                        `require("ms")`,
+		"app/settings.env":                     "A=\"x\"\nB=y z\n",
 		"app/node_modules/ms/package.json":     `{"name":"ms","version":"1.0.0"}`,
 		"app/node_modules/ms/index.js":         `module.exports = 1`,
 		"app/node_modules/unused/package.json": `{"name":"unused","version":"1.0.0"}`,

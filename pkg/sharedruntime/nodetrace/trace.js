@@ -302,8 +302,12 @@ async function trace(entries) {
   if (extra.length) result = await nodeFileTrace([...entries, ...extra.map((f) => path.join(APP, f))], opts)
   for (const w of result.warnings) {
     const m = String((w && w.message) || w)
+    // Only app code it cannot read can hide a dependency. A data file the
+    // app reads (.env through dotenv, a template) is kept as an asset.
     const file = /Failed to parse (\S+)/.exec(m)
-    if (file && !file[1].includes(path.sep + NM + path.sep)) throw new Unresolved(`cannot parse ${file[1]}`)
+    if (file && /\.(c|m)?[jt]sx?$/.test(file[1]) && !file[1].includes(path.sep + NM + path.sep)) {
+      throw new Unresolved(`cannot parse ${file[1]}`)
+    }
   }
   if (appTS.some((p) => p.endsWith('x')) || (appTS.length && !stripTypes)) {
     throw new Unresolved('the app loads TypeScript this Node cannot strip')

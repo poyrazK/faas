@@ -181,7 +181,9 @@ func TestNodeTraceRealAppsMetal(t *testing.T) {
 
 			full := app.deploy(t, realAppSource(t, root, map[string]string{"gregale.yaml": string(yaml) + "\ntrace_dependencies: false\n"}),
 				fmt.Sprintf("dddddddd-0000-4000-8000-%012d", 2*i+1), sharedBaseStallWindow, sharedBaseCeiling)
-			t.Logf("%s untraced: runtime_base=%q app layer=%d MB (fits %s)", name, full.RuntimeBase, full.RootfsBytes>>20, smallestPlanFor(full.RootfsBytes))
+			fullBody, _, fullStatus := doGetWithHostCapturingWakeID(t, h.HTTPClient(), h.GatewayURL+"/", app.slug+".apps.test.example", 3*time.Minute)
+			t.Logf("%s untraced: runtime_base=%q app layer=%d MB (fits %s); GET / = %d %q", name, full.RuntimeBase,
+				full.RootfsBytes>>20, smallestPlanFor(full.RootfsBytes), fullStatus, tailString(string(fullBody), 200))
 			summary = append(summary, fmt.Sprintf("%s: traced %d MB (%s, GET / %d) vs untraced %d MB (%s)", name,
 				traced.RootfsBytes>>20, smallestPlanFor(traced.RootfsBytes), status, full.RootfsBytes>>20, smallestPlanFor(full.RootfsBytes)))
 		})
