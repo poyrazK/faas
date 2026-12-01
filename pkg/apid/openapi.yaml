@@ -103979,7 +103979,7 @@ components:
       additionalProperties: false
       required: [reported_at, tables]
       properties:
-        reported_at: { type: string, format: date-time, description: When the platform received the report. }
+        reported_at: { type: string, format: date-time, description: When the platform received the embedding report. }
         tables: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/DataAPIEmbeddingTableReport' } }
         last_embedded_at: { type: string, format: date-time, description: When the runtime last stored an embedding. }
     DataAPIEmbeddingReport:

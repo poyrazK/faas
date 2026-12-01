@@ -8,7 +8,7 @@ import type { DataAPIEmbeddingTableReport } from './DataAPIEmbeddingTableReport.
  */
 export type DataAPIEmbeddingStatus = {
   /**
-   * When the platform received the report.
+   * When the platform received the embedding report.
    */
   reported_at: string;
   tables: Array<DataAPIEmbeddingTableReport>;

@@ -20,7 +20,7 @@ class DataAPIEmbeddingStatus:
     """The embedding progress the app's runtime last reported."""
 
     reported_at: datetime.datetime
-    """When the platform received the report."""
+    """When the platform received the embedding report."""
     tables: list[DataAPIEmbeddingTableReport]
     last_embedded_at: datetime.datetime | Unset = UNSET
     """When the runtime last stored an embedding."""
