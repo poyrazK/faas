@@ -1,7 +1,9 @@
 package apidserver_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -96,6 +98,8 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 	if closed, err := (*e.Store()).CloseConfigGuard(ctx, guard.ID, state.ConfigGuardRestored, []byte(`{}`), 0, time.Now().UTC()); err != nil || !closed {
 		t.Fatalf("close guard = %v, %v", closed, err)
 	}
+	var logs bytes.Buffer
+	*(*e.S()).Log() = slog.New(slog.NewTextHandler(&logs, nil))
 	store := &rollbackOn5xxTestStore{MemStore: (*e.Store()), requests: 40, serverErrors: 38}
 	(*(*e.S()).Store()) = store
 	for range 2 {
@@ -108,6 +112,6 @@ func TestRollbackOn5xxJudgesTheCodeAfterARestoredGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.LastAutoRollbackReason == "" {
-		t.Fatalf("release still failing after a restored guard = status %s; want a code rollback", got.Status)
+		t.Fatalf("release still failing after a restored guard = status %s; want a code rollback; log:\n%s", got.Status, logs.String())
 	}
 }
