@@ -435,6 +435,7 @@ func buildCapacityReport(
 				InternalTxBytes:     in.GetInternalTxBytes(),
 				NetRxBytes:          in.GetNetRxBytes(),
 				OpenConns:           in.GetOpenConns(),
+				OpenInboundConns:    in.GetOpenInboundConns(),
 				DiskUsedBytes:       in.GetDiskUsedBytes(),
 				DiskCapacityBytes:   in.GetDiskCapacityBytes(),
 				FlowSummaries:       flowSummariesForCapacity(in.GetFlowSummaries()),

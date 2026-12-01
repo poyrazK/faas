@@ -31,7 +31,10 @@ const (
 	InboundWebhookSignatureHeader       = "X-Gregale-Signature"
 )
 
-var AllowedInboundWebhookProviders = []string{"stripe", "generic"}
+// AllowedInboundWebhookProviders are the senders an inbound webhook endpoint
+// verifies: Stripe, Gregale's generic scheme, Standard Webhooks (and Svix),
+// GitHub and Shopify.
+var AllowedInboundWebhookProviders = []string{"stripe", "generic", "standard_webhooks", "github", "shopify"}
 
 // ValidInboundWebhookEventType accepts an exact event name supplied by a
 // generic signed webhook sender. Patterns are only valid in the binding.
