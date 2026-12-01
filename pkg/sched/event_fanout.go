@@ -369,6 +369,9 @@ func (l *Loop) routeSubscription(ctx context.Context, envelope events.Envelope, 
 		"x-gregale-event-source":          envelope.Source,
 		"x-gregale-event-type":            envelope.Type,
 		"x-gregale-event-subscription-id": row.ID,
+		// ADR-20261201020000: the drain dead-letters a delivery past the hop
+		// limit; an event published outside a delivery is hop 1.
+		strings.ToLower(api.AsyncHopHeader): strconv.Itoa(max(envelope.AsyncHop, 1)),
 	}
 	if acceptanceID > 0 {
 		if row.AcknowledgmentLeaseSeconds > 0 {
