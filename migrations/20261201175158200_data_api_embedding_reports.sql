@@ -1,4 +1,4 @@
--- filename: 20261201081548200_data_api_embedding_reports.sql
+-- filename: 20261201175158200_data_api_embedding_reports.sql
 -- migration-compat: expand
 -- ADR-20261129170000: the embedding progress a Data API runtime last
 -- reported from its embedding queue, so owners see queued and failed rows

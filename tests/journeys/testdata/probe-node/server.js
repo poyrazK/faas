@@ -380,8 +380,14 @@ const server = http.createServer((req, res) => {
     case "/slow": {
       // Holds the response so the gateway reports a slow request and the
       // platform captures the instance automatically (ADR-1155).
+      // An optional code (default 200) lets a journey tag its requests
+      // with a status nothing else sends, so analytics can count them.
       const ms = Math.min(Math.max(Number(url.searchParams.get("ms")) || 0, 0), 20000);
-      setTimeout(() => json(res, 200, { slept_ms: ms }), ms);
+      const code = Number(url.searchParams.get("code") || 200);
+      if (!Number.isInteger(code) || code < 200 || code > 599) {
+        return json(res, 400, { error: "code must be an HTTP status from 200 to 599" });
+      }
+      setTimeout(() => json(res, code, { slept_ms: ms }), ms);
       return;
     }
     case "/grow": {

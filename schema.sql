@@ -46963,7 +46963,7 @@ CREATE TABLE public.inbound_webhook_endpoints (
     CONSTRAINT inbound_webhook_endpoints_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT inbound_webhook_endpoints_delivery_path_chk CHECK ((((char_length(delivery_path) >= 1) AND (char_length(delivery_path) <= 256)) AND ("left"(delivery_path, 1) = '/'::text) AND (POSITION(('?'::text) IN (delivery_path)) = 0) AND (POSITION(('#'::text) IN (delivery_path)) = 0))),
     CONSTRAINT inbound_webhook_endpoints_name_chk CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
-    CONSTRAINT inbound_webhook_endpoints_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'generic'::text])))
+    CONSTRAINT inbound_webhook_endpoints_provider_v2_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'generic'::text, 'standard_webhooks'::text, 'github'::text, 'shopify'::text])))
 );
 
 
@@ -52405,7 +52405,10 @@ CREATE TABLE public.managed_valkey_cache_grants (
     app_id uuid NOT NULL,
     account_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id))
+    env_key text DEFAULT ''::text NOT NULL,
+    source text DEFAULT 'cli'::text NOT NULL,
+    CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id)),
+    CONSTRAINT managed_valkey_cache_grants_source_chk CHECK ((source = ANY (ARRAY['cli'::text, 'compose'::text, 'manifest'::text])))
 );
 
 
@@ -64471,6 +64474,79 @@ COMMENT ON TABLE public.sandbox_browser_profiles IS 'ADR-20261128180713 §2 brow
 
 
 --
+-- Name: sandbox_browser_recording_segments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_recording_segments (
+    recording_id uuid NOT NULL,
+    n integer NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    storage_key text NOT NULL,
+    reserved_bytes bigint NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    sha256 text,
+    start_ms bigint NOT NULL,
+    end_ms bigint NOT NULL,
+    frames integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_recording_segments_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_check CHECK ((end_ms >= start_ms)),
+    CONSTRAINT sandbox_browser_recording_segments_frames_check CHECK ((frames >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_n_check CHECK (((n >= 1) AND (n <= 999999))),
+    CONSTRAINT sandbox_browser_recording_segments_reserved_bytes_check CHECK ((reserved_bytes > 0)),
+    CONSTRAINT sandbox_browser_recording_segments_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT sandbox_browser_recording_segments_start_ms_check CHECK ((start_ms >= 0)),
+    CONSTRAINT sandbox_browser_recording_segments_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'stored'::text]))),
+    CONSTRAINT sandbox_browser_recording_segments_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512))),
+    CONSTRAINT sandbox_browser_recording_segments_stored_check CHECK (((state = 'stored'::text) = (sha256 IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_recording_segments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_recording_segments IS 'ADR-20261201081510 recording segments agentd reserved (pending) and vmmd stored (stored); agentd inserts, updates and deletes rows.';
+
+
+--
+-- Name: sandbox_browser_recordings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_recordings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    state text DEFAULT 'recording'::text NOT NULL,
+    max_bytes bigint NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    frames integer DEFAULT 0 NOT NULL,
+    duration_ms bigint DEFAULT 0 NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    retention_days integer NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    delete_requested_at timestamp with time zone,
+    CONSTRAINT sandbox_browser_recordings_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT sandbox_browser_recordings_duration_ms_check CHECK ((duration_ms >= 0)),
+    CONSTRAINT sandbox_browser_recordings_ended_check CHECK ((((state = 'finished'::text) = (ended_at IS NOT NULL)) AND ((ended_at IS NULL) = (expires_at IS NULL)))),
+    CONSTRAINT sandbox_browser_recordings_frames_check CHECK ((frames >= 0)),
+    CONSTRAINT sandbox_browser_recordings_max_bytes_check CHECK ((max_bytes >= 0)),
+    CONSTRAINT sandbox_browser_recordings_retention_days_check CHECK (((retention_days >= 1) AND (retention_days <= 3650))),
+    CONSTRAINT sandbox_browser_recordings_state_check CHECK ((state = ANY (ARRAY['recording'::text, 'finished'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_recordings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.';
+
+
+--
 -- Name: sandbox_egress_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -64674,6 +64750,7 @@ CREATE TABLE public.sandbox_sessions (
     fork_local_refused_at timestamp with time zone,
     browser_profile_id uuid,
     browser_profile_mode text,
+    record boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
@@ -64752,7 +64829,9 @@ CREATE TABLE public.sandbox_storage_hours (
     volume_bytes bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     browser_profile_bytes bigint DEFAULT 0 NOT NULL,
+    browser_recording_bytes bigint DEFAULT 0 NOT NULL,
     CONSTRAINT sandbox_storage_hours_browser_profile_bytes_check CHECK ((browser_profile_bytes >= 0)),
+    CONSTRAINT sandbox_storage_hours_browser_recording_bytes_check CHECK ((browser_recording_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_capture_bytes_check CHECK ((capture_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_paused_sessions_check CHECK ((paused_sessions >= 0)),
     CONSTRAINT sandbox_storage_hours_volume_bytes_check CHECK ((volume_bytes >= 0))
@@ -82323,6 +82402,38 @@ ALTER TABLE ONLY public.sandbox_browser_profiles
 
 
 --
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_pkey PRIMARY KEY (recording_id, n);
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_storage_key_key UNIQUE (storage_key);
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_sandbox_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_sandbox_key UNIQUE (sandbox_id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91448,6 +91559,13 @@ CREATE INDEX managed_realtime_subscription_tickets_principal ON public.managed_r
 
 
 --
+-- Name: managed_valkey_cache_grants_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_grants_account_idx ON public.managed_valkey_cache_grants USING btree (account_id);
+
+
+--
 -- Name: managed_valkey_cache_grants_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -95372,6 +95490,41 @@ CREATE INDEX sandbox_browser_profiles_delete_idx ON public.sandbox_browser_profi
 --
 
 CREATE INDEX sandbox_browser_profiles_used_idx ON public.sandbox_browser_profiles USING btree (last_used_at);
+
+
+--
+-- Name: sandbox_browser_recording_segments_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recording_segments_account_idx ON public.sandbox_browser_recording_segments USING btree (account_id);
+
+
+--
+-- Name: sandbox_browser_recording_segments_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recording_segments_sweep_idx ON public.sandbox_browser_recording_segments USING btree (state, created_at);
+
+
+--
+-- Name: sandbox_browser_recordings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_account_idx ON public.sandbox_browser_recordings USING btree (account_id, started_at DESC);
+
+
+--
+-- Name: sandbox_browser_recordings_delete_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_recordings USING btree (delete_requested_at) WHERE (delete_requested_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_recordings_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
 
 
 --
@@ -121911,6 +122064,30 @@ ALTER TABLE ONLY public.sandbox_browser_profile_saves
 
 ALTER TABLE ONLY public.sandbox_browser_profiles
     ADD CONSTRAINT sandbox_browser_profiles_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recording_segments sandbox_browser_recording_segments_recording_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recording_segments
+    ADD CONSTRAINT sandbox_browser_recording_segments_recording_id_fkey FOREIGN KEY (recording_id) REFERENCES public.sandbox_browser_recordings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recordings
+    ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

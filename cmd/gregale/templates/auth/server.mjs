@@ -24,6 +24,7 @@ import { setDomainJoin } from './orgsso.mjs'
 import { goMemoryLimit, gotrue, limits, pagePolicy, runtimeConfig } from './config.mjs'
 import { bodyField, matchesTestCode, testAddressRequest, testEmail, testPhone, testVerifyBody, withoutTestRecipients } from './testusers.mjs'
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
+import { createLegacySignIn, legacySession } from './legacy.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
 
 const prefix = '/auth/v1'
@@ -183,7 +184,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null, legacy = null } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -266,7 +267,7 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     // Password sign-ins and second-step codes spend failed-attempt budgets
     // the instances share (attempts.mjs).
     const guarded = attempts ? guardedPath(req.method, path) : null
-    if (guarded) return readBody(req, res, bodyBytes, body => guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind: guarded, bearer, signIns, signedIn, captcha, securityLog }))
+    if (guarded) return readBody(req, res, bodyBytes, body => guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind: guarded, bearer, signIns, signedIn, captcha, securityLog, legacy, goTrue }))
     // A request that may send a message is read whole, checked against the
     // SMS country allowlist and the message budgets (sends.mjs), and
     // forwarded as read.
@@ -332,7 +333,7 @@ async function registerClient(req, res, path, upstreamPort, bodyBytes, oauth, at
 // back what it counted, and a success clears
 // the address's budget but not the account's, so the owner signing in does
 // not hand a guesser a fresh budget.
-async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind, bearer, signIns, signedIn, captcha, securityLog }) {
+async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempts, kind, bearer, signIns, signedIn, captcha, securityLog, legacy = null, goTrue = null }) {
   let entries, subject = null
   if (kind === 'password') {
     try { subject = signInSubject(body) } catch (err) { return problem(res, 400, err.message === 'ambiguous' ? 'ambiguous_sign_in' : 'bad_json') }
@@ -375,7 +376,13 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
   const headers = forwardHeaders(req.headers)
   delete headers['content-length']
   const observe = async (status, answer) => {
-    const result = entries.length ? outcome(kind, status, answer) : null
+    // A password GoTrue refused may be an imported user's old one
+    // (legacy.mjs); once it is set, the sign-in's answer replaces GoTrue's.
+    const replaced = kind === 'password' && legacy && subject && status === 400 && answer?.error_code === 'invalid_credentials'
+      ? await legacySignIn({ legacy, goTrue, subject, body, address, captcha, retry: () => goTrueRequest(upstreamPort, path, { ...headers, 'content-length': String(body.length) }, body) }).catch(err => { logFailure('legacy_sign_in_failed')(err); return null })
+      : null
+    if (replaced) ({ status, answer } = replaced)
+    const result = !entries.length ? null : replaced?.counted ? 'failure' : outcome(kind, status, answer)
     try {
       // A success clears the address's budget and gives back what it
       // counted against the account's, whose failures stay.
@@ -392,8 +399,71 @@ async function guardAttempt({ req, res, path, upstreamPort, body, oauth, attempt
     if (captchaWaived && (result === 'success' || result === 'failure')) securityLog?.record('captcha_pass', { ...who, address, alike, detail: { budget: 'password_account' } })
     if (result === 'failure') securityLog?.record(kind === 'password' ? 'password_failed' : 'code_failed', { ...who, address, alike })
     if (status === 200) signedIn(req, sessionFromAnswer(answer))
+    return replaced
   }
   upstreamRequest(req, res, path, upstreamPort, { ...headers, 'content-length': String(body.length) }, { oauth, observe, signedIn, onError: giveBack }).end(body)
+}
+
+// legacySignIn checks a refused password against an imported user's old
+// one and, once GoTrue holds it, signs the user in: by sending the request
+// again, or, when the app checks a CAPTCHA (whose token GoTrue has spent),
+// with a session minted for the user's confirmed email. It returns the
+// answer to send, or null to send GoTrue's refusal.
+async function legacySignIn({ legacy, goTrue, subject, body, address, captcha, retry }) {
+  let request
+  try { request = JSON.parse(body.toString('utf8')) } catch { return null }
+  // GoTrue (Go's encoding/json) takes the last key matching "password" in
+  // any case; a request with more than one is never checked here.
+  const passwords = Object.entries(request ?? {}).filter(([key]) => key.toLowerCase() === 'password')
+  if (passwords.length !== 1) return null
+  const password = passwords[0][1]
+  const upgraded = await legacy.check(subject, password, address)
+  // While checks are full every refused password gets the same 429, and
+  // this one, which no check is pending for, still counts as a failure.
+  if (!upgraded) return legacy.saturated?.() ? { ...busyAnswer(), counted: true } : null
+  // Too many checks at once: a rate limit to retry, not a wrong password.
+  if (upgraded.busy) return busyAnswer()
+  // The password is right and now set: a retry that fails, like a session
+  // that cannot be minted, asks the user to sign in again, and is not
+  // counted as a failed attempt.
+  if (!captcha) return retry().catch(err => { console.error(JSON.stringify({ level: 'warning', event: 'legacy_retry_failed', error: err?.message ?? 'error' })); return passwordUpgraded() })
+  // A concurrent sign-in that set the password first leaves this one to
+  // sign in again (its CAPTCHA token is spent).
+  const session = upgraded.settled ? null : await legacySession(goTrue, upgraded.user)
+  if (session) return { status: 200, answer: session, payload: Buffer.from(JSON.stringify(session)) }
+  return passwordUpgraded()
+}
+
+function busyAnswer() {
+  const answer = { code: 429, error_code: 'over_request_rate_limit', msg: 'Too many sign-ins right now. Try again in a moment.' }
+  return { status: 429, answer, payload: Buffer.from(JSON.stringify(answer)) }
+}
+
+function passwordUpgraded() {
+  const answer = { code: 400, error_code: 'password_upgraded', msg: 'Your password was updated. Sign in again.' }
+  return { status: 400, answer, payload: Buffer.from(JSON.stringify(answer)) }
+}
+
+// goTrueRequest sends one request to GoTrue and reads its JSON answer.
+function goTrueRequest(upstreamPort, path, headers, body) {
+  return new Promise((resolve, reject) => {
+    const upstream = http.request({ host: gotrue.host, port: upstreamPort, method: 'POST', path, headers, timeout: limits.legacyRetryTimeoutMs }, response => {
+      const chunks = []
+      let size = 0
+      response.on('data', chunk => { size += chunk.length; if (size <= limits.bodyBytes) chunks.push(chunk) })
+      response.on('end', () => {
+        if (size > limits.bodyBytes) return reject(new Error('answer too large'))
+        const payload = Buffer.concat(chunks)
+        let answer = null
+        try { answer = JSON.parse(payload.toString('utf8')) } catch { /* relayed as is */ }
+        resolve({ status: response.statusCode, answer, payload })
+      })
+      response.on('error', reject)
+    })
+    upstream.on('timeout', () => upstream.destroy(new Error('timeout')))
+    upstream.on('error', reject)
+    upstream.end(body)
+  })
 }
 
 // refusedTestNumber reports a request that would let the shared test code
@@ -597,7 +667,8 @@ function proxy(req, res, path, upstreamPort, bodyBytes, options) {
 }
 
 // observed reads GoTrue's answer, bounded by the request body bound, lets
-// observe see its status and JSON, and relays it unchanged.
+// observe see its status and JSON, and relays it, or the answer observe
+// returns in its place ({ status, payload }).
 function observed(response, res, headers, observe) {
   const chunks = []
   let size = 0
@@ -608,8 +679,14 @@ function observed(response, res, headers, observe) {
     const payload = Buffer.concat(chunks)
     let answer = null
     try { answer = JSON.parse(payload.toString('utf8')) } catch { /* not JSON: neither a failure nor a success to count */ }
-    await observe(response.statusCode, answer)
+    const replaced = await observe(response.statusCode, answer)
     delete headers['content-length']
+    if (replaced) {
+      // GoTrue's refusal headers (X-Sb-Error-Code) do not describe the answer that replaces it.
+      for (const name of Object.keys(headers)) if (name.toLowerCase().startsWith('x-sb-error')) delete headers[name]
+      res.writeHead(replaced.status, { ...headers, 'content-length': replaced.payload.length })
+      return res.end(replaced.payload)
+    }
     res.writeHead(response.statusCode, { ...headers, 'content-length': payload.length })
     res.end(payload)
   })
@@ -723,6 +800,8 @@ export function start(env = process.env) {
     signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog,
     // Test addresses' codes and sessions (testusers.mjs), outside production.
     testUsers: config.testUsers, goTrue,
+    // Imported users' old passwords, checked once (legacy.mjs).
+    legacy: createLegacySignIn({ pool, admin: goTrue, config: config.legacy }),
     // The test code signs in only an existing test user (generate_link would
     // create one past the app's sign-up policy), and test numbers never
     // reach a real user's texts (refusedTestNumber).

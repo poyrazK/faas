@@ -32,9 +32,10 @@ const (
 	browserResultElements = 40
 )
 
-// BrowserOpener admits a gregale_browser session; the sandboxes handler's
-// AdmitBrowserSession is one.
-type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int,
+// BrowserOpener admits a gregale_browser session, recorded when record
+// (ADR-20261201081510 §2); the sandboxes handler's AdmitBrowserSession is
+// one.
+type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
 	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem)
 
 // BrowserSessionStore records gregale_browser actions and settles ended
@@ -79,6 +80,8 @@ type browserArguments struct {
 	WaitFor string   `json:"wait_for"`
 	WaitMS  int64    `json:"wait_ms"`
 	Tab     int      `json:"tab"`
+	// Record records an opened session (ADR-20261201081510 §2).
+	Record bool `json:"record"`
 }
 
 func browserTool() rapTool {
@@ -112,6 +115,8 @@ func browserTool() rapTool {
 				"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "scroll's direction"},
 				"screenshot": map[string]any{"type": "boolean",
 					"description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends"},
+				"record": map[string]any{"type": "boolean",
+					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -185,7 +190,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, call)
+		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -212,7 +217,11 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		if _, err := h.BrowserSessions.CloseSandbox(ctx, caller.Account.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 			return h.problem(caller.Account, "close browser session", err)
 		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
+		out := map[string]any{"session_id": args.SessionID, "action": "close", "closed": true}
+		if th.Record {
+			out["recording_url"] = "/v1/sandboxes/" + args.SessionID + "/recording/player"
+		}
+		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
 	if limit := api.SandboxBrowserActionsMax[caller.Account.Plan.PlanIndex()]; th.Actions >= limit {

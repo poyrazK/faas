@@ -1,4 +1,4 @@
--- filename: 20261201081548300_app_webhook_data_change.sql
+-- filename: 20261201175158300_app_webhook_data_change.sql
 -- migration-compat: expand
 -- ADR-20261129210000: a Data API app's webhooks can select row changes
 -- (event data_api.change) by table, operation and changed columns. The rules

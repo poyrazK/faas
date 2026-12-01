@@ -18,6 +18,7 @@ var idleLadderConfigKeys = []string{
 	runtimeconfig.KeyIdleLadderIdleOut,
 	runtimeconfig.KeyCronPrewake,
 	runtimeconfig.KeyQuietPauseAfterMillis,
+	runtimeconfig.KeyIdleInboundFlowsOnly,
 }
 
 // quietPauseSetter applies the quiet pause delay (sched.Engine).
@@ -27,9 +28,12 @@ type quietPauseSetter interface {
 
 // idleLadderSwitches holds the idle ladder's hot schedd settings.
 type idleLadderSwitches struct {
-	idleOut    *runtimeconfig.BoolFlag
-	cronWake   *runtimeconfig.BoolFlag
-	quietPause quietPauseSetter
+	idleOut  *runtimeconfig.BoolFlag
+	cronWake *runtimeconfig.BoolFlag
+	// inboundOnly is G7's inbound-only switch (amendment 10). It needs no
+	// prerequisite: a node that does not split flows keeps the total.
+	inboundOnly *runtimeconfig.BoolFlag
+	quietPause  quietPauseSetter
 	// idleOutWired and cronWakeWired report whether this schedd has the
 	// switch's restart-bound prerequisite: the quiet pause ledger for
 	// idle-out, the prewarm drain for cron pre-wake. Without it the switch
@@ -58,6 +62,15 @@ func applyIdleLadderConfig(s idleLadderSwitches, key string, value json.RawMessa
 			if enabled && !s.cronWakeWired {
 				return true, fmt.Errorf("%s has no effect on this schedd: it needs the prewarm drain (FAAS_PREWARM_ENABLED=1)", key)
 			}
+		}
+		return true, nil
+	case runtimeconfig.KeyIdleInboundFlowsOnly:
+		enabled, err := runtimeconfig.Bool(value)
+		if err != nil {
+			return true, fmt.Errorf("%s must be a boolean: %w", key, err)
+		}
+		if s.inboundOnly != nil {
+			s.inboundOnly.Store(enabled)
 		}
 		return true, nil
 	case runtimeconfig.KeyQuietPauseAfterMillis:

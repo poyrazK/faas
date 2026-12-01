@@ -719,7 +719,7 @@ var cliCommands = []cliCommand{
 				{Name: "schedule", Short: "cron schedule for --trigger cron", Value: "CRON"},
 				{Name: "queue", Short: "queue for --trigger queue (default: the function name)", Value: "NAME"},
 				{Name: "bucket", Short: "bucket for --trigger bucket", Value: "NAME"},
-				{Name: "provider", Short: "webhook provider for --trigger webhook", Value: "PROVIDER", ClosedSet: []string{"stripe", "generic"}},
+				{Name: "provider", Short: "webhook provider for --trigger webhook", Value: "PROVIDER", ClosedSet: []string{"stripe", "generic", "standard_webhooks", "github", "shopify"}},
 				{Name: "path", Short: "project directory", Value: "DIR"},
 				{Name: "dry-run", Short: "show the files without writing them"},
 			}},
@@ -752,6 +752,22 @@ var cliCommands = []cliCommand{
 				{Name: "prefix", Short: "injected storage secret prefix", Value: "PREFIX"},
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
+			}},
+			{Name: "redis", Short: "Declare a managed Redis cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
+				"Adds a caches: entry to gregale.yaml (created when missing). Every production deploy creates the cache when it is missing and binds it before the upload, so a new app starts with REDIS_URL; removing the entry unbinds it at the next deploy.",
+				"When the app already exists, the cache is created and bound now too. The name defaults to <app>-redis.",
+			}, Examples: []string{
+				"gregale add redis",
+				"gregale add redis sessions --memory 256 --environment-key CACHE_URL",
+				"gregale add redis sessions --app worker --no-save",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to the linked app)", Value: "APP"},
+				{Name: "environment-key", Short: "variable that gets the cache's URL (default REDIS_URL)", Value: "KEY"},
+				{Name: "memory", Short: "data size in MB for a new cache, a multiple of 32 (default 128)", Value: "MB"},
+				{Name: "eviction-policy", Short: "maxmemory policy for a new cache (default allkeys-lru)", Value: "POLICY"},
+				{Name: "idle-timeout", Short: "seconds without traffic before a new cache parks (default 900)", Value: "SECONDS"},
+				{Name: "no-save", Short: "create and bind only; leave gregale.yaml as it is"},
+				{Name: "dry-run", Short: "show what would change without changing anything"},
 			}},
 			{Name: "datadog", Short: "Send the app's logs and deployment events to Datadog", Examples: []string{
 				"DD_API_KEY=... gregale add datadog --app my-api --site eu1",
@@ -5234,7 +5250,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
-		Short:   "Watch or take over a sandbox browser, and manage its saved profiles",
+		Short:   "Watch or take over a sandbox browser; manage profiles and recordings",
 		Subcommands: []cliSub{
 			{Name: "live", Short: "Print a live view link for a person to open", Positionals: []string{"<sandbox-id>"},
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
@@ -5243,6 +5259,16 @@ var cliCommands = []cliCommand{
 			{Name: "profiles", Short: "List or delete saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each"},
 				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261201081510: browser session recordings.
+			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+				{Name: subList, Short: "List recordings, newest first",
+					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
+				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
+				{Name: "download", Short: "Save a recording and a replay page that plays it offline", Positionals: []string{"<sandbox-id>"},
+					Flags:    []cliFlag{{Name: "out", Short: "the folder to write (default: recording-<sandbox-id>)", Value: "DIR"}},
+					Examples: []string{"gregale sandbox browser recordings download 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --out ./run-42"}},
+				{Name: subRm, Short: "Delete a recording", Positionals: []string{"<sandbox-id>"}},
 			}},
 		},
 	},
@@ -6157,11 +6183,44 @@ var cliCommands = []cliCommand{
 					{Name: "subject", Value: "TEXT", Short: "the subject line; placeholders such as {{app}} are filled in"}, {Name: "body", Value: "TEXT", Short: "the body text; separate paragraphs with a blank line"}, {Name: "body-file", Value: "FILE", Short: "read the body text from this file"}, {Name: "send-to", Value: "EMAIL", Short: "also send the preview to this address through your email provider"}, {Name: "html", Value: "FILE", Short: "write the preview's HTML version to this file"}, {Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 				}},
 			}, Examples: []string{"gregale auth emails set shop-auth signup --subject 'Welcome to {{app}}' --body-file signup.txt", "gregale auth emails preview shop-auth signup --send-to me@example.com"}},
-			{Name: "import", Short: "Import users with their password hashes from a JSON or JSON Lines file", Positionals: []string{"<name>"}, Flags: []cliFlag{
-				{Name: "file", Value: "FILE", Req: true, Short: "JSON array or JSON Lines file of users"},
+			{Name: "import", Short: "Import users with their password hashes from a JSON file or an Auth0, Clerk or Cognito export", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "file", Value: "FILE", Req: true, Short: "JSON array or JSON Lines file of users, or the --from provider's export"},
+				{Name: "from", Value: "auth0|clerk|cognito", Short: "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)"},
+				{Name: "hashes", Value: "FILE", Short: "Auth0's password hash export, with --from auth0"},
+				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
 				{Name: "dry-run", Short: "validate the file without importing"},
 				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
-			}, Examples: []string{"gregale auth import shop-auth --file users.jsonl --dry-run", "printf '%s' \"$ADMIN_KEY\" | gregale auth import shop-auth --file users.jsonl --admin-key-stdin"}},
+			}, Examples: []string{"gregale auth import shop-auth --file users.jsonl --dry-run", "gregale auth import shop-auth --from clerk --file clerk-users.csv --dry-run", "printf '%s' \"$ADMIN_KEY\" | gregale auth import shop-auth --from auth0 --file users.ndjson --hashes hashes.ndjson --admin-key-stdin"}},
+			{Name: "import-orgs", Short: "Import Auth0 or Clerk organizations with their members and roles", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "from", Value: "auth0|clerk", Req: true, Short: "the export's provider"},
+				{Name: "file", Value: "FILE", Req: true, Short: "organizations with their members (JSON array or JSON Lines)"},
+				{Name: "owner-role", Value: "ROLE|none", Short: "the provider role whose members become owners (default admin for clerk)"},
+				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
+				{Name: "dry-run", Short: "convert and check the file without importing"},
+				{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
+			}, Examples: []string{"gregale auth import-orgs shop-auth --from clerk --file clerk-orgs.json --dry-run"}},
+			{Name: "legacy", Short: "Check imported users' passwords with the provider they came from, until a cutoff", Subcommands: []cliSub{
+				{Name: "show", Short: "Show the old provider passwords are checked with, and until when", Positionals: []string{"<name>"}},
+				{Name: "set", Short: "Check imported users' passwords with Cognito or Auth0 until a date", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "provider", Value: "cognito|auth0", Req: true, Short: "the provider users were imported from"},
+					{Name: "client-id", Value: "ID", Req: true, Short: "the Cognito app client or Auth0 application ID"},
+					{Name: "until", Value: "DATE", Req: true, Short: "stop asking the old provider at this date (YYYY-MM-DD) or RFC 3339 time"},
+					{Name: "region", Value: "REGION", Short: "the Cognito user pool's AWS region"},
+					{Name: "domain", Value: "DOMAIN", Short: "your Auth0 domain, such as example.us.auth0.com"},
+					{Name: "connection", Value: "NAME", Short: "the Auth0 database connection (default Username-Password-Authentication)"},
+					{Name: "client-secret-stdin", Short: "read the client secret from stdin (prompted on a terminal)"},
+					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				}},
+				{Name: "off", Short: "Stop checking passwords with the old provider", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "scope", Value: "SCOPE", Short: "environment scope"}}},
+				{Name: "send-resets", Short: "Email a reset link to every imported user who still has no password, then stop checking with the old provider", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "provider", Value: "auth0|clerk|cognito", Short: "only users imported from this provider"},
+					{Name: "redirect-to", Value: "URL", Short: "where the reset link lands (one of the app's redirect URLs)"},
+					{Name: "dry-run", Short: "count the users without emailing them"},
+					{Name: "keep-legacy", Short: "keep checking passwords with the old provider afterwards"},
+					{Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
+					{Name: "scope", Value: "SCOPE", Short: "environment scope of the legacy settings"},
+				}},
+			}, Examples: []string{"gregale auth legacy set shop-auth --provider cognito --region us-east-1 --client-id 1a2b3c --until 2027-03-01", "gregale auth legacy send-resets shop-auth --dry-run", "printf '%s' \"$AUTH0_SECRET\" | gregale auth legacy set shop-auth --provider auth0 --domain shop.us.auth0.com --client-id abc --client-secret-stdin --until 2027-03-01"}},
 			{Name: "activity", Short: "List sign-ins, sign-ups and account changes, newest first", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "user", Value: "ID", Short: "only this user's activity (user ID)"},
 				{Name: "search", Value: "TEXT", Short: "an event such as login, or part of an email address"},

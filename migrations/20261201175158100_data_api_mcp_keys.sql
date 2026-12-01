@@ -1,4 +1,4 @@
--- filename: 20261201081548100_data_api_mcp_keys.sql
+-- filename: 20261201175158100_data_api_mcp_keys.sql
 -- migration-compat: expand
 -- ADR-20261129150000: the server key apid sends MCP data tool requests to an
 -- app's Data API with, sealed to the account domain. The app's settings hold

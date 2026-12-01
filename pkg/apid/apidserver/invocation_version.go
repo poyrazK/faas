@@ -26,6 +26,11 @@ func (s *server) enqueueVersionedInvocation(ctx context.Context, requestHeaders 
 func (s *server) prepareInvocationVersion(ctx context.Context, requestHeaders http.Header, inv state.Invocation) (state.Invocation, *api.Problem) {
 	var err error
 	inv.Headers, err = mergeInvocationVersionHeaders(inv.Headers, requestHeaders)
+	if err == nil && inv.Source != state.InvocationReplay {
+		// ADR-20261201020000: the new work is one async hop past the delivery
+		// whose handler made this request (its forwarded X-Gregale-Async-Hop).
+		inv.Headers, err = api.WithAsyncHop(inv.Headers, api.NextAsyncHop(requestHeaders.Get(api.AsyncHopHeader)))
+	}
 	if err != nil {
 		return state.Invocation{}, api.ErrValidation("revision and release headers must be unique UUIDs")
 	}
